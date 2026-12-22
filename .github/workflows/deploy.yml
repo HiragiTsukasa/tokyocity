@@ -13,6 +13,8 @@ jobs:
           server: sv17065.xserver.jp
           username: deploy@laxiel.com
           password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
           server-dir: ./
           exclude: |
             **/.git*
