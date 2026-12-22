@@ -1,0 +1,457 @@
+// Player: procedural low-poly character, articulated idle / walk / run animation and the
+// camera-relative movement controller with building collision.
+// heading: compass radians, 0 = north (-z), +π/2 = east (+x). Forward = (sin h, -cos h).
+import * as THREE from '../lib/three.module.min.js';
+
+// ---- skeleton proportions (metres) — total height ≈ 1.72
+const L_THIGH = 0.42, L_SHIN = 0.42, ANKLE = 0.075, LEG = L_THIGH + L_SHIN;
+const HIP_Y = ANKLE + LEG;          // 0.915
+const HIP_X = 0.085;
+const SPINE_Y = 0.07;               // above the hip pivot
+const SHOULDER_Y = 0.42, SHOULDER_X = 0.19;
+const L_UPPER = 0.26, L_FORE = 0.235;
+const NECK_Y = 0.485;
+const TAU = Math.PI * 2;
+
+// ---- palette
+const C = {
+  skin: 0xf2c7a2, hair: 0x2b1e1a, jacket: 0x2f5fa8, jacketDark: 0x244a86, shirt: 0xf4f1ea,
+  pants: 0x4a4f5c, shoe: 0xf5f5f2, sole: 0xd8dade, shoeAccent: 0xe2553d,
+  pack: 0xf2b233, packDark: 0xd18f1c, strap: 0x3a3f4a, eye: 0x1c1512,
+};
+
+function xf(px = 0, py = 0, pz = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  return new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+}
+
+// Merge [geometry, colourHex, matrix] parts into one vertex-coloured geometry.
+function bake(parts) {
+  let n = 0;
+  const list = [];
+  for (const [geo, color, m] of parts) {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    geo.dispose();
+    if (m) g.applyMatrix4(m);
+    list.push([g, new THREE.Color(color)]);
+    n += g.attributes.position.count;
+  }
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  let o = 0;
+  for (const [g, c] of list) {
+    pos.set(g.attributes.position.array, o * 3);
+    nor.set(g.attributes.normal.array, o * 3);
+    const cnt = g.attributes.position.count;
+    for (let i = 0; i < cnt; i++) { col[(o + i) * 3] = c.r; col[(o + i) * 3 + 1] = c.g; col[(o + i) * 3 + 2] = c.b; }
+    o += cnt;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
+const sph = (r, w = 12, h = 8) => new THREE.SphereGeometry(r, w, h);
+const cap = (r, len, rs = 10) => new THREE.CapsuleGeometry(r, len, 4, rs);
+const cyl = (rt, rb, h, rs = 10) => new THREE.CylinderGeometry(rt, rb, h, rs);
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+function wrapPi(a) { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; }
+
+export class Player {
+  constructor(G) {
+    this.G = G;
+    this.pos = { x: 0, z: 0 };
+    this.heading = Math.PI;       // facing south by default
+    this.speed = 0;               // actual ground speed, m/s
+    this.groundY = 0;
+    this.running = false;
+    this.radius = (G.config && G.config.PLAYER_RADIUS) || 0.35;
+
+    this._vx = 0; this._vz = 0;
+    this._animSpeed = 0;
+    this._phase = 0;
+    this._t = Math.random() * 10;
+    this._turnRate = 0; this._roll = 0;
+    this._lookYaw = 0; this._lookTarget = 0; this._lookTimer = 3 + Math.random() * 3; this._lookHold = 0;
+    this._headPitch = 0;
+
+    this.object3D = new THREE.Group();
+    this.object3D.name = 'player';
+    this._build();
+    if (G.scene) G.scene.add(this.object3D);
+    this._sync();
+    this._animate(0);
+  }
+
+  // ------------------------------------------------------------------ model
+  // One skinned mesh (a single draw call, plus one in the shadow pass): every body part is bound
+  // rigidly to its joint bone, so the articulated animation below simply rotates the bones.
+  _build() {
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this._mat = mat;
+    this._opacity = 1;
+    const bones = [], pieces = [];
+    const mk = (parts, parent, x = 0, y = 0, z = 0) => {
+      const g = new THREE.Bone();
+      g.position.set(x, y, z);
+      if (parts) pieces.push([bones.length, bake(parts)]);
+      bones.push(g);
+      parent.add(g);
+      return g;
+    };
+    const body = this._body = new THREE.SkinnedMesh(new THREE.BufferGeometry(), mat);
+    body.castShadow = true; body.receiveShadow = false;
+    body.frustumCulled = false;       // always in front of the camera; skips per-frame skinned bounds
+    this.object3D.add(body);
+
+    const rig = this._rig = mk(null, body);
+    const pelvis = this._pelvis = mk([
+      [sph(1, 14, 10), C.pants, xf(0, -0.005, 0, 0, 0, 0, 0.168, 0.115, 0.118)],
+    ], rig, 0, HIP_Y, 0);
+
+    // legs
+    const leg = (side) => {
+      const thigh = mk([
+        [cyl(0.08, 0.06, L_THIGH), C.pants, xf(0, -L_THIGH / 2, 0)],
+        [sph(0.08), C.pants, xf(0, 0, 0)],
+        [sph(0.061), C.pants, xf(0, -L_THIGH, 0.004)],
+      ], pelvis, side * HIP_X, 0, 0);
+      const shin = mk([
+        [cyl(0.06, 0.047, L_SHIN - 0.03), C.pants, xf(0, -(L_SHIN - 0.03) / 2, 0)],
+        [cyl(0.05, 0.052, 0.03, 10), C.pants, xf(0, -L_SHIN + 0.025, 0)],
+      ], thigh, 0, -L_THIGH, 0);
+      const foot = mk([
+        [cap(0.052, 0.135, 10), C.shoe, xf(0, -0.022, 0.05, Math.PI / 2, 0, 0, 0.92, 1, 0.8)],
+        [box(0.094, 0.024, 0.262), C.sole, xf(0, -0.062, 0.05)],
+        [box(0.098, 0.022, 0.07), C.shoeAccent, xf(0, -0.03, -0.045)],
+        [cyl(0.043, 0.046, 0.05, 10), C.shirt, xf(0, 0.018, 0)],
+      ], shin, 0, -L_SHIN, 0);
+      return { thigh, shin, foot };
+    };
+    this._legL = leg(1); this._legR = leg(-1);
+
+    // torso (jacket, collar, backpack with straps)
+    const spine = this._spine = mk([
+      [cap(0.115, 0.25, 12), C.jacket, xf(0, 0.215, 0, 0, 0, 0, 1.42, 1, 0.93)],
+      [cyl(0.118, 0.129, 0.17, 12), C.jacket, xf(0, -0.005, 0, 0, 0, 0, 1.36, 1, 0.95)],
+      [cyl(0.13, 0.13, 0.022, 12), C.jacketDark, xf(0, -0.085, 0, 0, 0, 0, 1.36, 1, 0.95)],
+      [box(0.016, 0.36, 0.012), C.jacketDark, xf(0, 0.2, 0.103)],
+      [sph(0.058), C.jacket, xf(SHOULDER_X - 0.02, SHOULDER_Y + 0.002, 0)],
+      [sph(0.058), C.jacket, xf(-SHOULDER_X + 0.02, SHOULDER_Y + 0.002, 0)],
+      [new THREE.TorusGeometry(0.066, 0.024, 6, 14), C.jacketDark, xf(0, 0.452, 0.004, Math.PI / 2, 0, 0, 1, 1.05, 1)],
+      [cyl(0.05, 0.058, 0.05, 10), C.shirt, xf(0, 0.455, 0.004)],
+      // backpack
+      [cap(0.086, 0.15, 10), C.pack, xf(0, 0.25, -0.158, 0, 0, 0, 1.42, 1, 0.8)],
+      [cap(0.06, 0.05, 8), C.packDark, xf(0, 0.185, -0.218, 0, 0, 0, 1.4, 1, 0.55)],
+      [box(0.2, 0.014, 0.02), C.packDark, xf(0, 0.33, -0.222)],
+      [box(0.036, 0.3, 0.02), C.strap, xf(0.098, 0.29, 0.088, -0.05, 0, 0)],
+      [box(0.036, 0.3, 0.02), C.strap, xf(-0.098, 0.29, 0.088, -0.05, 0, 0)],
+      [box(0.036, 0.02, 0.2), C.strap, xf(0.098, 0.447, -0.01)],
+      [box(0.036, 0.02, 0.2), C.strap, xf(-0.098, 0.447, -0.01)],
+    ], pelvis, 0, SPINE_Y, 0);
+
+    // arms
+    const arm = (side) => {
+      const upper = mk([
+        [cap(0.049, L_UPPER - 0.07, 8), C.jacket, xf(0, -L_UPPER / 2 + 0.005, 0)],
+      ], spine, side * SHOULDER_X, SHOULDER_Y, 0);
+      const fore = mk([
+        [cap(0.043, L_FORE - 0.085, 8), C.jacket, xf(0, -L_FORE / 2 + 0.02, 0)],
+        [cyl(0.045, 0.045, 0.028, 8), C.jacketDark, xf(0, -L_FORE + 0.045, 0)],
+        [sph(0.044, 10, 8), C.skin, xf(0, -L_FORE - 0.012, 0.004, 0, 0, 0, 0.78, 1.12, 1)],
+      ], upper, 0, -L_UPPER, 0);
+      return { upper, fore };
+    };
+    this._armL = arm(1); this._armR = arm(-1);
+
+    // head
+    const HY = 0.128, HR = 0.108;
+    this._head = mk([
+      [cyl(0.04, 0.045, 0.09, 10), C.skin, xf(0, 0.02, 0)],
+      [sph(HR, 16, 12), C.skin, xf(0, HY, 0, 0, 0, 0, 0.94, 1.1, 1)],
+      [new THREE.SphereGeometry(HR + 0.011, 16, 10, 0, TAU, 0, Math.PI * 0.56), C.hair, xf(0, HY + 0.004, -0.006, -0.42, 0, 0, 0.97, 1.1, 1.04)],
+      [new THREE.SphereGeometry(HR + 0.008, 14, 6, 0, TAU, 0, Math.PI * 0.3), C.hair, xf(0, HY + 0.012, 0.008, 0.28, 0, 0, 0.96, 1.08, 1)],
+      [sph(0.021, 8, 6), C.skin, xf(0.1, HY - 0.008, -0.004, 0, 0, 0, 0.6, 1.2, 1)],
+      [sph(0.021, 8, 6), C.skin, xf(-0.1, HY - 0.008, -0.004, 0, 0, 0, 0.6, 1.2, 1)],
+      [sph(0.0125, 8, 6), C.eye, xf(0.039, HY + 0.004, 0.097, 0, 0, 0, 1, 1.25, 0.6)],
+      [sph(0.0125, 8, 6), C.eye, xf(-0.039, HY + 0.004, 0.097, 0, 0, 0, 1, 1.25, 0.6)],
+      [sph(0.012, 8, 6), C.skin, xf(0, HY - 0.024, 0.107, 0, 0, 0, 0.9, 1, 0.8)],
+    ], spine, 0, NECK_Y, 0);
+
+    // bind: move every piece from its joint's local space into the rest pose and tag it with its bone
+    this.object3D.updateMatrixWorld(true);
+    let n = 0;
+    for (const [, g] of pieces) n += g.attributes.position.count;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
+    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    let o = 0;
+    for (const [bi, g] of pieces) {
+      g.applyMatrix4(bones[bi].matrixWorld);
+      const cnt = g.attributes.position.count;
+      pos.set(g.attributes.position.array, o * 3);
+      nor.set(g.attributes.normal.array, o * 3);
+      col.set(g.attributes.color.array, o * 3);
+      for (let i = 0; i < cnt; i++) { si[(o + i) * 4] = bi; sw[(o + i) * 4] = 1; }
+      o += cnt;
+      g.dispose();
+    }
+    const geo = body.geometry;
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    geo.computeBoundingSphere();
+    body.bind(new THREE.Skeleton(bones));
+
+    // soft contact shadow, used when the shadow map is disabled
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const ctx = cv.getContext('2d');
+    const gr = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(0,0,0,0.5)'); gr.addColorStop(0.55, 'rgba(0,0,0,0.26)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: false }));
+    blob.rotation.x = -Math.PI / 2; blob.position.y = 0.075; blob.renderOrder = 2;
+    this._blob = blob;
+    this.object3D.add(blob);
+  }
+
+  /** 0..1 — used by the follow camera to fade the avatar out when it closes in (0 hides it). */
+  setOpacity(v) {
+    v = v >= 0.995 ? 1 : v <= 0.005 ? 0 : v;
+    if (v === this._opacity) return;
+    this._opacity = v;
+    const m = this._mat, fading = v < 1;
+    if (m.transparent !== fading) { m.transparent = fading; m.needsUpdate = true; }
+    m.opacity = v;
+    this._blob.material.opacity = v;
+    this._body.castShadow = v > 0.5;
+    this.object3D.visible = v > 0;
+  }
+
+  // ------------------------------------------------------------------ control
+  /** Instantly move the player. If heading is given the camera is placed behind the new facing. */
+  teleport(x, z, heading) {
+    this.pos.x = x; this.pos.z = z;
+    this._vx = this._vz = 0; this.speed = 0; this._animSpeed = 0; this._turnRate = 0; this._roll = 0;
+    const cam = this.G.followCam;
+    if (typeof heading === 'number' && isFinite(heading)) {
+      this.heading = wrapPi(heading);
+      if (cam) cam.yaw = this.heading;
+    }
+    this._ground(true);
+    this._sync();
+    this._animate(0);
+    if (cam && cam.snap) cam.snap();
+  }
+
+  _worldReady(x, z) {
+    const w = this.G.world;
+    if (!w || typeof w.collide !== 'function') return false;
+    if (typeof w.isReadyAt === 'function') { try { if (!w.isReadyAt(x, z)) return false; } catch (e) { return false; } }
+    return true;
+  }
+
+  _ground(snap) {
+    const w = this.G.world;
+    let gy = 0;
+    if (w && typeof w.groundY === 'function') { try { gy = +w.groundY(this.pos.x, this.pos.z) || 0; } catch (e) { gy = 0; } }
+    this._gyTarget = gy;
+    if (snap) this.groundY = gy;
+  }
+
+  _sync() {
+    const o = this.object3D;
+    o.position.set(this.pos.x, this.groundY, this.pos.z);
+    o.rotation.y = Math.PI - this.heading;
+  }
+
+  update(dt) {
+    const G = this.G;
+    dt = Math.min(dt || 0, 0.1);
+    if (dt <= 0) return;
+    const cfg = G.config || {};
+    const WALK = cfg.WALK || 1.4, RUN = cfg.RUN || 4.2;
+    const inp = G.input;
+
+    // desired velocity, relative to the camera yaw
+    let mx = 0, my = 0, run = false;
+    if (inp && inp.enabled !== false && !G.paused) { const m = inp.move; mx = m.x; my = m.y; run = !!inp.run; }
+    let mag = Math.hypot(mx, my);
+    let dvx = 0, dvz = 0, want = 0, hasDir = false, dirX = 0, dirZ = 0;
+    if (mag > 0.06) {
+      if (mag > 1) { mx /= mag; my /= mag; mag = 1; }
+      const yaw = G.followCam ? G.followCam.yaw : this.heading;
+      const s = Math.sin(yaw), c = Math.cos(yaw);
+      dirX = (c * mx + s * my) / mag; dirZ = (s * mx - c * my) / mag;
+      want = run ? RUN : WALK * Math.min(1, Math.max(0.35, mag / 0.7));
+      dvx = dirX * want; dvz = dirZ * want; hasDir = true;
+    }
+    this.running = run && hasDir;
+
+    // accelerate / decelerate
+    const cur = Math.hypot(this._vx, this._vz);
+    const rate = want > cur ? (run ? 5.5 : 9) : (hasDir ? 7 : 11);
+    const k = 1 - Math.exp(-rate * dt);
+    this._vx += (dvx - this._vx) * k; this._vz += (dvz - this._vz) * k;
+    if (!hasDir && cur < 0.02) { this._vx = 0; this._vz = 0; }
+
+    // integrate with collision (sub-stepped so thin walls cannot be skipped)
+    const ox = this.pos.x, oz = this.pos.z;
+    const stepLen = Math.hypot(this._vx, this._vz) * dt;
+    if (stepLen > 1e-6 && this._worldReady(ox, oz)) {
+      const w = G.world, r = this.radius;
+      const n = Math.min(8, Math.max(1, Math.ceil(stepLen / 0.22)));
+      const sx = this._vx * dt / n, sz = this._vz * dt / n;
+      let x = ox, z = oz;
+      for (let i = 0; i < n; i++) {
+        const nx = x + sx, nz = z + sz;
+        if (!this._worldReady(nx, nz)) break;
+        let res = null;
+        try { res = w.collide(nx, nz, r); } catch (e) { res = null; }
+        if (!res || !isFinite(res.x) || !isFinite(res.z)) break;
+        // never let a push-out throw the player further than the step itself plus a small margin
+        const jx = res.x - x, jz = res.z - z, jl = Math.hypot(jx, jz), lim = Math.hypot(sx, sz) * 1.5 + 0.02;
+        if (jl > lim && jl < 3) { x += jx / jl * lim; z += jz / jl * lim; }
+        else { x = res.x; z = res.z; }
+      }
+      this.pos.x = x; this.pos.z = z;
+    }
+    const ax = (this.pos.x - ox) / dt, az = (this.pos.z - oz) / dt;
+    let actual = Math.hypot(ax, az);
+    const vmag = Math.hypot(this._vx, this._vz);
+    if (actual > vmag && actual > 0) actual = vmag;
+    // when a wall eats part of the motion keep only the sliding component of the velocity
+    if (actual < vmag * 0.97) {
+      const f = vmag > 1e-6 ? Math.min(1, actual / Math.max(1e-6, Math.hypot(ax, az))) : 0;
+      const b = 1 - Math.exp(-18 * dt);
+      this._vx += (ax * f - this._vx) * b; this._vz += (az * f - this._vz) * b;
+    }
+    this.speed = actual;
+    this._animSpeed += (actual - this._animSpeed) * (1 - Math.exp(-(actual > this._animSpeed ? 9 : 12) * dt));
+    if (this._animSpeed < 0.004) this._animSpeed = 0;
+
+    // turn smoothly toward the travel direction
+    let turn = 0;
+    if (hasDir) {
+      const target = Math.atan2(dirX, -dirZ);
+      const diff = wrapPi(target - this.heading);
+      const step = diff * (1 - Math.exp(-(run ? 9 : 11) * dt));
+      this.heading = wrapPi(this.heading + step);
+      turn = step / dt;
+    }
+    this._turnRate += (turn - this._turnRate) * (1 - Math.exp(-8 * dt));
+
+    this._ground(false);
+    this.groundY += (this._gyTarget - this.groundY) * (1 - Math.exp(-14 * dt));
+    this._sync();
+    this._animate(dt);
+  }
+
+  // ------------------------------------------------------------------ animation
+  _animate(dt) {
+    const sp = this._animSpeed;
+    this._t += dt;
+    const t = this._t;
+    const moveW = smooth(0.04, 0.75, sp);
+    const runW = smooth(1.9, 3.7, sp);
+    const idleW = 1 - moveW;
+
+    // stride: hip amplitude grows with speed; cycle length follows from leg geometry so feet do not slide
+    const walkF = Math.min(1, sp / 1.4);
+    const Aw = 0.47 * Math.pow(walkF, 0.6);
+    const A = Aw + (0.68 - Aw) * runW;
+    const Lw = Math.max(0.5, 4 * LEG * Math.sin(Aw));
+    const L = Lw + (2.9 - Lw) * runW;
+    if (sp > 0.02) this._phase = (this._phase + sp / L * TAU * dt) % TAU;
+    const ph = this._phase;
+    const sn = Math.sin(ph), cs = Math.cos(ph);
+
+    // idle drivers
+    const breath = Math.sin(t * 1.75);
+    const shift = Math.sin(t * 0.41 + 0.8 * Math.sin(t * 0.17)) * idleW;      // weight shift, -1..1
+    this._lookTimer -= dt;
+    if (idleW > 0.9) {
+      if (this._lookTimer <= 0) {
+        if (this._lookHold > 0) { this._lookTarget = 0; this._headPitchT = 0; this._lookHold = 0; this._lookTimer = 3.5 + Math.random() * 5; }
+        else { this._lookTarget = (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.4); this._headPitchT = (Math.random() - 0.6) * 0.22; this._lookHold = 1; this._lookTimer = 1.4 + Math.random() * 1.6; }
+      }
+    } else { this._lookTarget = 0; this._headPitchT = 0; this._lookHold = 0; if (this._lookTimer < 2.5) this._lookTimer = 2.5; }
+    const lk = 1 - Math.exp(-3.2 * dt);
+    this._lookYaw += (this._lookTarget - this._lookYaw) * lk;
+    this._headPitch += ((this._headPitchT || 0) - this._headPitch) * lk;
+
+    // body sway / lean
+    const lateral = -0.016 * cs * moveW * (1 - 0.5 * runW) + 0.02 * shift;
+    const lean = 0.035 * moveW + 0.2 * runW;
+    const twist = (0.11 + 0.05 * runW) * (A / 0.47) * sn * moveW;
+    const hipRoll = 0.045 * sn * moveW * (1 - 0.4 * runW) + 0.03 * shift;
+    const rollT = Math.max(-0.16, Math.min(0.16, this._turnRate * 0.012 * sp));
+    this._roll += (rollT - this._roll) * (1 - Math.exp(-6 * dt));
+
+    // legs
+    const legSplay = lateral / LEG + hipRoll;
+    let ext = 0;
+    const pose = (leg, p, side) => {
+      const s = Math.sin(p);
+      const hip = (A * s + 0.14 * runW) * (moveW > 0 ? 1 : 0);
+      const bw = Math.max(0, Math.cos(p + 0.55));
+      const kneeW = 0.05 + 0.95 * bw * bw * walkF;
+      const br = Math.max(0, Math.cos(p + 0.75));
+      const kneeR = 0.42 + 1.5 * br * Math.sqrt(br);
+      let knee = (kneeW + (kneeR - kneeW) * runW) * moveW;
+      knee += idleW * (0.035 + 0.1 * Math.max(0, -side * shift));
+      leg.thigh.rotation.set(-hip, 0, side * 0.028 - legSplay);
+      leg.shin.rotation.x = knee;
+      // heel strike toe-up, push-off toe-down
+      leg.foot.rotation.x = hip * 0.72 - knee * 0.3;
+      const e = L_THIGH * Math.cos(hip) + L_SHIN * Math.cos(hip - knee);
+      if (e > ext) ext = e;
+    };
+    pose(this._legL, ph, 1);
+    pose(this._legR, ph + Math.PI, -1);
+
+    // pelvis height keeps the supporting foot on the ground; running adds a flight phase
+    let py = ANKLE + ext;
+    if (runW > 0) {
+      const flight = 0.84 + 0.085 * sn * sn;
+      if (flight > py) py += (flight - py) * runW;
+    }
+    py -= 0.004 * idleW * (1 - breath) * 0.5;
+
+    const rig = this._rig, pelvis = this._pelvis, spine = this._spine, head = this._head;
+    rig.position.x = lateral;
+    rig.rotation.z = this._roll;
+    pelvis.position.y = py;
+    pelvis.rotation.set(lean * 0.3, -twist * 0.55, hipRoll);
+    spine.rotation.set(lean * 0.7 + 0.012 * breath * idleW, twist * 1.25 + this._lookYaw * 0.18 * idleW, -hipRoll * 1.25);
+    const bs = 1 + 0.018 * breath * (0.5 + 0.5 * idleW) + 0.012 * runW * Math.sin(t * 6);
+    spine.scale.set(1 + 0.006 * breath, 1, bs);
+    head.rotation.set(-lean * 0.75 + this._headPitch * idleW - 0.01 * breath * idleW, -twist * 0.7 + this._lookYaw * 0.82 * idleW, hipRoll * 0.25);
+    head.scale.set(1 / (1 + 0.006 * breath), 1, 1 / bs);
+
+    // arms swing opposite to the same-side leg
+    const S = (0.5 * (A / 0.47) * (1 - runW) + 0.95 * runW) * moveW;
+    const arm = (a, s, side) => {
+      const fwd = -S * s;                              // + = hand forward
+      const elbowW = 0.2 + 0.28 * Math.max(0, fwd) / 0.5;
+      const elbowR = 1.5 + 0.3 * fwd;
+      const elbow = (elbowW + (elbowR - elbowW) * runW) * moveW + idleW * (0.16 + 0.03 * Math.sin(t * 0.7 + side));
+      a.upper.rotation.set(-fwd + 0.22 * runW * moveW + idleW * 0.02 * Math.sin(t * 0.9 + side * 1.3), 0, side * (0.085 + 0.07 * runW + 0.012 * breath * idleW));
+      a.upper.position.y = SHOULDER_Y + 0.004 * breath * idleW;
+      a.fore.rotation.x = -elbow;
+    };
+    arm(this._armL, sn, 1);
+    arm(this._armR, -sn, -1);
+
+    // contact blob only when the real shadow map is off
+    const q = this.G.config && this.G.config.q;
+    this._blob.visible = !(q && q.shadow);
+  }
+}

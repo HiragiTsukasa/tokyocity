@@ -1,7 +1,238 @@
 <!DOCTYPE html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tokyo Walk</title></head>
-<body style="background:#111;color:#eee;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0">
-<p>Tokyo Walk — 準備中</p>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1622">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="実在の東京を歩くウォーキングシミュレーション。OpenStreetMap の地図データから街を生成します。">
+<title>Tokyo Walk — 東京をあるく</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1622'/%3E%3Cpath d='M32 10 22 54h6l1.6-9h4.8l1.6 9h6z' fill='%23ff5a3c'/%3E%3Crect x='25' y='28' width='14' height='4' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="game" aria-label="Tokyo Walk"></canvas>
+
+  <!-- ===== HUD ===== -->
+  <div id="hud" class="hidden">
+    <div id="place" class="panel">
+      <div id="place-ward"></div>
+      <div id="place-town"></div>
+      <div id="station-hint" class="hidden"><span class="ico-st"></span><span id="station-hint-name"></span><span id="station-hint-dist"></span></div>
+    </div>
+
+    <div id="topright">
+      <div id="minimap-slot">
+        <div id="minimap-wrap" class="ui" role="button" aria-label="地図を拡大">
+          <canvas id="minimap"></canvas>
+          <div id="minimap-n">N</div>
+          <span id="minimap-close" aria-hidden="true"></span>
+        </div>
+      </div>
+      <div id="topright-row">
+        <div id="compass" aria-hidden="true"><div id="compass-rose"><i class="n"></i><i class="s"></i><b></b></div></div>
+        <button id="btn-menu" class="ui btn" type="button"><span class="ico-menu"><i></i><i></i><i></i></span>メニュー</button>
+      </div>
+    </div>
+
+    <div id="notices">
+      <div id="loading-pill" class="hidden"><span class="spinner"></span>読み込み中…</div>
+      <div id="fail-banner" class="ui hidden"><span>地図データの取得に失敗しました</span><button id="btn-fail-retry" class="btn small" type="button">再試行</button></div>
+    </div>
+    <div id="toasts" aria-live="polite"></div>
+
+    <button id="btn-board" class="ui btn hidden" type="button"><span class="ico-train"></span><span class="board-txt"><b>乗車</b><small id="board-name"></small></span></button>
+    <button id="btn-run" class="ui" type="button" aria-pressed="false"><span class="ico-run"></span><span>走る</span></button>
+  </div>
+
+  <a id="attrib" class="ui" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / OpenFreeMap</a>
+
+  <!-- ===== Menu ===== -->
+  <div id="menu" class="ui overlay hidden" role="dialog" aria-modal="true" aria-label="メニュー">
+    <div class="sheet">
+      <header class="sheet-head">
+        <h2>メニュー</h2>
+        <button class="btn-close" data-close type="button" aria-label="閉じる"></button>
+      </header>
+      <nav class="tabs" role="tablist">
+        <button class="tab on" data-tab="travel" type="button">ファストトラベル</button>
+        <button class="tab" data-tab="help" type="button">操作説明</button>
+        <button class="tab" data-tab="quality" type="button">画質</button>
+        <button class="tab" data-tab="credits" type="button">出典</button>
+      </nav>
+      <div class="sheet-body">
+        <section class="tabpane on" data-pane="travel">
+          <div class="travel-top">
+            <input id="travel-filter" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="駅名・路線名・地点名で絞り込み">
+            <div id="travel-count"></div>
+          </div>
+          <div id="travel-list"></div>
+        </section>
+
+        <section class="tabpane" data-pane="help">
+          <h3>スマートフォン</h3>
+          <dl class="keys">
+            <dt>画面の左半分をドラッグ</dt><dd>移動（大きく倒すと走る）</dd>
+            <dt>画面の右半分をドラッグ</dt><dd>カメラの回転</dd>
+            <dt>2本指でピンチ</dt><dd>カメラの距離</dd>
+            <dt>「走る」ボタン</dt><dd>走る／歩くの切り替え</dd>
+            <dt>「乗車」ボタン</dt><dd>駅の近くで表示。路線と行き先を選んで電車で移動</dd>
+            <dt>地図をタップ</dt><dd>ミニマップの拡大／縮小（拡大中は地図の外をタップしても閉じます）</dd>
+          </dl>
+          <h3>パソコン</h3>
+          <dl class="keys">
+            <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ／ 矢印キー</dt><dd>移動</dd>
+            <dt>マウスドラッグ</dt><dd>カメラの回転</dd>
+            <dt>マウスホイール</dt><dd>カメラの距離</dd>
+            <dt><kbd>Shift</kbd></dt><dd>押している間は走る</dd>
+            <dt><kbd>E</kbd></dt><dd>駅の近くで乗車</dd>
+            <dt><kbd>M</kbd> ／ <kbd>Esc</kbd></dt><dd>メニューを開く／閉じる</dd>
+          </dl>
+          <h3>あそびかた</h3>
+          <ul class="notes">
+            <li>スタート地点は東京駅 丸の内側です。実際の道路をたどって、銀座・有楽町・秋葉原・上野・新宿・渋谷など東京都内のどこへでも歩いて行けます。</li>
+            <li>街は現在地のまわりだけを読み込みます。離れた場所は自動的に破棄されます。</li>
+            <li>駅や主要スポットに近づくと「発見」として記録され、ファストトラベルで一瞬で戻れるようになります。</li>
+            <li>駅では実在の路線・駅順で電車に乗れます。</li>
+            <li>訪れた場所と現在地はこの端末に自動保存されます。</li>
+          </ul>
+        </section>
+
+        <section class="tabpane" data-pane="quality">
+          <p class="lead">端末に合わせて描画の重さを選べます。動きが重いときは「低」にしてください。</p>
+          <div class="qbtns">
+            <button class="qbtn" data-q="low" type="button"><b>低</b><span>軽さ優先。影なし・近距離のみ描画</span></button>
+            <button class="qbtn" data-q="mid" type="button"><b>中</b><span>標準。影あり・ほどよい描画距離</span></button>
+            <button class="qbtn" data-q="high" type="button"><b>高</b><span>きれいさ優先。遠くまで描画・高解像度</span></button>
+          </div>
+          <p class="fine" id="quality-note"></p>
+        </section>
+
+        <section class="tabpane" data-pane="credits">
+          <h3>地図データ</h3>
+          <ul class="credits">
+            <li><b>© OpenStreetMap contributors</b><span>道路・建物・鉄道・地名などすべての地図データ。Open Database License (ODbL) 1.0 で提供されています。</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">openstreetmap.org/copyright</a></li>
+            <li><b>OpenFreeMap</b><span>ベクタータイルの配信。</span><a href="https://openfreemap.org/" target="_blank" rel="noopener">openfreemap.org</a></li>
+            <li><b>OpenMapTiles</b><span>ベクタータイルのスキーマ（© OpenMapTiles）。</span><a href="https://openmaptiles.org/" target="_blank" rel="noopener">openmaptiles.org</a></li>
+            <li><b>Nominatim</b><span>区市町村の境界データの取得（データ © OpenStreetMap contributors）。</span><a href="https://nominatim.org/" target="_blank" rel="noopener">nominatim.org</a></li>
+          </ul>
+          <h3>ソフトウェア</h3>
+          <ul class="credits">
+            <li><b>three.js</b><span>3D 描画ライブラリ。MIT License © three.js authors</span><a href="https://threejs.org/" target="_blank" rel="noopener">threejs.org</a></li>
+          </ul>
+          <p class="fine">路線名・駅名・駅の位置は OpenStreetMap のデータにもとづく実在のものです。建物の形と高さも OpenStreetMap の登録内容から生成しているため、実際の外観とは異なります。</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Train boarding ===== -->
+  <div id="train" class="ui overlay hidden" role="dialog" aria-modal="true" aria-label="乗車">
+    <div class="sheet">
+      <header class="sheet-head">
+        <button class="btn-back hidden" id="train-back" type="button" aria-label="戻る"></button>
+        <div class="train-title"><h2 id="train-title"></h2><p id="train-sub"></p></div>
+        <button class="btn-close" data-close type="button" aria-label="閉じる"></button>
+      </header>
+      <div class="sheet-body" id="train-body"></div>
+    </div>
+  </div>
+
+  <!-- ===== Train ride ===== -->
+  <div id="ride" class="ui hidden">
+    <canvas id="ride-canvas"></canvas>
+    <button id="btn-skip" class="btn" type="button">スキップ<span class="ico-skip"></span></button>
+  </div>
+
+  <div id="fade"></div>
+
+  <!-- ===== Title / loading ===== -->
+  <div id="title" class="ui">
+    <svg class="title-art" viewBox="0 0 1200 420" preserveAspectRatio="xMinYMax slice" aria-hidden="true">
+      <g fill="#b9cfe6">
+        <rect x="0" y="250" width="70" height="170"/><rect x="80" y="210" width="50" height="210"/><rect x="140" y="270" width="90" height="150"/>
+        <rect x="250" y="190" width="44" height="230"/><rect x="300" y="240" width="80" height="180"/><rect x="400" y="170" width="56" height="250"/>
+        <rect x="470" y="260" width="100" height="160"/><rect x="590" y="200" width="60" height="220"/><rect x="664" y="150" width="48" height="270"/>
+        <rect x="730" y="250" width="90" height="170"/><rect x="840" y="215" width="54" height="205"/><rect x="905" y="265" width="110" height="155"/>
+        <rect x="1030" y="185" width="52" height="235"/><rect x="1095" y="245" width="105" height="175"/>
+        <path d="M956 420 962 60h4l6 360zM958 150h12v8h-12zM955 200h18v10h-18z"/>
+      </g>
+      <g fill="#8fb0d2">
+        <rect x="20" y="300" width="110" height="120"/><rect x="150" y="280" width="64" height="140"/><rect x="230" y="320" width="120" height="100"/>
+        <rect x="370" y="270" width="70" height="150"/><rect x="455" y="310" width="130" height="110"/><rect x="600" y="285" width="76" height="135"/>
+        <rect x="690" y="325" width="120" height="95"/><rect x="825" y="290" width="70" height="130"/><rect x="910" y="330" width="130" height="90"/>
+        <rect x="1050" y="295" width="80" height="125"/><rect x="1140" y="320" width="60" height="100"/>
+      </g>
+      <g fill="#ff6a4a"><path d="M300 420 322 150h6l22 270h-9l-4-52h-24l-4 52zM316 330h18l-2-40h-14zM319 250h12l-1.5-30h-9z"/><rect x="313" y="282" width="24" height="8" fill="#fff"/><rect x="317" y="216" width="16" height="6" fill="#fff"/></g>
+      <g fill="#6a8fb8">
+        <rect x="0" y="350" width="150" height="70"/><rect x="170" y="340" width="90" height="80"/><rect x="380" y="345" width="140" height="75"/>
+        <rect x="540" y="335" width="80" height="85"/><rect x="640" y="355" width="150" height="65"/><rect x="810" y="342" width="90" height="78"/>
+        <rect x="920" y="358" width="140" height="62"/><rect x="1080" y="346" width="120" height="74"/>
+      </g>
+      <rect x="0" y="405" width="1200" height="15" fill="#55789f"/>
+    </svg>
+    <div class="title-sun"></div>
+    <div class="title-box">
+      <p class="title-kicker">REAL TOKYO WALKING SIMULATOR</p>
+      <h1>Tokyo Walk</h1>
+      <p class="title-sub">東京をあるく</p>
+      <div id="boot-status">
+        <div id="boot-bar"><i id="boot-fill"></i></div>
+        <p id="boot-msg">起動しています…</p>
+      </div>
+      <div id="start-btns" class="hidden">
+        <button id="btn-start" class="btn primary hidden" type="button">タップしてはじめる</button>
+        <button id="btn-continue" class="btn primary hidden" type="button">続きから<small id="continue-where"></small></button>
+        <button id="btn-fromtokyo" class="btn hidden" type="button">東京駅から</button>
+      </div>
+      <p class="title-hint">左半分ドラッグで移動 ・ 右半分ドラッグでカメラ<br>PC は WASD／矢印キー ＋ マウスドラッグ</p>
+    </div>
+  </div>
+
+  <!-- ===== Error ===== -->
+  <div id="error" class="ui overlay hidden" role="alertdialog" aria-modal="true">
+    <div class="dialog">
+      <div class="ico-warn" aria-hidden="true">!</div>
+      <h2 id="error-title">読み込みに失敗しました</h2>
+      <p id="error-msg"></p>
+      <p id="error-detail"></p>
+      <div class="dialog-btns">
+        <button id="btn-error-cancel" class="btn hidden" type="button">もどる</button>
+        <button id="btn-error-retry" class="btn primary" type="button">再試行</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 起動前の致命的な失敗（スクリプトが読めない等）でも真っ白にしない
+(function () {
+  var done = false;
+  window.__bootOK = function () { done = true; };
+  window.__bootFail = function (msg, detail) {
+    if (done) return;
+    var e = document.getElementById('error');
+    document.getElementById('error-title').textContent = '起動できませんでした';
+    document.getElementById('error-msg').textContent = msg || 'ゲームの読み込みに失敗しました。通信環境を確認して、もう一度お試しください。';
+    document.getElementById('error-detail').textContent = detail || '';
+    var b = document.getElementById('btn-error-retry');
+    b.textContent = '再読み込み';
+    b.onclick = function () { location.reload(); };
+    e.classList.remove('hidden');
+  };
+  window.addEventListener('error', function (ev) {
+    if (!done) window.__bootFail(null, ev && ev.message ? String(ev.message).slice(0, 160) : '');
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    if (!done) window.__bootFail(null, ev && ev.reason ? String(ev.reason.message || ev.reason).slice(0, 160) : '');
+  });
+})();
+</script>
+<script type="module" src="js/main.js" onerror="window.__bootFail()"></script>
+<noscript><div style="position:fixed;inset:0;display:grid;place-items:center;background:#0f1622;color:#fff;font-family:sans-serif;padding:24px;text-align:center">Tokyo Walk を遊ぶには JavaScript を有効にしてください。</div></noscript>
 </body>
 </html>

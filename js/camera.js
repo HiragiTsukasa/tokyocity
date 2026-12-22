@@ -1,0 +1,174 @@
+// Third-person follow camera: orbits behind/above the player, avoids clipping into buildings.
+// Angles: yaw = compass direction the camera looks (0 = north / -z, +π/2 = east / +x),
+//         pitch = downward tilt in radians (positive looks down, negative looks up).
+const PITCH_MIN = -0.62, PITCH_MAX = 1.25;
+const DIST_MIN = 2.4, DIST_MAX = 13;
+const SENS = 0.0052;          // rad per dragged px
+const PIVOT_H = 1.5;          // m above the player's feet
+const CAM_MIN_Y = 0.35;
+const PROBE_R = 0.32;         // clearance kept between the boom and walls (player radius is 0.35)
+const PROBE_STEP = 0.5;       // horizontal march step; with PROBE_R the samples overlap, so no wall is skipped
+const NEAR_FAR = 0.3;         // near plane in the open
+const NEAR_TIGHT = 0.14;      // near plane when a wall is within reach of the near-plane corners
+const NEAR_CLEAR = 0.5;       // clearance needed around the camera for NEAR_FAR
+const HIDE_AT = 0.75, FADE_AT = 1.25;   // boom lengths: avatar hidden below / fully opaque above
+const RAISE = 0.42;           // extra camera height when the boom is squeezed (look over the head)
+
+function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+function wrapPi(a) { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; }
+
+export class FollowCamera {
+  constructor(G) {
+    this.G = G;
+    this.yaw = Math.PI;        // default looks south; player.teleport(x, z, heading) re-aims it
+    this.pitch = 0.2;
+    this.dist = 5.4;           // desired boom length (user zoom)
+    this._cur = 5.4;           // actual boom length after collision
+    this._px = 0; this._py = PIVOT_H; this._pz = 0;
+    this._idle = 0;            // seconds since the last look input
+    this._fov = 0; this._aspect = 0;
+    this._inited = false;
+  }
+
+  /** Jump straight to the ideal position (after teleports). */
+  snap() {
+    const p = this.G.player;
+    if (p) { this._px = p.pos.x; this._pz = p.pos.z; this._py = PIVOT_H + (p.groundY || 0); }
+    this._cur = this._limit(this._distNow());
+    this._idle = 0;
+    this._inited = true;
+    this._apply();
+  }
+
+  _distNow() {
+    const cam = this.G.camera;
+    const portrait = cam && cam.aspect < 1;
+    return this.dist * (portrait ? 1.14 : 1);
+  }
+
+  /**
+   * Longest boom length ≤ want whose whole run from the pivot keeps PROBE_R clearance from buildings
+   * (world.isBlocked probes). Returns 0 when there is no room at all: the view then becomes first-person.
+   */
+  _limit(want) {
+    const w = this.G.world;
+    if (!w || typeof w.isBlocked !== 'function') return want;
+    const cp = Math.cos(this.pitch);
+    const hx = -Math.sin(this.yaw) * cp, hz = Math.cos(this.yaw) * cp; // horizontal boom per metre of length
+    const hl = want * cp;
+    if (hl < 0.05) return want;
+    const N = Math.max(2, Math.ceil(hl / PROBE_STEP));
+    let free = 0, hit = -1;
+    try {
+      // the pivot trails the player slightly; if that lag put it against a wall, use the player's own spot
+      if (w.isBlocked(this._px, this._pz, PROBE_R)) {
+        const p = this.G.player;
+        if (!p || w.isBlocked(p.pos.x, p.pos.z, PROBE_R)) return 0;
+        this._px = p.pos.x; this._pz = p.pos.z;
+      }
+      for (let i = 1; i <= N; i++) {
+        const t = want * i / N;
+        if (w.isBlocked(this._px + hx * t, this._pz + hz * t, PROBE_R)) { hit = t; break; }
+        free = t;
+      }
+      if (hit < 0) return want;
+      for (let i = 0; i < 5; i++) {
+        const m = (free + hit) * 0.5;
+        if (w.isBlocked(this._px + hx * m, this._pz + hz * m, PROBE_R)) hit = m; else free = m;
+      }
+    } catch (e) { return want; }
+    return free;                 // a probed, free position
+  }
+
+  /** Near plane: as far as the surroundings allow so its corners never cut a wall beside the camera. */
+  _nearFor(x, z) {
+    const w = this.G.world;
+    if (!w || typeof w.isBlocked !== 'function') return NEAR_FAR;
+    try { return w.isBlocked(x, z, NEAR_CLEAR) ? NEAR_TIGHT : NEAR_FAR; } catch (e) { return NEAR_FAR; }
+  }
+
+  _apply() {
+    const cam = this.G.camera;
+    if (!cam) return;
+    // lens: wider on portrait phones so the character and the street are well framed
+    if (cam.isPerspectiveCamera && cam.aspect !== this._aspect) {
+      this._aspect = cam.aspect;
+      const a = cam.aspect;
+      const fov = a >= 1.3 ? 56 : a >= 1 ? 56 + (1.3 - a) / 0.3 * 6 : Math.min(72, 62 + (1 - a) * 18);
+      if (Math.abs(fov - this._fov) > 0.01) { this._fov = fov; cam.fov = fov; cam.updateProjectionMatrix(); }
+    }
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const dx = Math.sin(this.yaw) * cp, dz = -Math.cos(this.yaw) * cp; // look direction (horizontal part)
+    const d = this._cur;
+    const ground = this._py - PIVOT_H;
+    // squeezed boom: lift the camera so it looks over the character's head instead of into the back
+    const raise = RAISE * smooth(0.15, 0.8, d) * (1 - smooth(1.0, 2.3, d));
+    let y = this._py + sp * d + 0.12 + raise;
+    if (y < ground + CAM_MIN_Y) y = ground + CAM_MIN_Y;
+    const cx = this._px - dx * d, cz = this._pz - dz * d;
+    cam.position.set(cx, y, cz);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.set(-this.pitch, -this.yaw, 0);
+    if (cam.isPerspectiveCamera) {
+      const near = this._nearFor(cx, cz);
+      if (near !== cam.near) { cam.near = near; cam.updateProjectionMatrix(); }
+    }
+    // the avatar fades out as the camera closes in and is hidden in first-person range
+    const p = this.G.player;
+    if (p) {
+      const op = d <= HIDE_AT ? 0 : smooth(HIDE_AT, FADE_AT, d);
+      if (typeof p.setOpacity === 'function') p.setOpacity(op);
+      else if (p.object3D) p.object3D.visible = op > 0;
+    }
+  }
+
+  update(dt) {
+    const G = this.G, p = G.player, inp = G.input;
+    if (!p) return;
+    dt = Math.min(dt || 0, 0.1);
+    if (!this._inited) { this.snap(); }
+
+    // look / zoom input
+    this._idle += dt;
+    if (inp) {
+      const l = inp.consumeLook();
+      if (l.dx !== 0 || l.dy !== 0) {
+        this.yaw = wrapPi(this.yaw + l.dx * SENS);
+        this.pitch += l.dy * SENS;
+        this._idle = 0;
+      }
+      const z = inp.consumeZoom ? inp.consumeZoom() : 0;
+      if (z) this.dist *= Math.exp(z * 0.0011);
+    }
+    if (this.pitch < PITCH_MIN) this.pitch = PITCH_MIN; else if (this.pitch > PITCH_MAX) this.pitch = PITCH_MAX;
+    if (this.dist < DIST_MIN) this.dist = DIST_MIN; else if (this.dist > DIST_MAX) this.dist = DIST_MAX;
+
+    // gentle auto-align behind the player while walking without touching the camera
+    const mv = inp ? inp.move : null;
+    if (this._idle > 2.2 && p.speed > 0.6 && (!mv || (mv.y > 0.5 && Math.abs(mv.x) < 0.3))) {
+      const diff = wrapPi(p.heading - this.yaw);
+      const ad = Math.abs(diff);
+      if (ad > 0.02 && ad < 2.5) {
+        const ease = Math.min(1, (this._idle - 2.2) / 1.8);
+        this.yaw = wrapPi(this.yaw + diff * (1 - Math.exp(-0.75 * ease * dt)));
+      }
+    }
+
+    // follow the player (slight lag for a soft feel; large jumps snap)
+    const tx = p.pos.x, tz = p.pos.z, ty = PIVOT_H + (p.groundY || 0);
+    const ex = tx - this._px, ez = tz - this._pz;
+    if (ex * ex + ez * ez > 400) { this._px = tx; this._pz = tz; this._py = ty; this._cur = this._limit(this._distNow()); }
+    else {
+      const k = 1 - Math.exp(-14 * dt);
+      this._px += ex * k; this._pz += ez * k;
+      this._py += (ty - this._py) * (1 - Math.exp(-8 * dt));
+    }
+
+    // boom length with collision: pull in at once, ease back out slowly
+    const lim = this._limit(this._distNow());
+    if (lim < this._cur) this._cur = lim;      // never leave the camera behind a wall, not even for a frame
+    else this._cur += (lim - this._cur) * (1 - Math.exp(-3.2 * dt));
+
+    this._apply();
+  }
+}

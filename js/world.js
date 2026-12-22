@@ -1,0 +1,941 @@
+// World: streams real map data around the player.
+//  - z14 vector tiles are fetched/decoded in js/tileworker.js (≤2 in flight, tiles ahead of the player are prefetched), ≤8 decoded tiles kept (LRU)
+//  - each tile is split into CONFIG.CELLS² cells; cells near the player are meshed (≤1 at a time, time-sliced)
+//  - cells are built up to viewRadius+48 m, hidden once fully inside the fog, disposed beyond viewRadius+150 m
+//  - collision queries run against a per-cell spatial hash of building footprints (+ water areas, track-side fences)
+import * as THREE from '../lib/three.module.min.js';
+import { CONFIG } from './config.js';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js';
+import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js';
+
+const K = CONFIG.CELLS;
+const KEYM = 1048576;
+const MAX_TILES = 8;
+const BUCKET = 8;          // collision grid bucket (m)
+const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
+const PREFETCH = 48;       // cells are requested this far beyond the view radius …
+const GATE_SLACK = 40;     // … and the walk gate only waits for neighbours this far inside it
+const TILE_AHEAD = 320;    // tiles are downloaded this far beyond the view radius
+const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
+const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
+const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
+const GREEN_TONE = ['park', 'wood', 'grass', 'farm', 'sand'];
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+function rectDist(c, x, z) {
+  const dx = x < c.x0 ? c.x0 - x : x > c.x1 ? x - c.x1 : 0, dz = z < c.z0 ? c.z0 - z : z > c.z1 ? z - c.z1 : 0;
+  return Math.sqrt(dx * dx + dz * dz);
+}
+function pointInRing(r, x, z) {
+  let inside = false;
+  const n = r.length >> 1;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const zi = r[i * 2 + 1], zj = r[j * 2 + 1];
+    if ((zi > z) !== (zj > z) && x < (r[j * 2] - r[i * 2]) * (z - zi) / (zj - zi) + r[i * 2]) inside = !inside;
+  }
+  return inside;
+}
+
+export class World {
+  constructor(G) {
+    this.G = G;
+    this.cells = new Map();            // built (active) cells
+    this.status = { loading: 0, failed: false, error: null };
+    this.buildBudgetMs = 8;
+    this.lastBuildMs = 0;              // total CPU time spent meshing the most recently finished cell
+    this.stats = { cellsBuilt: 0, buildMsTotal: 0, buildMsMax: 0 };
+    this._tiles = new Map();           // key -> {key,tx,ty,state,data,error,used}
+    this._inflight = 0;
+    this._queue = [];                  // tiles waiting to be requested
+    this._reqId = 0;
+    this._worker = null;
+    this._workerMode = 'none';         // 'worker' | 'main'
+    this._builtCbs = [];
+    this._disposedCbs = [];
+    this._waiters = [];
+    this._linger = [];                 // recently resolved teleport targets kept alive for a moment
+    this._px = 0; this._pz = 0; this._hasPos = false;
+    this._scanX = 1e12; this._scanZ = 1e12; this._dirty = true; this._frame = 0;
+    this._wanted = [];                 // [{gx,gy,key,d}] unbuilt cells sorted by priority
+    this._builder = null;
+    this._lastUpdate = 0;
+    this._pumpTimer = 0;
+    this._qid = 1;
+    this._town = { x: 1e12, z: 1e12, v: 0, cb: -1, name: null, label: null };
+    this._tileVersion = 0;
+    this._cellRectCache = new Map();
+    this._tmp = { x: 0, z: 0 };
+    this._hint = { x: 0, z: 0, until: 0 };   // last point a failed isReadyAt() asked about
+    this._scanG = { gx: 1e9, gy: 1e9 };
+  }
+
+  // ------------------------------------------------------------------ public API
+  async init() { try { this._ensureWorker(); } catch (e) { /* created lazily on first use instead */ } }
+  onCellBuilt(fn) { this._builtCbs.push(fn); this.cells.forEach((c) => { try { fn(c); } catch (e) { console.error(e); } }); }
+  onCellDisposed(fn) { this._disposedCbs.push(fn); }
+
+  update(px, pz) {
+    this._px = px; this._pz = pz; this._hasPos = true;
+    this._lastUpdate = now();
+    this._tick(this.buildBudgetMs);
+  }
+
+  /**
+   * True when the cell under (x,z) is built and its neighbours well inside the view radius are standing.
+   * Cells are requested PREFETCH m beyond the view radius and only required GATE_SLACK m inside it, so anything
+   * this gate can wait for was asked for ~90 m earlier; a failed query also registers the point as a loading
+   * target, which guarantees that whatever is missing gets loaded even if the caller never moves closer.
+   */
+  isReadyAt(x, z) {
+    if (this._ready(x, z, this._viewRadius() - GATE_SLACK)) return true;
+    const h = this._hint;
+    if (now() > h.until || Math.abs(h.x - x) > 2 || Math.abs(h.z - z) > 2) this._dirty = true;
+    h.x = x; h.z = z; h.until = now() + 2500;
+    return false;
+  }
+  _ready(x, z, rad) {
+    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
+    if (!this.cells.has(gx * KEYM + gy)) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      if (rectDist(this._cellRect(gx + dx, gy + dy), x, z) > rad) continue;
+      if (!this.cells.has((gx + dx) * KEYM + gy + dy)) return false;
+    }
+    return true;
+  }
+  // arrival points (spawn, fast travel, train): everything inside the view radius stands, so nobody arrives in a void
+  _arrived(x, z) { return this._ready(x, z, this._viewRadius()); }
+
+  whenReadyAt(x, z) {
+    if (this._arrived(x, z)) { this._addLinger(x, z); return Promise.resolve(); }
+    return new Promise((resolve, reject) => {
+      this._waiters.push({ x, z, resolve, reject });
+      this._dirty = true;
+      this._startPump();
+    });
+  }
+
+  retry() {
+    this._tiles.forEach((t, key) => { if (t.state === 'failed') this._tiles.delete(key); });
+    this.status.failed = false; this.status.error = null;
+    this._dirty = true;
+    if (this._waiters.length) this._startPump();
+  }
+
+  /** Push a circle out of buildings and water. Returns a new {x,z}. */
+  collide(x, z, r) {
+    let px = x, pz = z;
+    for (let it = 0; it < 3; it++) {
+      const qid = ++this._qid;
+      let moved = false;
+      for (const cell of this.cells.values()) {
+        const col = cell._col;
+        if (!col || px + r < col.x0 || px - r > col.x1 || pz + r < col.z0 || pz - r > col.z1) continue;
+        const bx0 = Math.max(0, Math.floor((px - r - col.x0) / BUCKET)), bx1 = Math.min(col.nx - 1, Math.floor((px + r - col.x0) / BUCKET));
+        const bz0 = Math.max(0, Math.floor((pz - r - col.z0) / BUCKET)), bz1 = Math.min(col.nz - 1, Math.floor((pz + r - col.z0) / BUCKET));
+        for (let bz = bz0; bz <= bz1; bz++) for (let bx = bx0; bx <= bx1; bx++) {
+          const bi = bz * col.nx + bx;
+          for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
+            const b = cell.buildings[col.items[k]];
+            if (b._q === qid) continue;
+            b._q = qid;
+            if (px + r < b._x0 || px - r > b._x1 || pz + r < b._z0 || pz - r > b._z1) continue;
+            const res = this._probe(b, cell.tileRect, px, pz);
+            if (res.d === Infinity) continue;
+            if (res.inside) {
+              let dx = res.qx - px, dz = res.qz - pz, d = Math.sqrt(dx * dx + dz * dz);
+              if (d < 1e-5) { dx = res.nx; dz = res.nz; d = 1; }
+              px = res.qx + dx / d * (r + 0.02); pz = res.qz + dz / d * (r + 0.02);
+              moved = true;
+            } else if (res.d < r) {
+              let dx = px - res.qx, dz = pz - res.qz, d = res.d;
+              if (d < 1e-5) { dx = res.nx; dz = res.nz; d = 1; }
+              px = res.qx + dx / d * (r + 0.002); pz = res.qz + dz / d * (r + 0.002);
+              moved = true;
+            }
+          }
+        }
+      }
+      const f = this._fencePush(px, pz, r);
+      if (f) { px = f.x; pz = f.z; moved = true; }
+      if (!moved) break;
+    }
+    const w = this._waterPush(px, pz);
+    if (w) { px = w.x; pz = w.z; }
+    return { x: px, z: pz };
+  }
+
+  /** True if a circle overlaps a building (pass water=true to also treat open water as blocked). */
+  isBlocked(x, z, r, water) {
+    r = r || 0;
+    const qid = ++this._qid;
+    for (const cell of this.cells.values()) {
+      const col = cell._col;
+      if (!col || x + r < col.x0 || x - r > col.x1 || z + r < col.z0 || z - r > col.z1) continue;
+      const bx0 = Math.max(0, Math.floor((x - r - col.x0) / BUCKET)), bx1 = Math.min(col.nx - 1, Math.floor((x + r - col.x0) / BUCKET));
+      const bz0 = Math.max(0, Math.floor((z - r - col.z0) / BUCKET)), bz1 = Math.min(col.nz - 1, Math.floor((z + r - col.z0) / BUCKET));
+      for (let bz = bz0; bz <= bz1; bz++) for (let bx = bx0; bx <= bx1; bx++) {
+        const bi = bz * col.nx + bx;
+        for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
+          const b = cell.buildings[col.items[k]];
+          if (b._q === qid) continue;
+          b._q = qid;
+          if (x + r < b._x0 || x - r > b._x1 || z + r < b._z0 || z - r > b._z1) continue;
+          const res = this._probe(b, cell.tileRect, x, z);
+          if (res.inside || res.d < r) return true;
+        }
+      }
+    }
+    if (water && this._inOpenWater(x, z)) return true;
+    return false;
+  }
+
+  /** Nearest free point on a walkable road/path of the loaded cells (kerb side where the road has a sidewalk). */
+  nearestWalkable(x, z) {
+    const cand = [];
+    for (const cell of this.cells.values()) {
+      for (const rd of cell.roads) {
+        if (rd.tunnel || rd.elev || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit' || rd.sub === 'platform') continue;
+        const p = rd.pts, n = p.length >> 1;
+        let bd = Infinity, bx = 0, bz = 0, bux = 0, buz = 0;
+        for (let i = 0; i < n - 1; i++) {
+          const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l2 = ex * ex + ez * ez;
+          if (l2 < 1e-6) continue;
+          let t = ((x - ax) * ex + (z - az) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const cx = ax + ex * t, cz = az + ez * t, d = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+          if (d < bd) { bd = d; bx = cx; bz = cz; const l = Math.sqrt(l2); bux = ex / l; buz = ez / l; }
+        }
+        if (bd < Infinity) cand.push({ d: Math.sqrt(bd), x: bx, z: bz, ux: bux, uz: buz, rd });
+      }
+    }
+    if (!cand.length) return null;
+    cand.sort((a, b) => a.d - b.d);
+    // a standing spot beside centreline point (cx,cz) of road rd: sidewalk centre, the painted margin of a narrow street, or the path itself
+    const spot = (rd, cx, cz, ux, uz) => {
+      let off = 0;
+      if (rd.cls !== 'path' && rd.cls !== 'service') off = rd.sidewalk > 0 ? rd.width / 2 + rd.sidewalk * 0.5 : Math.max(0, rd.width / 2 - 0.8);
+      if (off > 0) {
+        const lx = uz, lz = -ux; // left of travel direction
+        let side = ((x - cx) * lx + (z - cz) * lz) >= 0 ? 1 : -1;
+        if (rd.swSide === 1) side = 1;
+        for (let k = 0; k < 2; k++) {
+          const qx = cx + lx * off * side, qz = cz + lz * off * side;
+          if (!this.isBlocked(qx, qz, 0.6, true) && this._cellAt(qx, qz)) return { x: qx, z: qz };
+          if (rd.swSide === 1) break;
+          side = -side;
+        }
+      }
+      if (!this.isBlocked(cx, cz, 0.5, true) && this._cellAt(cx, cz)) return { x: cx, z: cz };
+      return null;
+    };
+    let best = null, bestD = Infinity;
+    for (let i = 0; i < cand.length; i++) {
+      const c = cand[i], p = spot(c.rd, c.x, c.z, c.ux, c.uz);
+      if (p) { best = p; bestD = c.d; break; }
+    }
+    if (best && bestD < 6) return best;
+    // the closest points of nearer ways are inside buildings (station concourses, arcades): walk along those ways instead
+    const STEP = 4;
+    for (let i = 0; i < cand.length; i++) {
+      const c = cand[i];
+      if (c.d >= bestD) break;
+      const p = c.rd.pts, n = p.length >> 1;
+      for (let k = 0; k < n - 1; k++) {
+        const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez);
+        if (l < 1e-3) continue;
+        const m = Math.max(1, Math.ceil(l / STEP));
+        for (let q = 0; q <= m; q++) {
+          const sx = ax + ex * q / m, sz = az + ez * q / m, d = Math.sqrt((sx - x) * (sx - x) + (sz - z) * (sz - z));
+          if (d >= bestD) continue;
+          const sp = spot(c.rd, sx, sz, ex / l, ez / l);
+          if (sp) { best = sp; bestD = d; }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Height of the walking surface: raised sidewalks, kerb corners and station platforms; 0 on carriageways and open ground.
+   */
+  groundY(x, z) {
+    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
+    const own = this.cells.get(gx * KEYM + gy);
+    if (!own) return 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = (dx || dy) ? this.cells.get((gx + dx) * KEYM + gy + dy) : own;
+      if (!cell || (cell !== own && rectDist(cell, x, z) > 16)) continue;
+      if (this._onSidewalk(cell, x, z)) return Y_SIDEWALK;
+    }
+    const ar = own.areas;
+    for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'platform' && pointInRing(ar[i].ring, x, z)) return Y_PLATFORM;
+    return 0;
+  }
+  _onSidewalk(cell, x, z) {
+    const walks = cell.walks;
+    let bb = cell._wkbb;
+    if (!bb) {
+      bb = cell._wkbb = new Float64Array(walks.length * 4);
+      for (let i = 0; i < walks.length; i++) {
+        const w = walks[i], p = w.pts, m = w.hw + w.sw + 0.05;
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (let k = 0; k < p.length; k += 2) { if (p[k] < x0) x0 = p[k]; if (p[k] > x1) x1 = p[k]; if (p[k + 1] < z0) z0 = p[k + 1]; if (p[k + 1] > z1) z1 = p[k + 1]; }
+        bb[i * 4] = x0 - m; bb[i * 4 + 1] = z0 - m; bb[i * 4 + 2] = x1 + m; bb[i * 4 + 3] = z1 + m;
+      }
+    }
+    for (let i = 0; i < walks.length; i++) {
+      if (x < bb[i * 4] || x > bb[i * 4 + 2] || z < bb[i * 4 + 1] || z > bb[i * 4 + 3]) continue;
+      const w = walks[i], p = w.pts, n = p.length >> 1, lo = w.hw, hi = w.hw + w.sw;
+      for (let k = 0; k < n - 1; k++) {
+        const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, l2 = ex * ex + ez * ez;
+        if (l2 < 1e-6) continue;
+        const t = ((x - ax) * ex + (z - az) * ez) / l2, l = Math.sqrt(l2);
+        const lat = ((x - ax) * ez - (z - az) * ex) / l * w.side; // > 0 on the strip's side of the centreline
+        if (lat <= 0) continue;
+        if (t >= 0 && t <= 1) { if (lat >= lo && lat <= hi) return true; continue; }
+        // beyond a bend the strip is the wedge around the shared vertex; strips stop square at their two ends
+        if ((t < 0 && k === 0) || (t > 1 && k === n - 2)) continue;
+        const vx = t < 0 ? ax : ax + ex, vz = t < 0 ? az : az + ez, d = Math.sqrt((x - vx) * (x - vx) + (z - vz) * (z - vz));
+        if (d >= lo && d <= hi) return true;
+      }
+    }
+    const pt = cell.patches;
+    for (let o = 0; o + 11 < pt.length; o += 12) {
+      let inside = false;
+      for (let i = 0, j = 5; i < 6; j = i++) {
+        const zi = pt[o + i * 2 + 1], zj = pt[o + j * 2 + 1];
+        if ((zi > z) !== (zj > z) && x < (pt[o + j * 2] - pt[o + i * 2]) * (z - zi) / (zj - zi) + pt[o + i * 2]) inside = !inside;
+      }
+      if (inside) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Town name for the HUD: the place label (neighbourhood / chome preferred, district names when clearly closer)
+   * nearest to the point within 700 m. `accept(place)` may veto labels (e.g. labels lying in another ward).
+   * The current name is kept until another label is clearly closer, so it does not flicker on boundaries.
+   */
+  townAt(x, z, accept) {
+    const t = this._town;
+    if (t.v === this._tileVersion && t.cb === this.stats.cellsBuilt && Math.abs(t.x - x) < 4 && Math.abs(t.z - z) < 4) return t.name;
+    const list = this._townList || (this._townList = []);
+    list.length = 0;
+    this._tiles.forEach((tile) => {
+      if (!tile.data) return;
+      const pl = tile.data.places;
+      for (let i = 0; i < pl.length; i++) {
+        const p = pl[i], d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z);
+        if (d > 490000) continue;
+        const c = p.cls;
+        if (c === 'neighbourhood') list.push({ p, s: Math.sqrt(d) });
+        else if (c === 'quarter' || c === 'suburb' || c === 'village' || c === 'hamlet') list.push({ p, s: Math.sqrt(d) / 0.6 }); // districts win only when clearly nearer
+      }
+    });
+    list.sort((a, b) => a.s - b.s);
+    // town boundaries follow railways and rivers far more often than they cut across them: a label on the other side
+    // of the tracks or of open water is treated as 1.6 × further away (checked for the nearest few labels only)
+    const m = Math.min(list.length, 6);
+    for (let i = 0; i < m; i++) { const e = list[i]; if (e.s < 900 && this._separated(x, z, e.p.x, e.p.z)) e.s *= 1.6; }
+    list.sort((a, b) => a.s - b.s);
+    const ok = (p) => { if (!accept) return true; try { return accept(p) !== false; } catch (e) { return true; } };
+    let pick = null, ps = Infinity;
+    for (let i = 0; i < list.length; i++) if (ok(list[i].p)) { pick = list[i].p; ps = list[i].s; break; }
+    if (pick && pick.cls !== 'neighbourhood') {
+      // a district name won: when the nearest chome label belongs to that district, show the chome (銀座 → 銀座四丁目)
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i].p;
+        if (p.cls !== 'neighbourhood' || !ok(p)) continue;
+        if (p.name.length > pick.name.length && p.name.indexOf(pick.name) === 0) { pick = p; ps = Math.min(ps, list[i].s); }
+        break;
+      }
+    }
+    // hysteresis: stay with the current label unless the new one is ≥ 20 % (at most 25 m) closer
+    const jumped = Math.abs(t.x - x) > 150 || Math.abs(t.z - z) > 150;
+    if (t.label && pick && !jumped && pick.name !== t.label.name) {
+      let cs = Infinity;
+      for (let i = 0; i < list.length; i++) if (list[i].p === t.label || (list[i].p.name === t.label.name && list[i].p.cls === t.label.cls)) { cs = list[i].s; break; }
+      if (cs < Infinity && ok(t.label) && ps > cs - Math.min(25, cs * 0.2)) pick = t.label;
+    }
+    t.x = x; t.z = z; t.v = this._tileVersion; t.cb = this.stats.cellsBuilt; t.label = pick; t.name = pick ? pick.name : null;
+    return t.name;
+  }
+
+  // true when the straight line from (x,z) to (tx,tz) crosses a surface railway or open water in the loaded cells
+  _separated(x, z, tx, tz) {
+    const x0 = Math.min(x, tx), x1 = Math.max(x, tx), z0 = Math.min(z, tz), z1 = Math.max(z, tz), dx = tx - x, dz = tz - z;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 20) return false;
+    for (const cell of this.cells.values()) {
+      if (cell.x1 < x0 || cell.x0 > x1 || cell.z1 < z0 || cell.z0 > z1) continue;
+      const roads = cell.roads;
+      for (let ri = 0; ri < roads.length; ri++) {
+        const rd = roads[ri];
+        if (rd.cls !== 'rail' || rd.tunnel) continue;
+        const p = rd.pts, n = p.length >> 1;
+        for (let i = 0; i < n - 1; i++) {
+          const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, den = dx * ez - dz * ex;
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((ax - x) * ez - (az - z) * ex) / den, u = ((ax - x) * dz - (az - z) * dx) / den;
+          if (t > 0 && t < 1 && u >= 0 && u <= 1) return true;
+        }
+      }
+    }
+    // open water: three consecutive samples (≥ 20 m) inside a water area
+    let wet = 0;
+    for (let d = 10; d < len; d += 10) {
+      const px = x + dx * d / len, pz = z + dz * d / len;
+      if (this._waterRingAt(this._cellAt(px, pz), px, pz)) { if (++wet >= 3) return true; } else wet = 0;
+    }
+    return false;
+  }
+
+  /** Dispose everything (used when the game is torn down). */
+  dispose() {
+    clearTimeout(this._pumpTimer);
+    for (const cell of Array.from(this.cells.values())) this._disposeCell(cell);
+    if (this._worker && this._worker.terminate) this._worker.terminate();
+    this._worker = null;
+  }
+
+  // ------------------------------------------------------------------ coordinates
+  _cellCoord(x, z) {
+    const ll = worldToLonLat(x, z);
+    const t = this._tmpG || (this._tmpG = { gx: 0, gy: 0 });
+    t.gx = Math.floor(lonToTileX(ll.lon) * K); t.gy = Math.floor(latToTileY(ll.lat) * K);
+    return t;
+  }
+  _cellAt(x, z) { const g = this._cellCoord(x, z); return this.cells.get(g.gx * KEYM + g.gy) || null; }
+  _cellRect(gx, gy) {
+    const key = gx * KEYM + gy;
+    let r = this._cellRectCache.get(key);
+    if (!r) {
+      if (this._cellRectCache.size > 4000) this._cellRectCache.clear();
+      const a = lonLatToWorld(tileXToLon(gx / K), tileYToLat(gy / K)), b = lonLatToWorld(tileXToLon((gx + 1) / K), tileYToLat((gy + 1) / K));
+      r = { x0: a.x, z0: a.z, x1: b.x, z1: b.z };
+      this._cellRectCache.set(key, r);
+    }
+    return r;
+  }
+  _viewRadius() { const q = (this.G && this.G.config && this.G.config.q) || CONFIG.q; return q.viewRadius; }
+
+  // ------------------------------------------------------------------ main tick
+  _tick(budget) {
+    const t0 = now();
+    this._frame++;
+    updateMaterials(t0 / 1000);
+    // waiters
+    if (this._waiters.length) this._checkWaiters();
+    if (this._linger.length) {
+      for (let i = this._linger.length - 1; i >= 0; i--) {
+        const l = this._linger[i];
+        if (t0 > l.until || (this._hasPos && Math.abs(l.x - this._px) < 60 && Math.abs(l.z - this._pz) < 60)) { this._linger.splice(i, 1); this._dirty = true; }
+      }
+    }
+    const mdx = this._px - this._scanX, mdz = this._pz - this._scanZ;
+    let rescan = this._dirty || mdx * mdx + mdz * mdz > 64 || (this._frame & 15) === 0;
+    if (!rescan) { const g = this._cellCoord(this._px, this._pz); rescan = g.gx !== this._scanG.gx || g.gy !== this._scanG.gy; }
+    if (rescan) this._scan();
+    this._pumpTiles();
+    // build
+    let spent = 0;
+    while (true) {
+      if (!this._builder) {
+        if (!this._startNextBuild()) break;
+      }
+      const b = this._builder, s0 = now();
+      let done = false;
+      try {
+        do { done = b.gen.next().done; } while (!done && now() - t0 < budget);
+      } catch (err) {
+        console.error('[world] cell build failed', err);
+        done = true; b.failed = true;
+      }
+      b.ms += now() - s0;
+      if (done) { this._finishBuild(b); spent++; }
+      if (now() - t0 >= budget || spent >= 1) break;
+    }
+    this._updateStatus();
+  }
+
+  _interest(out) {
+    out.length = 0;
+    for (const w of this._waiters) out.push(w.x, w.z, 1);
+    if (this._hasPos) out.push(this._px, this._pz, 0);
+    if (now() <= this._hint.until) out.push(this._hint.x, this._hint.z, 0);
+    for (const l of this._linger) out.push(l.x, l.z, 0);
+    return out;
+  }
+
+  _scan() {
+    this._dirty = false; this._scanX = this._px; this._scanZ = this._pz;
+    { const g = this._cellCoord(this._px, this._pz); this._scanG.gx = g.gx; this._scanG.gy = g.gy; }
+    const pts = this._interest(this._ipts || (this._ipts = []));
+    const R = this._viewRadius(), RW = R + PREFETCH, RT = R + TILE_AHEAD, wanted = this._wanted;
+    wanted.length = 0;
+    const needTiles = this._needTiles || (this._needTiles = new Map());
+    needTiles.clear();
+    const seen = this._seen || (this._seen = new Set());
+    seen.clear();
+    for (let i = 0; i < pts.length; i += 3) {
+      const x = pts[i], z = pts[i + 1], pri = pts[i + 2];
+      const g0 = this._cellCoord(x - RT, z - RT), gx0 = g0.gx, gy0 = g0.gy; // north-west (z-RT is north → smaller gy)
+      const g1 = this._cellCoord(x + RT, z + RT), gx1 = g1.gx, gy1 = g1.gy;
+      for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
+        const key = gx * KEYM + gy, rect = this._cellRect(gx, gy), d = rectDist(rect, x, z);
+        if (d > RT) continue;
+        const tx = Math.floor(gx / K), ty = Math.floor(gy / K), tkey = tx * KEYM + ty;
+        // cells beyond the build ring only pull their tile in ahead of time (after everything that is needed now)
+        const score = d - pri * 100000 + (d > RW ? 10000 : 0);
+        const prev = needTiles.get(tkey);
+        if (prev === undefined || score < prev) needTiles.set(tkey, score);
+        if (d > RW) continue;
+        if (seen.has(key)) { if (!this.cells.has(key)) { for (const w of wanted) if (w.key === key && score < w.d) w.d = score; } continue; }
+        seen.add(key);
+        if (!this.cells.has(key)) wanted.push({ gx, gy, key, d: score, tkey });
+      }
+    }
+    wanted.sort((a, b) => a.d - b.d);
+    // request tiles (nearest first)
+    this._queue.length = 0;
+    const t = now();
+    needTiles.forEach((score, tkey) => {
+      let tile = this._tiles.get(tkey);
+      if (!tile) {
+        tile = { key: tkey, tx: Math.floor(tkey / KEYM), ty: tkey % KEYM, state: 'queued', data: null, error: null, used: t };
+        this._tiles.set(tkey, tile);
+      }
+      tile.used = t; tile.score = score;
+      if (tile.state === 'queued') this._queue.push(tile);
+    });
+    this._queue.sort((a, b) => a.score - b.score);
+    // dispose far cells; cells that are kept for hysteresis but lie completely inside the fog are not drawn
+    const far = R + 150, q = (this.G && this.G.config && this.G.config.q) || CONFIG.q, vis = (q.fogFar || R + 40) + 16;
+    for (const cell of this.cells.values()) {
+      let near = false;
+      for (let i = 0; i < pts.length; i += 3) if (rectDist(cell, pts[i], pts[i + 1]) <= far) { near = true; break; }
+      if (!near) { (this._toDispose || (this._toDispose = [])).push(cell); continue; }
+      const show = !this._hasPos || rectDist(cell, this._px, this._pz) <= vis;
+      if (cell.group.visible !== show) cell.group.visible = show;
+    }
+    if (this._toDispose && this._toDispose.length) {
+      for (const cell of this._toDispose) this._disposeCell(cell);
+      this._toDispose.length = 0;
+    }
+    // abandon an in-progress build that is no longer wanted
+    if (this._builder && !seen.has(this._builder.cell.key)) { this._abortBuild(); }
+    // tile cache: drop queued tiles nobody needs, evict least recently used decoded tiles beyond the cap
+    let ready = 0;
+    this._tiles.forEach((tile, key) => {
+      if (tile.state === 'queued' && !needTiles.has(key)) this._tiles.delete(key);
+      else if (tile.state === 'ready') ready++;
+    });
+    if (ready > MAX_TILES) {
+      const list = [];
+      this._tiles.forEach((tile) => { if (tile.state === 'ready' && !needTiles.has(tile.key)) list.push(tile); });
+      list.sort((a, b) => a.used - b.used);
+      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { this._tiles.delete(list[i].key); this._tileVersion++; }
+    }
+  }
+
+  _startNextBuild() {
+    const wanted = this._wanted;
+    for (let i = 0; i < wanted.length; i++) {
+      const w = wanted[i];
+      if (this.cells.has(w.key)) { wanted.splice(i--, 1); continue; }
+      const tile = this._tiles.get(w.tkey);
+      if (!tile || tile.state !== 'ready') continue;
+      wanted.splice(i, 1);
+      tile.used = now();
+      const cell = this._makeCell(tile, w.gx, w.gy);
+      if (!this._mat) this._mat = initMeshers(this.G && this.G.renderer);
+      this._builder = { cell, gen: buildCellMeshes(cell), ms: 0, failed: false };
+      return true;
+    }
+    return false;
+  }
+
+  _finishBuild(b) {
+    this._builder = null;
+    const cell = b.cell;
+    if (b.failed) { disposeCellMeshes(cell); cell.group.clear(); }
+    this._buildCollision(cell);
+    this.cells.set(cell.key, cell);
+    const scene = this.G && this.G.scene;
+    if (scene) scene.add(cell.group);
+    this.lastBuildMs = b.ms;
+    cell.buildMs = b.ms;
+    this.stats.cellsBuilt++; this.stats.buildMsTotal += b.ms; if (b.ms > this.stats.buildMsMax) this.stats.buildMsMax = b.ms;
+    for (const fn of this._builtCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellBuilt handler failed', e); } }
+    if (this._waiters.length) this._checkWaiters();
+  }
+
+  _abortBuild() {
+    const b = this._builder;
+    this._builder = null;
+    if (!b) return;
+    try { b.gen.return(); } catch (e) { /* generator already finished */ }
+    for (const m of b.cell.group.children.slice()) { b.cell.group.remove(m); if (m.geometry) m.geometry.dispose(); }
+  }
+
+  _disposeCell(cell) {
+    this.cells.delete(cell.key);
+    for (const fn of this._disposedCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellDisposed handler failed', e); } }
+    disposeCellMeshes(cell);
+    if (cell.group.parent) cell.group.parent.remove(cell.group);
+    cell.group.clear();
+    cell._col = null;
+  }
+
+  _updateStatus() {
+    let pendingTiles = 0, failed = false, err = null;
+    const need = this._needTiles;
+    // tiles that are only being fetched ahead of time (score ≥ 5000) are neither "loading" nor a failure yet
+    this._tiles.forEach((t) => {
+      const sc = need ? need.get(t.key) : -1;
+      if (sc === undefined || sc >= 5000) return;
+      if (t.state === 'queued' || t.state === 'loading') pendingTiles++;
+      else if (t.state === 'failed') { failed = true; err = t.error; }
+    });
+    let pendingCells = this._builder ? 1 : 0;
+    for (const w of this._wanted) { const t = this._tiles.get(w.tkey); if (t && t.state !== 'failed') pendingCells++; }
+    this.status.loading = pendingTiles + pendingCells;
+    this.status.failed = failed;
+    this.status.error = failed ? (err || '地図データを取得できませんでした') : null;
+  }
+
+  // ------------------------------------------------------------------ waiters / pump
+  _addLinger(x, z) { this._linger.push({ x, z, until: now() + 30000 }); this._dirty = true; }
+  _checkWaiters() {
+    for (let i = this._waiters.length - 1; i >= 0; i--) {
+      const w = this._waiters[i];
+      if (this._arrived(w.x, w.z)) {
+        this._waiters.splice(i, 1);
+        this._addLinger(w.x, w.z);
+        w.resolve();
+        continue;
+      }
+      // fail if any tile under the 3×3 cell block failed
+      const g = this._cellCoord(w.x, w.z), gx = g.gx, gy = g.gy;
+      let bad = null;
+      for (let dy = -1; dy <= 1 && !bad; dy++) for (let dx = -1; dx <= 1 && !bad; dx++) {
+        const t = this._tiles.get(Math.floor((gx + dx) / K) * KEYM + Math.floor((gy + dy) / K));
+        if (t && t.state === 'failed') bad = t;
+      }
+      if (bad) {
+        this._waiters.splice(i, 1);
+        this._dirty = true;
+        w.reject(new Error(bad.error || '地図データを取得できませんでした'));
+      }
+    }
+  }
+  _startPump() {
+    if (this._pumpTimer) return;
+    const step = () => {
+      this._pumpTimer = 0;
+      if (!this._waiters.length) return;
+      // the game loop may be paused (menus, train ride): keep loading on our own clock
+      if (now() - this._lastUpdate > 120) {
+        if (!this._hasPos) { this._px = this._waiters[0].x; this._pz = this._waiters[0].z; }
+        this._tick(12);
+      }
+      if (this._waiters.length) this._pumpTimer = setTimeout(step, 16);
+    };
+    this._pumpTimer = setTimeout(step, 16);
+  }
+
+  // ------------------------------------------------------------------ tiles / worker
+  _pumpTiles() {
+    while (this._inflight < 2 && this._queue.length) {
+      const tile = this._queue.shift();
+      if (tile.state !== 'queued' || this._tiles.get(tile.key) !== tile) continue;
+      tile.state = 'loading';
+      this._inflight++;
+      this._ensureWorker();
+      this._post({ type: 'load', id: ++this._reqId, tx: tile.tx, ty: tile.ty });
+    }
+  }
+  _ensureWorker() {
+    if (this._workerMode !== 'none') return;
+    const init = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0 };
+    try {
+      const w = new Worker(new URL('./tileworker.js', import.meta.url));
+      w.onmessage = (e) => this._onTile(e.data);
+      w.onerror = (e) => {
+        // the worker script could not be started: run the same pipeline on the main thread instead
+        if (e && e.preventDefault) e.preventDefault();
+        if (this._workerMode !== 'worker') return;
+        console.warn('[world] tile worker unavailable, decoding on the main thread');
+        try { w.terminate(); } catch (err) { /* already gone */ }
+        this._startMainThread(init, true);
+      };
+      this._worker = w; this._workerMode = 'worker';
+      w.postMessage(init);
+    } catch (err) {
+      this._startMainThread(init, false);
+    }
+  }
+  _startMainThread(init, resend) {
+    this._workerMode = 'main';
+    const fake = { postMessage: (m) => { setTimeout(() => this._onTile(m), 0); }, onmessage: null, decodeMVT: null };
+    const pending = [];
+    this._worker = { postMessage: (m) => pending.push(m) };
+    const boot = Promise.all([
+      fetch(new URL('./tileworker.js', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js'),
+    ]).then(([src, mvt]) => {
+      fake.decodeMVT = mvt.decodeMVT;
+      new Function('self', src)(fake);
+      fake.onmessage({ data: init });
+      this._worker = { postMessage: (m) => fake.onmessage({ data: m }) };
+      for (const m of pending) fake.onmessage({ data: m });
+    });
+    boot.catch((err) => {
+      this._worker = { postMessage: (m) => { if (m.type === 'load') setTimeout(() => this._onTile({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String(err && err.message || err) }), 0); } };
+      for (const m of pending) this._worker.postMessage(m);
+    });
+    if (resend) {
+      this._tiles.forEach((t) => { if (t.state === 'loading') this._post({ type: 'load', id: ++this._reqId, tx: t.tx, ty: t.ty }); });
+    }
+  }
+  _post(m) { this._worker.postMessage(m); }
+  _onTile(m) {
+    if (!m || m.type !== 'tile') return;
+    const key = m.tx * KEYM + m.ty, tile = this._tiles.get(key);
+    if (!tile || tile.state !== 'loading') return; // duplicate answer (main-thread fallback re-send)
+    this._inflight = Math.max(0, this._inflight - 1);
+    if (m.ok) { tile.state = 'ready'; tile.data = m.data; tile.error = null; this._tileVersion++; }
+    else { tile.state = 'failed'; tile.error = this._friendlyError(m.error); console.warn('[world] tile ' + m.tx + '/' + m.ty + ' failed: ' + m.error); }
+    tile.used = now();
+    this._dirty = true;
+    if (this._waiters.length) this._startPump();
+  }
+  _friendlyError(e) {
+    const s = String(e || '');
+    if (/abort/i.test(s)) return '地図サーバーの応答がありません（タイムアウト）';
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(s)) return '地図サーバーに接続できません。通信環境を確認してください';
+    if (/HTTP (\d+)/.test(s)) return '地図サーバーがエラーを返しました（' + s.match(/HTTP \d+/)[0] + '）';
+    return '地図データを取得できませんでした（' + s.slice(0, 80) + '）';
+  }
+
+  // ------------------------------------------------------------------ cell materialisation
+  _makeCell(tile, gx, gy) {
+    const d = tile.data, cx = gx - tile.tx * K, cy = gy - tile.ty * K, rec = d.cells[cy * K + cx], C = d.coords, S = d.strs;
+    const x0 = d.xb[cx], x1 = d.xb[cx + 1], z0 = d.zb[cy], z1 = d.zb[cy + 1];
+    // per-cell record lists live in one transferred Float64Array; d.idx holds [offset, length] per (cell, kind)
+    const NUMS = d.nums, IDX = d.idx, ib = (cy * K + cx) * d.kinds * 2;
+    const list = (kind) => NUMS.subarray(IDX[ib + kind * 2], IDX[ib + kind * 2] + IDX[ib + kind * 2 + 1]);
+    const group = new THREE.Group();
+    group.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+    group.matrixAutoUpdate = false; group.updateMatrix();
+    group.name = 'cell ' + gx + ',' + gy;
+    const cell = {
+      key: gx * KEYM + gy, tx: tile.tx, ty: tile.ty, cx, cy, gx, gy, x0, z0, x1, z1, ox: (x0 + x1) / 2, oz: (z0 + z1) / 2, group,
+      buildings: [], roads: [], nodes: [], pois: rec.pois, places: rec.places, water: [], green: [],
+      // extensions used by the meshers (and available to other modules)
+      waterHoles: [], landuse: [], areas: [], walks: [], patches: list(9), stopLines: list(10), junctionBoxes: list(11),
+      fences: [], railCrossings: list(13), barriers: [],   // barriers: fences + unseen crossing guards (collision)
+      tileRect: { x0: d.xb[0], z0: d.zb[0], x1: d.xb[K], z1: d.zb[K] }, meshes: null, _col: null, _wkbb: null, _fbb: null, buildMs: 0,
+    };
+    const sub = (o, n) => C.subarray(o, o + n * 2);
+    let a = list(0), i = 0;
+    while (i < a.length) {
+      const nh = a[i + 9], holes = [];
+      for (let h = 0; h < nh; h++) holes.push(sub(a[i + 10 + h * 2], a[i + 11 + h * 2]));
+      cell.buildings.push({ ring: sub(a[i], a[i + 1]), holes, h: a[i + 2], minH: a[i + 3], cx: a[i + 4], cz: a[i + 5], rad: a[i + 6], area: a[i + 7], estimated: a[i + 8] === 1, _q: 0, _x0: 0, _z0: 0, _x1: 0, _z1: 0 });
+      i += 10 + nh * 2;
+    }
+    a = list(1);
+    for (i = 0; i < a.length; i += 12) {
+      const n = a[i + 1], fl = a[i + 6], yo = a[i + 11];
+      cell.roads.push({
+        cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
+        bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: a[i + 8] ? S[a[i + 8]] : null, len: a[i + 9],
+        swSide: a[i + 10], elev: yo >= 0 ? d.elevY.subarray(yo, yo + n) : null,
+      });
+    }
+    a = list(2); i = 0;
+    while (i < a.length) {
+      const na = a[i + 3], arms = [];
+      for (let k = 0; k < na; k++) { const o = i + 4 + k * 5; arms.push({ dx: a[o], dz: a[o + 1], width: a[o + 2], sidewalk: a[o + 3], cls: S[a[o + 4] + 1] }); }
+      cell.nodes.push({ x: a[i], z: a[i + 1], major: a[i + 2] === 1, arms });
+      i += 4 + na * 5;
+    }
+    a = list(3); for (i = 0; i < a.length; i += 2) cell.water.push(sub(a[i], a[i + 1]));
+    a = list(4); for (i = 0; i < a.length; i += 2) cell.waterHoles.push(sub(a[i], a[i + 1]));
+    a = list(5); for (i = 0; i < a.length; i += 3) cell.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
+    a = list(6); for (i = 0; i < a.length; i += 3) cell.landuse.push({ ring: sub(a[i], a[i + 1]), kind: a[i + 2] });
+    a = list(7); for (i = 0; i < a.length; i += 3) cell.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] });
+    a = list(8); for (i = 0; i < a.length; i += 5) cell.walks.push({ pts: sub(a[i], a[i + 1]), hw: a[i + 2], sw: a[i + 3], side: a[i + 4] });
+    a = list(12); for (i = 0; i < a.length; i += 2) { const f = sub(a[i], a[i + 1]); cell.fences.push(f); cell.barriers.push(f); }
+    a = list(14); for (i = 0; i < a.length; i += 2) cell.barriers.push(sub(a[i], a[i + 1]));
+    return cell;
+  }
+
+  _buildCollision(cell) {
+    const bs = cell.buildings;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, solid = 0;
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i], r = b.ring, n = r.length >> 1;
+      let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
+      for (let k = 0; k < n; k++) { const x = r[k * 2], z = r[k * 2 + 1]; if (x < ax) ax = x; if (x > bx) bx = x; if (z < az) az = z; if (z > bz) bz = z; }
+      b._x0 = ax; b._z0 = az; b._x1 = bx; b._z1 = bz;
+      if (b.minH >= WALK_UNDER) continue;
+      solid++;
+      if (ax < x0) x0 = ax; if (az < z0) z0 = az; if (bx > x1) x1 = bx; if (bz > z1) z1 = bz;
+    }
+    const fs = cell.barriers;
+    if (fs.length) {
+      const fb = cell._fbb = new Float64Array(fs.length * 4);
+      for (let i = 0; i < fs.length; i++) {
+        const p = fs[i];
+        let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
+        for (let k = 0; k < p.length; k += 2) { if (p[k] < ax) ax = p[k]; if (p[k] > bx) bx = p[k]; if (p[k + 1] < az) az = p[k + 1]; if (p[k + 1] > bz) bz = p[k + 1]; }
+        fb[i * 4] = ax; fb[i * 4 + 1] = az; fb[i * 4 + 2] = bx; fb[i * 4 + 3] = bz;
+      }
+    }
+    if (!solid) { cell._col = null; return; }
+    const nx = Math.max(1, Math.ceil((x1 - x0) / BUCKET)), nz = Math.max(1, Math.ceil((z1 - z0) / BUCKET));
+    const count = new Int32Array(nx * nz + 1);
+    const each = (fn) => {
+      for (let i = 0; i < bs.length; i++) {
+        const b = bs[i];
+        if (b.minH >= WALK_UNDER) continue;
+        const c0 = Math.min(nx - 1, Math.floor((b._x0 - x0) / BUCKET)), c1 = Math.min(nx - 1, Math.floor((b._x1 - x0) / BUCKET));
+        const r0 = Math.min(nz - 1, Math.floor((b._z0 - z0) / BUCKET)), r1 = Math.min(nz - 1, Math.floor((b._z1 - z0) / BUCKET));
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) fn(r * nx + c, i);
+      }
+    };
+    each((bi) => { count[bi + 1]++; });
+    for (let i = 0; i < nx * nz; i++) count[i + 1] += count[i];
+    const items = new Int32Array(count[nx * nz]), fill = count.slice(0, nx * nz);
+    each((bi, i) => { items[fill[bi]++] = i; });
+    cell._col = { x0, z0, x1, z1, nx, nz, start: count, items };
+  }
+
+  // nearest real wall point of a building footprint + whether (x,z) is inside the solid
+  _probe(b, tb, x, z) {
+    const out = this._pr || (this._pr = { inside: false, d: Infinity, qx: 0, qz: 0, nx: 0, nz: 0 });
+    let inside = false, best = Infinity, qx = 0, qz = 0, nx = 0, nz = 0;
+    const nr = b.holes.length + 1;
+    for (let ri = 0; ri < nr; ri++) {
+      const r = ri === 0 ? b.ring : b.holes[ri - 1], n = r.length >> 1;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const ax = r[j * 2], az = r[j * 2 + 1], bx = r[i * 2], bz = r[i * 2 + 1];
+        if ((bz > z) !== (az > z) && x < (ax - bx) * (z - bz) / (az - bz) + bx) inside = !inside;
+        // edges created by tile clipping are not walls
+        if ((ax === bx && (Math.abs(ax - tb.x0) < 1e-6 || Math.abs(ax - tb.x1) < 1e-6)) || (az === bz && (Math.abs(az - tb.z0) < 1e-6 || Math.abs(az - tb.z1) < 1e-6))) continue;
+        const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
+        let t = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const cx = ax + ex * t, cz = az + ez * t, d = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+        if (d < best) { best = d; qx = cx; qz = cz; const l = Math.sqrt(l2) || 1; nx = ez / l; nz = -ex / l; }
+      }
+    }
+    out.inside = inside; out.d = best === Infinity ? Infinity : Math.sqrt(best); out.qx = qx; out.qz = qz; out.nx = nx; out.nz = nz;
+    return out;
+  }
+
+  // ------------------------------------------------------------------ track-side fences
+  // pushes a circle off the nearest fence line it overlaps; returns the corrected point or null
+  _fencePush(x, z, r) {
+    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, rr = r + FENCE_R;
+    let hit = false, px = x, pz = z;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
+      if (!cell || !cell._fbb || ((dx || dy) && rectDist(cell, px, pz) > rr)) continue;
+      const fs = cell.barriers, fb = cell._fbb;
+      for (let i = 0; i < fs.length; i++) {
+        if (px + rr < fb[i * 4] || px - rr > fb[i * 4 + 2] || pz + rr < fb[i * 4 + 1] || pz - rr > fb[i * 4 + 3]) continue;
+        const p = fs[i], n = p.length >> 1;
+        for (let k = 0; k < n - 1; k++) {
+          const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, l2 = ex * ex + ez * ez;
+          let t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const cx = ax + ex * t, cz = az + ez * t;
+          let ox = px - cx, oz = pz - cz, d = Math.sqrt(ox * ox + oz * oz);
+          if (d >= rr) continue;
+          if (d < 1e-5) { const l = Math.sqrt(l2) || 1; ox = ez / l; oz = -ex / l; d = 1; }
+          px = cx + ox / d * (rr + 0.002); pz = cz + oz / d * (rr + 0.002);
+          hit = true;
+        }
+      }
+    }
+    if (!hit) return null;
+    const out = this._fp || (this._fp = { x: 0, z: 0 });
+    out.x = px; out.z = pz;
+    return out;
+  }
+
+  // ------------------------------------------------------------------ water
+  _waterRingAt(cell, x, z) {
+    if (!cell || !cell.water.length) return null;
+    for (let i = 0; i < cell.waterHoles.length; i++) if (pointInRing(cell.waterHoles[i], x, z)) return null;
+    for (let i = 0; i < cell.water.length; i++) if (pointInRing(cell.water[i], x, z)) return cell.water[i];
+    return null;
+  }
+  // nearest road corridor (bridges, piers, any at-grade way) around a point: returns distance outside the corridor (≤0 = on it)
+  _corridor(x, z, out) {
+    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
+    let best = Infinity, bx = 0, bz = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
+      if (!cell || rectDist(cell, x, z) > 30) continue;
+      const roads = cell.roads;
+      for (let ri = 0; ri < roads.length; ri++) {
+        const rd = roads[ri];
+        if (rd.tunnel || rd.elev) continue;
+        const half = rd.width / 2 + rd.sidewalk + 0.4, p = rd.pts, n = p.length >> 1;
+        for (let i = 0; i < n - 1; i++) {
+          const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l2 = ex * ex + ez * ez;
+          let t = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0;
+          // a way that simply stops (footpath spur at a river bank) ends square: no rounded cap out over the water
+          const cap = (t < 0 && i === 0) || (t > 1 && i === n - 2) ? Math.min(half, 0.6) : half;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const cx = ax + ex * t, cz = az + ez * t, d = Math.sqrt((cx - x) * (cx - x) + (cz - z) * (cz - z)) - cap;
+          if (d < best) { best = d; bx = cx; bz = cz; if (d <= 0 && !out) return d; }
+        }
+      }
+    }
+    if (out) { out.x = bx; out.z = bz; }
+    return best;
+  }
+  _inOpenWater(x, z) {
+    const cell = this._cellAt(x, z);
+    if (!this._waterRingAt(cell, x, z)) return false;
+    return this._corridor(x, z, null) > 0;
+  }
+  _waterPush(x, z) {
+    const cell = this._cellAt(x, z);
+    const ring = this._waterRingAt(cell, x, z);
+    if (!ring) return null;
+    const cp = this._tmp;
+    const dc = this._corridor(x, z, cp);
+    if (dc <= 0) return null;
+    // option A: back onto the nearest bridge / road corridor
+    let bestMove = Infinity, rx = x, rz = z;
+    if (dc < 40) {
+      const dx = cp.x - x, dz = cp.z - z, l = Math.sqrt(dx * dx + dz * dz) || 1, mv = dc + 0.05;
+      bestMove = mv; rx = x + dx / l * mv; rz = z + dz / l * mv;
+    }
+    // option B: out across the nearest real bank of this water area
+    const n = ring.length >> 1;
+    let bd = Infinity, qx = 0, qz = 0;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
+      if ((Math.abs(ax - bx) < 1e-6 && (Math.abs(ax - cell.x0) < 1e-6 || Math.abs(ax - cell.x1) < 1e-6)) || (Math.abs(az - bz) < 1e-6 && (Math.abs(az - cell.z0) < 1e-6 || Math.abs(az - cell.z1) < 1e-6))) continue;
+      const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
+      let t = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const cx = ax + ex * t, cz = az + ez * t, d = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+      if (d < bd) { bd = d; qx = cx; qz = cz; }
+    }
+    if (bd < Infinity) {
+      const d = Math.sqrt(bd);
+      if (d + 0.05 < bestMove) {
+        const dx = qx - x, dz = qz - z, l = d || 1;
+        rx = qx + dx / l * 0.05; rz = qz + dz / l * 0.05; bestMove = d + 0.05;
+      }
+    }
+    if (bestMove === Infinity) return null;
+    cp.x = rx; cp.z = rz;
+    return cp;
+  }
+}

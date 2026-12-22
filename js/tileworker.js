@@ -1,0 +1,1355 @@
+/* Tokyo Walk — tile worker (classic Worker, no imports).
+ * Fetches OpenFreeMap z14 vector tiles (OpenMapTiles schema, © OpenStreetMap contributors),
+ * decodes them, converts to absolute world metres (same math as js/geo.js), clips to the tile,
+ * builds the road-junction graph, sidewalk strips / corners / stop lines, and buckets everything
+ * into CELLS×CELLS cells. Results are posted back as flat typed arrays (transferred): all per-cell record
+ * lists are packed into one Float64Array `nums`, indexed by `idx` = [offset, length] per (cell, kind).
+ *
+ * Messages in :  {type:'init', tilejson, CELLS, LON0, LAT0, MX, MZ, N}
+ *                {type:'load', id, tx, ty}
+ * Messages out:  {type:'tile', id, tx, ty, ok:true, data} | {type:'tile', id, tx, ty, ok:false, error}
+ */
+'use strict';
+
+var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, MX: 0, MZ: 110946.0, N: 16384 };
+CFG.MX = 111319.49 * Math.cos(CFG.LAT0 * Math.PI / 180);
+var tplPromise = null, tplValue = null;
+var utf8 = new TextDecoder('utf-8');
+
+// ---------------------------------------------------------------------------------------------
+// MVT decoder (identical to js/mvt.js)
+// ---------------------------------------------------------------------------------------------
+function inlineDecodeMVT(buffer, wanted) {
+  var b = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  var p = 0, out = {};
+  var dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  function varint() {
+    var v = 0, s = 0, c;
+    do {
+      c = b[p++];
+      if (s < 28) v |= (c & 127) << s; else v += (c & 127) * Math.pow(2, s);
+      s += 7;
+    } while (c & 128);
+    return s <= 28 ? v >>> 0 : (v < 0 ? v + 4294967296 : v);
+  }
+  function skip(wt) {
+    if (wt === 0) { while (b[p++] & 128); }
+    else if (wt === 1) p += 8;
+    else if (wt === 2) { var l = varint(); p += l; }
+    else if (wt === 5) p += 4;
+    else throw new Error('MVT: bad wire type ' + wt);
+  }
+  function str(len) { var s = utf8.decode(b.subarray(p, p + len)); p += len; return s; }
+  function readValue(end) {
+    var val = null;
+    while (p < end) {
+      var tag = varint(), f = tag >> 3, wt = tag & 7;
+      if (f === 1) { var l = varint(); val = str(l); }
+      else if (f === 2) { val = dv.getFloat32(p, true); p += 4; }
+      else if (f === 3) { val = dv.getFloat64(p, true); p += 8; }
+      else if (f === 4 || f === 5) { val = varint(); if (f === 4 && val > 9223372036854775807) val -= 18446744073709551616; }
+      else if (f === 6) { var u = varint(); val = (u % 2 === 1) ? -(u + 1) / 2 : u / 2; }
+      else if (f === 7) { val = varint() !== 0; }
+      else skip(wt);
+    }
+    return val;
+  }
+  function readGeom(end, type) {
+    var rings = [], cur = null, x = 0, y = 0, v;
+    while (p < end) {
+      var cmd = varint(), id = cmd & 7, n = cmd >> 3;
+      if (id === 1) {
+        while (n-- > 0) {
+          v = varint(); x += (v >>> 1) ^ -(v & 1);
+          v = varint(); y += (v >>> 1) ^ -(v & 1);
+          if (type === 1) rings.push([x, y]);
+          else { cur = [x, y]; rings.push(cur); }
+        }
+      } else if (id === 2) {
+        while (n-- > 0) {
+          v = varint(); x += (v >>> 1) ^ -(v & 1);
+          v = varint(); y += (v >>> 1) ^ -(v & 1);
+          if (cur) cur.push(x, y);
+        }
+      } else if (id === 7) cur = null;
+      else break;
+    }
+    p = end;
+    return rings;
+  }
+  function readLayer(end) {
+    var name = '', extent = 4096, keyPos = [], valPos = [], featPos = [], i, tag, f, wt, l;
+    while (p < end) {
+      tag = varint(); f = tag >> 3; wt = tag & 7;
+      if (wt === 2) {
+        l = varint();
+        if (f === 1) { name = str(l); continue; }
+        if (f === 2) featPos.push(p, p + l);
+        else if (f === 3) keyPos.push(p, p + l);
+        else if (f === 4) valPos.push(p, p + l);
+        p += l;
+      } else if (f === 5) extent = varint();
+      else skip(wt);
+    }
+    if (wanted && !wanted[name]) { p = end; return; }
+    var keys = [], vals = [], feats = [];
+    for (i = 0; i < keyPos.length; i += 2) { p = keyPos[i]; keys.push(str(keyPos[i + 1] - keyPos[i])); }
+    for (i = 0; i < valPos.length; i += 2) { p = valPos[i]; vals.push(readValue(valPos[i + 1])); }
+    for (i = 0; i < featPos.length; i += 2) {
+      p = featPos[i];
+      var fend = featPos[i + 1], type = 0, props = {}, gs = 0, ge = 0;
+      while (p < fend) {
+        tag = varint(); f = tag >> 3; wt = tag & 7;
+        if (f === 2 && wt === 2) {
+          l = varint(); var lim = p + l;
+          while (p < lim) { var k = varint(), v = varint(); props[keys[k]] = vals[v]; }
+        } else if (f === 3 && wt === 0) type = varint();
+        else if (f === 4 && wt === 2) { l = varint(); gs = p; ge = p + l; p = ge; }
+        else skip(wt);
+      }
+      var geom = [];
+      if (ge > gs) { p = gs; geom = readGeom(ge, type); }
+      feats.push({ type: type, props: props, geom: geom });
+    }
+    out[name] = { extent: extent, features: feats };
+    p = end;
+  }
+  while (p < b.length) {
+    var tag = varint(), f = tag >> 3, wt = tag & 7;
+    if (f === 3 && wt === 2) { var l = varint(); readLayer(p + l); }
+    else skip(wt);
+  }
+  return out;
+}
+var decodeMVT = (typeof self !== 'undefined' && self.decodeMVT) || inlineDecodeMVT;
+
+// ---------------------------------------------------------------------------------------------
+// Geometry helpers (flat [x,z,...] arrays, world metres)
+// ---------------------------------------------------------------------------------------------
+function ringArea(a, n) { // signed; > 0 for MVT exterior rings (x east, z south)
+  var s = 0, j = n - 1;
+  for (var i = 0; i < n; j = i++) s += a[j * 2] * a[i * 2 + 1] - a[i * 2] * a[j * 2 + 1];
+  return s * 0.5;
+}
+var SA = [], SB = [];
+// Sutherland–Hodgman against an axis-aligned rect. Returns Float64Array or null.
+function clipPoly(pts, n, x0, z0, x1, z1) {
+  var src = SA, dst = SB, i, m = n * 2, t;
+  src.length = 0;
+  for (i = 0; i < m; i++) src.push(pts[i]);
+  for (var e = 0; e < 4; e++) {
+    dst.length = 0;
+    var cnt = src.length >> 1;
+    if (cnt < 3) return null;
+    var ax = src[(cnt - 1) * 2], az = src[(cnt - 1) * 2 + 1], ain;
+    ain = e === 0 ? ax >= x0 : e === 1 ? ax <= x1 : e === 2 ? az >= z0 : az <= z1;
+    for (i = 0; i < cnt; i++) {
+      var bx = src[i * 2], bz = src[i * 2 + 1];
+      var bin = e === 0 ? bx >= x0 : e === 1 ? bx <= x1 : e === 2 ? bz >= z0 : bz <= z1;
+      if (bin !== ain) {
+        if (e < 2) { var xe = e === 0 ? x0 : x1; t = (xe - ax) / (bx - ax); dst.push(xe, az + (bz - az) * t); }
+        else { var ze = e === 2 ? z0 : z1; t = (ze - az) / (bz - az); dst.push(ax + (bx - ax) * t, ze); }
+      }
+      if (bin) dst.push(bx, bz);
+      ax = bx; az = bz; ain = bin;
+    }
+    t = src; src = dst; dst = t;
+  }
+  return cleanRing(src);
+}
+function cleanRing(src) { // drop consecutive duplicates; returns Float64Array or null
+  var cnt = src.length >> 1, out = [], i;
+  for (i = 0; i < cnt; i++) {
+    var x = src[i * 2], z = src[i * 2 + 1], k = out.length;
+    if (k && Math.abs(out[k - 2] - x) < 1e-4 && Math.abs(out[k - 1] - z) < 1e-4) continue;
+    out.push(x, z);
+  }
+  while (out.length >= 4 && Math.abs(out[0] - out[out.length - 2]) < 1e-4 && Math.abs(out[1] - out[out.length - 1]) < 1e-4) out.length -= 2;
+  if (out.length < 6) return null;
+  return new Float64Array(out);
+}
+// Liang–Barsky polyline clip. Pushes {p:number[], y:number[]|null} pieces into out.
+function clipLine(pts, n, ys, x0, z0, x1, z1, out) {
+  var cur = null, cy = null;
+  for (var i = 0; i < n - 1; i++) {
+    var ax = pts[i * 2], az = pts[i * 2 + 1], bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
+    var dx = bx - ax, dz = bz - az, t0 = 0, t1 = 1, ok = true, pp, q, r;
+    for (var e = 0; e < 4 && ok; e++) {
+      if (e === 0) { pp = -dx; q = ax - x0; } else if (e === 1) { pp = dx; q = x1 - ax; }
+      else if (e === 2) { pp = -dz; q = az - z0; } else { pp = dz; q = z1 - az; }
+      if (pp === 0) { if (q < 0) ok = false; }
+      else { r = q / pp; if (pp < 0) { if (r > t1) ok = false; else if (r > t0) t0 = r; } else { if (r < t0) ok = false; else if (r < t1) t1 = r; } }
+    }
+    if (!ok || t1 - t0 <= 0) { cur = null; continue; }
+    var sx = ax + dx * t0, sz = az + dz * t0, ex = ax + dx * t1, ez = az + dz * t1;
+    if (!cur || t0 > 0) {
+      cur = [sx, sz]; cy = ys ? [ys[i] + (ys[i + 1] - ys[i]) * t0] : null;
+      out.push({ p: cur, y: cy });
+    }
+    cur.push(ex, ez);
+    if (cy) cy.push(ys[i] + (ys[i + 1] - ys[i]) * t1);
+    if (t1 < 1) cur = null;
+  }
+}
+function cumLen(pts, n) {
+  var c = new Float64Array(n), s = 0;
+  for (var i = 1; i < n; i++) { var dx = pts[i * 2] - pts[i * 2 - 2], dz = pts[i * 2 + 1] - pts[i * 2 - 1]; s += Math.sqrt(dx * dx + dz * dz); c[i] = s; }
+  return c;
+}
+var PT = [0, 0];
+function pointAt(pts, cum, n, s) {
+  if (s <= 0) { PT[0] = pts[0]; PT[1] = pts[1]; return PT; }
+  if (s >= cum[n - 1]) { PT[0] = pts[n * 2 - 2]; PT[1] = pts[n * 2 - 1]; return PT; }
+  var lo = 0, hi = n - 1;
+  while (hi - lo > 1) { var m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+  var t = (s - cum[lo]) / ((cum[hi] - cum[lo]) || 1);
+  PT[0] = pts[lo * 2] + (pts[hi * 2] - pts[lo * 2]) * t; PT[1] = pts[lo * 2 + 1] + (pts[hi * 2 + 1] - pts[lo * 2 + 1]) * t;
+  return PT;
+}
+function sliceLine(pts, cum, n, s0, s1) {
+  var out = [], p = pointAt(pts, cum, n, s0);
+  out.push(p[0], p[1]);
+  for (var i = 1; i < n - 1; i++) if (cum[i] > s0 + 0.01 && cum[i] < s1 - 0.01) out.push(pts[i * 2], pts[i * 2 + 1]);
+  p = pointAt(pts, cum, n, s1);
+  out.push(p[0], p[1]);
+  return out;
+}
+function hash01(x, z) { // deterministic 0..1 from a world position (≈0.1 m lattice)
+  var a = Math.round(x * 10) | 0, b = Math.round(z * 10) | 0;
+  var h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function pointInRing(r, n, x, z) {
+  var inside = false, j = n - 1;
+  for (var i = 0; i < n; j = i++) {
+    var zi = r[i * 2 + 1], zj = r[j * 2 + 1];
+    if ((zi > z) !== (zj > z) && x < (r[j * 2] - r[i * 2]) * (z - zi) / (zj - zi) + r[i * 2]) inside = !inside;
+  }
+  return inside;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Road classification
+// ---------------------------------------------------------------------------------------------
+var CLS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'path', 'rail', 'transit'];
+var CLSI = {}; CLS.forEach(function (c, i) { CLSI[c] = i; });
+//            motorway trunk primary secondary tertiary minor service
+var WIDTH = [14, 16, 14, 10, 8, 5.5, 4];
+var SIDEW = [0, 3.5, 3.5, 3, 2, 0, 0];
+var ONEW  = [8, 9.5, 8.5, 6.5, 6, 4.5, 3.5]; // one-way carriageways (halves of divided roads)
+var ELEV_Y = 9;
+
+function classifyRoad(p) {
+  var c = p['class'], sub = p.subclass || '', ramp = +p.ramp === 1;
+  var r = { cls: '', sub: sub, width: 0, sidewalk: 0, swSide: 0 };
+  var ow = +p.oneway === 1 || +p.oneway === -1;
+  switch (c) {
+    case 'motorway': case 'trunk': case 'primary': case 'secondary': case 'tertiary': case 'minor': case 'service':
+      r.cls = c; break;
+    case 'busway': r.cls = 'minor'; break;
+    case 'track': case 'raceway': r.cls = 'service'; r.sub = r.sub || c; break;
+    case 'path': r.cls = 'path'; break;
+    case 'pier': r.cls = 'path'; r.sub = 'pier'; break;
+    case 'rail': r.cls = 'rail'; break;
+    case 'transit': r.cls = 'transit'; break;
+    default: return null; // ferry, aerialway, *_construction, ...
+  }
+  var i = CLSI[r.cls];
+  if (i <= 6) {
+    r.width = ow ? ONEW[i] : WIDTH[i];
+    r.sidewalk = SIDEW[i];
+    if (ramp) { r.width = Math.min(r.width, i === 0 ? 7 : 6); if (i <= 1) r.sidewalk = 0; }
+    if (ow && i >= 1 && i <= 3 && r.sidewalk > 0) r.swSide = 1; // divided road half: kerb side only (left-hand traffic)
+    if (r.sub === 'alley') r.width = 3.2;
+  } else if (r.cls === 'path') {
+    r.width = sub === 'steps' ? 2.5 : sub === 'pedestrian' ? 5 : sub === 'pier' ? 4 : 3;
+  } else {
+    r.width = 3.5;
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tile processing
+// ---------------------------------------------------------------------------------------------
+var WANTED = { building: 1, transportation: 1, transportation_name: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, park: 1, place: 1, poi: 1 };
+var LU_KINDS = { railway: 1, school: 2, university: 2, college: 2, kindergarten: 2, cemetery: 3, pitch: 4, track: 4, stadium: 4, playground: 5, commercial: 6, retail: 6, industrial: 7, hospital: 8, bus_station: 9, garages: 9 };
+
+// record kinds, in the order world.js reads them: buildings, roads, nodes, water, water holes, green, land use, paved areas,
+// sidewalk strips, corner patches, stop lines, junction boxes, track fences, level-crossing plates, crossing barriers
+var KINDS = ['b', 'r', 'n', 'w', 'wh', 'g', 'lu', 'ar', 'wk', 'pt', 'st', 'jx', 'fn', 'xr', 'gd'];
+function emptyCells(K) {
+  var cells = new Array(K * K);
+  for (var i = 0; i < K * K; i++) {
+    var c = { pois: [], places: [] };
+    for (var k = 0; k < KINDS.length; k++) c[KINDS[k]] = [];
+    cells[i] = c;
+  }
+  return cells;
+}
+function packCells(cells) {
+  var NK = KINDS.length, total = 0, i, k;
+  for (i = 0; i < cells.length; i++) for (k = 0; k < NK; k++) total += cells[i][KINDS[k]].length;
+  var nums = new Float64Array(total), idx = new Int32Array(cells.length * NK * 2), o = 0, slim = new Array(cells.length);
+  for (i = 0; i < cells.length; i++) {
+    for (k = 0; k < NK; k++) {
+      var a = cells[i][KINDS[k]], m = a.length;
+      idx[(i * NK + k) * 2] = o; idx[(i * NK + k) * 2 + 1] = m;
+      for (var q = 0; q < m; q++) nums[o + q] = a[q];
+      o += m;
+    }
+    slim[i] = { pois: cells[i].pois, places: cells[i].places };
+  }
+  return { nums: nums, idx: idx, cells: slim };
+}
+
+function processTile(buf, tx, ty) {
+  var N = CFG.N, K = CFG.CELLS, D2R = Math.PI / 180, i, j, k, f, g, fi;
+  var bxs = 360 / N / 4096 * CFG.MX, axs = ((tx / N * 360 - 180) - CFG.LON0) * CFG.MX;
+  function zOf(py) { var lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + py / 4096) / N))) / D2R; return -(lat - CFG.LAT0) * CFG.MZ; }
+  var ZMIN = -2048, ZN = 8193, zt = new Float64Array(ZN);
+  for (i = 0; i < ZN; i++) zt[i] = zOf(i + ZMIN);
+  function X(px) { return axs + px * bxs; }
+  function Z(py) { var q = py - ZMIN; return (q >= 0 && q < ZN && q === (q | 0)) ? zt[q] : zOf(py); }
+  var TX0 = X(0), TX1 = X(4096), TZ0 = Z(0), TZ1 = Z(4096);
+  var xb = new Float64Array(K + 1), zb = new Float64Array(K + 1);
+  for (i = 0; i <= K; i++) { xb[i] = X(i * 4096 / K); zb[i] = Z(i * 4096 / K); }
+  function cellX(x) { var c = Math.floor((x - TX0) / (TX1 - TX0) * K); return c < 0 ? 0 : c >= K ? K - 1 : c; }
+  function cellZ(z) {
+    var c = Math.floor((z - TZ0) / (TZ1 - TZ0) * K); c = c < 0 ? 0 : c >= K ? K - 1 : c;
+    while (c > 0 && z < zb[c]) c--;
+    while (c < K - 1 && z >= zb[c + 1]) c++;
+    return c;
+  }
+  function inTile(x, z) { return x >= TX0 && x < TX1 && z >= TZ0 && z < TZ1; }
+
+  // output accumulators
+  var CB = new Float64Array(1 << 17), CN = 0;
+  function pushCoords(a, m) { // m = number of values
+    if (CN + m > CB.length) { var nb = new Float64Array(Math.max(CB.length * 2, CN + m + 1024)); nb.set(CB.subarray(0, CN)); CB = nb; }
+    var off = CN;
+    for (var q = 0; q < m; q++) CB[CN++] = a[q];
+    return off;
+  }
+  var EY = new Float32Array(1024), EN = 0;
+  function pushY(a, m) {
+    if (EN + m > EY.length) { var nb = new Float32Array(Math.max(EY.length * 2, EN + m + 256)); nb.set(EY.subarray(0, EN)); EY = nb; }
+    var off = EN;
+    for (var q = 0; q < m; q++) EY[EN++] = a[q];
+    return off;
+  }
+  var strs = [''], strMap = { '': 0 };
+  function S(s) { if (s == null) s = ''; s = String(s); var q = strMap[s]; if (q === undefined) { q = strs.length; strs.push(s); strMap[s] = q; } return q; }
+  for (i = 0; i < CLS.length; i++) S(CLS[i]);
+  var cells = emptyCells(K);
+  var tilePlaces = [];
+
+  var layers = buf ? decodeMVT(buf, WANTED) : {};
+  function feats(name) { return layers[name] ? layers[name].features : []; }
+  function toWorld(ring, closed) {
+    var out = [], m = ring.length, lx = NaN, lz = NaN;
+    for (var q = 0; q < m; q += 2) {
+      var x = X(ring[q]), z = Z(ring[q + 1]);
+      if (x === lx && z === lz) continue;
+      out.push(x, z); lx = x; lz = z;
+    }
+    if (closed) while (out.length >= 4 && out[0] === out[out.length - 2] && out[1] === out[out.length - 1]) out.length -= 2;
+    return out;
+  }
+  function bbox(a, n, bb) {
+    var x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (var q = 0; q < n; q++) { var x = a[q * 2], z = a[q * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    bb[0] = x0; bb[1] = z0; bb[2] = x1; bb[3] = z1;
+    return bb;
+  }
+  var BB = [0, 0, 0, 0];
+
+  // ------------------------------------------------------------------ buildings
+  var bf = feats('building'), known = [];
+  for (fi = 0; fi < bf.length; fi++) { var hh = +bf[fi].props.render_height; if (hh && hh !== 5 && !bf[fi].props.hide_3d) known.push(hh, bf[fi].geom.length); }
+  var ctx = 1;
+  if (known.length) { // weighted median of mapped heights in this tile → density context for unmapped ones
+    var hs = [], tot = 0;
+    for (i = 0; i < known.length; i += 2) { hs.push([known[i], known[i + 1]]); tot += known[i + 1]; }
+    hs.sort(function (a, b) { return a[0] - b[0]; });
+    var acc = 0, med = 8;
+    for (i = 0; i < hs.length; i++) { acc += hs[i][1]; if (acc >= tot / 2) { med = hs[i][0]; break; } }
+    ctx = Math.min(2.6, Math.max(0.8, med / 10));
+  }
+  function estimateHeight(area, cx, cz) {
+    var r = hash01(cx, cz), fl;
+    if (area < 45) return 3 + r * 1.2;
+    if (area < 160) fl = r < 0.72 ? 2 : 3;
+    else if (area < 400) fl = Math.round((2 + r * 2.2) * Math.max(1, ctx * 0.8));
+    else if (area < 1500) fl = Math.round((2.6 + r * 3.4) * ctx);
+    else fl = Math.round((2.4 + r * 5) * ctx);
+    return fl * 3.2 + (area < 160 ? 0.6 + r * 0.9 : 1.0);
+  }
+  for (fi = 0; fi < bf.length; fi++) {
+    f = bf[fi];
+    if (f.type !== 3 || f.props.hide_3d) continue;
+    var rh = +f.props.render_height || 5, rmin = +f.props.render_min_height || 0;
+    if (rmin >= rh) rmin = Math.max(0, rh - 3);
+    var polys = [], cur = null;
+    for (j = 0; j < f.geom.length; j++) {
+      if (f.geom[j].length < 6) continue;
+      var w = toWorld(f.geom[j], true), wn = w.length >> 1;
+      if (wn < 3) continue;
+      var a = ringArea(w, wn);
+      if (a > 0) { cur = { o: w, a: a, holes: [] }; polys.push(cur); }
+      else if (a < 0 && cur) cur.holes.push(w);
+    }
+    for (j = 0; j < polys.length; j++) {
+      var po = polys[j], ring = po.o, rn = ring.length >> 1, holes = po.holes;
+      bbox(ring, rn, BB);
+      if (BB[2] <= TX0 || BB[0] >= TX1 || BB[3] <= TZ0 || BB[1] >= TZ1) continue;
+      if (BB[0] < TX0 || BB[2] > TX1 || BB[1] < TZ0 || BB[3] > TZ1) {
+        ring = clipPoly(ring, rn, TX0, TZ0, TX1, TZ1);
+        if (!ring) continue;
+        var nh = [];
+        for (k = 0; k < holes.length; k++) { var ch = clipPoly(holes[k], holes[k].length >> 1, TX0, TZ0, TX1, TZ1); if (ch) nh.push(ch); }
+        holes = nh;
+      } else {
+        ring = cleanRing(ring);
+        if (!ring) continue;
+        var nh2 = [];
+        for (k = 0; k < holes.length; k++) { var c2 = cleanRing(holes[k]); if (c2) nh2.push(c2); }
+        holes = nh2;
+      }
+      rn = ring.length >> 1;
+      var area = Math.abs(ringArea(ring, rn));
+      for (k = 0; k < holes.length; k++) area -= Math.abs(ringArea(holes[k], holes[k].length >> 1));
+      if (rn < 3 || area < 4) continue;
+      // centroid (area weighted, outer ring) and bounding radius
+      var cxs = 0, czs = 0, as = 0, q, pj = rn - 1;
+      for (q = 0; q < rn; pj = q++) {
+        var cr = ring[pj * 2] * ring[q * 2 + 1] - ring[q * 2] * ring[pj * 2 + 1];
+        as += cr; cxs += (ring[pj * 2] + ring[q * 2]) * cr; czs += (ring[pj * 2 + 1] + ring[q * 2 + 1]) * cr;
+      }
+      var cx, cz;
+      if (Math.abs(as) > 1e-6) { cx = cxs / (3 * as); cz = czs / (3 * as); }
+      else { bbox(ring, rn, BB); cx = (BB[0] + BB[2]) / 2; cz = (BB[1] + BB[3]) / 2; }
+      var rad = 0;
+      for (q = 0; q < rn; q++) { var ddx = ring[q * 2] - cx, ddz = ring[q * 2 + 1] - cz, dd = ddx * ddx + ddz * ddz; if (dd > rad) rad = dd; }
+      rad = Math.sqrt(rad);
+      var h = rh, est = 0;
+      if (rh === 5 && rmin === 0) {
+        est = 1;
+        // long thin footprints without a mapped height are platform canopies, arcades and sheds: keep them low
+        if (area > 150 && area < 0.11 * Math.PI * rad * rad) h = 5.2;
+        else h = estimateHeight(area, cx, cz);
+      }
+      if (h < 3) h = 3;
+      var rec = cells[cellZ(cz) * K + cellX(cx)].b;
+      rec.push(pushCoords(ring, rn * 2), rn, h, rmin, cx, cz, rad, area, est, holes.length);
+      for (k = 0; k < holes.length; k++) rec.push(pushCoords(holes[k], holes[k].length), holes[k].length >> 1);
+    }
+  }
+
+  // ------------------------------------------------------------------ transportation
+  var tf = feats('transportation'), roads = [], areas = [], platforms = [];
+  for (fi = 0; fi < tf.length; fi++) {
+    f = tf[fi];
+    var p = f.props;
+    if (f.type === 3) {
+      var kind = p['class'] === 'bridge' ? 'bridge' : p['class'] === 'pier' ? 'pier' : p.subclass === 'platform' ? 'platform' : 'pedestrian';
+      if (p.brunnel === 'tunnel' || +p.layer < 0 || p.indoor) continue;
+      for (j = 0; j < f.geom.length; j++) {
+        var aw = toWorld(f.geom[j], true);
+        if (aw.length < 6 || ringArea(aw, aw.length >> 1) <= 2) continue;
+        if (kind === 'platform') platforms.push(aw);
+        if (kind === 'platform' && +p.layer > 0) continue; // elevated platforms sit above the flat ground plane
+        areas.push({ ring: aw, kind: kind });
+      }
+      continue;
+    }
+    if (f.type !== 2) continue;
+    var rc = classifyRoad(p);
+    if (!rc) continue;
+    var layer = +p.layer || 0, bridge = p.brunnel === 'bridge', tunnel = p.brunnel === 'tunnel';
+    if (rc.cls === 'path' && (layer < 0 || p.indoor)) tunnel = true;
+    if ((rc.cls === 'rail' || rc.cls === 'transit') && layer < 0) tunnel = true;
+    var oneway = +p.oneway === 1 || +p.oneway === -1;
+    for (j = 0; j < f.geom.length; j++) {
+      var lw = toWorld(f.geom[j], false);
+      if (lw.length < 4) continue;
+      if (+p.oneway === -1) { var rv = []; for (k = lw.length - 2; k >= 0; k -= 2) rv.push(lw[k], lw[k + 1]); lw = rv; }
+      var ci = CLSI[rc.cls];
+      roads.push({
+        pts: lw, n: lw.length >> 1, cum: null, cls: rc.cls, ci: ci, sub: rc.sub, width: rc.width, hw: rc.width / 2,
+        sw: tunnel ? 0 : rc.sidewalk, swSide: rc.swSide, bridge: bridge, tunnel: tunnel, oneway: oneway, layer: layer,
+        name: null, ys: null, elevated: ci === 0 && bridge,
+        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null
+      });
+    }
+  }
+  // elevated motorway polylines get vertices every ≤12 m so decks can follow a height profile
+  for (i = 0; i < roads.length; i++) {
+    var er = roads[i];
+    if (!er.elevated) continue;
+    var dn = [er.pts[0], er.pts[1]];
+    for (j = 1; j < er.n; j++) {
+      var x0 = er.pts[j * 2 - 2], z0 = er.pts[j * 2 - 1], x1 = er.pts[j * 2], z1 = er.pts[j * 2 + 1];
+      var sl = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)), parts = Math.ceil(sl / 12);
+      for (k = 1; k <= parts; k++) dn.push(x0 + (x1 - x0) * k / parts, z0 + (z1 - z0) * k / parts);
+    }
+    er.pts = dn; er.n = dn.length >> 1;
+  }
+  for (i = 0; i < roads.length; i++) roads[i].cum = cumLen(roads[i].pts, roads[i].n);
+
+  // ---- divided roads: OSM maps each direction as its own one-way line. Widen each half so the two
+  //      carriageways meet at the median (the twin runs on the right-hand side under left-hand traffic).
+  (function () {
+    var G = 32, grid = new Map(), segs = [];
+    function eligible(R) { return R.oneway && R.ci >= 1 && R.ci <= 3 && !R.tunnel && R.sub !== 'alley'; }
+    for (var r = 0; r < roads.length; r++) {
+      var R = roads[r];
+      if (!eligible(R)) continue;
+      for (var s = 0; s < R.n - 1; s++) {
+        var ax = R.pts[s * 2], az = R.pts[s * 2 + 1], bx = R.pts[s * 2 + 2], bz = R.pts[s * 2 + 3], id = segs.length / 5;
+        segs.push(ax, az, bx, bz, r);
+        var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
+        for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+          var key = gx * 100003 + gz, l = grid.get(key);
+          if (!l) grid.set(key, l = []);
+          l.push(id);
+        }
+      }
+    }
+    if (!segs.length) return;
+    var widths = [];
+    for (r = 0; r < roads.length; r++) {
+      var R2 = roads[r];
+      if (!eligible(R2) || R2.cum[R2.n - 1] < 12) continue;
+      var L = R2.cum[R2.n - 1], found = [];
+      for (var q = 1; q <= 3; q++) {
+        var p = pointAt(R2.pts, R2.cum, R2.n, L * q / 4), px = p[0], pz = p[1];
+        var p2 = pointAt(R2.pts, R2.cum, R2.n, Math.min(L, L * q / 4 + 2)), ux = p2[0] - px, uz = p2[1] - pz, ul = Math.sqrt(ux * ux + uz * uz);
+        if (ul < 0.01) continue;
+        ux /= ul; uz /= ul;
+        var best = 30, gxc = Math.floor(px / G), gzc = Math.floor(pz / G);
+        for (var ox = -1; ox <= 1; ox++) for (var oz = -1; oz <= 1; oz++) {
+          var l2 = grid.get((gxc + ox) * 100003 + gzc + oz);
+          if (!l2) continue;
+          for (var k = 0; k < l2.length; k++) {
+            var o = l2[k] * 5;
+            if (segs[o + 4] === r) continue;
+            var sx = segs[o], sz = segs[o + 1], ex = segs[o + 2] - sx, ez = segs[o + 3] - sz, el = Math.sqrt(ex * ex + ez * ez);
+            if (el < 0.01 || (ex * ux + ez * uz) / el > -0.75) continue;            // must run the opposite way
+            var t = ((px - sx) * ex + (pz - sz) * ez) / (el * el); t = t < 0 ? 0 : t > 1 ? 1 : t;
+            var dx = sx + ex * t - px, dz = sz + ez * t - pz, d = Math.sqrt(dx * dx + dz * dz);
+            if (d < 3 || dx * -uz + dz * ux < d * 0.8) continue;                   // must lie to the right
+            if (d < best) best = d;
+          }
+        }
+        if (best < 30) found.push(best);
+      }
+      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(17, Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
+    }
+    for (var w = 0; w < widths.length; w += 2) { roads[widths[w]].width = widths[w + 1]; roads[widths[w]].hw = widths[w + 1] / 2; }
+  })();
+
+  // ---- road names: nearest transportation_name segment to the road's midpoint
+  (function () {
+    var nf = feats('transportation_name'), G = 40, grid = new Map(), segs = [], names = [];
+    for (var a = 0; a < nf.length; a++) {
+      var nm = nf[a].props.name;
+      if (!nm || nf[a].type !== 2 || nf[a].props['class'] === 'path') continue;
+      var ni = names.length; names.push(String(nm).split(';')[0]);
+      for (var b = 0; b < nf[a].geom.length; b++) {
+        var w = toWorld(nf[a].geom[b], false);
+        for (var c = 0; c + 3 < w.length; c += 2) {
+          var si = segs.length / 5;
+          segs.push(w[c], w[c + 1], w[c + 2], w[c + 3], ni);
+          var gx0 = Math.floor(Math.min(w[c], w[c + 2]) / G), gx1 = Math.floor(Math.max(w[c], w[c + 2]) / G);
+          var gz0 = Math.floor(Math.min(w[c + 1], w[c + 3]) / G), gz1 = Math.floor(Math.max(w[c + 1], w[c + 3]) / G);
+          if ((gx1 - gx0) * (gz1 - gz0) > 400) continue;
+          for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+            var key = gx * 100003 + gz, l = grid.get(key);
+            if (!l) grid.set(key, l = []);
+            l.push(si);
+          }
+        }
+      }
+    }
+    if (!segs.length) return;
+    for (var r = 0; r < roads.length; r++) {
+      var rd = roads[r];
+      if (rd.ci > 6 && rd.sub !== 'pedestrian') continue;
+      var m = pointAt(rd.pts, rd.cum, rd.n, rd.cum[rd.n - 1] / 2), mx = m[0], mz = m[1];
+      var l2 = grid.get(Math.floor(mx / G) * 100003 + Math.floor(mz / G));
+      if (!l2) continue;
+      var best = 9, bi = -1;
+      for (var q = 0; q < l2.length; q++) {
+        var o = l2[q] * 5, sx = segs[o], sz = segs[o + 1], ex = segs[o + 2] - sx, ez = segs[o + 3] - sz;
+        var t = ((mx - sx) * ex + (mz - sz) * ez) / (ex * ex + ez * ez || 1); t = t < 0 ? 0 : t > 1 ? 1 : t;
+        var dx = mx - sx - ex * t, dz = mz - sz - ez * t, d = dx * dx + dz * dz;
+        if (d < best) { best = d; bi = segs[o + 4]; }
+      }
+      if (bi >= 0) rd.name = names[bi];
+    }
+  })();
+
+  // ---- junction graph over at-grade vehicle roads (service roads excluded: driveways do not break kerbs)
+  var junctions = [];
+  (function () {
+    var G = 24, TOL = 0.6, grid = new Map(), sf = [], sidx = [];
+    var hx = [], hz = [], hf = [], hs = [];
+    for (var r = 0; r < roads.length; r++) {
+      var rd = roads[r];
+      if (!rd.veh) continue;
+      for (var s = 0; s < rd.n - 1; s++) {
+        var id = sf.length; sf.push(r); sidx.push(s);
+        var ax = rd.pts[s * 2], az = rd.pts[s * 2 + 1], bx = rd.pts[s * 2 + 2], bz = rd.pts[s * 2 + 3];
+        var gx0 = Math.floor((Math.min(ax, bx) - TOL) / G), gx1 = Math.floor((Math.max(ax, bx) + TOL) / G);
+        var gz0 = Math.floor((Math.min(az, bz) - TOL) / G), gz1 = Math.floor((Math.max(az, bz) + TOL) / G);
+        for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+          var key = gx * 100003 + gz, l = grid.get(key);
+          if (!l) grid.set(key, l = []);
+          l.push(id);
+        }
+      }
+    }
+    function hit(x, z, ra, sa, rb, sb) { hx.push(x, x); hz.push(z, z); hf.push(ra, rb); hs.push(sa, sb); }
+    function vertexOnSeg(px, pz, pr, pvi, qr, qs, same) {
+      // vertex pvi of road pr against segment qs of road qr
+      var A = roads[pr], B = roads[qr];
+      var ax = B.pts[qs * 2], az = B.pts[qs * 2 + 1], ex = B.pts[qs * 2 + 2] - ax, ez = B.pts[qs * 2 + 3] - az;
+      var L2 = ex * ex + ez * ez; if (L2 < 1e-9) return;
+      var t = ((px - ax) * ex + (pz - az) * ez) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      var dx = px - ax - ex * t, dz = pz - az - ez * t;
+      if (dx * dx + dz * dz > TOL * TOL) return;
+      if (!same) { // different levels only connect end to end
+        var pEnd = pvi === 0 || pvi === A.n - 1;
+        var qEnd = (qs === 0 && t < 0.02) || (qs === B.n - 2 && t > 0.98);
+        if (!pEnd || !qEnd) return;
+      }
+      hit(px, pz, pr, A.cum[pvi], qr, B.cum[qs] + Math.sqrt(L2) * t);
+    }
+    grid.forEach(function (l) {
+      for (var a = 0; a < l.length; a++) for (var b = a + 1; b < l.length; b++) {
+        var ra = sf[l[a]], rb = sf[l[b]];
+        if (ra === rb) continue;
+        var A = roads[ra], B = roads[rb], sa = sidx[l[a]], sb = sidx[l[b]];
+        var a1x = A.pts[sa * 2], a1z = A.pts[sa * 2 + 1], a2x = A.pts[sa * 2 + 2], a2z = A.pts[sa * 2 + 3];
+        var b1x = B.pts[sb * 2], b1z = B.pts[sb * 2 + 1], b2x = B.pts[sb * 2 + 2], b2z = B.pts[sb * 2 + 3];
+        if (Math.max(a1x, a2x) + TOL < Math.min(b1x, b2x) || Math.max(b1x, b2x) + TOL < Math.min(a1x, a2x) ||
+            Math.max(a1z, a2z) + TOL < Math.min(b1z, b2z) || Math.max(b1z, b2z) + TOL < Math.min(a1z, a2z)) continue;
+        var same = A.bridge === B.bridge && A.layer === B.layer;
+        if (same) {
+          var d1x = a2x - a1x, d1z = a2z - a1z, d2x = b2x - b1x, d2z = b2z - b1z, den = d1x * d2z - d1z * d2x;
+          if (Math.abs(den) > 1e-9) {
+            var t = ((b1x - a1x) * d2z - (b1z - a1z) * d2x) / den, u = ((b1x - a1x) * d1z - (b1z - a1z) * d1x) / den;
+            if (t > 0 && t < 1 && u > 0 && u < 1) {
+              hit(a1x + d1x * t, a1z + d1z * t, ra, A.cum[sa] + Math.sqrt(d1x * d1x + d1z * d1z) * t, rb, B.cum[sb] + Math.sqrt(d2x * d2x + d2z * d2z) * u);
+              continue;
+            }
+          }
+        }
+        vertexOnSeg(a1x, a1z, ra, sa, rb, sb, same); vertexOnSeg(a2x, a2z, ra, sa + 1, rb, sb, same);
+        vertexOnSeg(b1x, b1z, rb, sb, ra, sa, same); vertexOnSeg(b2x, b2z, rb, sb + 1, ra, sa, same);
+      }
+    });
+    // cluster hits
+    var cg = new Map(), CS = 1.2, clusters = [];
+    for (var h = 0; h < hx.length; h++) {
+      var x = hx[h], z = hz[h], gx2 = Math.floor(x / CS), gz2 = Math.floor(z / CS), found = null;
+      for (var ox = -1; ox <= 1 && !found; ox++) for (var oz = -1; oz <= 1 && !found; oz++) {
+        var cl = cg.get((gx2 + ox) * 100003 + gz2 + oz);
+        if (cl) for (var q = 0; q < cl.length; q++) { var c = cl[q]; if ((c.x - x) * (c.x - x) + (c.z - z) * (c.z - z) < 1.0) { found = c; break; } }
+      }
+      if (!found) {
+        found = { x: x, z: z, it: [] }; clusters.push(found);
+        var k2 = gx2 * 100003 + gz2, l3 = cg.get(k2);
+        if (!l3) cg.set(k2, l3 = []);
+        l3.push(found);
+      }
+      var dup = false;
+      for (var e = 0; e < found.it.length; e += 2) if (found.it[e] === hf[h] && Math.abs(found.it[e + 1] - hs[h]) < 2.5) { dup = true; break; }
+      if (!dup) found.it.push(hf[h], hs[h]);
+    }
+    for (var ci2 = 0; ci2 < clusters.length; ci2++) {
+      var cl2 = clusters[ci2], arms = [];
+      for (var e2 = 0; e2 < cl2.it.length; e2 += 2) {
+        var R = roads[cl2.it[e2]], s2 = cl2.it[e2 + 1], len = R.cum[R.n - 1];
+        for (var dir = -1; dir <= 1; dir += 2) {
+          var avail = dir > 0 ? len - s2 : s2;
+          if (avail < 1.2) continue;
+          var pp = pointAt(R.pts, R.cum, R.n, s2 + dir * Math.min(8, avail));
+          var dx = pp[0] - cl2.x, dz = pp[1] - cl2.z, dl = Math.sqrt(dx * dx + dz * dz);
+          if (dl < 0.5) continue;
+          arms.push({ r: cl2.it[e2], s: s2, dir: dir, dx: dx / dl, dz: dz / dl, ang: Math.atan2(dz, dx), avail: avail, hw: R.hw, cutR: 0, cutL: 0 });
+        }
+      }
+      if (arms.length < 3) continue;
+      arms.sort(function (a, b) { return a.ang - b.ang; });
+      // drop near-duplicate arms (overlapping ways)
+      for (var q2 = arms.length - 1; q2 > 0; q2--) if (arms[q2].ang - arms[q2 - 1].ang < 0.06) arms.splice(roads[arms[q2].r].hw > roads[arms[q2 - 1].r].hw ? q2 - 1 : q2, 1);
+      if (arms.length < 3) continue;
+      junctions.push({ x: cl2.x, z: cl2.z, arms: arms });
+    }
+  })();
+
+  // ---- sidewalk cuts, corner patches, stop lines
+  var patches = [], stops = [], jboxes = [];
+  function swOn(R, side) { // side: +1 left of feature direction, -1 right
+    if (R.sw <= 0) return 0;
+    if (R.swSide === 1 && side < 0) return 0;
+    return R.sw;
+  }
+  function addCut(R, side, s0, s1) {
+    var key = side > 0 ? 'cutL' : 'cutR';
+    if (!R[key]) R[key] = [];
+    R[key].push(s0, s1);
+  }
+  for (i = 0; i < junctions.length; i++) {
+    var J = junctions[i], na = J.arms.length, nMajor = 0;
+    for (j = 0; j < na; j++) if (roads[J.arms[j].r].ci <= 4) nMajor++;
+    for (j = 0; j < na; j++) {
+      var A = J.arms[j], B = J.arms[(j + 1) % na];
+      var th = B.ang - A.ang; if (th <= 0) th += Math.PI * 2;
+      if (th > 2.88) continue; // straight-through side: no corner
+      var RA = roads[A.r], RB = roads[B.r];
+      var sideA = -A.dir, sideB = B.dir; // A's right side, B's left side, expressed relative to feature direction
+      var swA = swOn(RA, sideA), swB = swOn(RB, sideB);
+      var hwA = RA.hw, hwB = RB.hw, WA = hwA + swA, WB = hwB + swB;
+      var sn = Math.sin(th), cs = Math.cos(th), tight = th < 0.35;
+      if (sn < 0.34) sn = 0.34;
+      var tA = (hwB + hwA * cs) / sn, tB = (hwA + hwB * cs) / sn, TA = (WB + WA * cs) / sn, TB = (WA + WB * cs) / sn;
+      var cutA = Math.min(30, Math.max(TA, tA, 0.3)), cutB = Math.min(30, Math.max(TB, tB, 0.3));
+      A.cutR = cutA; B.cutL = cutB;
+      if (swA > 0) addCut(RA, sideA, A.dir > 0 ? A.s : A.s - cutA, A.dir > 0 ? A.s + cutA : A.s);
+      if (swB > 0) addCut(RB, sideB, B.dir > 0 ? B.s : B.s - cutB, B.dir > 0 ? B.s + cutB : B.s);
+      if ((swA > 0 || swB > 0) && !tight && cutA < 29 && cutB < 29 && cutA <= A.avail + 0.5 && cutB <= B.avail + 0.5 && inTile(J.x, J.z)) {
+        var nAx = -A.dz, nAz = A.dx, nBx = B.dz, nBz = -B.dx;
+        patches.push(
+          J.x + A.dx * tA + nAx * hwA, J.z + A.dz * tA + nAz * hwA,       // kerb corner
+          J.x + A.dx * cutA + nAx * hwA, J.z + A.dz * cutA + nAz * hwA,   // kerb along A
+          J.x + A.dx * cutA + nAx * WA, J.z + A.dz * cutA + nAz * WA,     // outer along A
+          J.x + A.dx * TA + nAx * WA, J.z + A.dz * TA + nAz * WA,         // outer corner
+          J.x + B.dx * cutB + nBx * WB, J.z + B.dz * cutB + nBz * WB,     // outer along B
+          J.x + B.dx * cutB + nBx * hwB, J.z + B.dz * cutB + nBz * hwB    // kerb along B
+        );
+      }
+    }
+    var jr = 0;
+    for (j = 0; j < na; j++) { var ja = J.arms[j]; jr = Math.max(jr, ja.cutR, ja.cutL, ja.hw); }
+    jboxes.push(J.x, J.z, Math.min(jr, 24) + 0.6);
+    // stop lines (left-hand traffic: the approaching lane is on the right of the outward arm direction)
+    if (nMajor >= 1 && inTile(J.x, J.z)) {
+      var signal = nMajor >= 3;
+      for (j = 0; j < na; j++) {
+        var M = J.arms[j], RM = roads[M.r];
+        if (RM.ci === 0) continue;
+        if (!signal && RM.ci <= 4) continue;       // priority road keeps flowing at unsignalised side-street junctions
+        if (RM.oneway && M.dir > 0) continue;      // traffic only leaves the junction on this arm
+        var dS = Math.max(M.cutR, M.cutL, 2) + (signal && RM.ci <= 4 ? 5.2 : 1.0);
+        if (dS + 2 > M.avail) continue;
+        var px = J.x + M.dx * dS, pz = J.z + M.dz * dS, rx = -M.dz, rz = M.dx;
+        var o0 = RM.oneway ? -(RM.hw - 0.35) : 0.2, o1 = RM.hw - 0.35;
+        stops.push(px + rx * o0, pz + rz * o0, px + rx * o1, pz + rz * o1);
+      }
+    }
+  }
+
+  // ---- nodes for the data contract (deduplicated, ≥3 arms)
+  (function () {
+    var list = [];
+    for (var a = 0; a < junctions.length; a++) {
+      var J = junctions[a];
+      if (!inTile(J.x, J.z)) continue;
+      var sc = 0, major = false;
+      for (var b = 0; b < J.arms.length; b++) { var R = roads[J.arms[b].r]; sc += R.width + R.sw; if (R.ci >= 1 && R.ci <= 4) major = true; }
+      list.push({ J: J, sc: sc, major: major });
+    }
+    list.sort(function (a, b) { return b.sc - a.sc; });
+    var G = 12, grid = new Map();
+    for (var c = 0; c < list.length; c++) {
+      var J2 = list[c].J, gx = Math.floor(J2.x / G), gz = Math.floor(J2.z / G), clash = false;
+      for (var ox = -1; ox <= 1 && !clash; ox++) for (var oz = -1; oz <= 1 && !clash; oz++) {
+        var l = grid.get((gx + ox) * 100003 + gz + oz);
+        if (l) for (var q = 0; q < l.length; q++) if ((l[q].x - J2.x) * (l[q].x - J2.x) + (l[q].z - J2.z) * (l[q].z - J2.z) < 144) { clash = true; break; }
+      }
+      if (clash) continue;
+      var key = gx * 100003 + gz, l2 = grid.get(key);
+      if (!l2) grid.set(key, l2 = []);
+      l2.push(J2);
+      var rec = cells[cellZ(J2.z) * K + cellX(J2.x)].n;
+      rec.push(J2.x, J2.z, list[c].major ? 1 : 0, J2.arms.length);
+      for (var d = 0; d < J2.arms.length; d++) { var ar = J2.arms[d], R2 = roads[ar.r]; rec.push(ar.dx, ar.dz, R2.width, R2.sw, R2.ci); }
+    }
+  })();
+
+  // ---- segment grids shared by the viaduct profile and the railway pass
+  function SegGrid(G) { this.G = G; this.m = new Map(); this.s = []; }
+  SegGrid.prototype.add = function (ax, az, bx, bz, r) {
+    var G = this.G, id = this.s.length / 5;
+    this.s.push(ax, az, bx, bz, r);
+    var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
+    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+      var key = gx * 100003 + gz, l = this.m.get(key);
+      if (!l) this.m.set(key, l = []);
+      l.push(id);
+    }
+  };
+  SegGrid.prototype.addRoad = function (R, r) { for (var q = 0; q < R.n - 1; q++) this.add(R.pts[q * 2], R.pts[q * 2 + 1], R.pts[q * 2 + 2], R.pts[q * 2 + 3], r); };
+  // calls fn(segOffset) once for every stored segment whose grid cells touch the box
+  SegGrid.prototype.each = function (x0, z0, x1, z1, fn) {
+    var G = this.G, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = (gx1 > gx0 || gz1 > gz0) ? {} : null;
+    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+      var l = this.m.get(gx * 100003 + gz);
+      if (!l) continue;
+      for (var q = 0; q < l.length; q++) {
+        if (seen) { if (seen[l[q]]) continue; seen[l[q]] = 1; }
+        fn(l[q] * 5);
+      }
+    }
+  };
+  // proper intersection of segment a with segment b: returns the parameter along a (0..1) or -1; IU receives the parameter along b
+  var IU = 0;
+  function segHit(ax, az, bx, bz, cx, cz, dx, dz) {
+    var d1x = bx - ax, d1z = bz - az, d2x = dx - cx, d2z = dz - cz, den = d1x * d2z - d1z * d2x;
+    if (Math.abs(den) < 1e-9) return -1;
+    var t = ((cx - ax) * d2z - (cz - az) * d2x) / den, u = ((cx - ax) * d1z - (cz - az) * d1x) / den;
+    if (t < 0 || t > 1 || u < 0 || u > 1) return -1;
+    IU = u;
+    return t;
+  }
+  function segDist(px, pz, ax, az, bx, bz) {
+    var ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez, t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    var dx = px - ax - ex * t, dz = pz - az - ez * t;
+    return Math.sqrt(dx * dx + dz * dz);
+  }
+  // everything that lies on the ground and must keep clear headroom / may not be fenced over
+  var surface = new SegGrid(24);
+  for (i = 0; i < roads.length; i++) {
+    var sr = roads[i];
+    if (sr.tunnel || sr.elevated) continue;
+    if (sr.ci <= 6 || sr.ci >= 8) surface.addRoad(sr, i);
+  }
+
+  // ---- elevated motorway height profile. A viaduct only comes down where its free end really joins a road on the
+  //      ground (on/off ramps); ends that merely stop in the data keep their height. Ramps are shortened so the deck
+  //      has full headroom before the first street or track that passes underneath.
+  (function () {
+    var el = [];
+    for (var a = 0; a < roads.length; a++) if (roads[a].elevated) el.push(roads[a]);
+    if (!el.length) return;
+    var G = 2, grid = new Map(), land = new Map(), RAMP = 70, CLEAR = 0.57; // CLEAR: share of a ramp below 4.5 m headroom
+    function put(m, x, z, v) { var key = Math.floor(x / G) * 100003 + Math.floor(z / G), l = m.get(key); if (!l) m.set(key, l = []); l.push(x, z, v); }
+    for (a = 0; a < el.length; a++) for (var b = 0; b < el[a].n; b++) put(grid, el[a].pts[b * 2], el[a].pts[b * 2 + 1], a);
+    for (a = 0; a < roads.length; a++) {
+      var lr = roads[a];
+      if (lr.elevated || lr.ci > 6) continue;
+      for (b = 0; b < lr.n; b++) put(land, lr.pts[b * 2], lr.pts[b * 2 + 1], a);
+    }
+    function near(m, x, z, self, rad) {
+      var gx = Math.floor(x / G), gz = Math.floor(z / G), span = Math.ceil(rad / G);
+      for (var ox = -span; ox <= span; ox++) for (var oz = -span; oz <= span; oz++) {
+        var l = m.get((gx + ox) * 100003 + gz + oz);
+        if (l) for (var q = 0; q < l.length; q += 3) if (l[q + 2] !== self && (l[q] - x) * (l[q] - x) + (l[q + 1] - z) * (l[q + 1] - z) < rad * rad) return true;
+      }
+      return false;
+    }
+    // endpoint clusters → distance from the nearest landing, relaxed through the chain of viaduct pieces
+    var epKey = new Map(), dist = [], scale = [], members = [];
+    function ep(x, z) {
+      var gx = Math.round(x / 1.5), gz = Math.round(z / 1.5);
+      for (var ox = -1; ox <= 1; ox++) for (var oz = -1; oz <= 1; oz++) { var v = epKey.get((gx + ox) * 100003 + gz + oz); if (v !== undefined) return v; }
+      var id = dist.length; dist.push(Infinity); scale.push(1); members.push([]); epKey.set(gx * 100003 + gz, id); return id;
+    }
+    for (a = 0; a < el.length; a++) {
+      var R = el[a], n = R.n;
+      R.e0 = ep(R.pts[0], R.pts[1]); R.e1 = ep(R.pts[n * 2 - 2], R.pts[n * 2 - 1]);
+      members[R.e0].push(a); if (R.e1 !== R.e0) members[R.e1].push(a);
+    }
+    // distance along the viaduct from endpoint cluster `e` to the first ground-level way crossing underneath (≤ budget)
+    function firstCrossing(e, from, travelled, budget, depth) {
+      var best = Infinity, list = members[e];
+      for (var q = 0; q < list.length; q++) {
+        if (list[q] === from) continue;
+        var R = el[list[q]], fwd = R.e0 === e, L = R.cum[R.n - 1], hitAt = Infinity;
+        for (var sgi = 0; sgi < R.n - 1 && hitAt === Infinity; sgi++) {
+          var k = fwd ? sgi : R.n - 2 - sgi;
+          var ax = R.pts[k * 2], az = R.pts[k * 2 + 1], bx = R.pts[k * 2 + 2], bz = R.pts[k * 2 + 3];
+          var s0 = fwd ? R.cum[k] : L - R.cum[k + 1], sl = R.cum[k + 1] - R.cum[k];
+          if (travelled + s0 > budget) break;
+          surface.each(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), function (o) {
+            var S = surface.s, t = segHit(ax, az, bx, bz, S[o], S[o + 1], S[o + 2], S[o + 3]);
+            if (t < 0) return;
+            var W = roads[S[o + 4]], d = travelled + s0 + (fwd ? t : 1 - t) * sl;
+            if (d < 12) return; // the road the ramp merges into
+            d -= W.ci >= 8 ? 2.5 : W.hw + W.sw;
+            if (d < hitAt) hitAt = d;
+          });
+        }
+        if (hitAt < best) best = hitAt;
+        else if (hitAt === Infinity && depth < 4 && travelled + L < budget) {
+          var d2 = firstCrossing(fwd ? R.e1 : R.e0, list[q], travelled + L, budget, depth + 1);
+          if (d2 < best) best = d2;
+        }
+      }
+      return best;
+    }
+    var m = 20; // ends close to the data edge continue in the neighbouring tile
+    function inner(x, z) { return x > TX0 - m && x < TX1 + m && z > TZ0 - m && z < TZ1 + m; }
+    for (a = 0; a < el.length; a++) {
+      var R1 = el[a], n1 = R1.n;
+      for (var end = 0; end < 2; end++) {
+        var ex = end ? R1.pts[n1 * 2 - 2] : R1.pts[0], ez = end ? R1.pts[n1 * 2 - 1] : R1.pts[1], e = end ? R1.e1 : R1.e0;
+        if (!inner(ex, ez) || near(grid, ex, ez, a, 1.5) || !near(land, ex, ez, -1, 3)) continue;
+        var dc = firstCrossing(e, -1, 0, RAMP * CLEAR, 0), sc = 1;
+        if (dc < RAMP * CLEAR) sc = RAMP / Math.max(24, dc / CLEAR);
+        if (dist[e] !== 0 || sc > scale[e]) { dist[e] = 0; scale[e] = sc; }
+      }
+    }
+    for (var it = 0; it < 8; it++) {
+      var ch = false;
+      for (a = 0; a < el.length; a++) {
+        var R2 = el[a], L = R2.cum[R2.n - 1];
+        if (dist[R2.e0] + L * scale[R2.e0] < dist[R2.e1]) { dist[R2.e1] = dist[R2.e0] + L * scale[R2.e0]; scale[R2.e1] = scale[R2.e0]; ch = true; }
+        if (dist[R2.e1] + L * scale[R2.e1] < dist[R2.e0]) { dist[R2.e0] = dist[R2.e1] + L * scale[R2.e1]; scale[R2.e0] = scale[R2.e1]; ch = true; }
+      }
+      if (!ch) break;
+    }
+    for (a = 0; a < el.length; a++) {
+      var R3 = el[a], L3 = R3.cum[R3.n - 1], d0 = dist[R3.e0], d1 = dist[R3.e1], s0 = scale[R3.e0], s1 = scale[R3.e1];
+      R3.ys = new Float32Array(R3.n);
+      for (var v = 0; v < R3.n; v++) {
+        var d = Math.min(d0 + R3.cum[v] * s0, d1 + (L3 - R3.cum[v]) * s1), t = d >= RAMP ? 1 : d / RAMP;
+        R3.ys[v] = ELEV_Y * (t * t * (3 - 2 * t)) + 0.35 * (1 - t);
+      }
+    }
+  })();
+
+  // ---- railways on the ground: fences along the outer edge of the track bed (open where a street or path crosses,
+  //      beside platforms and between parallel tracks) and paved plates at the crossings
+  var fences = [], plates = [], guards = [];
+  (function () {
+    var rails = [], OFF = 2.15, STEP = 2.5, a, q;
+    for (a = 0; a < roads.length; a++) { var R = roads[a]; if (R.ci >= 8 && !R.tunnel && R.sub !== 'tram') rails.push(a); }
+    if (!rails.length) return;
+    var tracks = new SegGrid(16), ways = new SegGrid(24), plat = new SegGrid(16);
+    for (a = 0; a < roads.length; a++) {
+      var W = roads[a];
+      if (W.ci >= 8) { if (!W.tunnel) tracks.addRoad(W, a); continue; }
+      if (W.elevated) continue;
+      if (W.ci === 7) {
+        if (W.sub === 'platform') { plat.addRoad(W, a); continue; }
+        if (W.tunnel) continue;
+      } else if (W.tunnel && (W.ci === 0 || W.cum[W.n - 1] > 150)) continue; // long road tunnels pass far below the tracks
+      ways.addRoad(W, a); // short underpasses of streets count as crossings, so they stay passable on foot
+    }
+    var pbb = platforms.map(function (r) { return bbox(r, r.length >> 1, [0, 0, 0, 0]); });
+    function onPlatform(x, z) {
+      for (var k = 0; k < platforms.length; k++) {
+        var b = pbb[k];
+        if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
+        if (pointInRing(platforms[k], platforms[k].length >> 1, x, z)) return true;
+      }
+      var hit = false;
+      plat.each(x - 2.2, z - 2.2, x + 2.2, z + 2.2, function (o) { var S = plat.s; if (!hit && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < roads[S[o + 4]].hw + 0.5) hit = true; });
+      return hit;
+    }
+    function trackBeside(px, pz, ux, uz, sx, sz, self) {
+      var hit = false;
+      tracks.each(px - 8, pz - 8, px + 8, pz + 8, function (o) {
+        var S = tracks.s;
+        if (hit || S[o + 4] === self) return;
+        var ax = S[o], az = S[o + 1], ex = S[o + 2] - ax, ez = S[o + 3] - az, l2 = ex * ex + ez * ez;
+        var t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        var vx = ax + ex * t - px, vz = az + ez * t - pz, lat = vx * sx + vz * sz;
+        if (lat > 0.3 && lat < 7.5 && Math.abs(vx * ux + vz * uz) < 2.5) hit = true;
+      });
+      return hit;
+    }
+    // pass 1: every place where a street or path crosses a track → opening radius along the track + a paved plate
+    var xs = [], xg = new Map(), XG = 32;
+    for (var ri = 0; ri < rails.length; ri++) {
+      var R1 = roads[rails[ri]];
+      for (var sg = 0; sg < R1.n - 1; sg++) {
+        (function (ax, az, bx, bz) {
+          var sl = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+          if (sl < 1e-6) return;
+          ways.each(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), function (o) {
+            var S = ways.s, t = segHit(ax, az, bx, bz, S[o], S[o + 1], S[o + 2], S[o + 3]);
+            if (t < 0) return;
+            var W = roads[S[o + 4]], wx = S[o + 2] - S[o], wz = S[o + 3] - S[o + 1], wl = Math.sqrt(wx * wx + wz * wz);
+            if (wl < 1e-6) return;
+            wx /= wl; wz /= wl;
+            var ux = (bx - ax) / sl, uz = (bz - az) / sl, sn = Math.abs(ux * wz - uz * wx), cs = Math.abs(ux * wx + uz * wz);
+            if (sn < 0.2) sn = 0.2;
+            var half = W.hw + (W.ci <= 6 ? W.sw : 0) + 0.6, ix = ax + (bx - ax) * t, iz = az + (bz - az) * t;
+            var id = xs.length / 7, key = Math.floor(ix / XG) * 100003 + Math.floor(iz / XG), l = xg.get(key);
+            xs.push(ix, iz, Math.min(14, (half + OFF * cs) / sn + 0.3), ux, uz, rails[ri], S[o + 4]);
+            if (!l) xg.set(key, l = []);
+            l.push(id);
+            if (inTile(ix, iz)) plates.push(ix, iz, wx, wz, W.hw, Math.min(9, 1.95 / sn), W.ci <= 6 ? 0 : 1);
+          });
+        })(R1.pts[sg * 2], R1.pts[sg * 2 + 1], R1.pts[sg * 2 + 2], R1.pts[sg * 2 + 3]);
+      }
+    }
+    function inOpening(x, z, slack, skipWay) {
+      var gx = Math.floor(x / XG), gz = Math.floor(z / XG);
+      for (var ox = -2; ox <= 2; ox++) for (var oz = -2; oz <= 2; oz++) {
+        var l = xg.get((gx + ox) * 100003 + gz + oz);
+        if (!l) continue;
+        for (var k = 0; k < l.length; k++) {
+          var o = l[k] * 7, dx = xs[o] - x, dz = xs[o + 1] - z, g = xs[o + 2] - slack;
+          if (xs[o + 6] !== skipWay && dx * dx + dz * dz < g * g) return true;
+        }
+      }
+      return false;
+    }
+    function onWay(x, z) {
+      var hit = false;
+      ways.each(x - 12.5, z - 12.5, x + 12.5, z + 12.5, function (o) { var S = ways.s, W = roads[S[o + 4]]; if (!hit && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < W.hw + (W.ci <= 6 ? W.sw : 0) + 0.3) hit = true; });
+      return hit;
+    }
+    function onTrack(x, z) {
+      var hit = false;
+      tracks.each(x - 1, z - 1, x + 1, z + 1, function (o) { var S = tracks.s; if (!hit && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < 1) hit = true; });
+      return hit;
+    }
+    // pass 2: fences
+    for (ri = 0; ri < rails.length; ri++) {
+      var R2 = roads[rails[ri]], L = R2.cum[R2.n - 1];
+      if (L < 1) continue;
+      var m = Math.max(1, Math.ceil(L / STEP)), st = L / m;
+      for (var side = -1; side <= 1; side += 2) {
+        var run = [];
+        for (var k = 0; k <= m; k++) {
+          var s = k * st, pa = pointAt(R2.pts, R2.cum, R2.n, Math.max(0, s - 0.6)), pax = pa[0], paz = pa[1];
+          var pb = pointAt(R2.pts, R2.cum, R2.n, Math.min(L, s + 0.6)), ux = pb[0] - pax, uz = pb[1] - paz, ul = Math.sqrt(ux * ux + uz * uz);
+          var pp = pointAt(R2.pts, R2.cum, R2.n, s), px = pp[0], pz = pp[1], on = ul > 1e-6;
+          if (on) {
+            ux /= ul; uz /= ul;
+            var sx = uz * side, sz = -ux * side, qx = px + sx * OFF, qz = pz + sz * OFF;
+            if (inOpening(px, pz, 0, -1) || trackBeside(px, pz, ux, uz, sx, sz, rails[ri]) || onWay(qx, qz) || onPlatform(qx, qz) || onPlatform(qx + sx * 1.3, qz + sz * 1.3)) on = false;
+            if (on) run.push(qx, qz);
+          }
+          if (!on || k === m) {
+            if (run.length >= 6) fences.push(run);
+            run = [];
+          }
+        }
+      }
+    }
+    // pass 3: at both ends of every opening an unseen barrier closes the track bed between the fence ends, so a
+    // crossing leads across the line and not onto it
+    for (var xi = 0; xi < xs.length; xi += 7) {
+      var cx = xs[xi], cz = xs[xi + 1], g = xs[xi + 2], vx = xs[xi + 3], vz = xs[xi + 4], self = xs[xi + 5];
+      for (var dir = -1; dir <= 1; dir += 2) {
+        var gx = cx + vx * g * dir, gz = cz + vz * g * dir;
+        if (!onTrack(gx, gz) || inOpening(gx, gz, 0.2, xs[xi + 6])) continue;
+        var ext0 = trackBeside(gx, gz, vx, vz, -vz, vx, self) ? 3.9 : OFF, ext1 = trackBeside(gx, gz, vx, vz, vz, -vx, self) ? 3.9 : OFF;
+        var line = [], bestRun = null, STEPS = 6;
+        for (var wi = 0; wi <= STEPS; wi++) {
+          var w = -ext0 + (ext0 + ext1) * wi / STEPS, lx = gx + vz * w, lz = gz - vx * w;
+          if (onWay(lx, lz)) { if (line.length >= 4 && (!bestRun || line.length > bestRun.length)) bestRun = line; line = []; continue; }
+          // where the barrier meets a fence line it turns along it for one fence step, so no slot is left at the corner
+          var tx = lx + vx * dir * (STEP + 0.4), tz = lz + vz * dir * (STEP + 0.4);
+          var turn = ((wi === 0 && ext0 === OFF) || (wi === STEPS && ext1 === OFF)) && !onWay(tx, tz) && !inOpening(tx - vz * w, tz + vx * w, 0, xs[xi + 6]);
+          if (turn && wi === 0) line.push(tx, tz);
+          line.push(lx, lz);
+          if (turn && wi === STEPS) line.push(tx, tz);
+        }
+        if (line.length >= 4 && (!bestRun || line.length > bestRun.length)) bestRun = line;
+        if (bestRun) guards.push(bestRun);
+      }
+    }
+  })();
+
+  // ---- bucket roads (clipped per cell)
+  var pieces = [];
+  function forCells(x0, z0, x1, z1, fn) {
+    if (x1 <= TX0 || x0 >= TX1 || z1 <= TZ0 || z0 >= TZ1) return;
+    var c0 = cellX(x0), c1 = cellX(x1), r0 = cellZ(z0), r1 = cellZ(z1);
+    for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) fn(c, r);
+  }
+  for (i = 0; i < roads.length; i++) {
+    (function (R) {
+      bbox(R.pts, R.n, BB);
+      var flags = (R.bridge ? 1 : 0) | (R.tunnel ? 2 : 0) | (R.oneway ? 4 : 0) | (R.elevated ? 8 : 0);
+      var ci = S(R.cls), si = S(R.sub), ni = R.name ? S(R.name) : 0;
+      forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
+        pieces.length = 0;
+        clipLine(R.pts, R.n, R.ys, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
+        for (var q = 0; q < pieces.length; q++) {
+          var pc = pieces[q].p, m = pc.length >> 1, len = 0;
+          for (var v = 1; v < m; v++) len += Math.sqrt((pc[v * 2] - pc[v * 2 - 2]) * (pc[v * 2] - pc[v * 2 - 2]) + (pc[v * 2 + 1] - pc[v * 2 - 1]) * (pc[v * 2 + 1] - pc[v * 2 - 1]));
+          if (len < 0.05) continue;
+          cells[r * K + c].r.push(pushCoords(pc, m * 2), m, ci, si, R.width, R.sw, flags, R.layer, ni, len, R.swSide, pieces[q].y ? pushY(pieces[q].y, m) : -1);
+        }
+      });
+      // sidewalk strips: centreline runs between junction cuts, one record per side
+      if (R.sw > 0) {
+        var L = R.cum[R.n - 1];
+        for (var side = 1; side >= -1; side -= 2) {
+          if (swOn(R, side) <= 0) continue;
+          var cuts = side > 0 ? R.cutL : R.cutR, iv = [];
+          if (cuts) for (var a = 0; a < cuts.length; a += 2) iv.push([Math.max(0, cuts[a]), Math.min(L, cuts[a + 1])]);
+          iv.sort(function (p1, p2) { return p1[0] - p2[0]; });
+          var pos = 0, keep = [];
+          for (a = 0; a < iv.length; a++) { if (iv[a][0] > pos + 0.4) keep.push(pos, iv[a][0]); if (iv[a][1] > pos) pos = iv[a][1]; }
+          if (L > pos + 0.4) keep.push(pos, L);
+          for (a = 0; a < keep.length; a += 2) {
+            var sub = (keep[a] <= 0 && keep[a + 1] >= L) ? R.pts : sliceLine(R.pts, R.cum, R.n, keep[a], keep[a + 1]);
+            var sn = sub.length >> 1;
+            bbox(sub, sn, BB);
+            (function (sub, sn, side) {
+              forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
+                pieces.length = 0;
+                clipLine(sub, sn, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
+                for (var q = 0; q < pieces.length; q++) {
+                  var pc = pieces[q].p;
+                  if (pc.length < 4) continue;
+                  cells[r * K + c].wk.push(pushCoords(pc, pc.length), pc.length >> 1, R.hw, R.sw, side);
+                }
+              });
+            })(sub, sn, side);
+          }
+        }
+      }
+    })(roads[i]);
+  }
+  for (i = 0; i < fences.length + guards.length; i++) {
+    (function (fl, kind) {
+      var fn = fl.length >> 1;
+      bbox(fl, fn, BB);
+      forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
+        pieces.length = 0;
+        clipLine(fl, fn, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
+        for (var q = 0; q < pieces.length; q++) {
+          var pc = pieces[q].p;
+          if (pc.length >= 4) cells[r * K + c][kind].push(pushCoords(pc, pc.length), pc.length >> 1);
+        }
+      });
+    })(i < fences.length ? fences[i] : guards[i - fences.length], i < fences.length ? 'fn' : 'gd');
+  }
+  for (i = 0; i < plates.length; i += 7) {
+    var xcell = cells[cellZ(plates[i + 1]) * K + cellX(plates[i])].xr;
+    for (j = 0; j < 7; j++) xcell.push(plates[i + j]);
+  }
+  for (i = 0; i < patches.length; i += 12) {
+    var pcell = cells[cellZ(patches[i + 1]) * K + cellX(patches[i])].pt;
+    for (j = 0; j < 12; j++) pcell.push(patches[i + j]);
+  }
+  for (i = 0; i < jboxes.length; i += 3) {
+    (function (x, z, r) {
+      forCells(x - r - 1, z - r - 1, x + r + 1, z + r + 1, function (c, rr) { cells[rr * K + c].jx.push(x, z, r); });
+    })(jboxes[i], jboxes[i + 1], jboxes[i + 2]);
+  }
+  for (i = 0; i < stops.length; i += 4) {
+    var mxs = (stops[i] + stops[i + 2]) / 2, mzs = (stops[i + 1] + stops[i + 3]) / 2;
+    if (!inTile(mxs, mzs)) continue;
+    cells[cellZ(mzs) * K + cellX(mxs)].st.push(stops[i], stops[i + 1], stops[i + 2], stops[i + 3]);
+  }
+
+  // ---- polygons clipped per cell
+  function bucketPoly(ring, key, extra) {
+    var n = ring.length >> 1;
+    bbox(ring, n, BB);
+    var bx0 = BB[0], bz0 = BB[1], bx1 = BB[2], bz1 = BB[3];
+    forCells(bx0, bz0, bx1, bz1, function (c, r) {
+      var out;
+      if (bx0 >= xb[c] && bx1 <= xb[c + 1] && bz0 >= zb[r] && bz1 <= zb[r + 1]) out = cleanRing(ring);
+      else out = clipPoly(ring, n, xb[c], zb[r], xb[c + 1], zb[r + 1]);
+      if (!out) return;
+      var m = out.length >> 1;
+      if (Math.abs(ringArea(out, m)) < 1.5) return;
+      var rec = cells[r * K + c][key];
+      rec.push(pushCoords(out, m * 2), m);
+      if (extra !== undefined) rec.push(extra);
+    });
+  }
+  for (i = 0; i < areas.length; i++) bucketPoly(areas[i].ring, 'ar', S(areas[i].kind));
+
+  // water polygons (outer rings + island holes)
+  var wf = feats('water'), waterRings = [];
+  for (fi = 0; fi < wf.length; fi++) {
+    f = wf[fi];
+    if (f.type !== 3 || f.props.brunnel === 'tunnel') continue;
+    for (j = 0; j < f.geom.length; j++) {
+      if (f.geom[j].length < 6) continue;
+      var wr = toWorld(f.geom[j], true), wa = ringArea(wr, wr.length >> 1);
+      if (wr.length < 6) continue;
+      if (wa > 0) { bucketPoly(wr, 'w'); waterRings.push(wr); }
+      else if (wa < 0) bucketPoly(wr, 'wh');
+    }
+  }
+  // small waterways without a mapped water area become narrow water ribbons
+  var wwf = feats('waterway');
+  var WWW = { river: 6, canal: 5, stream: 2.4 };
+  var wbb = waterRings.map(function (r) { return bbox(r, r.length >> 1, [0, 0, 0, 0]); });
+  function inWater(x, z) {
+    for (var q = 0; q < waterRings.length; q++) {
+      var b = wbb[q];
+      if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
+      if (pointInRing(waterRings[q], waterRings[q].length >> 1, x, z)) return true;
+    }
+    return false;
+  }
+  function ribbonRing(pts, hw) {
+    var n = pts.length >> 1, L = [], R = [];
+    for (var q = 0; q < n; q++) {
+      var ax = pts[Math.max(0, q - 1) * 2], az = pts[Math.max(0, q - 1) * 2 + 1], bx = pts[Math.min(n - 1, q + 1) * 2], bz = pts[Math.min(n - 1, q + 1) * 2 + 1];
+      var dx = bx - ax, dz = bz - az, dl = Math.sqrt(dx * dx + dz * dz) || 1;
+      dx /= dl; dz /= dl;
+      L.push(pts[q * 2] + dz * hw, pts[q * 2 + 1] - dx * hw);
+      R.push(pts[q * 2] - dz * hw, pts[q * 2 + 1] + dx * hw);
+    }
+    var ring = L.slice();
+    for (q = n - 1; q >= 0; q--) ring.push(R[q * 2], R[q * 2 + 1]);
+    if (ringArea(ring, ring.length >> 1) < 0) { var rv = []; for (q = ring.length - 2; q >= 0; q -= 2) rv.push(ring[q], ring[q + 1]); ring = rv; }
+    return ring;
+  }
+  for (fi = 0; fi < wwf.length; fi++) {
+    f = wwf[fi];
+    var wwid = WWW[f.props['class']];
+    if (!wwid || f.type !== 2 || f.props.brunnel === 'tunnel' || +f.props.intermittent === 1) continue;
+    for (j = 0; j < f.geom.length; j++) {
+      var wl = toWorld(f.geom[j], false), run = [];
+      for (k = 0; k < wl.length; k += 2) {
+        if (inWater(wl[k], wl[k + 1])) { if (run.length >= 4) bucketPoly(ribbonRing(run, wwid / 2), 'w'); run = []; }
+        else run.push(wl[k], wl[k + 1]);
+      }
+      if (run.length >= 4) bucketPoly(ribbonRing(run, wwid / 2), 'w');
+    }
+  }
+
+  // green: landcover + park
+  var lf = feats('landcover');
+  for (fi = 0; fi < lf.length; fi++) {
+    f = lf[fi];
+    if (f.type !== 3) continue;
+    var lc = f.props['class'], ls = f.props.subclass || '', gk;
+    if (lc === 'wood') gk = 1;
+    else if (lc === 'grass') gk = (ls === 'park' || ls === 'garden' || ls === 'recreation_ground' || ls === 'village_green' || ls === 'flowerbed') ? 0 : 2;
+    else if (lc === 'farmland') gk = 3;
+    else if (lc === 'sand') gk = 4;
+    else if (lc === 'wetland') gk = 2;
+    else continue;
+    for (j = 0; j < f.geom.length; j++) {
+      if (f.geom[j].length < 6) continue;
+      var gr = toWorld(f.geom[j], true);
+      if (gr.length >= 6 && ringArea(gr, gr.length >> 1) > 3) bucketPoly(gr, 'g', gk);
+    }
+  }
+  var uf = feats('landuse');
+  for (fi = 0; fi < uf.length; fi++) {
+    f = uf[fi];
+    var lk = LU_KINDS[f.props['class']];
+    if (f.type !== 3 || !lk) continue;
+    for (j = 0; j < f.geom.length; j++) {
+      if (f.geom[j].length < 6) continue;
+      var ur = toWorld(f.geom[j], true);
+      if (ur.length >= 6 && ringArea(ur, ur.length >> 1) > 3) bucketPoly(ur, 'lu', lk);
+    }
+  }
+
+  // ---- points
+  var pf = feats('poi');
+  for (fi = 0; fi < pf.length; fi++) {
+    f = pf[fi];
+    if (f.type !== 1 || !f.geom.length) continue;
+    var ppx = X(f.geom[0][0]), ppz = Z(f.geom[0][1]);
+    if (!inTile(ppx, ppz)) continue;
+    cells[cellZ(ppz) * K + cellX(ppx)].pois.push({ x: ppx, z: ppz, name: f.props.name ? String(f.props.name) : '', cls: f.props['class'] || '', sub: f.props.subclass || '', rank: +f.props.rank || 99 });
+  }
+  for (i = 0; i < cells.length; i++) {
+    var pl = cells[i].pois;
+    if (pl.length > 220) { pl.sort(function (a, b) { return a.rank - b.rank; }); pl.length = 220; }
+  }
+  var plf = feats('place');
+  for (fi = 0; fi < plf.length; fi++) {
+    f = plf[fi];
+    if (f.type !== 1 || !f.geom.length || !f.props.name) continue;
+    var plx = X(f.geom[0][0]), plz = Z(f.geom[0][1]);
+    if (!inTile(plx, plz)) continue;
+    var plo = { x: plx, z: plz, name: String(f.props.name), cls: f.props['class'] || '' };
+    cells[cellZ(plz) * K + cellX(plx)].places.push(plo);
+    tilePlaces.push(plo);
+  }
+
+  var packed = packCells(cells);
+  return {
+    tx: tx, ty: ty, K: K, coords: CB.slice(0, CN), elevY: EY.slice(0, EN), strs: strs, xb: xb, zb: zb,
+    kinds: KINDS.length, nums: packed.nums, idx: packed.idx, cells: packed.cells, places: tilePlaces
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Networking
+// ---------------------------------------------------------------------------------------------
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function fetchT(url, ms) {
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
+  return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { clearTimeout(timer); return r; }, function (e) { clearTimeout(timer); throw e; });
+}
+function template(force) {
+  if (force) tplPromise = null;
+  if (!tplPromise) {
+    tplPromise = fetchT(CFG.tilejson, 15000).then(function (r) {
+      if (!r.ok) throw new Error('TileJSON HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j || !j.tiles || !j.tiles[0]) throw new Error('TileJSON has no tile URL');
+      tplValue = j.tiles[0];
+      return tplValue;
+    });
+    tplPromise.catch(function () { tplPromise = null; });
+  }
+  return tplPromise;
+}
+function fetchTile(tx, ty) {
+  var attempt = 0, refreshed = false;
+  function once() {
+    return template(false).then(function (tpl) {
+      var url = tpl.replace('{z}', '14').replace('{x}', String(tx)).replace('{y}', String(ty));
+      return fetchT(url, 25000).then(function (r) {
+        if (r.status === 204) return null;
+        if (r.status === 404) {
+          // either a genuinely empty tile, or the weekly dataset version rolled over: re-resolve once
+          if (refreshed) return null;
+          refreshed = true;
+          return template(true).then(function (t2) { return t2 === tpl ? null : once(); });
+        }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer().then(function (b) { return b.byteLength ? b : null; });
+      });
+    });
+  }
+  function loop() {
+    return once().catch(function (err) {
+      attempt++;
+      if (attempt >= 3) throw err;
+      return sleep(attempt === 1 ? 700 : 1800).then(loop);
+    });
+  }
+  return loop();
+}
+
+function transferList(d) { return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer]; }
+
+self.__processTile = processTile; // exposed for the main-thread fallback / tooling
+self.onmessage = function (e) {
+  var m = e.data;
+  if (m.type === 'init') {
+    for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
+    CFG.MX = 111319.49 * Math.cos(CFG.LAT0 * Math.PI / 180);
+    return;
+  }
+  if (m.type === 'load') {
+    fetchTile(m.tx, m.ty).then(function (buf) {
+      var data = processTile(buf, m.tx, m.ty);
+      self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data }, transferList(data));
+    }).catch(function (err) {
+      self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
+    });
+  }
+};

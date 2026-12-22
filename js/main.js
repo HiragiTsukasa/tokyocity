@@ -1,0 +1,294 @@
+// Tokyo Walk — boot sequence and main loop.
+import * as THREE from '../lib/three.module.min.js';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js';
+import { lonLatToWorld } from './geo.js';
+import { World } from './world.js';
+import { Props } from './props.js';
+import { Traffic } from './traffic.js';
+import { Player } from './player.js';
+import { Input } from './input.js';
+import { FollowCamera } from './camera.js';
+import { Sky } from './sky.js';
+import { UI } from './ui.js';
+import { Rail } from './rail.js';
+import { Places } from './places.js';
+import { Save } from './save.js';
+
+const qs = new URLSearchParams(location.search);
+const canvas = document.getElementById('game');
+
+const G = {
+  THREE, scene: null, camera: null, renderer: null, config: CONFIG,
+  world: null, props: null, traffic: null, player: null, input: null, followCam: null, sky: null,
+  ui: null, rail: null, places: null, save: null,
+  time: 0, dt: 0, paused: true,
+  focus: null,        // {x,z}: where the world should load while the player is being moved (teleport / train)
+  noRender: true,     // 3D rendering suspended (title screen, train ride)
+};
+window.__tw = G;
+
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+
+function webglAvailable() {
+  try {
+    const c = document.createElement('canvas');
+    return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl')));
+  } catch (e) { return false; }
+}
+
+// ---------------------------------------------------------------- renderer / resize
+let vw = 0, vh = 0;
+function applyPixelRatio() {
+  if (!G.renderer) return;
+  const pr = Math.min(window.devicePixelRatio || 1, CONFIG.q.pixelRatioMax || 1);
+  if (G.renderer.getPixelRatio() !== pr) G.renderer.setPixelRatio(pr);
+}
+function resize(force) {
+  const w = Math.max(1, Math.round(window.innerWidth)), h = Math.max(1, Math.round(window.innerHeight));
+  if (!force && w === vw && h === vh) return;
+  vw = w; vh = h;
+  if (!G.renderer) return;
+  applyPixelRatio();
+  G.renderer.setSize(w, h, false);
+  G.camera.aspect = w / h;
+  G.camera.updateProjectionMatrix();
+}
+function applyQuality() {
+  applyPixelRatio();
+  if (G.renderer) { G.renderer.setSize(vw, vh, false); G.renderer.shadowMap.enabled = true; G.renderer.shadowMap.needsUpdate = true; }
+  if (G.camera) { G.camera.far = Math.max(1500, CONFIG.q.fogFar * 3); G.camera.updateProjectionMatrix(); }
+  for (const m of [G.sky, G.traffic, G.props, G.world]) if (m && typeof m.applyQuality === 'function') m.applyQuality();
+}
+
+// ---------------------------------------------------------------- main loop
+let last = 0, rafId = 0, running = false, prevX = 0, prevZ = 0;
+const STEP_MAX = 0.1;       // s, largest simulation step handed to a module
+const CATCHUP_MAX = 0.25;   // s, real time the player may cover in one frame (in STEP_MAX slices)
+
+// one failing module must never stop the frame: report it once and carry on
+const reported = new Set();
+function guard(name, fn) {
+  try { fn(); } catch (e) { if (!reported.has(name)) { reported.add(name); console.error('[' + name + ']', e); } }
+}
+
+// ---- automatic quality step-down (only while the player has not chosen a quality)
+let autoQuality = false, aqT = 0, aqSlow = 0, aqN = 0;
+function watchFrameRate(realDt) {
+  const ui = G.ui;
+  if (!autoQuality || CONFIG.quality === 'low' || G.paused || G.noRender || ui.holding || (G.world.status && G.world.status.loading > 0)) { aqT = 0; aqSlow = 0; aqN = 0; return; }
+  aqT += realDt; aqN++;
+  if (realDt > 0.05) aqSlow++;                    // slower than 20 fps
+  if (aqT < 6) return;
+  const slow = aqN >= 12 ? aqSlow / aqN : 1;
+  aqT = 0; aqSlow = 0; aqN = 0;
+  if (slow < 0.8) return;
+  const to = CONFIG.quality === 'high' ? 'mid' : 'low';
+  setQuality(to);
+  if (G.save) G.save.setQuality(to);
+  applyQuality();
+  ui._markQuality();
+  ui.toast(`画質を「${to === 'mid' ? '中' : '低'}」に下げました`, '動作が重いため ・ メニューで変更できます', 4200);
+}
+
+function frame(now) {
+  rafId = requestAnimationFrame(frame);
+  const real = Math.min((now - last) / 1000, CATCHUP_MAX);
+  last = now;
+  if (!(real > 0)) return;
+  // Modules get at most STEP_MAX per frame; the player catches up in several slices so that the walking speed
+  // stays true to the clock even at a low frame rate.
+  const dt = Math.min(real, STEP_MAX);
+  G.dt = dt; G.time += dt;
+  const { player, world, input, ui } = G;
+
+  if (input && input.update) input.update(dt);
+  if (!G.paused) {
+    prevX = player.pos.x; prevZ = player.pos.z;
+    for (let rem = real; rem > 1e-4; rem -= STEP_MAX) player.update(Math.min(rem, STEP_MAX));
+    // never walk in an area whose map has not arrived yet
+    let holding = false;
+    const m = input.move;
+    if (m.x * m.x + m.y * m.y > 0.01) {
+      const here = world.isReadyAt(player.pos.x, player.pos.z);
+      if (!here) {
+        player.pos.x = prevX; player.pos.z = prevZ;
+        if (player.object3D) { player.object3D.position.x = prevX; player.object3D.position.z = prevZ; }
+        holding = true;
+      } else {
+        const yaw = G.followCam.yaw, s = Math.sin(yaw), c = Math.cos(yaw), l = Math.hypot(m.x, m.y) || 1;
+        const ax = (c * m.x + s * m.y) / l, az = (s * m.x - c * m.y) / l;
+        holding = !world.isReadyAt(player.pos.x + ax * 1.2, player.pos.z + az * 1.2);
+      }
+    }
+    ui.holding = holding;
+  } else ui.holding = false;
+
+  const f = G.focus;
+  world.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z);
+
+  if (!G.noRender) {
+    G.followCam.update(dt);
+    if (G.props && G.props.update) guard('props', () => G.props.update(dt));
+    if (!G.paused && G.traffic) guard('traffic', () => G.traffic.update(dt));
+    guard('sky', () => G.sky.update(dt));
+  }
+  guard('ui', () => ui.update(dt));
+  if (!G.noRender) G.renderer.render(G.scene, G.camera);
+  watchFrameRate(real);
+}
+function startLoop() { if (running) return; running = true; last = performance.now(); rafId = requestAnimationFrame(frame); }
+function stopLoop() { running = false; cancelAnimationFrame(rafId); }
+
+// ---------------------------------------------------------------- boot
+async function boot() {
+  const ui = G.ui = new UI(G);
+  ui.setBoot('起動しています…', 0.05);
+
+  if (!webglAvailable()) {
+    window.__bootOK();
+    await ui.showError('このブラウザまたは端末では WebGL（3D 表示）を利用できません。Safari や Chrome の最新版でお試しください。',
+      { title: '3D 表示を開始できません', retry: true, retryLabel: '再読み込み' });
+    location.reload();
+    return;
+  }
+
+  // --- saved settings
+  const save = G.save = new Save(G);
+  const qParam = qs.get('q');
+  setQuality(QUALITY[qParam] ? qParam : (save.quality || defaultQuality()));
+  // no explicit choice yet: step the quality down automatically if this device cannot keep up
+  // (not in the pinned test modes ?q= / ?nosave=1)
+  autoQuality = !QUALITY[qParam] && !save.quality && !qs.has('nosave');
+
+  // --- renderer
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobile || CONFIG.quality !== 'low', powerPreference: 'high-performance', alpha: false, stencil: false });
+  } catch (e) {
+    window.__bootOK();
+    await ui.showError('3D 表示の初期化に失敗しました。ほかのタブやアプリを閉じてから、もう一度お試しください。',
+      { title: '3D 表示を開始できません', detail: String(e && e.message || e).slice(0, 160), retryLabel: '再読み込み' });
+    location.reload();
+    return;
+  }
+  G.renderer = renderer;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  G.scene = new THREE.Scene();
+  G.camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2000);
+  G.scene.add(G.camera);
+  resize(true);
+  window.addEventListener('resize', () => resize());
+  window.addEventListener('orientationchange', () => setTimeout(() => resize(), 250));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => resize());
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); stopLoop();
+    ui.showError('3D 表示が中断されました。再読み込みすると、保存された現在地から再開できます。', { title: '表示が中断されました', retryLabel: '再読み込み' }).then(() => location.reload());
+  });
+
+  // --- modules
+  ui.setBoot('データを読み込んでいます…', 0.15);
+  G.places = new Places(G);
+  G.rail = new Rail(G);
+  G.input = new Input(G);
+  G.input.enabled = false;
+  G.world = new World(G);
+  G.sky = new Sky(G);
+  G.player = new Player(G);
+  G.followCam = new FollowCamera(G);
+  G.props = new Props(G);
+  G.traffic = new Traffic(G);
+  ui.onQuality = () => { autoQuality = false; applyQuality(); };   // an explicit choice ends the automatic step-down
+  window.__bootOK();          // from here on failures are handled with in-game dialogs
+
+  // --- static data (wards, railway network), with retry
+  for (;;) {
+    try { await Promise.all([G.places.init(), G.rail.init()]); break; }
+    catch (e) {
+      await ui.showError('ゲームデータを取得できませんでした。通信環境を確認して、もう一度お試しください。', { detail: String(e && e.message || e).slice(0, 160) });
+    }
+  }
+  ui.setBoot('街の準備をしています…', 0.35);
+  for (const m of [G.world, G.sky, G.player, G.input, G.followCam, G.props, G.traffic]) {
+    if (m && typeof m.init === 'function') {
+      for (;;) {
+        try { await m.init(); break; }
+        catch (e) {
+          await ui.showError('地図の初期化に失敗しました。通信環境を確認して、もう一度お試しください。', { title: '地図データの取得に失敗しました', detail: String(e && e.message || e).slice(0, 160) });
+          if (G.world.retry) G.world.retry();
+        }
+      }
+    }
+  }
+  applyQuality();
+
+  // --- where to start
+  const tokyoSt = G.rail.byId(CONFIG.START.stationId);
+  const tokyo = lonLatToWorld(CONFIG.START.lon, CONFIG.START.lat);
+  const stationPos = tokyoSt ? { x: tokyoSt.x, z: tokyoSt.z } : null;
+  const pLat = parseFloat(qs.get('lat')), pLon = parseFloat(qs.get('lon'));
+  const hasParam = isFinite(pLat) && isFinite(pLon);
+  const auto = hasParam || qs.has('autostart');
+  let start = { x: tokyo.x, z: tokyo.z, heading: null, away: stationPos };
+  const saved = !hasParam && save.existed && save.pos ? save.pos : null;
+  if (hasParam) { const p = lonLatToWorld(pLon, pLat); start = { x: p.x, z: p.z, heading: null, away: null }; }
+  else if (saved) { const p = lonLatToWorld(saved.lon, saved.lat); start = { x: p.x, z: p.z, heading: saved.heading, away: null, exact: true }; }
+
+  // preload the map around the likely start while the title is shown
+  G.focus = { x: start.x, z: start.z };
+  G.player.pos.x = start.x; G.player.pos.z = start.z;
+  startLoop();
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopLoop(); else startLoop(); });
+  const preload = G.world.whenReadyAt(start.x, start.z);
+  if (preload && preload.catch) preload.catch(() => {});
+  ui.setBoot('東京の地図を読み込んでいます…', 0.55);
+  const progTimer = setInterval(() => {
+    let ready = false;
+    try { ready = G.world.isReadyAt(G.focus ? G.focus.x : start.x, G.focus ? G.focus.z : start.z); } catch (e) { /* loading */ }
+    if (ready) ui.setBoot('準備ができました', 1);
+  }, 300);
+
+  if (!auto) {
+    const choice = await ui.askStart(!!saved, saved && saved.label ? saved.label : '');
+    if (choice === 'tokyo') start = { x: tokyo.x, z: tokyo.z, heading: null, away: stationPos };
+  }
+  G.focus = { x: start.x, z: start.z };
+  ui.setBoot('東京の地図を読み込んでいます…', 0.7);
+  await ui.waitWorld(start.x, start.z);
+  clearInterval(progTimer);
+  ui.setBoot('準備ができました', 1);
+
+  // --- spawn
+  if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS)) {
+    G.player.teleport(start.x, start.z, start.heading);
+    G.followCam.yaw = G.player.heading; G.followCam.snap();
+  } else if (start.away) {
+    // stand on the street in front of the station, looking away from it
+    const p = G.world.nearestWalkable(start.x, start.z) || G.world.collide(start.x, start.z, CONFIG.PLAYER_RADIUS) || start;
+    const dx = p.x - start.away.x, dz = p.z - start.away.z;
+    const h = dx * dx + dz * dz > 4 ? Math.atan2(dx, -dz) : Math.PI * 1.5;
+    G.player.teleport(p.x, p.z, h);
+    G.followCam.yaw = h; G.followCam.snap();
+    if (tokyoSt) ui.setArrival(tokyoSt);
+  } else ui.placePlayerNear(start.x, start.z, start.heading);   // no heading: placePlayerNear picks one with a free view
+  if (G.traffic.reset) G.traffic.reset();
+  G.focus = null;
+  if (tokyoSt && !hasParam) save.visitStation(tokyoSt.id);
+
+  // render a few frames behind the title so the first visible frame is complete
+  G.noRender = false;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  ui.beginPlay();
+
+}
+
+boot().catch((e) => {
+  console.error(e);
+  const detail = String(e && e.message || e).slice(0, 160);
+  if (G.ui && G.renderer) {
+    G.ui.showError('ゲームの起動中に問題が発生しました。再読み込みしてお試しください。', { title: '起動できませんでした', detail, retryLabel: '再読み込み' }).then(() => location.reload());
+  } else if (window.__bootFail) window.__bootFail(null, detail);
+});
