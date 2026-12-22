@@ -1,18 +1,18 @@
 // Tokyo Walk — boot sequence and main loop.
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js';
-import { lonLatToWorld } from './geo.js';
-import { World } from './world.js';
-import { Props } from './props.js';
-import { Traffic } from './traffic.js';
-import { Player } from './player.js';
-import { Input } from './input.js';
-import { FollowCamera } from './camera.js';
-import { Sky } from './sky.js';
-import { UI } from './ui.js';
-import { Rail } from './rail.js';
-import { Places } from './places.js';
-import { Save } from './save.js';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=2';
+import { lonLatToWorld } from './geo.js?v=2';
+import { World } from './world.js?v=2';
+import { Props } from './props.js?v=2';
+import { Traffic } from './traffic.js?v=2';
+import { Player } from './player.js?v=2';
+import { Input } from './input.js?v=2';
+import { FollowCamera } from './camera.js?v=2';
+import { Sky } from './sky.js?v=2';
+import { UI } from './ui.js?v=2';
+import { Rail } from './rail.js?v=2';
+import { Places } from './places.js?v=2';
+import { Save } from './save.js?v=2';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');

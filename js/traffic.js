@@ -2,7 +2,8 @@
 // sidewalks / footpaths, and trains on surface rail lines. Everything is driven by the road data of
 // the currently loaded cells (G.world.cells) and rendered with 9 InstancedMeshes in one re-based Group.
 import * as THREE from '../lib/three.module.min.js';
-import { QUALITY } from './config.js';
+import { QUALITY, CONFIG } from './config.js?v=2';
+const WF = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): lane thresholds follow
 
 // ---------------------------------------------------------------- constants
 const K_VEH = 1, K_WALK = 2, K_RAIL = 4;
@@ -304,7 +305,7 @@ export class Traffic {
     const q = (this.G.config && this.G.config.q) || QUALITY.mid;
     this.maxCars = Math.min(this.capCars, Math.max(0, q.cars | 0));
     this.maxPeds = Math.min(this.capPeds, Math.max(0, q.peds | 0));
-    this.maxTrains = q.viewRadius >= 420 ? 2 : 1;
+    this.maxTrains = q.viewRadius >= 380 ? 2 : 1;
     const sh = !!q.shadow;
     for (const m of this.carMeshes) m.castShadow = sh;
     this.pedBox.castShadow = sh; this.pedHead.castShadow = sh; this.trainMesh.castShadow = sh; this.cabMesh.castShadow = sh;
@@ -544,8 +545,8 @@ export class Traffic {
   // ------------------------------------------------------------ cars
   _carLane(c, seg) {   // signed left offset (travel frame) for this car on seg
     const w = seg.width;
-    if (seg.ow) { if (w < 7) return 0; return c.laneSign * w * 0.25; }
-    if (w >= 12) return w * (c.lane ? 0.375 : 0.125);
+    if (seg.ow) { if (w < 7 * WF) return 0; return c.laneSign * w * 0.25; }
+    if (w >= 12 * WF) return w * (c.lane ? 0.375 : 0.125);
     return w * 0.25;
   }
 
@@ -565,8 +566,8 @@ export class Traffic {
     if (!c) return false;
     const r = Math.random();
     let type = r < 0.34 ? T_SEDAN : r < 0.56 ? T_KEI : r < 0.75 ? T_TAXI : r < 0.92 ? T_TRUCK : T_BUS;
-    if (type === T_BUS && (!seg.major || seg.width < 8 || seg.cls === 'motorway')) type = T_SEDAN;
-    if (type === T_TRUCK && seg.width < 5) type = T_KEI;
+    if (type === T_BUS && (!seg.major || seg.width < 8 * WF || seg.cls === 'motorway')) type = T_SEDAN;
+    if (type === T_TRUCK && seg.width < 5 * WF) type = T_KEI;
     const col = type === T_SEDAN ? pick(BODY_COLORS) : type === T_KEI ? pick(KEI_COLORS) : type === T_TAXI ? pick(TAXI_COLORS) : type === T_TRUCK ? pick(TRUCK_COLORS) : pick(BUS_COLORS);
     c.type = type; c.len = CAR_LEN[type]; c.hw = CAR_HALF_W[type]; c.r = col[0]; c.g = col[1]; c.b = col[2];
     c.seg = seg; c.dir = seg.ow ? seg.ow : (Math.random() < 0.5 ? 1 : -1); c.s = s; c.i = i;
@@ -858,7 +859,7 @@ export class Traffic {
       let busy = false; for (const tr of this.trains) if (tr.on && tr.cSeg[tr.n - 1] === seg) busy = true;
       if (busy) continue;
       t.on = true; t.n = 1; t.cSeg[0] = seg; t.cDir[0] = dir; t.cA[0] = dir > 0 ? 0 : seg.len; t.t = 0; t.over = 0; t.ended = false;
-      t.v = TRAIN_SPEED; t.ncars = 6 + ((Math.random() * 3) | 0);
+      t.v = TRAIN_SPEED; t.ncars = Math.round(6 * WF) + ((Math.random() * 3) | 0);   // platforms are shorter in the compressed layout
       const q = dir > 0 ? 0 : seg.n - 2; t.hhx = seg.dx[q] * dir; t.hhz = seg.dz[q] * dir; t.hx = x; t.hz = z;
       t.col = this._lineColor(x, z);
       return true;

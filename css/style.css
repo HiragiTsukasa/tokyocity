@@ -181,14 +181,46 @@ a { color: #8fc7ff; }
 
 /* fast travel */
 .travel-top { position: sticky; top: -4px; z-index: 2; background: rgba(16, 23, 36, .98); padding: 12px 0 8px; margin: 0 -2px; }
-#travel-filter { width: 100%; height: 46px; border-radius: 23px; border: 1px solid var(--line); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; font-size: 16px; padding: 0 18px; outline: none; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text; }
+.travel-search { position: relative; }
+#travel-filter { width: 100%; height: 46px; border-radius: 23px; border: 1px solid var(--line); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; font-size: 16px; padding: 0 46px 0 42px; outline: none; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text; text-overflow: ellipsis; }
 #travel-filter::placeholder { color: #8493a8; }
 #travel-filter:focus { border-color: #6fb1ff; background: rgba(255, 255, 255, .12); }
-#travel-count { font-size: 11.5px; color: var(--muted); margin: 6px 4px 0; letter-spacing: .04em; }
-.tgroup { margin-top: 12px; }
-.tgroup-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 13.5px; font-weight: 700; }
-.tgroup-head small { color: var(--muted); font-weight: 600; font-size: 11px; }
-.tgroup-head .cnt { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.travel-search::before { content: ''; position: absolute; left: 16px; top: 14px; width: 12px; height: 12px; border: 2px solid #9fb0c6; border-radius: 50%; pointer-events: none; }
+.travel-search::after { content: ''; position: absolute; left: 28px; top: 27px; width: 7px; height: 2px; background: #9fb0c6; border-radius: 1px; transform: rotate(45deg); transform-origin: 0 50%; pointer-events: none; }
+#travel-clear { position: absolute; right: 1px; top: 1px; width: 44px; height: 44px; border-radius: 50%; }
+#travel-clear::before, #travel-clear::after { content: ''; position: absolute; left: 15px; right: 15px; top: 21px; height: 2px; background: #c3cfdf; border-radius: 1px; transform: rotate(45deg); }
+#travel-clear::after { transform: rotate(-45deg); }
+#travel-count { font-size: 11.5px; color: var(--muted); margin: 6px 4px 0; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsec { display: flex; align-items: baseline; gap: 8px; margin: 18px 2px 8px; font-size: 12.5px; font-weight: 700; color: var(--accent-2); letter-spacing: .14em; }
+.tsec:first-child { margin-top: 8px; }
+.tsec small { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.tacc { border: 1px solid var(--line); border-radius: 13px; background: rgba(255, 255, 255, .045); margin-bottom: 6px; overflow: hidden; }
+.tacc.open { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .24); }
+.tacc-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 12px 6px 13px; text-align: left; font-size: 14.5px; font-weight: 700; transition: background .12s; }
+.tacc-head:active { background: rgba(255, 255, 255, .12); }
+.tacc-name { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tacc-name small { color: var(--muted); font-weight: 500; font-size: 10.5px; letter-spacing: .03em; overflow: hidden; text-overflow: ellipsis; }
+.tacc-head .cnt { color: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+.chev { width: 8px; height: 8px; border-right: 2px solid #b9c6d8; border-bottom: 2px solid #b9c6d8; transform: rotate(45deg); margin: -4px 5px 0 2px; flex: none; transition: transform .18s; }
+.tacc.open .chev { transform: rotate(-135deg); margin-top: 4px; }
+.tacc-body { display: none; padding: 4px 10px 12px 12px; }
+.tacc.open .tacc-body { display: block; animation: ovIn .18s ease both; }
+.tacc-body .tstations { border-left: 3px solid var(--lc, var(--accent)); padding-left: 10px; }
+.tacc-head .chip { width: 16px; height: 16px; }
+.chip.lmchip { transform: rotate(45deg) scale(.78); }
+.trows { border: 1px solid var(--line); border-radius: 13px; overflow: hidden; background: rgba(255, 255, 255, .045); }
+.trow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 54px; padding: 7px 13px; text-align: left; border-bottom: 1px solid rgba(255, 255, 255, .09); transition: background .12s; }
+.trow:last-child { border-bottom: 0; }
+.trow:active { background: rgba(255, 255, 255, .16); }
+.tr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.tr-main b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-main small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trow.here .tr-main b { color: #ffe2b0; }
+.tr-vis { flex: none; font-size: 10.5px; font-weight: 700; color: var(--ok); letter-spacing: .04em; }
+.tr-dots { flex: none; display: flex; gap: 3px; align-items: center; }
+.tr-dots i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+.tr-dots i.lm { background: var(--accent); border-radius: 2px; transform: rotate(45deg); }
+.tmore { margin: 10px 6px 0; font-size: 12px; color: var(--muted); text-align: center; }
 .chip { display: inline-block; width: 14px; height: 14px; border-radius: 4px; flex: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
 .chip.round { border-radius: 50%; }
 .tstations { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -197,7 +229,9 @@ a { color: #8fc7ff; }
 .tst.here { border-color: var(--accent-2); color: #ffe2b0; }
 .tst .lm { width: 9px; height: 9px; background: var(--accent); transform: rotate(45deg); border-radius: 2px; }
 .tst small { color: var(--muted); font-size: 11px; font-weight: 500; }
-@media (hover: hover) { .tst:hover, .lrow:hover, .drow:not(.cur):hover, .qbtn:hover { background: rgba(255, 255, 255, .16); } }
+.tst .tv-ok { font-style: normal; font-size: 11px; font-weight: 800; color: var(--ok); margin: 0 -4px 0 -2px; }
+.tquick .tst { min-height: 40px; padding: 0 13px; background: rgba(111, 177, 255, .13); border-color: rgba(111, 177, 255, .32); }
+@media (hover: hover) { .tst:hover, .trow:hover, .tacc-head:hover, .lrow:hover, .drow:not(.cur):hover, .qbtn:hover { background: rgba(255, 255, 255, .16); } }
 .empty { margin: 34px 8px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.9; }
 
 /* help / credits */

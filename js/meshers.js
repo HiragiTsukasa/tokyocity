@@ -1,11 +1,19 @@
 // Cell geometry builders: turns one cell of decoded map data into a handful of merged meshes.
-//   ground (+ land-use tints, green areas)      1 draw call   (stencil-cut where there is water)
+//   ground (+ land-use surfaces, green areas)    1 draw call   (stencil-cut where there is water)
 //   roads / markings / sidewalks / rails / paving 1 draw call
-//   buildings (walls with facade atlas + roofs)   1 draw call
+//   buildings (walls + roofs)                     1 draw call
+// Surfaces are textured from two procedural layer stacks (js/textures.js): every ground vertex carries a surface code
+// (`mt`) and every building vertex a facade code; the vertex colour is a tint on top of the texture.
 //   water surface (+ stencil mask)                0–3 draw calls
 //   elevated expressway decks                     0–1 draw call
 // All vertex data is local to the cell centre (cell.group sits at the centre).
 import * as THREE from '../lib/three.module.min.js';
+import { CONFIG } from './config.js?v=2';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=2';
+
+// The map layout is compressed (CONFIG.WORLD_SCALE): footprint areas and building heights arrive scaled, so the
+// heuristics below that reason about real buildings convert back with these factors; WF follows the road widths.
+const AREAL = 1 / (CONFIG.WORLD_SCALE * CONFIG.WORLD_SCALE), HREAL = 1 / CONFIG.HEIGHT_SCALE, WF = CONFIG.WIDTH_SCALE;
 
 // ---------------------------------------------------------------------------------------------
 // Ear-clipping triangulator with hole bridging (earcut-style, linked list, no spatial index)
@@ -210,10 +218,15 @@ export function triangulate(data, holeIdx) {
 // Growable vertex buffer writer
 // ---------------------------------------------------------------------------------------------
 class GB {
+  // withFuv: building buffer (facade uv + code per vertex); otherwise a ground buffer (surface code + along-way uv)
   constructor(withFuv, cap = 2048) {
     this.cap = cap; this.nv = 0; this.ni = 0; this.icap = cap * 2;
     this.p = new Float32Array(cap * 3); this.n = new Int8Array(cap * 3); this.c = new Uint8Array(cap * 3);
     this.f = withFuv ? new Float32Array(cap * 3) : null;
+    this.m = withFuv ? null : new Uint8Array(cap);
+    this.t = withFuv ? null : new Int16Array(cap * 2);
+    this.mt = 0;      // current surface code, written by v()
+    this.av = null;   // untextured fallback: average colour of the current surface (linear 0..1)
     this.i = new Uint32Array(this.icap);
   }
   _growV() {
@@ -222,6 +235,7 @@ class GB {
     a = new Int8Array(cap * 3); a.set(this.n); this.n = a;
     a = new Uint8Array(cap * 3); a.set(this.c); this.c = a;
     if (this.f) { a = new Float32Array(cap * 3); a.set(this.f); this.f = a; }
+    if (this.m) { a = new Uint8Array(cap); a.set(this.m); this.m = a; a = new Int16Array(cap * 2); a.set(this.t); this.t = a; }
     this.cap = cap;
   }
   _growI(need) {
@@ -233,14 +247,20 @@ class GB {
     const k = this.nv * 3;
     this.p[k] = x; this.p[k + 1] = y; this.p[k + 2] = z;
     this.n[k] = nx * 127; this.n[k + 1] = ny * 127; this.n[k + 2] = nz * 127;
+    const av = this.av;
+    if (av) { r *= av[0]; g *= av[1]; b *= av[2]; }
     this.c[k] = r; this.c[k + 1] = g; this.c[k + 2] = b;
+    if (this.m) this.m[this.nv] = this.mt;
     return this.nv++;
   }
+  // along-way texture coordinates (in repeats) of vertex i
+  uv(i, u, w) { this.t[i * 2] = Math.max(-32767, Math.min(32767, u * 256)); this.t[i * 2 + 1] = Math.max(-32767, Math.min(32767, w * 256)); }
   vf(x, y, z, nx, ny, nz, r, g, b, u, w, s) {
     const i = this.v(x, y, z, nx, ny, nz, r, g, b), k = i * 3;
     this.f[k] = u; this.f[k + 1] = w; this.f[k + 2] = s;
     return i;
   }
+  use(c) { this.mt = c.mt | 0; this.av = c.av || null; }
   tri(a, b, c) {
     if (this.ni + 3 > this.icap) this._growI(this.ni + 3);
     this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c;
@@ -264,43 +284,72 @@ class GB {
     g.setAttribute('normal', new THREE.BufferAttribute(this.n.slice(0, this.nv * 3), 3, true));
     g.setAttribute('color', new THREE.BufferAttribute(this.c.slice(0, this.nv * 3), 3, true));
     if (this.f) g.setAttribute('fuv', new THREE.BufferAttribute(this.f.slice(0, this.nv * 3), 3));
+    if (this.m && TEXTURED) {
+      g.setAttribute('mt', new THREE.BufferAttribute(this.m.slice(0, this.nv), 1));
+      g.setAttribute('tuv', new THREE.BufferAttribute(this.t.slice(0, this.nv * 2), 2));
+    }
     g.setIndex(new THREE.BufferAttribute(this.nv < 65536 ? new Uint16Array(this.i.subarray(0, this.ni)) : this.i.slice(0, this.ni), 1));
     g.computeBoundingSphere();
-    this.p = this.n = this.c = this.f = this.i = null;
+    this.p = this.n = this.c = this.f = this.i = this.m = this.t = null;
     return g;
   }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Colours (stored as linear-space bytes for normalised Uint8 vertex colours)
+// Surfaces and colours. Colours are linear-space bytes for normalised Uint8 vertex colours.
+// A ground surface is an [r, g, b] tint with two extra fields: .mt = surface code for the shader, .av = layer average
+// (only without textures). The tint is wanted colour ÷ texture average, so the textured result averages to the wanted
+// colour; codes < 32 are world-anchored layers, 32 + layer are laid along the way, 40 = pavers with a tactile strip.
 // ---------------------------------------------------------------------------------------------
 const _c = new THREE.Color();
 function col(hex) { _c.set(hex); return [Math.round(_c.r * 255), Math.round(_c.g * 255), Math.round(_c.b * 255)]; }
-const C = {
-  ground: col(0xb0aca2), asphalt: col(0x54565a), asphaltMinor: col(0x5d5f62), service: col(0x6a6b6c),
-  white: col(0xe9e9e4), yellow: col(0xe3b72a),
-  path: col(0xc3bcae), pedestrian: col(0xcbc4b5), steps: col(0xa9a297), stepLine: col(0x7f7a72), pier: col(0x9c8669), track: col(0xa89a80),
-  sidewalk: col(0xbdbab3), kerb: col(0xd0cec8), kerbFace: col(0x9c9a94),
-  ballast: col(0x7a7166), rail: col(0x3c3e42), railTop: col(0x9a9da2), fence: col(0x8e9a94), fenceTop: col(0xa7b1ab), crossing: col(0x5a5c5f),
-  platform: col(0xb4b3ae), bridgeArea: col(0x8f9194), bank: col(0x8b8c8a),
-  deck: col(0x9a9c9e), deckSide: col(0x8a8c8f), deckUnder: col(0x6f7174), pillar: col(0x9d9e9f), deckRoad: col(0x4c4e52),
-  roofBottom: col(0x77797c),
-  park: col(0x86b765), wood: col(0x5b9450), grass: col(0x97c070), farm: col(0xaeb06f), sand: col(0xd8cb9f),
-  luRail: col(0x8a8277), luSchool: col(0xd0c29c), luCemetery: col(0xa3ab99), luPitch: col(0x7cb262), luPlay: col(0xcfc39d),
-  luCommercial: col(0xb9b4ab), luIndustrial: col(0xa9aaab), luHospital: col(0xbab6ad), luParking: col(0x7f8183),
-};
-const LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking];
-const GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
+let TEXTURED = false;
+const ALIGNED = 32, MT_TACTILE = 40;
+const C = {};
+let LU_COL = [], GREEN_COL = {};
+function setupSurfaces(avg, bandAvg) {
+  const S = (mt, hex, av) => {
+    _c.set(hex);
+    const c = [Math.min(255, Math.round(_c.r / av[0] * 255)), Math.min(255, Math.round(_c.g / av[1] * 255)), Math.min(255, Math.round(_c.b / av[2] * 255))];
+    c.mt = mt; c.av = TEXTURED ? null : av;
+    return c;
+  };
+  const W = (layer, hex) => S(layer, hex, avg[layer]);                       // world-anchored
+  const A = (layer, hex) => S(ALIGNED + layer, hex, avg[layer]);             // laid along the way
+  const B = (band, hex) => S(ALIGNED + GROUND.STRIP, hex, bandAvg[band]);    // band of the strip layer
+  const G = GROUND;
+  Object.assign(C, {
+    ground: W(G.CONCRETE, 0xb0aca2),
+    asphalt: W(G.ASPHALT, 0x54565a), asphaltMinor: W(G.ASPHALT, 0x5d5f62), service: W(G.ASPHALT, 0x696a6c), cycle: W(G.ASPHALT, 0x74685f),
+    white: W(G.PAINT, 0xe9e9e4), yellow: W(G.PAINT, 0xe3b72a),
+    path: W(G.PAVER, 0xb9b4a9), pathSoil: W(G.SOIL, 0xb9a98b), pathGravel: W(G.SOIL, 0xc2b79f), pedestrian: W(G.STONE, 0xcbc4b5),
+    steps: B(BAND.STEPS, 0xa9a297), pier: B(BAND.PLANKS, 0x9c8669), track: W(G.SOIL, 0xa89a80),
+    sidewalk: A(G.PAVER, 0xbdbab3), sidewalkT: S(MT_TACTILE, 0xbdbab3, avg[G.PAVER]), patch: W(G.PAVER, 0xbdbab3),
+    kerb: B(BAND.KERB, 0xd0cec8), kerbFace: W(G.CONCRETE, 0x9c9a94),
+    ballast: A(G.TRACK, 0x7f766b), rail: W(G.PAINT, 0x3c3e42), railTop: W(G.PAINT, 0x9a9da2),
+    fence: W(G.CONCRETE, 0x8e9a94), fenceTop: W(G.CONCRETE, 0xa7b1ab), crossing: W(G.ASPHALT, 0x5a5c5f), crossingPath: W(G.PAVER, 0xb9b4a9),
+    platform: W(G.CONCRETE, 0xb4b3ae), bridgeArea: W(G.CONCRETE, 0x8f9194), pierArea: W(G.CONCRETE, 0x9c8669), bank: W(G.CONCRETE, 0x8b8c8a),
+    deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
+    park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x5b9450), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
+    luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
+    luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183),
+  });
+  LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking];
+  GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
+}
+const ROOF_BOTTOM = col(0x8a8c8f);
 
-// facade styles: [bay width m, floor height m]
-const STYLE_DIM = [[3.6, 2.8], [4.2, 2.8], [5.4, 3.0], [3.2, 3.6], [1.6, 3.8], [4.0, 3.4], [3.4, 3.3], [2.6, 3.1]];
-const TINT_HOUSE = [0xf1ece1, 0xe6dccb, 0xd9cdb8, 0xf5f3ee, 0xcfc8bd, 0xbfae98, 0xdfe3e2, 0xc9b9a6, 0xe9e1d1, 0xb8b2aa, 0xa58f7c, 0xd8d2c6].map(col);
-const TINT_MANSION = [0xeeeae2, 0xe0d8cc, 0xd3c2ad, 0xf2f0ec, 0xc8b8a4, 0xbfc5c7, 0xb49a84, 0xdcd6ca].map(col);
-const TINT_OFFICE = [0xe6e4df, 0xd0cfcb, 0xbdbbb6, 0xcfc4b2, 0xa9aaab, 0xf0eee9, 0x9a958d, 0xb7a892, 0x8f9498].map(col);
-const TINT_GLASS = [0xdfe6ea, 0xc5ced3, 0xeef1f2, 0xb6c0c6, 0xd9d6cf].map(col);
-const TINT_TILE = [0xb98f73, 0xa9785f, 0xc9b79f, 0x8e6f5c, 0xd6cbbb, 0x9f958a, 0xbda58d].map(col);
-const ROOF_FLAT = [0x9b9c98, 0x8c8e8b, 0xa8a8a2, 0x86938b, 0xb3b1aa, 0x7e8286].map(col);
-const ROOF_TILE = [0x4d525a, 0x5f4b41, 0x435769, 0x6c7074, 0x7b4c3e, 0x3f4347, 0x58604f].map(col);
+// wall tints per family (the facade textures are near-white where the wall takes the building's colour)
+const TINT_HOUSE = [0xf1ece1, 0xe6dccb, 0xd9cdb8, 0xf5f3ee, 0xcfc8bd, 0xbfae98, 0xdfe3e2, 0xc9b9a6, 0xe9e1d1, 0xb8b2aa, 0xa58f7c, 0xd8d2c6, 0x8d8a86, 0x6b6660].map(col);
+const TINT_MANSION = [0xeeeae2, 0xe0d8cc, 0xd3c2ad, 0xf2f0ec, 0xc8b8a4, 0xbfc5c7, 0xb49a84, 0xdcd6ca, 0xa9a39b].map(col);
+const TINT_OFFICE = [0xe6e4df, 0xd0cfcb, 0xbdbbb6, 0xcfc4b2, 0xa9aaab, 0xf0eee9, 0x9a958d, 0xb7a892, 0x8f9498, 0x6f7377].map(col);
+const TINT_GLASS = [0xe4eef5, 0xc9dceb, 0xf3f6f7, 0xbfd3de, 0xd6e6e0, 0xb4c6dc, 0xe9e4d8].map(col);
+const TINT_TILE = [0xb98f73, 0xa9785f, 0xc9b79f, 0x8e6f5c, 0xd6cbbb, 0x9f958a, 0xbda58d, 0x7d5446, 0xa4683f].map(col);
+const TINT_CONCRETE = [0xc9c7c1, 0xb9b8b3, 0xd6d3cb, 0xa9a8a4, 0xcfc8b8, 0xdedcd6].map(col);
+const TINT_METAL = [0xd9dcdd, 0xbfc7c9, 0xa9b9c4, 0xc8c2b4, 0x9aa7a0, 0xe6e4dd, 0x8d9aa8].map(col);
+const ROOF_FLAT = [0x9b9c98, 0x8c8e8b, 0xa8a8a2, 0x7f9484, 0xb3b1aa, 0x7e8286, 0x6f8f7c, 0xa39f94].map(col);
+const ROOF_TILE = [0x4d525a, 0x5f4b41, 0x435769, 0x6c7074, 0x7b4c3e, 0x3f4347, 0x58604f, 0x2f3338].map(col);
+const STYLE_TINTS = [TINT_HOUSE, TINT_HOUSE, TINT_MANSION, TINT_OFFICE, TINT_GLASS, TINT_OFFICE, TINT_OFFICE, TINT_TILE, TINT_CONCRETE, TINT_METAL, TINT_MANSION, TINT_OFFICE];
 
 function hash2(x, z) {
   const a = Math.round(x * 10) | 0, b = Math.round(z * 10) | 0;
@@ -316,114 +365,154 @@ function hash2(x, z) {
 let M = null;
 const waterTime = { value: 0 };
 
-function paintFacadeAtlas() {
-  const CW = 256, PAD = 16, IN = CW - PAD * 2, COLS = 8, ROWS = 2, W = CW * COLS, H = CW * ROWS;
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const mk = document.createElement('canvas'); mk.width = W; mk.height = H;
-  const c = cv.getContext('2d', { willReadFrequently: true }), m = mk.getContext('2d', { willReadFrequently: true });
-  m.fillStyle = '#000'; m.fillRect(0, 0, W, H);
-  const R = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(x, y, w, h); m.fillStyle = '#000'; m.fillRect(x, y, w, h); };
-  const G = (x, y, w, h, top = '#6c8ca3', bot = '#3f586b') => {
-    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, top); g.addColorStop(1, bot);
-    c.fillStyle = g; c.fillRect(x, y, w, h); m.fillStyle = '#fff'; m.fillRect(x, y, w, h);
-  };
-  const lines = (y0, y1, step, th, color) => { for (let y = y0; y < y1; y += step) R(0, y, 1, th, color); };
-  const styles = [
-    // 0 plaster house
-    (gr) => {
-      R(0, 0, 1, 1, '#f3f1ed');
-      if (!gr) { R(0.27, 0.24, 0.46, 0.46, '#dadad6'); G(0.29, 0.27, 0.42, 0.4); R(0.493, 0.27, 0.014, 0.4, '#d5d5d0'); R(0.25, 0.7, 0.5, 0.03, '#cfcdc8'); }
-      else { R(0, 0.88, 1, 0.12, '#b9b6b0'); R(0.1, 0.26, 0.27, 0.74, '#d6d3cd'); R(0.12, 0.29, 0.23, 0.71, '#6d5646'); R(0.3, 0.6, 0.02, 0.06, '#c9c2a8'); R(0.52, 0.28, 0.36, 0.4, '#dadad6'); G(0.54, 0.31, 0.32, 0.34); }
-    },
-    // 1 siding house with balcony
-    (gr) => {
-      R(0, 0, 1, 1, '#efefec'); lines(0.05, 1, 0.1, 0.012, '#dddcd8');
-      if (!gr) { R(0.18, 0.2, 0.64, 0.5, '#d3d3cf'); G(0.2, 0.23, 0.6, 0.45); R(0.493, 0.23, 0.014, 0.45, '#cfcfca'); R(0.1, 0.66, 0.8, 0.3, '#e7e6e2'); R(0.1, 0.66, 0.8, 0.025, '#bdbcb7'); R(0.1, 0.94, 0.8, 0.02, '#c9c8c3'); }
-      else { R(0, 0.9, 1, 0.1, '#b5b3ad'); R(0.12, 0.18, 0.5, 0.72, '#d3d3cf'); G(0.14, 0.21, 0.46, 0.69); R(0.363, 0.21, 0.014, 0.69, '#cfcfca'); R(0.72, 0.3, 0.2, 0.7, '#75604f'); }
-    },
-    // 2 apartment block with balconies
-    (gr) => {
-      if (!gr) {
-        R(0, 0, 1, 1, '#8d9299'); R(0.62, 0.07, 0.38, 0.52, '#d2d1cc'); G(0.08, 0.1, 0.5, 0.5, '#5a7386', '#33485a'); R(0.325, 0.1, 0.012, 0.5, '#b9bcbf');
-        R(0.74, 0.2, 0.14, 0.2, '#b7b9ba'); R(0, 0, 1, 0.07, '#ebeae6'); R(0, 0.07, 0.025, 0.52, '#eeede9');
-        R(0, 0.58, 1, 0.42, '#f2f1ed'); R(0, 0.58, 1, 0.022, '#c2c1bc'); R(0, 0.975, 1, 0.025, '#d4d3ce');
-      } else {
-        R(0, 0, 1, 1, '#e3e1dc'); R(0, 0, 1, 0.07, '#cfcdc8'); G(0.3, 0.2, 0.4, 0.8, '#58707f', '#2f4350'); R(0.493, 0.2, 0.014, 0.8, '#a8acae'); R(0.27, 0.16, 0.46, 0.04, '#9a9c9d');
-        R(0, 0.86, 0.27, 0.14, '#a7a49e'); R(0.73, 0.86, 0.27, 0.14, '#a7a49e'); R(0.06, 0.34, 0.14, 0.24, '#c4c2bd');
-      }
-    },
-    // 3 office grid
-    (gr) => {
-      R(0, 0, 1, 1, '#f0efec');
-      if (!gr) { R(0.07, 0.15, 0.86, 0.58, '#c9c9c6'); G(0.09, 0.17, 0.82, 0.54); R(0.492, 0.17, 0.016, 0.54, '#b6b9bc'); R(0.05, 0.73, 0.9, 0.03, '#d2d1cd'); R(0, 0, 0.025, 1, '#e3e2de'); R(0.975, 0, 0.025, 1, '#e3e2de'); }
-      else { R(0, 0, 1, 0.1, '#dddcd8'); G(0.05, 0.12, 0.9, 0.78, '#5d7887', '#2c3f4b'); R(0.49, 0.12, 0.02, 0.78, '#8f9497'); R(0.05, 0.3, 0.9, 0.015, '#8f9497'); R(0, 0.9, 1, 0.1, '#8d8c89'); R(0, 0.1, 0.05, 0.9, '#d0cfcb'); R(0.95, 0.1, 0.05, 0.9, '#d0cfcb'); }
-    },
-    // 4 glass curtain wall
-    (gr) => {
-      if (!gr) { G(0, 0, 1, 0.72, '#7ea2bb', '#4d6f88'); G(0, 0.72, 1, 0.28, '#456176', '#3c566a'); R(0, 0.71, 1, 0.02, '#b3bbc1'); R(0, 0, 1, 0.012, '#b3bbc1'); }
-      else { G(0, 0, 1, 0.9, '#62808f', '#2e424e'); R(0, 0.9, 1, 0.1, '#7c7e80'); R(0, 0, 1, 0.06, '#a3a9ad'); }
-      R(0, 0, 0.03, 1, '#b3bbc1'); R(0.97, 0, 0.03, 1, '#b3bbc1');
-    },
-    // 5 strip windows
-    (gr) => {
-      R(0, 0, 1, 1, '#f1f0ed');
-      if (!gr) { G(0, 0.2, 1, 0.42, '#5f7c90', '#3a5162'); for (let x = 0; x < 1; x += 0.25) R(x - 0.006, 0.2, 0.012, 0.42, '#9ba3a9'); R(0.994, 0.2, 0.006, 0.42, '#9ba3a9'); R(0, 0.62, 1, 0.018, '#cfcecb'); R(0, 0.185, 1, 0.015, '#d9d8d4'); }
-      else { R(0, 0, 1, 0.12, '#dcdbd7'); G(0.04, 0.14, 0.92, 0.76, '#5d7887', '#2c3f4b'); R(0.32, 0.14, 0.015, 0.76, '#8f9497'); R(0.66, 0.14, 0.015, 0.76, '#8f9497'); R(0, 0.9, 1, 0.1, '#8d8c89'); }
-    },
-    // 6 small commercial building
-    (gr) => {
-      R(0, 0, 1, 1, '#eeedea');
-      if (!gr) { R(0.06, 0.1, 0.88, 0.54, '#c4c4c1'); G(0.08, 0.12, 0.84, 0.5); R(0.36, 0.12, 0.012, 0.5, '#b3b6b9'); R(0.64, 0.12, 0.012, 0.5, '#b3b6b9'); R(0.05, 0.69, 0.9, 0.22, '#fbfaf7'); R(0.05, 0.69, 0.9, 0.012, '#c6c5c1'); R(0.05, 0.9, 0.9, 0.012, '#c6c5c1'); }
-      else { R(0, 0.04, 1, 0.16, '#70767d'); R(0, 0.2, 1, 0.02, '#575c62'); G(0.05, 0.25, 0.58, 0.63, '#5b7584', '#2d404c'); R(0.68, 0.25, 0.27, 0.75, '#5e6368'); G(0.71, 0.29, 0.21, 0.45, '#566f7d', '#33464f'); R(0, 0.88, 0.66, 0.12, '#9a9893'); }
-    },
-    // 7 tiled mid-rise
-    (gr) => {
-      R(0, 0, 1, 1, '#eceae5'); lines(0.03, 1, 0.065, 0.008, '#dbd8d1');
-      for (let x = 0.125; x < 1; x += 0.25) R(x, 0, 0.006, 1, '#e0ddd6');
-      if (!gr) { R(0.27, 0.17, 0.46, 0.6, '#cfcdc8'); G(0.3, 0.2, 0.4, 0.54); R(0.3, 0.46, 0.4, 0.014, '#c2c0bb'); R(0.25, 0.77, 0.5, 0.03, '#c5c2bc'); }
-      else { R(0, 0.9, 1, 0.1, '#a19d96'); R(0.2, 0.16, 0.6, 0.84, '#c9c7c2'); G(0.24, 0.2, 0.52, 0.8, '#58707f', '#2f4350'); R(0.493, 0.2, 0.014, 0.8, '#a8acae'); }
-    },
-  ];
-  for (let s = 0; s < COLS; s++) for (let row = 0; row < ROWS; row++) {
-    for (const ctx of [c, m]) { ctx.save(); ctx.beginPath(); ctx.rect(s * CW, row * CW, CW, CW); ctx.clip(); }
-    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-      for (const ctx of [c, m]) { ctx.save(); ctx.translate(s * CW + PAD + ox * IN, row * CW + PAD + oy * IN); ctx.scale(IN, IN); }
-      styles[s](row === 1 && oy !== -1); // the storey above a ground floor is an upper floor: keep the gutter consistent
-      c.restore(); m.restore();
-    }
-    c.restore(); m.restore();
-  }
-  const img = c.getImageData(0, 0, W, H).data, msk = m.getImageData(0, 0, W, H).data;
-  const data = new Uint8Array(W * H * 4);
-  const lin = new Float32Array(256);
-  for (let i = 0; i < 256; i++) { const v = i / 255; lin[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
-  const avgWall = [], avgGlass = [];
-  for (let s = 0; s < COLS; s++) { avgWall.push(new THREE.Vector3()); avgGlass.push(new THREE.Vector3()); }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = (y * W + x) * 4, a = msk[k];
-    data[k] = img[k]; data[k + 1] = img[k + 1]; data[k + 2] = img[k + 2]; data[k + 3] = a;
-    if (y >= PAD && y < PAD + IN) { // upper-floor row, inner area → far-distance average
-      const s = (x / CW) | 0, lx = x - s * CW;
-      if (lx >= PAD && lx < PAD + IN) {
-        const g = a / 255, t = g > 0.5 ? avgGlass[s] : avgWall[s];
-        t.x += lin[img[k]]; t.y += lin[img[k + 1]]; t.z += lin[img[k + 2]];
-      }
-    }
-  }
-  for (let s = 0; s < COLS; s++) { avgWall[s].multiplyScalar(1 / (IN * IN)); avgGlass[s].multiplyScalar(1 / (IN * IN)); }
-  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  cv.width = cv.height = mk.width = mk.height = 1;
-  return { tex, avgWall, avgGlass, COLS, ROWS, PADF: PAD / CW };
+function arrayTexture(tx, renderer) {
+  const t = new THREE.DataArrayTexture(tx.data, tx.size, tx.size, tx.layers);
+  t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
+  let aniso = 1;
+  try { aniso = renderer.capabilities.getMaxAnisotropy(); } catch (e) { /* keep 1 */ }
+  t.anisotropy = Math.max(1, Math.min(4, aniso));
+  t.needsUpdate = true;
+  return t;
 }
 
-/** Create the shared materials once. `renderer` is used to detect WebGL2 / stencil support. */
+// Ground family (ground, roads, elevated decks): surface layer picked per vertex, uv in metres anchored to the world
+// (cell origin folded to 64 m so neighbouring cells line up) or laid along the way; vertical faces are mapped along
+// their own direction; a low-frequency map breaks up the repetition.
+function patchGround(mat, tex) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.twGround = { value: tex };
+    sh.uniforms.twScale = { value: GROUND_PERIOD.map((p) => 1 / p) };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float mt;
+        attribute vec2 tuv;
+        uniform float twScale[${GROUND.COUNT}];
+        varying vec2 vTuv;
+        varying vec2 vTwp;
+        varying float vMt;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec2 twp = position.xz + mod(vec2(modelMatrix[3].x, modelMatrix[3].z), 64.0);
+        vMt = mt;
+        vTwp = twp * 0.015625;
+        if (mt > 31.5) vTuv = tuv * 0.00390625;
+        else vTuv = (abs(normal.y) < 0.5 ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[int(mt + 0.5)];`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform highp sampler2DArray twGround;
+        varying vec2 vTuv;
+        varying vec2 vTwp;
+        varying float vMt;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float tm = floor(vMt + 0.5);
+          float tl = tm < 31.5 ? tm : (tm > 39.5 ? ${GROUND.PAVER}.0 : tm - 32.0);
+          vec2 tdx = dFdx(vTuv), tdy = dFdy(vTuv);
+          // the strip layer holds four bands: keep its mip level low enough that they do not bleed into each other
+          float tlim = abs(tl - ${GROUND.STRIP}.0) < 0.5 ? 0.012 : 1000.0;
+          vec4 tx = textureGrad(twGround, vec3(vTuv, tl), clamp(tdx, -tlim, tlim), clamp(tdy, -tlim, tlim));
+          if (tm > 39.5) {
+            // tactile paving strip (30 cm) along the pavement; vTuv.y = distance from the strip centre in paver repeats
+            float td = vTuv.y * ${GROUND_PERIOD[GROUND.PAVER].toFixed(2)};
+            float ta = max(fwidth(td), 0.0005);
+            float tk = clamp((0.15 - abs(td)) / ta + 0.5, 0.0, 1.0) * min(1.0, 0.3 / ta);
+            float tf = ${(GROUND_PERIOD[GROUND.PAVER] / TACTILE_PERIOD).toFixed(5)};
+            vec2 tu = vec2(vTuv.x * tf, ${(BAND.TACTILE * 0.25 + 0.125).toFixed(3)} + clamp(td, -0.15, 0.15) * 0.78);
+            vec4 tt = textureGrad(twGround, vec3(tu, ${GROUND.STRIP}.0), clamp(tdx * tf, -0.012, 0.012), clamp(tdy * tf, -0.012, 0.012));
+            tx.rgb = mix(tx.rgb, tt.rgb, tk);
+          }
+          #ifndef TW_LOW
+            tx.rgb *= 0.83 + 0.34 * texture(twGround, vec3(vTwp, 0.0)).a;
+          #endif
+          diffuseColor.rgb *= tx.rgb;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'tw-ground';
+}
+
+// Buildings: fuv = (u, v, code). code ≥ 0: facade style, u in bays, v in storeys (storey 0 = ground-floor layer);
+// code −1 / −2 / −3: plain wall / flat roof / tiled roof with uv in repeats. Texture alpha: 0 wall (tinted), 0.5 fixed
+// detail, 1 glass. Glass gets per-pane variation, blinds / curtains and a cheap sky reflection (not on low quality).
+function patchBuilding(mat, tex) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.twFacade = { value: tex };
+    sh.uniforms.twFx = { value: STYLE_FX.map((f) => new THREE.Vector4(f[0], f[1], f[2], f[3])) };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 fuv;\nvarying vec3 vFuv;\nvarying float vTwy;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = position.y;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform highp sampler2DArray twFacade;
+        uniform vec4 twFx[${STYLE.COUNT}];
+        varying vec3 vFuv;
+        varying float vTwy;
+        float twGlass = 0.0;
+        float twPane = 0.5;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float code = floor(vFuv.z + 0.5);
+          vec2 uv = vFuv.xy;
+          float isSt = step(-0.5, code);
+          float st = max(code, 0.0);
+          float layer = mix(${FACADE.PLAIN - 1}.0 - code, st * 2.0 + step(uv.y, 0.9999), isSt);
+          vec2 guv = vec2(uv.x, -uv.y);
+          vec4 ft = textureGrad(twFacade, vec3(uv.x, 1.0 - fract(uv.y), layer), dFdx(guv), dFdy(guv));
+          vec4 fx = twFx[int(st)];
+          float gk = clamp(ft.a * 2.0 - 1.0, 0.0, 1.0) * isSt;
+          vec3 tint = diffuseColor.rgb;
+          vec3 wall = ft.rgb * mix(vec3(1.0), tint, clamp(1.0 - ft.a * 2.0, 0.0, 1.0));
+          vec3 gl = ft.rgb * mix(vec3(1.0), tint, fx.w);
+          #ifndef TW_LOW
+            vec2 cell = floor(vec2(uv.x * fx.x, uv.y));
+            float fh = fract(sin(dot(cell + st * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
+            float fh2 = fract(fh * 91.37);
+            gl *= 0.88 + 0.24 * fh;
+            float lvl = fx.z > 0.5 ? 0.0 : 0.3 + 0.55 * fract(fh2 * 13.7);
+            float bl = step(fh2, fx.y) * step(lvl, fract(uv.y)) * step(1.0, uv.y);
+            gl = mix(gl, vec3(0.62, 0.60, 0.54) * (0.8 + 0.35 * fh), bl * 0.85);
+            twGlass = gk * (1.0 - 0.6 * bl);
+            twPane = fh;
+          #else
+            gl = mix(gl, vec3(0.34, 0.5, 0.68), 0.38);
+          #endif
+          diffuseColor.rgb = mix(wall, gl, gk);
+        }`)
+      .replace('#include <opaque_fragment>', `
+        #ifndef TW_LOW
+        {
+          vec3 twV = normalize(vViewPosition);
+          vec3 twR = inverseTransformDirection(reflect(-twV, normal), viewMatrix);
+          float twF = pow(1.0 - clamp(dot(twV, normal), 0.0, 1.0), 4.0);
+          float twUp = twR.y + (twPane - 0.5) * 0.10;
+          vec3 twSky = mix(vec3(0.60, 0.74, 0.86), vec3(0.17, 0.42, 0.80), clamp(twUp * 1.3, 0.0, 1.0));
+          vec3 twEnv = mix(vec3(0.17, 0.18, 0.20), twSky, smoothstep(-0.03, 0.3, twUp + vTwy * 0.006));
+          outgoingLight = mix(outgoingLight, twEnv * (0.93 + 0.14 * twPane), twGlass * (0.26 + 0.56 * twF));
+        }
+        #endif
+        #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => 'tw-building';
+}
+// WebGL1 (no array textures): flat tinted walls with a simple window grid
+function patchBuildingBasic(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 fuv;\nvarying vec3 vFuv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFuv;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (vFuv.z > -0.5) {
+          vec2 ff = fract(vFuv.xy);
+          float w = step(0.18, ff.x) * step(ff.x, 0.82) * step(0.3, ff.y) * step(ff.y, 0.76);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.15, 0.20), w);
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'tw-building-basic';
+}
+
+/** Create the shared textures and materials once. `renderer` is used to detect WebGL2 / stencil support. */
 export function initMeshers(renderer) {
   if (M) return M;
   let webgl2 = true, stencil = true;
@@ -432,10 +521,21 @@ export function initMeshers(renderer) {
     const attrs = renderer.getContext().getContextAttributes();
     stencil = !!(attrs && attrs.stencil);
   } catch (e) { stencil = false; }
-  const atlas = paintFacadeAtlas();
+  TEXTURED = webgl2;
+  const gt = buildGroundTextures();
+  setupSurfaces(gt.avg, gt.bandAvg);
   const flat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const elevated = new THREE.MeshLambertMaterial({ vertexColors: true });
   const ground = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const building = new THREE.MeshLambertMaterial({ vertexColors: true });
+  let groundTex = null, facadeTex = null;
+  if (TEXTURED) {
+    groundTex = arrayTexture(gt, renderer);
+    facadeTex = arrayTexture(buildFacadeTextures(), renderer);
+    facadeTex.wrapT = THREE.ClampToEdgeWrapping; // storeys are stacked in the shader: no bleeding between a tile's top and bottom
+    patchGround(flat, groundTex); patchGround(elevated, groundTex); patchGround(ground, groundTex);
+    patchBuilding(building, facadeTex);
+  } else patchBuildingBasic(building);
   if (stencil) {
     ground.stencilWrite = true; ground.stencilFunc = THREE.NotEqualStencilFunc; ground.stencilRef = 1;
     ground.stencilFail = ground.stencilZFail = ground.stencilZPass = THREE.KeepStencilOp;
@@ -465,59 +565,40 @@ export function initMeshers(renderer) {
   };
   water.customProgramCacheKey = () => 'tw-water';
 
-  const building = new THREE.MeshLambertMaterial({ vertexColors: true });
-  building.onBeforeCompile = (sh) => {
-    sh.uniforms.facadeMap = { value: atlas.tex };
-    sh.uniforms.fAvgWall = { value: atlas.avgWall };
-    sh.uniforms.fAvgGlass = { value: atlas.avgGlass };
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 fuv;\nvarying vec3 vFuv;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;');
-    const sample = webgl2
-      ? 'vec4 ft = textureGrad(facadeMap, auv, clamp(dFdx(fp) * fsc, -fmx, fmx), clamp(dFdy(fp) * fsc, -fmx, fmx));'
-      : 'vec4 ft = texture2D(facadeMap, auv);';
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D facadeMap;
-        uniform vec3 fAvgWall[${atlas.COLS}];
-        uniform vec3 fAvgGlass[${atlas.COLS}];
-        varying vec3 vFuv;`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        if (vFuv.z > -0.5) {
-          vec2 fp = vFuv.xy;
-          vec2 fi = floor(fp);
-          vec2 ff = fp - fi;
-          float st = floor(vFuv.z + 0.5);
-          float frow = fi.y < 0.5 ? 1.0 : 0.0;
-          const float PADF = ${atlas.PADF.toFixed(6)};
-          vec2 fsc = vec2(${(1 / atlas.COLS).toFixed(6)}, ${(1 / atlas.ROWS).toFixed(6)}) * (1.0 - 2.0 * PADF);
-          vec2 fmx = vec2(${(10 / (256 * atlas.COLS)).toFixed(6)}, ${(10 / (256 * atlas.ROWS)).toFixed(6)});
-          vec2 auv = (vec2(st, frow) + PADF + vec2(ff.x, 1.0 - ff.y) * (1.0 - 2.0 * PADF)) * vec2(${(1 / atlas.COLS).toFixed(6)}, ${(1 / atlas.ROWS).toFixed(6)});
-          ${sample}
-          float fh = fract(sin(dot(fi + st * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
-          vec3 fnear = mix(diffuseColor.rgb * ft.rgb, ft.rgb * (0.74 + 0.44 * fh), ft.a);
-          int si = int(st);
-          vec3 ffar = diffuseColor.rgb * fAvgWall[si] + fAvgGlass[si];
-          float fl = max(length(fwidth(fp)), 0.0001);
-          diffuseColor.rgb = mix(fnear, ffar, smoothstep(0.22, 0.6, fl));
-        }`);
-  };
-  building.customProgramCacheKey = () => 'tw-building-' + (webgl2 ? 2 : 1);
-
-  M = { flat, elevated, ground, mask: mkMask(1), maskHole: mkMask(0), water, building, atlas, stencil };
+  M = { flat, elevated, ground, mask: mkMask(1), maskHole: mkMask(0), water, building, groundTex, facadeTex, stencil, low: null, textured: TEXTURED };
+  applyQuality();
   return M;
 }
-/** Per-frame material animation (water ripples). */
-export function updateMaterials(timeSec) { waterTime.value = timeSec % 3600; }
+// low quality drops the per-pane glass work, the sky reflection and the large-scale ground variation
+function applyQuality() {
+  const low = CONFIG.quality === 'low';
+  if (!M || M.low === low) return;
+  M.low = low;
+  for (const mat of [M.flat, M.elevated, M.ground, M.building]) {
+    mat.defines = mat.defines || {};
+    if (low) mat.defines.TW_LOW = ''; else delete mat.defines.TW_LOW;
+    mat.needsUpdate = true;
+  }
+}
+/** Per-frame material upkeep (water ripples, quality switch). */
+export function updateMaterials(timeSec) { waterTime.value = timeSec % 3600; applyQuality(); }
 
 // ---------------------------------------------------------------------------------------------
 // Polyline helpers (local coordinates)
 // ---------------------------------------------------------------------------------------------
-let LP = new Float64Array(512), MXS = new Float64Array(256), MZS = new Float64Array(256);
+let LP = new Float64Array(512), MXS = new Float64Array(256), MZS = new Float64Array(256), CUM = new Float64Array(256);
+let UBASE = 0; // along-way phase of the first vertex: its world position projected on the first segment, so pieces of one
+               // straight way cut by cell borders continue each other's pattern
 // copies absolute pts into local scratch LP and computes per-vertex mitre vectors (left normal, scaled)
 function prep(pts, n, ox, oz) {
-  if (LP.length < n * 2) { LP = new Float64Array(n * 2 + 64); MXS = new Float64Array(n + 32); MZS = new Float64Array(n + 32); }
+  if (LP.length < n * 2) { LP = new Float64Array(n * 2 + 64); MXS = new Float64Array(n + 32); MZS = new Float64Array(n + 32); CUM = new Float64Array(n + 32); }
   for (let i = 0; i < n; i++) { LP[i * 2] = pts[i * 2] - ox; LP[i * 2 + 1] = pts[i * 2 + 1] - oz; }
+  CUM[0] = 0; UBASE = 0;
+  for (let i = 1; i < n; i++) { const dx = LP[i * 2] - LP[i * 2 - 2], dz = LP[i * 2 + 1] - LP[i * 2 - 1]; CUM[i] = CUM[i - 1] + Math.sqrt(dx * dx + dz * dz); }
+  for (let i = 1; i < n; i++) {
+    const dx = pts[i * 2] - pts[0], dz = pts[i * 2 + 1] - pts[1], l = Math.sqrt(dx * dx + dz * dz);
+    if (l > 0.05) { UBASE = (pts[0] * dx + pts[1] * dz) / l; break; }
+  }
   let pnx = 0, pnz = 0;
   for (let i = 0; i < n; i++) {
     let nx = 0, nz = 0, has = false;
@@ -537,17 +618,23 @@ function prep(pts, n, ox, oz) {
   }
 }
 // up-facing mitred ribbon between lateral offsets o0 < o1 (positive = left of travel direction)
-function ribbon(g, n, o0, o1, y, c, ys, yoff) {
+// For surfaces laid along the way: per = metres per repeat, v0 / v1 = texture v at o0 / o1.
+function ribbon(g, n, o0, o1, y, c, ys, yoff, per, v0, v1) {
   const base = g.nv, r = c[0], gg = c[1], b = c[2];
+  g.use(c);
+  let u0 = 0;
+  if (per) { u0 = (UBASE / per) % 1; if (u0 < 0) u0 += 1; }
   for (let i = 0; i < n; i++) {
     const x = LP[i * 2], z = LP[i * 2 + 1], yy = ys ? ys[i] + yoff : y;
-    g.v(x + MXS[i] * o0, yy, z + MZS[i] * o0, 0, 1, 0, r, gg, b);
-    g.v(x + MXS[i] * o1, yy, z + MZS[i] * o1, 0, 1, 0, r, gg, b);
+    const a = g.v(x + MXS[i] * o0, yy, z + MZS[i] * o0, 0, 1, 0, r, gg, b);
+    const a1 = g.v(x + MXS[i] * o1, yy, z + MZS[i] * o1, 0, 1, 0, r, gg, b);
+    if (per) { const u = u0 + CUM[i] / per; g.uv(a, u, v0); g.uv(a1, u, v1); }
   }
   for (let i = 0; i < n - 1; i++) { const k = base + i * 2; g.tri(k + 1, k, k + 2); g.tri(k + 1, k + 2, k + 3); }
 }
 function ribbonDown(g, n, o0, o1, c, ys, yoff) {
   const base = g.nv, r = c[0], gg = c[1], b = c[2];
+  g.use(c);
   for (let i = 0; i < n; i++) {
     const x = LP[i * 2], z = LP[i * 2 + 1], yy = ys[i] + yoff;
     g.v(x + MXS[i] * o0, yy, z + MZS[i] * o0, 0, -1, 0, r, gg, b);
@@ -558,6 +645,7 @@ function ribbonDown(g, n, o0, o1, c, ys, yoff) {
 // vertical strip at lateral offset o from y0 to y1, facing s (+1 = towards the left of travel direction)
 function wallStrip(g, n, o, y0, y1, s, c, ys, yo0, yo1) {
   const base = g.nv, r = c[0], gg = c[1], b = c[2];
+  g.use(c);
   for (let i = 0; i < n; i++) {
     const x = LP[i * 2] + MXS[i] * o, z = LP[i * 2 + 1] + MZS[i] * o;
     const ml = Math.sqrt(MXS[i] * MXS[i] + MZS[i] * MZS[i]) || 1, nx = s * MXS[i] / ml, nz = s * MZS[i] / ml;
@@ -572,6 +660,7 @@ function wallStrip(g, n, o, y0, y1, s, c, ys, yo0, yo1) {
 // painted line pieces (dash/gap in metres; gap 0 = solid, emitted in ≤6 m pieces) skipping junction boxes
 function paint(g, n, off, width, dash, gap, y, c, jx, ox, oz, ys, yoff) {
   const r = c[0], gg = c[1], b = c[2], period = dash + gap, hwid = width / 2;
+  g.use(c);
   let s = gap > 0 ? period * 0.25 : 0; // arc position of the next dash start, relative to current segment start
   for (let i = 0; i < n - 1; i++) {
     const ax = LP[i * 2], az = LP[i * 2 + 1], dx = LP[i * 2 + 2] - ax, dz = LP[i * 2 + 3] - az, L = Math.sqrt(dx * dx + dz * dz);
@@ -621,6 +710,7 @@ function fillPoly(g, ring, holes, ox, oz, y, c, down) {
     for (let h = 0; h < holes.length; h++) { hi.push(TS.length >> 1); const hr = holes[h]; for (let i = 0; i < hr.length; i++) TS.push(hr[i] - (i & 1 ? oz : ox)); }
   }
   const tris = triangulate(TS, hi), base = g.nv, r = c[0], gg = c[1], b = c[2], ny = down ? -1 : 1;
+  g.use(c);
   for (let i = 0; i < TS.length; i += 2) g.v(TS[i], y, TS[i + 1], 0, ny, 0, r, gg, b);
   for (let i = 0; i < tris.length; i += 3) {
     const a = tris[i], bb = tris[i + 1], cc = tris[i + 2];
@@ -643,44 +733,90 @@ function isUrbanCore(cell) {
     const b = bs[i];
     if (b.minH > 0.5) continue;
     total += b.area;
-    if (b.h > 20) tall += b.area;
-    if (b.h > 11) mid += b.area;
+    if (b.h * HREAL > 20) tall += b.area;
+    if (b.h * HREAL > 11) mid += b.area;
   }
   return total > 0 && (tall > total * 0.3 || mid > total * 0.6);
 }
-function pickStyle(b, hv, urban) {
-  const h = b.h - b.minH, r = (hv & 1023) / 1024, r2 = ((hv >>> 10) & 1023) / 1024;
-  let style, tints;
-  if (h <= 9 && b.area < 320 && urban) { style = r < 0.5 ? 6 : 7; tints = r < 0.5 ? TINT_OFFICE : TINT_TILE; }
-  else if (h <= 9 && b.area < 320) { style = r < 0.58 ? 0 : 1; tints = TINT_HOUSE; }
-  else if (h <= 9) { style = r < 0.4 ? 6 : r < 0.7 ? 5 : 7; tints = r < 0.4 ? TINT_OFFICE : r < 0.7 ? TINT_OFFICE : TINT_TILE; }
-  else if (h <= 22) {
-    if (b.area < 220) { style = r < 0.45 ? 6 : r < 0.75 ? 7 : 2; }
-    else style = r < 0.4 ? 2 : r < 0.62 ? 3 : r < 0.8 ? 7 : 5;
-    tints = style === 2 ? TINT_MANSION : style === 7 ? TINT_TILE : TINT_OFFICE;
-  } else if (h <= 60) {
-    style = r < 0.3 ? 2 : r < 0.55 ? 3 : r < 0.75 ? 5 : r < 0.9 ? 4 : 7;
-    tints = style === 2 ? TINT_MANSION : style === 4 ? TINT_GLASS : style === 7 ? TINT_TILE : TINT_OFFICE;
-  } else {
-    style = r < 0.5 ? 4 : r < 0.8 ? 3 : 5;
-    tints = style === 4 ? TINT_GLASS : TINT_OFFICE;
-  }
-  return { style, tint: tints[(r2 * tints.length) | 0] };
+// land-use class (commercial / industrial / school / hospital …) of the map area a point lies in, 0 if none
+function landuseAt(cell, x, z) {
+  const lu = cell.landuse;
+  for (let i = 0; i < lu.length; i++) { const k = lu[i].kind; if ((k === 2 || k === 6 || k === 7 || k === 8) && pointInRingAbs(lu[i].ring, x, z)) return k; }
+  return 0;
 }
-function buildBuilding(g, b, ox, oz, tb, urban) {
+// Real facade colour (0xRRGGBB from the map) → wall tint. Mapped colours are often pure CSS names: pull them slightly
+// towards grey and keep them inside the range of real finishes. Also returns hue / saturation / value for the style choice.
+const _rc = { tint: null, h: 0, s: 0, v: 0 };
+function realColour(rgb) {
+  let r = ((rgb >> 16) & 255) / 255, g = ((rgb >> 8) & 255) / 255, b = (rgb & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 1e-4) { h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
+  _rc.h = h; _rc.s = mx > 0 ? d / mx : 0; _rc.v = mx;
+  const l = 0.3 * r + 0.59 * g + 0.11 * b, k = 0.22;
+  r += (l - r) * k; g += (l - g) * k; b += (l - b) * k;
+  const sc = mx > 0.93 ? 0.93 / mx : 1, lift = 0.13;
+  r = Math.max(lift, r * sc); g = Math.max(lift, g * sc); b = Math.max(lift, b * sc);
+  _c.setRGB(r, g, b, THREE.SRGBColorSpace);
+  _rc.tint = [Math.round(_c.r * 255), Math.round(_c.g * 255), Math.round(_c.b * 255)];
+  return _rc;
+}
+// Facade type from real data: height, footprint, land use of the block, built-up context, and the mapped facade colour.
+const _ps = { style: 0, tint: null };
+function pickStyle(b, hv, urban, lu) {
+  const h = (b.h - b.minH) * HREAL, area = b.area * AREAL, r = (hv & 1023) / 1024, r2 = ((hv >>> 10) & 1023) / 1024;
+  const S = STYLE, com = lu === 6 || urban;
+  let style;
+  if (lu === 7) style = h <= 14 ? (r < 0.7 ? S.INDUSTRIAL : S.CONCRETE) : (r < 0.5 ? S.CONCRETE : S.STRIP);
+  else if (lu === 2 || lu === 8) style = h <= 7 && area < 200 ? S.CONCRETE : r < 0.6 ? S.CONCRETE : r < 0.85 ? S.STRIP : S.PUNCHED;
+  else if (h <= 9) {
+    if (area < 320) style = !com ? (r < 0.55 ? S.STUCCO : S.SIDING) : (r < 0.5 ? S.ZAKKYO : r < 0.75 ? S.BRICK : r < 0.9 ? S.RETAIL : S.CONCRETE);
+    else if (com) style = r < 0.45 ? S.RETAIL : r < 0.7 ? S.STRIP : r < 0.85 ? S.ZAKKYO : S.CONCRETE;
+    else style = r < 0.4 ? S.APARTMENT : r < 0.6 ? S.CONCRETE : r < 0.75 ? S.INDUSTRIAL : r < 0.9 ? S.RETAIL : S.BRICK;
+  } else if (h <= 22) {
+    if (com) style = area < 220 ? (r < 0.55 ? S.ZAKKYO : r < 0.75 ? S.BRICK : r < 0.9 ? S.PUNCHED : S.MANSION) : (r < 0.28 ? S.PUNCHED : r < 0.5 ? S.STRIP : r < 0.68 ? S.RETAIL : r < 0.8 ? S.BRICK : r < 0.9 ? S.ZAKKYO : S.MANSION);
+    else style = area < 220 ? (r < 0.3 ? S.ZAKKYO : r < 0.55 ? S.BRICK : r < 0.85 ? S.MANSION : S.APARTMENT) : (r < 0.52 ? S.MANSION : r < 0.67 ? S.BRICK : r < 0.8 ? (h <= 14 ? S.APARTMENT : S.MANSION) : r < 0.9 ? S.PUNCHED : S.CONCRETE);
+  } else if (h <= 60) {
+    if (com) style = r < 0.28 ? S.PUNCHED : r < 0.5 ? S.STRIP : r < 0.72 ? S.GLASS : r < 0.82 ? (h < 45 ? S.RETAIL : S.GLASS) : r < 0.9 ? S.BRICK : S.MANSION;
+    else style = r < 0.58 ? S.MANSION : r < 0.72 ? S.BRICK : r < 0.86 ? S.PUNCHED : r < 0.94 ? S.STRIP : S.GLASS;
+  } else style = r < 0.55 ? S.GLASS : r < 0.78 ? S.PUNCHED : r < 0.9 ? S.STRIP : S.MANSION;
+  if (style === S.GLASS && b.estimated) style = r2 < 0.5 ? S.PUNCHED : S.STRIP; // curtain walls only where the height is really mapped
+  let tint = null;
+  if (b.colour >= 0) {
+    const rc = realColour(b.colour);
+    const house = style === S.STUCCO || style === S.SIDING;
+    if (!house && lu !== 7) {
+      // blue / green-grey glassy colours on taller buildings are curtain walls; red-brown mid tones are brick tile
+      if (h > 22 && rc.s > 0.16 && rc.h > 150 && rc.h < 260 && rc.v > 0.3) style = S.GLASS;
+      else if (h > 9 && h <= 50 && rc.s > 0.3 && (rc.h < 38 || rc.h > 345) && rc.v > 0.3 && rc.v < 0.82) style = S.BRICK;
+      else if (style === S.GLASS && (rc.s < 0.1 || rc.h < 150 || rc.h > 260)) style = rc.v > 0.6 ? S.PUNCHED : S.STRIP;
+      else if (style === S.BRICK && rc.s < 0.12 && rc.v > 0.75) style = h > 22 ? S.MANSION : S.ZAKKYO;
+    }
+    tint = rc.tint;
+    if (style === S.GLASS) { // glass keeps its depth: the mapped colour only tints it
+      const t = rc.tint, mx = Math.max(t[0], t[1], t[2], 1), k = 235 / mx;
+      tint = [Math.min(255, (t[0] * k + 255) / 2), Math.min(255, (t[1] * k + 255) / 2), Math.min(255, (t[2] * k + 255) / 2)];
+    }
+  }
+  if (!tint) { const tints = STYLE_TINTS[style]; tint = tints[(r2 * tints.length) | 0]; }
+  _ps.style = style; _ps.tint = tint;
+  return _ps;
+}
+function buildBuilding(g, b, ox, oz, tb, urban, cell) {
   const ring = b.ring, n = ring.length >> 1, hv = hash2(b.cx, b.cz);
-  const { style, tint } = pickStyle(b, hv, urban);
-  const shade = 0.9 + ((hv >>> 20) & 255) / 255 * 0.14;
+  const ps = pickStyle(b, hv, urban, cell.landuse.length ? landuseAt(cell, b.cx, b.cz) : 0), style = ps.style, tint = ps.tint;
+  const shade = b.colour >= 0 ? 0.95 + ((hv >>> 20) & 255) / 255 * 0.05 : 0.9 + ((hv >>> 20) & 255) / 255 * 0.14;
   const tr = Math.min(255, tint[0] * shade), tg = Math.min(255, tint[1] * shade), tbl = Math.min(255, tint[2] * shade);
   const y0 = b.minH, h = b.h, bayW = STYLE_DIM[style][0], floorH = STYLE_DIM[style][1];
+  const house = style === STYLE.STUCCO || style === STYLE.SIDING;
   // gable roof for simple detached houses
   let gable = false, eave = h, e0x = 0, e0z = 0, e1x = 0, e1z = 0, l0 = 0, l1 = 0;
-  if (!urban && n === 4 && !b.holes.length && y0 === 0 && h <= 9.5 && b.area < 260 && b.area > 25) {
+  if (house && n === 4 && !b.holes.length && y0 === 0 && h * HREAL <= 9.5 && b.area * AREAL < 260 && b.area * AREAL > 25) {
     e0x = ring[2] - ring[0]; e0z = ring[3] - ring[1]; e1x = ring[4] - ring[2]; e1z = ring[5] - ring[3];
     const e2x = ring[6] - ring[4], e2z = ring[7] - ring[5];
     l0 = Math.sqrt(e0x * e0x + e0z * e0z); l1 = Math.sqrt(e1x * e1x + e1z * e1z);
     const l2 = Math.sqrt(e2x * e2x + e2z * e2z);
-    if (l0 > 2 && l1 > 2 && Math.abs(e0x * e1x + e0z * e1z) < 0.12 * l0 * l1 && Math.abs(l2 - l0) < 0.15 * l0 && Math.abs(e0x * e2x + e0z * e2z + l0 * l2) < 0.1 * l0 * l2) {
+    if (l0 > 1.5 && l1 > 1.5 && Math.abs(e0x * e1x + e0z * e1z) < 0.12 * l0 * l1 && Math.abs(l2 - l0) < 0.15 * l0 && Math.abs(e0x * e2x + e0z * e2z + l0 * l2) < 0.1 * l0 * l2) {
       gable = (hv >>> 28) < 13;
     }
   }
@@ -689,6 +825,12 @@ function buildBuilding(g, b, ox, oz, tb, urban) {
   const floors = Math.max(1, Math.round((wallTop - y0) / floorH)), v0 = y0 > 0.5 ? 1 : 0;
   const rings = b.holes.length ? [ring].concat(b.holes) : null;
   const nr = rings ? rings.length : 1;
+  // a detached house has one front door: only its longest wall gets the ground-floor (door) layer
+  let doorEdge = -1;
+  if (house) {
+    let best = 0;
+    for (let i = 0, j = n - 1; i < n; j = i++) { const dx = ring[i * 2] - ring[j * 2], dz = ring[i * 2 + 1] - ring[j * 2 + 1], l2 = dx * dx + dz * dz; if (l2 > best * 1.02) { best = l2; doorEdge = i; } }
+  }
   for (let ri = 0; ri < nr; ri++) {
     const rg = rings ? rings[ri] : ring, m = rg.length >> 1;
     for (let i = 0, j = m - 1; i < m; j = i++) {
@@ -698,11 +840,12 @@ function buildBuilding(g, b, ox, oz, tb, urban) {
       const dx = bx - ax, dz = bz - az, len = Math.sqrt(dx * dx + dz * dz);
       if (len < 0.05) continue;
       const nx = dz / len, nz = -dx / len; // outward for MVT ring orientation (outer cw / holes ccw in x-east z-south)
-      let st = style, nb = Math.max(1, Math.round(len / bayW));
-      if (len < bayW * 0.55) { st = -1; nb = 0; }
       const lax = ax - ox, laz = az - oz, lbx = bx - ox, lbz = bz - oz;
-      const b0 = g.vf(lax, y0, laz, nx, 0, nz, tr, tg, tbl, 0, v0, st), b1 = g.vf(lbx, y0, lbz, nx, 0, nz, tr, tg, tbl, nb, v0, st);
-      const t1 = g.vf(lbx, wallTop, lbz, nx, 0, nz, tr, tg, tbl, nb, v0 + floors, st), t0 = g.vf(lax, wallTop, laz, nx, 0, nz, tr, tg, tbl, 0, v0 + floors, st);
+      let st = style, u1 = Math.max(1, Math.round(len / bayW)), va = v0, vb = v0 + floors;
+      if (len < bayW * 0.55) { st = -1; u1 = len / PLAIN_PERIOD; va = y0 / PLAIN_PERIOD; vb = wallTop / PLAIN_PERIOD; } // short return: plain wall
+      else if (house && (ri > 0 || i !== doorEdge)) { va = 1; vb = 1 + floors; }
+      const b0 = g.vf(lax, y0, laz, nx, 0, nz, tr, tg, tbl, 0, va, st), b1 = g.vf(lbx, y0, lbz, nx, 0, nz, tr, tg, tbl, u1, va, st);
+      const t1 = g.vf(lbx, wallTop, lbz, nx, 0, nz, tr, tg, tbl, u1, vb, st), t0 = g.vf(lax, wallTop, laz, nx, 0, nz, tr, tg, tbl, 0, vb, st);
       g.tri(b1, b0, t0); g.tri(b1, t0, t1);
     }
   }
@@ -714,61 +857,69 @@ function buildBuilding(g, b, ox, oz, tb, urban) {
     const p0 = P(0), p1 = P(1), p2 = P(2), p3 = P(3);
     const m0x = (p3[0] + p0[0]) / 2, m0z = (p3[1] + p0[1]) / 2, m1x = (p1[0] + p2[0]) / 2, m1z = (p1[1] + p2[1]) / 2;
     const slope = (pa, pb, mbx, mbz, max, maz) => {
-      // quad pa → pb (eave) → ridge(mb) → ridge(ma)
+      // quad pa → pb (eave) → ridge(mb) → ridge(ma); tile courses run along the eave
       const ux = pb[0] - pa[0], uz = pb[1] - pa[1], vx = max - pa[0], vy = h - eave, vz = maz - pa[1];
       let nx = -uz * vy, ny = uz * vx - ux * vz, nz = ux * vy; // u × v with u.y = 0
       let flip = false;
       if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; flip = true; }
       const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= l; ny /= l; nz /= l;
-      const a = g.vf(pa[0], eave, pa[1], nx, ny, nz, rc[0], rc[1], rc[2], 0, 0, -1), b2 = g.vf(pb[0], eave, pb[1], nx, ny, nz, rc[0], rc[1], rc[2], 0, 0, -1);
-      const c = g.vf(mbx, h, mbz, nx, ny, nz, rc[0], rc[1], rc[2], 0, 0, -1), d = g.vf(max, h, maz, nx, ny, nz, rc[0], rc[1], rc[2], 0, 0, -1);
+      const ul = Math.sqrt(ux * ux + uz * uz) / ROOF_TILE_PERIOD, vl = Math.sqrt(vx * vx + vy * vy + vz * vz) / ROOF_TILE_PERIOD;
+      const a = g.vf(pa[0], eave, pa[1], nx, ny, nz, rc[0], rc[1], rc[2], 0, 0, -3), b2 = g.vf(pb[0], eave, pb[1], nx, ny, nz, rc[0], rc[1], rc[2], ul, 0, -3);
+      const c = g.vf(mbx, h, mbz, nx, ny, nz, rc[0], rc[1], rc[2], ul, vl, -3), d = g.vf(max, h, maz, nx, ny, nz, rc[0], rc[1], rc[2], 0, vl, -3);
       if (flip) g.quad(a, d, c, b2); else g.quad(a, b2, c, d);
     };
     slope(p0, p1, m1x, m1z, m0x, m0z);
     slope(p2, p3, m0x, m0z, m1x, m1z);
     const gab = (pa, pb, mx, mz) => { // vertical gable triangle above the short wall pa → pb
-      const dx = pb[0] - pa[0], dz = pb[1] - pa[1], l = Math.sqrt(dx * dx + dz * dz) || 1, nx = dz / l, nz = -dx / l;
-      const a = g.vf(pa[0], eave, pa[1], nx, 0, nz, tr, tg, tbl, 0, 0, -1), b2 = g.vf(pb[0], eave, pb[1], nx, 0, nz, tr, tg, tbl, 0, 0, -1), c = g.vf(mx, h, mz, nx, 0, nz, tr, tg, tbl, 0, 0, -1);
+      const dx = pb[0] - pa[0], dz = pb[1] - pa[1], l = Math.sqrt(dx * dx + dz * dz) || 1, nx = dz / l, nz = -dx / l, e = eave / PLAIN_PERIOD;
+      const a = g.vf(pa[0], eave, pa[1], nx, 0, nz, tr, tg, tbl, 0, e, -1), b2 = g.vf(pb[0], eave, pb[1], nx, 0, nz, tr, tg, tbl, l / PLAIN_PERIOD, e, -1), c = g.vf(mx, h, mz, nx, 0, nz, tr, tg, tbl, l / PLAIN_PERIOD / 2, h / PLAIN_PERIOD, -1);
       g.tri(b2, a, c);
     };
     gab(p1, p2, m1x, m1z); gab(p3, p0, m0x, m0z);
   } else {
-    const rc = ROOF_FLAT[(hv >>> 12) % ROOF_FLAT.length];
-    roofPoly(g, ring, b.holes, ox, oz, h, rc, false);
+    // flat roofs: waterproofing sheet; low sheds and houses that did not get a gable keep the darker sheet-metal tones
+    const rc = house ? ROOF_TILE[(hv >>> 12) % ROOF_TILE.length] : ROOF_FLAT[(hv >>> 12) % ROOF_FLAT.length];
+    roofPoly(g, ring, b.holes, ox, oz, h, rc, false, -2);
     // roof-top plant room on larger flat roofs
-    if (h > 14 && b.area > 260 && !b.holes.length && ((hv >>> 5) & 3) !== 0) {
+    if (h * HREAL > 14 && b.area * AREAL > 260 && !b.holes.length && ((hv >>> 5) & 3) !== 0) {
       const s = Math.min(7, Math.sqrt(b.area) * 0.22), ph = 2.2 + ((hv >>> 8) & 3) * 0.5;
       const px = b.cx - ox, pz = b.cz - oz;
       if (pointInRingAbs(ring, b.cx - s, b.cz - s) && pointInRingAbs(ring, b.cx + s, b.cz + s) && pointInRingAbs(ring, b.cx - s, b.cz + s) && pointInRingAbs(ring, b.cx + s, b.cz - s)) {
-        box(g, px - s, pz - s, px + s, pz + s, h, h + ph, [Math.min(255, tr * 0.9), Math.min(255, tg * 0.9), Math.min(255, tbl * 0.9)], rc);
+        const wc = style === STYLE.GLASS ? TINT_OFFICE[(hv >>> 8) % TINT_OFFICE.length] : [Math.min(255, tr * 0.9), Math.min(255, tg * 0.9), Math.min(255, tbl * 0.9)];
+        box(g, px - s, pz - s, px + s, pz + s, h, h + ph, wc, rc);
       }
     }
   }
-  if (y0 > 0.5) roofPoly(g, ring, b.holes, ox, oz, y0, C.roofBottom, true);
+  if (y0 > 0.5) roofPoly(g, ring, b.holes, ox, oz, y0, ROOF_BOTTOM, true, -1);
 }
-function roofPoly(g, ring, holes, ox, oz, y, c, down) {
+// horizontal cap; code −2 = flat-roof layer, −1 = plain (soffits). uv anchored to the world so it does not depend on the cell
+function roofPoly(g, ring, holes, ox, oz, y, c, down, code) {
   const n = ring.length >> 1;
   TS.length = 0;
   for (let i = 0; i < n; i++) TS.push(ring[i * 2] - ox, ring[i * 2 + 1] - oz);
   let hi = null;
   if (holes.length) { hi = []; for (let h = 0; h < holes.length; h++) { hi.push(TS.length >> 1); const hr = holes[h]; for (let i = 0; i < hr.length; i++) TS.push(hr[i] - (i & 1 ? oz : ox)); } }
-  const tris = triangulate(TS, hi), base = g.nv, ny = down ? -1 : 1;
-  for (let i = 0; i < TS.length; i += 2) g.vf(TS[i], y, TS[i + 1], 0, ny, 0, c[0], c[1], c[2], 0, 0, -1);
+  const tris = triangulate(TS, hi), base = g.nv, ny = down ? -1 : 1, per = code === -2 ? ROOF_FLAT_PERIOD : PLAIN_PERIOD;
+  const uo = ((ox % per) + per) % per, wo = ((oz % per) + per) % per;
+  for (let i = 0; i < TS.length; i += 2) g.vf(TS[i], y, TS[i + 1], 0, ny, 0, c[0], c[1], c[2], (TS[i] + uo) / per, (TS[i + 1] + wo) / per, code);
   for (let i = 0; i < tris.length; i += 3) {
     const a = tris[i], bb = tris[i + 1], cc = tris[i + 2];
     const s = (TS[bb * 2] - TS[a * 2]) * (TS[cc * 2 + 1] - TS[a * 2 + 1]) - (TS[cc * 2] - TS[a * 2]) * (TS[bb * 2 + 1] - TS[a * 2 + 1]);
     if ((s < 0) !== down) g.tri(base + a, base + bb, base + cc); else g.tri(base + a, base + cc, base + bb);
   }
 }
-// axis-aligned box (sides + top); works for GB with or without fuv
+// axis-aligned plant-room box on a roof (plain walls + flat-roof top)
 function box(g, x0, z0, x1, z1, y0, y1, cs, ct) {
-  const V = g.f ? (x, y, z, nx, ny, nz, c) => g.vf(x, y, z, nx, ny, nz, c[0], c[1], c[2], 0, 0, -1) : (x, y, z, nx, ny, nz, c) => g.v(x, y, z, nx, ny, nz, c[0], c[1], c[2]);
+  const P = PLAIN_PERIOD, vh = (y1 - y0) / P;
   const side = (ax, az, bx, bz, nx, nz) => { // outward normal (nx,nz); a→b such that outside is on the left
-    const b0 = V(ax, y0, az, nx, 0, nz, cs), b1 = V(bx, y0, bz, nx, 0, nz, cs), t1 = V(bx, y1, bz, nx, 0, nz, cs), t0 = V(ax, y1, az, nx, 0, nz, cs);
+    const ul = (Math.abs(bx - ax) + Math.abs(bz - az)) / P;
+    const b0 = g.vf(ax, y0, az, nx, 0, nz, cs[0], cs[1], cs[2], 0, 0, -1), b1 = g.vf(bx, y0, bz, nx, 0, nz, cs[0], cs[1], cs[2], ul, 0, -1);
+    const t1 = g.vf(bx, y1, bz, nx, 0, nz, cs[0], cs[1], cs[2], ul, vh, -1), t0 = g.vf(ax, y1, az, nx, 0, nz, cs[0], cs[1], cs[2], 0, vh, -1);
     g.tri(b1, b0, t0); g.tri(b1, t0, t1);
   };
   side(x0, z0, x1, z0, 0, -1); side(x1, z0, x1, z1, 1, 0); side(x1, z1, x0, z1, 0, 1); side(x0, z1, x0, z0, -1, 0);
-  const a = V(x0, y1, z0, 0, 1, 0, ct), b = V(x0, y1, z1, 0, 1, 0, ct), c = V(x1, y1, z1, 0, 1, 0, ct), d = V(x1, y1, z0, 0, 1, 0, ct);
+  const R = ROOF_FLAT_PERIOD, V = (x, z) => g.vf(x, y1, z, 0, 1, 0, ct[0], ct[1], ct[2], x / R, z / R, -2);
+  const a = V(x0, z0), b = V(x0, z1), c = V(x1, z1), d = V(x1, z0);
   g.quad(a, b, c, d);
 }
 
@@ -778,6 +929,17 @@ function box(g, x0, z0, x1, z1, y0, y1, cs, ct) {
 const ROAD_Y = { motorway: 0.05, trunk: 0.05, primary: 0.045, secondary: 0.04, tertiary: 0.035, minor: 0.03, service: 0.025 };
 const Y_MARK = 0.062, Y_PATH = 0.02, Y_AREA = 0.016, Y_BALLAST = 0.07, Y_RAIL = 0.17, Y_SW = 0.15, FENCE_H = 1.25;
 
+// true when the middle of a path lies in a wooded / park area of the cell
+function inGreen(cell, pts, n) {
+  const k = (n >> 1) * 2, x = n > 2 ? pts[k] : (pts[0] + pts[2]) / 2, z = n > 2 ? pts[k + 1] : (pts[1] + pts[3]) / 2, gr = cell.green;
+  for (let i = 0; i < gr.length; i++) if ((gr[i].kind === 'park' || gr[i].kind === 'wood') && pointInRingAbs(gr[i].ring, x, z)) return true;
+  return false;
+}
+function inArea(cell, pts, n) {
+  const k = (n >> 1) * 2, x = n > 2 ? pts[k] : (pts[0] + pts[2]) / 2, z = n > 2 ? pts[k + 1] : (pts[1] + pts[3]) / 2, ar = cell.areas;
+  for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'pedestrian' && pointInRingAbs(ar[i].ring, x, z)) return true;
+  return false;
+}
 function buildRoad(g, ge, rd, cell) {
   if (rd.tunnel) return;
   const n = rd.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = rd.width / 2, jx = cell.junctionBoxes;
@@ -786,7 +948,7 @@ function buildRoad(g, ge, rd, cell) {
   const cls = rd.cls;
   if (rd.elev) { buildDeck(ge, rd, n, hw, cell); return; }
   if (cls === 'rail' || cls === 'transit') {
-    ribbon(g, n, -1.75, 1.75, Y_BALLAST, C.ballast);
+    ribbon(g, n, -hw, hw, Y_BALLAST, C.ballast, null, 0, GROUND_PERIOD[GROUND.TRACK], 0.5 - hw / TRACK_ACROSS, 0.5 + hw / TRACK_ACROSS);
     for (let s = -1; s <= 1; s += 2) {
       const o = s * 0.72;
       ribbon(g, n, o - 0.05, o + 0.05, Y_RAIL, C.railTop);
@@ -797,24 +959,38 @@ function buildRoad(g, ge, rd, cell) {
   }
   if (cls === 'path') {
     const sub = rd.sub;
-    if (sub === 'steps') { ribbon(g, n, -hw, hw, Y_PATH, C.steps); paint(g, n, 0, rd.width, 0.14, 0.36, Y_PATH + 0.012, C.stepLine, null, ox, oz); }
-    else ribbon(g, n, -hw, hw, Y_PATH + (sub === 'pedestrian' ? 0.004 : 0), sub === 'pedestrian' ? C.pedestrian : sub === 'pier' ? C.pier : C.path);
+    const SP = GROUND_PERIOD[GROUND.STRIP];
+    if (sub === 'steps') ribbon(g, n, -hw, hw, Y_PATH, C.steps, null, 0, SP, BAND.STEPS * 0.25 + 0.04, BAND.STEPS * 0.25 + 0.21);
+    else if (sub === 'pier') ribbon(g, n, -hw, hw, Y_PATH, C.pier, null, 0, SP, BAND.PLANKS * 0.25 + 0.04, BAND.PLANKS * 0.25 + 0.21);
+    else if (sub === 'pedestrian') ribbon(g, n, -hw, hw, Y_PATH + 0.004, rd.surface === 'unpaved' ? C.pathGravel : C.pedestrian);
+    else {
+      // real surface tag first; untagged hiking paths are earth, untagged footways through woods and parks fine gravel
+      let c = C.path;
+      if (cell.areas.length && inArea(cell, rd.pts, n)) c = C.pedestrian; // crossing a paved square: same stone as the square
+      else if (rd.surface === 'unpaved') c = C.pathSoil;
+      else if (rd.surface !== 'paved') {
+        if (sub === 'path' || sub === 'bridleway') c = C.pathSoil;
+        else if (sub === 'cycleway') c = C.cycle;
+        else if (cell.green.length && inGreen(cell, rd.pts, n)) c = C.pathGravel;
+      } else if (sub === 'cycleway') c = C.cycle;
+      ribbon(g, n, -hw, hw, Y_PATH, c);
+    }
     if (rd.bridge && cell.water.length && sub !== 'platform' && sub !== 'pier') buildParapets(g, rd, cell, n, hw);
     return;
   }
   const y = ROAD_Y[cls] || 0.03;
-  ribbon(g, n, -hw, hw, y, cls === 'service' ? (rd.sub === 'track' ? C.track : C.service) : cls === 'minor' ? C.asphaltMinor : C.asphalt);
+  ribbon(g, n, -hw, hw, y, rd.surface === 'unpaved' || (cls === 'service' && rd.sub === 'track' && rd.surface !== 'paved') ? C.track : cls === 'service' ? C.service : cls === 'minor' ? C.asphaltMinor : C.asphalt);
   if (cls === 'service' || rd.len < 3) return;
   if (cls === 'minor') {
-    if (rd.width >= 4.4 && rd.sub !== 'alley') { paint(g, n, hw - 0.5, 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); paint(g, n, -(hw - 0.5), 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); }
+    if (rd.width >= 4.4 * WF && rd.sub !== 'alley') { paint(g, n, hw - 0.5, 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); paint(g, n, -(hw - 0.5), 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); }
     return;
   }
   // edge lines
   paint(g, n, hw - 0.35, 0.15, 6, 0, Y_MARK, C.white, jx, ox, oz);
   paint(g, n, -(hw - 0.35), 0.15, 6, 0, Y_MARK, C.white, jx, ox, oz);
   if (rd.oneway) {
-    if (rd.width >= 6.4) {
-      const lanes = rd.width >= 9 ? 3 : 2, lw = (rd.width - 0.7) / lanes;
+    if (rd.width >= 6.4 * WF) {
+      const lanes = rd.width >= 9 * WF ? 3 : 2, lw = (rd.width - 0.7) / lanes;
       for (let l = 1; l < lanes; l++) paint(g, n, -rd.width / 2 + 0.35 + lw * l, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
     }
   } else if (cls === 'tertiary') {
@@ -840,7 +1016,7 @@ function wayClearance(cell, self, x, z, vehOnly, pad) {
     if (rd === self || rd.tunnel || rd.elev) continue;
     const rail = rd.cls === 'rail' || rd.cls === 'transit';
     if (vehOnly && (rd.cls === 'path' || rd.cls === 'service')) continue;
-    const half = rail ? 1.75 : rd.width / 2 + (vehOnly ? 0 : rd.sidewalk || 0), p = rd.pts, n = p.length >> 1;
+    const half = rd.width / 2 + (vehOnly || rail ? 0 : rd.sidewalk || 0), p = rd.pts, n = p.length >> 1;
     for (let i = 0; i < n - 1; i++) {
       const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l2 = ex * ex + ez * ez;
       if (l2 < 1e-6) continue;
@@ -872,12 +1048,14 @@ function buildParapets(g, rd, cell, n, hw) {
         if (wayClearance(cell, rd, mx, mz, false, 0) < 0.4 || wayClearance(cell, rd, mx + nx * 3, mz + nz * 3, false, 0) < 0.4 || wayClearance(cell, rd, mx + nx * 6, mz + nz * 6, false, 0) < 0.4) continue;
         const x0 = ax + dx * t0 + nx * e, z0 = az + dz * t0 + nz * e, x1 = ax + dx * t1 + nx * e, z1 = az + dz * t1 + nz * e, tx = nx * 0.22, tz = nz * 0.22;
         // inner face (towards the road), outer face, top
+        g.use(c);
         let a = g.v(x0, 0, z0, -nx, 0, -nz, c[0], c[1], c[2]), b = g.v(x1, 0, z1, -nx, 0, -nz, c[0], c[1], c[2]);
         let d = g.v(x0, 1.0, z0, -nx, 0, -nz, c[0], c[1], c[2]), f = g.v(x1, 1.0, z1, -nx, 0, -nz, c[0], c[1], c[2]);
         if (s > 0) { g.tri(a, b, f); g.tri(a, f, d); } else { g.tri(b, a, d); g.tri(b, d, f); }
         a = g.v(x0 + tx, -0.7, z0 + tz, nx, 0, nz, c[0], c[1], c[2]); b = g.v(x1 + tx, -0.7, z1 + tz, nx, 0, nz, c[0], c[1], c[2]);
         d = g.v(x0 + tx, 1.0, z0 + tz, nx, 0, nz, c[0], c[1], c[2]); f = g.v(x1 + tx, 1.0, z1 + tz, nx, 0, nz, c[0], c[1], c[2]);
         if (s > 0) { g.tri(b, a, d); g.tri(b, d, f); } else { g.tri(a, b, f); g.tri(a, f, d); }
+        g.use(ct);
         g.flatQuad(x0, z0, x1, z1, x1 + tx, z1 + tz, x0 + tx, z0 + tz, 1.0, ct[0], ct[1], ct[2]);
       }
     }
@@ -895,7 +1073,7 @@ function buildDeck(g, rd, n, hw, cell) {
   }
   paint(g, n, hw - 0.4, 0.15, 6, 0, 0, C.white, null, 0, 0, ys, 0.03);
   paint(g, n, -(hw - 0.4), 0.15, 6, 0, 0, C.white, null, 0, 0, ys, 0.03);
-  if (rd.width >= 6.4) paint(g, n, 0, 0.14, 6, 9, 0, C.white, null, 0, 0, ys, 0.03);
+  if (rd.width >= 6.4 * WF) paint(g, n, 0, 0.14, 6, 9, 0, C.white, null, 0, 0, ys, 0.03);
   // end faces: closes the girder where the viaduct stops (hidden inside the next piece where it continues)
   for (let e = 0; e < 2; e++) {
     const i = e ? n - 1 : 0, k = e ? n - 2 : 0, y = ys[i];
@@ -903,6 +1081,7 @@ function buildDeck(g, rd, n, hw, cell) {
     const dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.sqrt(dx * dx + dz * dz);
     if (L < 1e-3) continue;
     const f = e ? 1 : -1, ux = dx / L * f, uz = dz / L * f, lx = dz / L, lz = -dx / L, x = LP[i * 2], z = LP[i * 2 + 1], c = C.deckSide;
+    g.use(c);
     const a = g.v(x - lx * ow, y - TH, z - lz * ow, ux, 0, uz, c[0], c[1], c[2]), b = g.v(x + lx * ow, y - TH, z + lz * ow, ux, 0, uz, c[0], c[1], c[2]);
     const t1 = g.v(x + lx * ow, y + PH, z + lz * ow, ux, 0, uz, c[0], c[1], c[2]), t0 = g.v(x - lx * ow, y + PH, z - lz * ow, ux, 0, uz, c[0], c[1], c[2]);
     if (e) { g.tri(a, b, t1); g.tri(a, t1, t0); } else { g.tri(b, a, t0); g.tri(b, t0, t1); }
@@ -959,14 +1138,18 @@ function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1) {
     let fx = ez / l, fz = -ex / l;
     const mx = (cx[i] + cx[j]) / 2 - px, mz = (cz[i] + cz[j]) / 2 - pz, out = fx * mx + fz * mz > 0;
     if (!out) { fx = -fx; fz = -fz; }
+    g.use(c);
     const b0 = g.v(cx[i], y0, cz[i], fx, 0, fz, c[0], c[1], c[2]), b1 = g.v(cx[j], y0, cz[j], fx, 0, fz, c[0], c[1], c[2]);
     const t1 = g.v(cx[j], y1, cz[j], fx, 0, fz, c[0], c[1], c[2]), t0 = g.v(cx[i], y1, cz[i], fx, 0, fz, c[0], c[1], c[2]);
     if (out) { g.tri(b1, b0, t0); g.tri(b1, t0, t1); } else { g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
   }
   if (y0 > 0.5) { // beams: soffit
-    const u = C.deckUnder, i0 = g.v(cx[0], y0, cz[0], 0, -1, 0, u[0], u[1], u[2]), i1 = g.v(cx[1], y0, cz[1], 0, -1, 0, u[0], u[1], u[2]);
+    const u = C.deckUnder;
+    g.use(u);
+    const i0 = g.v(cx[0], y0, cz[0], 0, -1, 0, u[0], u[1], u[2]), i1 = g.v(cx[1], y0, cz[1], 0, -1, 0, u[0], u[1], u[2]);
     const i2 = g.v(cx[2], y0, cz[2], 0, -1, 0, u[0], u[1], u[2]), i3 = g.v(cx[3], y0, cz[3], 0, -1, 0, u[0], u[1], u[2]);
     g.quad(i0, i1, i2, i3); g.quad(i0, i3, i2, i1);
+    g.use(c);
     g.flatQuad(cx[0], cz[0], cx[1], cz[1], cx[2], cz[2], cx[3], cz[3], y1, c[0], c[1], c[2]);
   }
 }
@@ -983,10 +1166,12 @@ function buildFence(g, pts, cell) {
 // paved plate where a street or path crosses a track at grade (the rail heads stay visible above it)
 function buildCrossing(g, xr, o, cell) {
   const x = xr[o] - cell.ox, z = xr[o + 1] - cell.oz, ux = xr[o + 2], uz = xr[o + 3], hw = xr[o + 4], hl = xr[o + 5], path = xr[o + 6] === 1;
-  const nx = uz, nz = -ux, c = path ? C.path : C.crossing, y = Y_RAIL - 0.012;
+  const nx = uz, nz = -ux, c = path ? C.crossingPath : C.crossing, y = Y_RAIL - 0.012;
+  g.use(c);
   g.flatQuad(x - ux * hl - nx * hw, z - uz * hl - nz * hw, x + ux * hl - nx * hw, z + uz * hl - nz * hw, x + ux * hl + nx * hw, z + uz * hl + nz * hw, x - ux * hl + nx * hw, z - uz * hl + nz * hw, y, c[0], c[1], c[2]);
   if (path) return;
   const w = C.white;
+  g.use(w);
   for (let s = -1; s <= 1; s += 2) { // edge lines of the crossing
     const ex = x + nx * (hw - 0.25) * s, ez = z + nz * (hw - 0.25) * s, wx = nx * 0.09, wz = nz * 0.09;
     g.flatQuad(ex - ux * hl - wx, ez - uz * hl - wz, ex + ux * hl - wx, ez + uz * hl - wz, ex + ux * hl + wx, ez + uz * hl + wz, ex - ux * hl + wx, ez - uz * hl + wz, y + 0.004, w[0], w[1], w[2]);
@@ -998,13 +1183,18 @@ function buildWalk(g, wk, cell) {
   if (n < 2) return;
   prep(wk.pts, n, cell.ox, cell.oz);
   const s = wk.side, hw = wk.hw, sw = wk.sw, K = 0.2;
-  if (s > 0) { ribbon(g, n, hw, hw + K, Y_SW, C.kerb); ribbon(g, n, hw + K, hw + sw, Y_SW, C.sidewalk); }
-  else { ribbon(g, n, -hw - K, -hw, Y_SW, C.kerb); ribbon(g, n, -hw - sw, -hw - K, Y_SW, C.sidewalk); }
+  // granite kerbstones, then block paving laid parallel to the kerb; wide pavements (main streets) carry the yellow
+  // tactile guide strip. Paver v is measured from the strip line (0.95 m in from the carriageway).
+  const SP = GROUND_PERIOD[GROUND.STRIP], PP = GROUND_PERIOD[GROUND.PAVER], kv0 = BAND.KERB * 0.25 + 0.035, kv1 = BAND.KERB * 0.25 + 0.215;
+  const tact = sw >= 2.2, tc = tact ? 0.95 : 0, pc = tact ? C.sidewalkT : C.sidewalk;
+  if (s > 0) { ribbon(g, n, hw, hw + K, Y_SW, C.kerb, null, 0, SP, kv0, kv1); ribbon(g, n, hw + K, hw + sw, Y_SW, pc, null, 0, PP, (K - tc) / PP, (sw - tc) / PP); }
+  else { ribbon(g, n, -hw - K, -hw, Y_SW, C.kerb, null, 0, SP, kv1, kv0); ribbon(g, n, -hw - sw, -hw - K, Y_SW, pc, null, 0, PP, (sw - tc) / PP, (K - tc) / PP); }
   wallStrip(g, n, s * hw, 0, Y_SW, -s, C.kerbFace);
   wallStrip(g, n, s * (hw + sw), 0, Y_SW, s, C.kerbFace);
 }
 function buildPatch(g, pt, o, cell) {
-  const ox = cell.ox, oz = cell.oz, c = C.sidewalk, base = g.nv;
+  const ox = cell.ox, oz = cell.oz, c = C.patch, base = g.nv;
+  g.use(c);
   for (let i = 0; i < 6; i++) g.v(pt[o + i * 2] - ox, Y_SW, pt[o + i * 2 + 1] - oz, 0, 1, 0, c[0], c[1], c[2]);
   for (let i = 1; i < 5; i++) {
     const ax = pt[o], az = pt[o + 1], bx = pt[o + i * 2], bz = pt[o + i * 2 + 1], cx = pt[o + i * 2 + 2], cz = pt[o + i * 2 + 3];
@@ -1014,6 +1204,7 @@ function buildPatch(g, pt, o, cell) {
   }
   // kerb faces along the two carriageway edges (K_B → corner, corner → K_A), double-wound so either side shows
   const kf = C.kerbFace;
+  g.use(kf);
   for (let e = 0; e < 2; e++) {
     const a = e === 0 ? 5 : 0, b = e === 0 ? 0 : 1;
     const ax = pt[o + a * 2] - ox, az = pt[o + a * 2 + 1] - oz, bx = pt[o + b * 2] - ox, bz = pt[o + b * 2 + 1] - oz;
@@ -1059,6 +1250,7 @@ export function* buildCellMeshes(cell) {
   const gg = new GB(false, 256);
   {
     const c = C.ground;
+    gg.use(c);
     gg.flatQuad(cell.x0 - ox, cell.z0 - oz, cell.x1 - ox, cell.z0 - oz, cell.x1 - ox, cell.z1 - oz, cell.x0 - ox, cell.z1 - oz, 0, c[0], c[1], c[2]);
     for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; fillPoly(gg, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; fillPoly(gg, gr.ring, null, ox, oz, gr.kind === 'wood' ? 0.012 : 0.008, GREEN_COL[gr.tone] || C.grass, false); }
@@ -1085,6 +1277,7 @@ export function* buildCellMeshes(cell) {
         surf.userData.sharedGeometry = true;
         const bank = C.bank;
         const banks = (ring, sign) => {
+          gf.use(bank);
           const n = ring.length >> 1;
           for (let i = 0, j = n - 1; i < n; j = i++) {
             const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
@@ -1112,7 +1305,7 @@ export function* buildCellMeshes(cell) {
   // ---- paved areas, roads, rails
   for (let i = 0; i < cell.areas.length; i++) {
     const ar = cell.areas[i];
-    fillPoly(gf, ar.ring, null, ox, oz, Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pier : C.pedestrian, false);
+    fillPoly(gf, ar.ring, null, ox, oz, Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian, false);
   }
   const ge = new GB(false, 512);
   let t = 0;
@@ -1127,6 +1320,7 @@ export function* buildCellMeshes(cell) {
   if (cell.fences) for (let i = 0; i < cell.fences.length; i++) buildFence(gf, cell.fences[i], cell);
   {
     const st = cell.stopLines, c = C.white;
+    gf.use(c);
     for (let i = 0; i < st.length; i += 4) {
       const ax = st[i] - ox, az = st[i + 1] - oz, bx = st[i + 2] - ox, bz = st[i + 3] - oz, dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz) || 1;
       const px = -dz / l * 0.22, pz = dx / l * 0.22;
@@ -1140,7 +1334,7 @@ export function* buildCellMeshes(cell) {
   // ---- buildings
   const gb = new GB(true, 8192), tb = cell.tileRect, urban = isUrbanCore(cell);
   for (let i = 0; i < cell.buildings.length; i++) {
-    buildBuilding(gb, cell.buildings[i], ox, oz, tb, urban);
+    buildBuilding(gb, cell.buildings[i], ox, oz, tb, urban, cell);
     if ((i & 15) === 15) yield;
   }
   add(gb.geometry(), M.building, { receive: true, cast: true, name: 'buildings' });

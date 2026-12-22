@@ -1,9 +1,9 @@
 // UI: HUD (place name, station hint, minimap, compass, buttons), menus (fast travel, help, quality, credits),
 // train boarding flow, loading / error overlays, toasts.
-import { CONFIG, QUALITY, setQuality } from './config.js';
-import { worldToLonLat } from './geo.js';
-import { Minimap } from './minimap.js';
-import { TrainRide } from './trainride.js';
+import { CONFIG, QUALITY, setQuality } from './config.js?v=2';
+import { worldToLonLat } from './geo.js?v=2';
+import { Minimap } from './minimap.js?v=2';
+import { TrainRide } from './trainride.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -14,13 +14,49 @@ function el(tag, cls, text) {
 }
 // Boarding / discovery distance. Hub stations are physically large (the station point lies deep inside
 // the building), so the radius grows with the number of lines.
-const stRadius = (s) => CONFIG.STATION_RADIUS + 14 * Math.min(8, Math.max(0, s.lines.length - 1));
+const stRadius = (s) => CONFIG.STATION_RADIUS + (CONFIG.STATION_LINE_EXTRA || 14) * Math.min(8, Math.max(0, s.lines.length - 1));
 const stName = (s) => (/駅$/.test(s.name) ? s.name : s.name + '駅');
-const norm = (s) => String(s || '').toLowerCase().replace(/[\s　・\-‐－]/g, '').replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const shortLine = (l) => l.name.replace(/^(JR|東京メトロ|都営地下鉄|都営)\s*/, '').replace(/（.*?）/g, '');
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function textOn(hex) { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 255000 > 0.66 ? '#1b2430' : '#fff'; }
+
+// ---- fast travel list: operator groups, quick access, search folding
+const TV_OPS = [['JR東日本', /^JR/], ['東京メトロ', /メトロ/], ['都営', /東京都交通局|都営/], ['京王', /京王/], ['小田急', /小田急/], ['東急', /東急/],
+  ['西武', /西武/], ['東武', /東武/], ['京成', /京成/], ['京急', /京浜急行|京急/], ['その他', null]];
+const TV_QUICK = ['tokyo', 'ginza', 'yurakucho', 'shimbashi', 'akihabara', 'ueno', 'ikebukuro', 'shinjuku', 'shibuya', 'shinagawa', 'asakusa', 'kichijoji', 'tachikawa', 'hachioji'];
+const TV_MAX = 60;          // search result rows built at once
+// text key: full/half-width forms unified, lower case, katakana → hiragana, separators dropped, ヶ/ケ/が spellings unified (霞ケ関 = 霞が関)
+const tvNorm = (s) => String(s || '').normalize('NFKC').toLowerCase()
+  .replace(/[ヶヵケ]/g, 'が').replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[\s　・･\-‐－―'’.()（）]/g, '');
+// romaji key: macrons and long vowels folded, n/m before b/m/p unified, so "toukyou", "Tōkyō" and "tokyo" all agree
+const tvRoma = (s) => String(s || '').normalize('NFKC').toLowerCase()
+  .normalize('NFD').replace(/[^a-z0-9]/g, '').replace(/tch/g, 'cch').replace(/m(?=[bmp])/g, 'n').replace(/ou|oo|oh(?![aiueo])/g, 'o').replace(/uu/g, 'u');
+const TV_KANA = (() => {
+  const m = {};
+  const rows = { '': 'あいうえお', k: 'かきくけこ', s: 'さしすせそ', t: 'たちつてと', n: 'なにぬねの', h: 'はひふへほ', m: 'まみむめも', r: 'らりるれろ',
+    g: 'がぎぐげご', z: 'ざじずぜぞ', d: 'だぢづでど', b: 'ばびぶべぼ', p: 'ぱぴぷぺぽ' };
+  for (const c in rows) [...rows[c]].forEach((k, i) => { m[k] = c + 'aiueo'[i]; });
+  Object.assign(m, { し: 'shi', ち: 'chi', つ: 'tsu', ふ: 'fu', じ: 'ji', ぢ: 'ji', づ: 'zu', や: 'ya', ゆ: 'yu', よ: 'yo', わ: 'wa', を: 'o', ん: 'n', ゔ: 'vu' });
+  const y = { ゃ: 'a', ゅ: 'u', ょ: 'o' };
+  for (const [k, c] of [['き', 'ky'], ['ぎ', 'gy'], ['し', 'sh'], ['じ', 'j'], ['ち', 'ch'], ['に', 'ny'], ['ひ', 'hy'], ['び', 'by'], ['ぴ', 'py'], ['み', 'my'], ['り', 'ry']]) for (const s in y) m[k + s] = c + y[s];
+  return m;
+})();
+/** Hiragana (as produced by tvNorm) → Hepburn romaji; other characters pass through. */
+function tvKanaToRoma(s) {
+  let out = '', dbl = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === 'っ') { dbl = true; continue; }
+    if (c === 'ー') continue;
+    let r = TV_KANA[s.substr(i, 2)];
+    if (r) i++; else r = TV_KANA[c];
+    if (r == null) { out += c; dbl = false; continue; }
+    if (dbl && r) { out += r[0]; dbl = false; }
+    out += r;
+  }
+  return out;
+}
 
 export class UI {
   constructor(G) {
@@ -31,7 +67,7 @@ export class UI {
       mmWrap: $('minimap-wrap'), mm: $('minimap'), rose: $('compass-rose'),
       btnMenu: $('btn-menu'), btnRun: $('btn-run'), btnBoard: $('btn-board'), boardName: $('board-name'),
       loading: $('loading-pill'), fail: $('fail-banner'), failRetry: $('btn-fail-retry'), toasts: $('toasts'),
-      menu: $('menu'), travelFilter: $('travel-filter'), travelList: $('travel-list'), travelCount: $('travel-count'), qNote: $('quality-note'),
+      menu: $('menu'), travelFilter: $('travel-filter'), travelList: $('travel-list'), travelCount: $('travel-count'), travelClear: $('travel-clear'), qNote: $('quality-note'),
       train: $('train'), trainTitle: $('train-title'), trainSub: $('train-sub'), trainBody: $('train-body'), trainBack: $('train-back'),
       ride: $('ride'), rideCanvas: $('ride-canvas'), skip: $('btn-skip'), fade: $('fade'),
       title: $('title'), bootMsg: $('boot-msg'), bootFill: $('boot-fill'), bootStatus: $('boot-status'), startBtns: $('start-btns'),
@@ -69,7 +105,9 @@ export class UI {
     }
     d.menu.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => this._tab(t.dataset.tab)));
     d.menu.querySelectorAll('.qbtn').forEach((b) => b.addEventListener('click', () => this._setQuality(b.dataset.q)));
-    d.travelFilter.addEventListener('input', () => this._renderTravel());
+    d.travelFilter.addEventListener('input', () => { this._renderTravel(); d.menu.querySelector('.sheet-body').scrollTop = 0; });
+    d.travelList.addEventListener('click', (e) => this._travelClick(e));
+    if (d.travelClear) d.travelClear.addEventListener('click', () => { d.travelFilter.value = ''; this._renderTravel(); d.travelFilter.focus(); });
     // keep game key handlers away from the text field
     for (const ev of ['keydown', 'keyup', 'keypress']) d.travelFilter.addEventListener(ev, (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     d.trainBack.addEventListener('click', () => this._trainLines());
@@ -264,7 +302,7 @@ export class UI {
         return (near.x - px) * (near.x - px) + (near.z - pz) * (near.z - pz);
       };
       const lim = Math.min(cand.length, 6000), side = new Float64Array(64);
-      const pick = (RAIL_CLEAR) => {
+      const pick = (RAIL_CLEAR, WALL_CLEAR = 0.6) => {
         next: for (let i = 0; i < lim; i++) {
         const c = cand[i], own = c.road, ownMinor = own.cls === 'minor' || own.cls === 'service' || own.cls === 'path';
         let built = false;
@@ -295,7 +333,7 @@ export class UI {
             if (vx * c.nx + vz * c.nz > 0.7 * Math.sqrt(d2)) continue next;
           }
         }
-        if (world.isBlocked(c.x, c.z, 0.6, true)) continue;
+        if (world.isBlocked(c.x, c.z, WALL_CLEAR, true)) continue;
         return c;
         }
         return null;
@@ -305,6 +343,9 @@ export class UI {
       if (!tight) return null;
       const roomy = pick(14);
       const c = roomy && roomy.s <= tight.s + 90 ? roomy : tight;
+      // … and off the walls when open ground is about as near: room for the camera behind the player
+      const open = pick(c === roomy ? 14 : 6, 2.6);
+      if (open && open.s <= c.s + 30) return { x: open.x, z: open.z };
       return { x: c.x, z: c.z };
     } catch (e) { console.error(e); }
     return null;
@@ -394,10 +435,10 @@ export class UI {
             for (; dd < 45; dd += 3) if (world.isBlocked(p.x + rx * dd, p.z + rz * dd, 0.6)) break;
             open += (a === 0 ? 1 : 0.5) * dd;
           }
-          let sc = open + boom * 8 + 6 * Math.cos(k * Math.PI / 8);
+          let sc = open + boom * 12 + 6 * Math.cos(k * Math.PI / 8);
           if (sign) {
             const sx = sign.x - p.x, sz = sign.z - p.z, sd = Math.hypot(sx, sz);
-            if (sd > 2.5 && sd < 40) { const c = (sx * fx + sz * fz) / sd; if (c > 0.6) sc += 30 * Math.min(1, (c - 0.6) / 0.3); }
+            if (sd > 5 && sd < 40) { const c = (sx * fx + sz * fz) / sd; if (c > 0.6) sc += 30 * Math.min(1, (c - 0.6) / 0.3); }
           }
           if (sc > bs) { bs = sc; best = hh; }
         }
@@ -523,64 +564,203 @@ export class UI {
     this.toast(`画質を「${{ low: '低', mid: '中', high: '高' }[name]}」にしました`);
   }
 
+  // Fast travel: every station and landmark is selectable. The list is built lazily — headers only, station
+  // buttons when a line is expanded, at most TV_MAX rows for a search — so it opens instantly with ~700 entries.
+  _tvIndex() {
+    const G = this.G, rail = G.rail, places = G.places;
+    if (this._tv && this._tv.rail === rail.stations && this._tv.nlm === (places ? places.landmarks.length : 0)) return this._tv;
+    const groups = TV_OPS.map(([label]) => ({ label, lines: [] }));
+    const lineKey = new Map();
+    for (const line of rail.lines) {
+      let gi = TV_OPS.findIndex(([, re]) => re && re.test(line.operator || line.name));
+      if (gi < 0) gi = TV_OPS.length - 1;
+      groups[gi].lines.push(line);
+      const uniq = []; for (const id of line.stations) { const s = rail.byId(id); if (s && !uniq.includes(s)) uniq.push(s); }
+      lineKey.set(line.id, { line, group: groups[gi].label, uniq, heads: [line.name, line.operator, groups[gi].label].map(tvNorm), k: tvNorm(line.name + '|' + line.operator + '|' + groups[gi].label + line.name), r: tvRoma(line.en) });
+    }
+    const stations = rail.stations.filter((s) => s.lines.length).map((s) => ({ s, k: tvNorm(s.name), r: tvRoma(s.en) }));
+    const lms = (places ? places.landmarks : []).map((l) => ({ l, k: tvNorm(l.name), r: tvRoma(l.en) }));
+    const quick = TV_QUICK.map((id) => rail.byId(id)).filter((s) => s && s.lines.length);
+    return (this._tv = { rail: rail.stations, nlm: lms.length, groups: groups.filter((g) => g.lines.length), lineKey, stations, lms, quick });
+  }
+
+  _tvStationBtn(s, here) {
+    const vis = this.G.save.hasStation(s.id);
+    const b = el('button', 'tst' + (s.id === here ? ' here' : '') + (vis ? ' vis' : '')); b.type = 'button';
+    b.dataset.st = s.id;
+    b.appendChild(document.createTextNode(s.name));
+    if (vis) { const v = el('i', 'tv-ok', '✓'); v.title = '訪問済み'; b.appendChild(v); }
+    return b;
+  }
+
+  _tvLandmarkBtn(l) {
+    const vis = this.G.save.hasLandmark(l.id);
+    const b = el('button', 'tst' + (vis ? ' vis' : '')); b.type = 'button';
+    b.dataset.lm = l.id;
+    b.append(el('i', 'lm'), document.createTextNode(l.name));
+    if (vis) { const v = el('i', 'tv-ok', '✓'); v.title = '訪問済み'; b.appendChild(v); }
+    return b;
+  }
+
+  /** Fill the body of an accordion (key 'lm' = landmarks, otherwise a line id). */
+  _tvFill(body, key) {
+    const tv = this._tvIndex(), here = this.nearStation ? this.nearStation.id : null;
+    body.textContent = '';
+    const row = el('div', 'tstations');
+    if (key === 'lm') for (const e of tv.lms) row.appendChild(this._tvLandmarkBtn(e.l));
+    else {
+      const lk = tv.lineKey.get(key);
+      if (!lk) return;
+      body.style.setProperty('--lc', lk.line.color);
+      for (const s of lk.uniq) row.appendChild(this._tvStationBtn(s, here));
+    }
+    body.appendChild(row);
+  }
+
+  _tvAccordion(key, name, sub, count, color) {
+    const open = this._tvOpen.has(key);
+    const g = el('div', 'tacc' + (open ? ' open' : ''));
+    const h = el('button', 'tacc-head'); h.type = 'button';
+    h.dataset.acc = key; h.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const chip = el('span', 'chip' + (key === 'lm' ? ' lmchip' : ''));
+    chip.style.background = color;
+    const nm = el('span', 'tacc-name', name);
+    if (sub) nm.appendChild(el('small', null, sub));
+    h.append(chip, nm, el('span', 'cnt', count), el('span', 'chev'));
+    const body = el('div', 'tacc-body');
+    g.append(h, body);
+    if (open) this._tvFill(body, key);
+    return g;
+  }
+
   _renderTravel() {
-    const G = this.G, d = this.d, rail = G.rail, save = G.save, places = G.places;
+    const G = this.G, d = this.d, rail = G.rail, save = G.save;
     const list = d.travelList;
     list.textContent = '';
     if (!rail || !save) return;
-    const q = norm(d.travelFilter.value);
+    if (!this._tvOpen) this._tvOpen = new Set();
+    const tv = this._tvIndex();
+    const raw = d.travelFilter.value;
+    const qk = tvNorm(raw);
+    const qr = /^[\u3041-\u3096ーa-z0-9]+$/.test(qk) ? tvRoma(tvKanaToRoma(qk)) : '';   // romaji key only for kana / latin input
+    if (d.travelClear) d.travelClear.classList.toggle('hidden', !raw);
     const here = this.nearStation ? this.nearStation.id : null;
     const frag = document.createDocumentFragment();
-    let shown = 0;
 
-    const lms = (places ? places.landmarks : []).filter((l) => save.hasLandmark(l.id));
-    const lmHit = lms.filter((l) => !q || norm(l.name).includes(q) || norm(l.en).includes(q));
-    if (lmHit.length) {
-      const g = el('div', 'tgroup');
-      const h = el('div', 'tgroup-head');
-      const chip = el('span', 'chip'); chip.style.background = '#ff6a4a'; chip.style.transform = 'rotate(45deg) scale(.8)';
-      h.append(chip, el('span', null, '主要スポット'), el('span', 'cnt', `${lms.length} / ${places.landmarks.length}`));
-      const row = el('div', 'tstations');
-      for (const l of lmHit) {
-        const b = el('button', 'tst'); b.type = 'button';
-        b.append(el('i', 'lm'), document.createTextNode(l.name));
-        b.addEventListener('click', () => this.travel({ x: l.x, z: l.z }, { toast: l.name, toastSub: 'ファストトラベル' }));
-        row.appendChild(b); shown++;
+    let got = 0; for (const e of tv.stations) if (save.hasStation(e.s.id)) got++;
+    let gotLm = 0; for (const e of tv.lms) if (save.hasLandmark(e.l.id)) gotLm++;
+    d.travelCount.textContent = `全 ${tv.stations.length} 駅・スポット ${tv.lms.length} か所　✓ 訪問済み ${got + gotLm}`;
+
+    if (!qk) {
+      if (tv.quick.length) {
+        frag.appendChild(el('div', 'tsec', 'よく行く場所'));
+        const row = el('div', 'tstations tquick');
+        for (const s of tv.quick) row.appendChild(this._tvStationBtn(s, here));
+        frag.appendChild(row);
       }
-      g.append(h, row); frag.appendChild(g);
-    }
-
-    for (const line of rail.lines) {
-      const visited = [];
-      for (const id of line.stations) { if (save.hasStation(id)) { const s = rail.byId(id); if (s && !visited.includes(s)) visited.push(s); } }
-      if (!visited.length) continue;
-      const lineHit = !q || norm(line.name).includes(q) || norm(line.en).includes(q) || norm(line.operator + line.name).includes(q);
-      const hit = lineHit ? visited : visited.filter((s) => norm(s.name).includes(q) || norm(s.en).includes(q) || (s.kana && norm(s.kana).includes(q)));
-      if (!hit.length) continue;
-      const g = el('div', 'tgroup');
-      const h = el('div', 'tgroup-head');
-      const chip = el('span', 'chip'); chip.style.background = line.color;
-      const uniq = new Set(line.stations).size;
-      h.append(chip, el('span', null, line.name), el('small', null, line.operator), el('span', 'cnt', `${visited.length} / ${uniq} 駅`));
-      const row = el('div', 'tstations');
-      for (const s of hit) {
-        const b = el('button', 'tst' + (s.id === here ? ' here' : '')); b.type = 'button';
-        b.textContent = s.name;
-        b.addEventListener('click', () => this.travel({ x: s.x, z: s.z, station: s }, { toast: stName(s), toastSub: 'ファストトラベル' }));
-        row.appendChild(b); shown++;
+      if (tv.lms.length) {
+        frag.appendChild(el('div', 'tsec', '主要スポット'));
+        frag.appendChild(this._tvAccordion('lm', '名所・公園・街なみ', 'Landmarks', `${tv.lms.length} か所`, '#ff6a4a'));
       }
-      g.append(h, row); frag.appendChild(g);
+      for (const g of tv.groups) {
+        const sec = el('div', 'tsec', g.label);
+        sec.appendChild(el('small', null, `${g.lines.length} 路線`));
+        frag.appendChild(sec);
+        for (const line of g.lines) frag.appendChild(this._tvAccordion(line.id, line.name, line.en, `${tv.lineKey.get(line.id).uniq.length} 駅`, line.color));
+      }
+      list.appendChild(frag);
+      return;
     }
 
-    const total = rail.stations.length, got = rail.stations.reduce((n, s) => n + (save.hasStation(s.id) ? 1 : 0), 0);
-    d.travelCount.textContent = `訪れた駅 ${got} / ${total}　・　主要スポット ${lms.length} / ${places ? places.landmarks.length : 0}`;
-    if (!shown) {
-      const e = el('p', 'empty');
-      e.textContent = q ? '一致する場所がありません。訪れたことのある駅やスポットだけが表示されます。'
-        : '訪れた場所はまだありません。駅や主要スポットに近づくと、ここから一瞬で移動できるようになります。';
-      frag.appendChild(e);
-    }
+    // ---- search: rank 0 = exact, 1 = starts with, 2 = contains
+    const rank = (k, r) => {
+      let b = 9;
+      if (k.includes(qk)) b = k === qk ? 0 : k.startsWith(qk) ? 1 : 2;
+      if (b > 0 && qr.length >= 2 && r.includes(qr)) b = Math.min(b, r === qr ? 0 : r.startsWith(qr) ? 2.2 : 2.5);   // a reading match ranks just below a name match
+      return b;
+    };
+    const hits = [];
+    for (const e of tv.lms) { const r = rank(e.k, e.r); if (r < 9) hits.push({ r, lm: e.l }); }
+    for (const e of tv.stations) { const r = rank(e.k, e.r); if (r < 9) hits.push({ r, st: e.s }); }
+    hits.sort((a, b) => a.r - b.r || (b.st ? b.st.lines.length : 0) - (a.st ? a.st.lines.length : 0));
+    const lineHits = [];
+    for (const lk of tv.lineKey.values()) if (lk.k.includes(qk) || (qr.length >= 2 && lk.r.includes(qr))) lineHits.push(lk);
+
+    // a query that begins a line / operator name ("京王", "都営", "山手") is a line search: list the lines first
+    const linesFirst = lineHits.some((lk) => lk.heads.some((h) => h.startsWith(qk)));
+    const addStations = () => {
+      if (hits.length) {
+        const sec = el('div', 'tsec', '駅・スポット');
+        sec.appendChild(el('small', null, `${hits.length} 件`));
+        frag.appendChild(sec);
+        const box = el('div', 'trows');
+        for (const h of hits.slice(0, TV_MAX)) {
+          const b = el('button', 'trow'); b.type = 'button';
+          const main = el('span', 'tr-main');
+          const dots = el('span', 'tr-dots');
+          let vis;
+          if (h.st) {
+            const s = h.st, ls = rail.linesAt(s);
+            b.dataset.st = s.id; vis = save.hasStation(s.id);
+            main.append(el('b', null, stName(s)), el('small', null, [s.en, ls.slice(0, 2).map((l) => l.name).join('・') + (ls.length > 2 ? ` ほか ${ls.length - 2} 路線` : '')].filter(Boolean).join('　')));
+            for (const l of ls.slice(0, 6)) { const c = el('i'); c.style.background = l.color; dots.appendChild(c); }
+            if (s.id === here) b.classList.add('here');
+          } else {
+            const l = h.lm;
+            b.dataset.lm = l.id; vis = save.hasLandmark(l.id);
+            main.append(el('b', null, l.name), el('small', null, [l.en, '主要スポット'].filter(Boolean).join('　')));
+            dots.appendChild(el('i', 'lm'));
+          }
+          b.append(main);
+          if (vis) b.appendChild(el('span', 'tr-vis', '✓ 訪問済み'));
+          b.append(dots);
+          box.appendChild(b);
+        }
+        frag.appendChild(box);
+        if (hits.length > TV_MAX) frag.appendChild(el('p', 'tmore', `ほかに ${hits.length - TV_MAX} 件あります。文字を足して絞り込んでください。`));
+      }
+    };
+    const addLines = () => {
+      if (lineHits.length) {
+        const sec = el('div', 'tsec', '路線');
+        sec.appendChild(el('small', null, `${lineHits.length} 路線`));
+        frag.appendChild(sec);
+        for (const lk of lineHits) frag.appendChild(this._tvAccordion(lk.line.id, lk.line.name, lk.group, `${lk.uniq.length} 駅`, lk.line.color));
+      }
+    };
+    if (linesFirst) { addLines(); addStations(); } else { addStations(); addLines(); }
+    if (!hits.length && !lineHits.length) frag.appendChild(el('p', 'empty', '一致する駅・路線・スポットがありません。漢字、ひらがな、ローマ字のどれでも探せます。'));
     list.appendChild(frag);
+  }
+
+  _travelClick(e) {
+    const t = e.target.closest('[data-acc], [data-st], [data-lm]');
+    if (!t || !this.d.travelList.contains(t)) return;
+    if (t.dataset.acc) {
+      const key = t.dataset.acc, box = t.parentNode, open = !this._tvOpen.has(key);
+      if (open) this._tvOpen.add(key); else this._tvOpen.delete(key);
+      box.classList.toggle('open', open);
+      t.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const body = box.querySelector('.tacc-body');
+      if (open) {
+        this._tvFill(body, key);
+        // keep the opened group in view
+        const sc = this.d.menu.querySelector('.sheet-body');
+        requestAnimationFrame(() => {
+          const r = box.getBoundingClientRect(), v = sc.getBoundingClientRect();
+          const topLimit = v.top + 96;
+          if (r.bottom > v.bottom) sc.scrollTop += Math.min(r.top - topLimit, r.bottom - v.bottom + 10);
+        });
+      } else body.textContent = '';
+      return;
+    }
+    if (t.dataset.st) {
+      const s = this.G.rail.byId(t.dataset.st);
+      if (s) this.travel({ x: s.x, z: s.z, station: s }, { toast: stName(s), toastSub: 'ファストトラベル' }).then((ok) => { if (ok) this._visit(s, true); });
+    } else {
+      const l = this.G.places && this.G.places.landmarkById(t.dataset.lm);
+      if (l) this.travel({ x: l.x, z: l.z }, { toast: l.name, toastSub: 'ファストトラベル' }).then((ok) => { if (ok && this.G.save) this.G.save.visitLandmark(l.id); });
+    }
   }
 
   // ------------------------------------------------------------------ train
@@ -704,7 +884,7 @@ export class UI {
 
   _visit(st, quiet) {
     const save = this.G.save;
-    if (save && save.visitStation(st.id) && !quiet) this.toast(`${stName(st)}を発見`, 'ファストトラベルに登録');
+    if (save && save.visitStation(st.id) && !quiet) this.toast(`${stName(st)}を発見`, '訪問済みに記録');
   }
 
   // ------------------------------------------------------------------ per-frame
@@ -802,7 +982,7 @@ export class UI {
     if (G.places && G.save && !G.paused) {
       for (const l of G.places.landmarks) {
         const dx = l.x - x, dz = l.z - z;
-        if (dx * dx + dz * dz <= CONFIG.LANDMARK_RADIUS * CONFIG.LANDMARK_RADIUS && G.save.visitLandmark(l.id)) this.toast(`${l.name}を発見`, 'ファストトラベルに登録');
+        if (dx * dx + dz * dz <= CONFIG.LANDMARK_RADIUS * CONFIG.LANDMARK_RADIUS && G.save.visitLandmark(l.id)) this.toast(`${l.name}を発見`, '訪問済みに記録');
       }
     }
     // remember where we are

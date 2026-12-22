@@ -1,5 +1,7 @@
 // North-up 2D minimap drawn from the active world cells (real roads, water, rails, stations).
-const R_SMALL = 170, R_BIG = 430;          // metres from the player to the map edge
+import { CONFIG } from './config.js?v=2';
+const WF = CONFIG.WIDTH_SCALE || 1;
+const R_SMALL = Math.round(170 * WF), R_BIG = Math.round(430 * WF);   // in-game metres from the player to the map edge
 const COL = {
   void: '#cdc8bb', land: '#ece8de', green: '#cfe4bd', wood: '#bcd8a8', water: '#a5cdea', bldg: '#d6cfc2',
   casing: '#b9b2a4', minor: '#ffffff', mid: '#fff6c9', major: '#ffd98a', motorway: '#f3a96c', path: '#f8f4ea',
@@ -19,7 +21,7 @@ function roadGroup(r) {
     default: return r.cls && /_link$/.test(r.cls) ? 'mid' : (r.width ? 'minor' : null);
   }
 }
-const GROUP_W = { motorway: 13, major: 14, mid: 9, minor: 5.5, path: 2.6, rail: 3 };
+const GROUP_W = { motorway: 13 * WF, major: 14 * WF, mid: 9 * WF, minor: 5.5 * WF, path: 2.6 * WF, rail: 3 * WF };
 
 function ringPath(path, ring, ox, oz) {
   if (!ring || ring.length < 6) return;

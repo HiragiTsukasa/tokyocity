@@ -4,18 +4,19 @@
 //  - cells are built up to viewRadius+48 m, hidden once fully inside the fog, disposed beyond viewRadius+150 m
 //  - collision queries run against a per-cell spatial hash of building footprints (+ water areas, track-side fences)
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js';
-import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js';
-import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js';
+import { CONFIG } from './config.js?v=2';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=2';
+import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=2';
 
 const K = CONFIG.CELLS;
 const KEYM = 1048576;
-const MAX_TILES = 8;
+const MAX_TILES = 9;
 const BUCKET = 8;          // collision grid bucket (m)
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
 const PREFETCH = 48;       // cells are requested this far beyond the view radius …
 const GATE_SLACK = 40;     // … and the walk gate only waits for neighbours this far inside it
-const TILE_AHEAD = 320;    // tiles are downloaded this far beyond the view radius
+const TILE_AHEAD = 220;    // tiles are downloaded this far beyond the view radius (a z14 tile is ≈ 1470 m × WORLD_SCALE wide)
+const WS = CONFIG.WORLD_SCALE;
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
@@ -313,7 +314,7 @@ export class World {
 
   /**
    * Town name for the HUD: the place label (neighbourhood / chome preferred, district names when clearly closer)
-   * nearest to the point within 700 m. `accept(place)` may veto labels (e.g. labels lying in another ward).
+   * nearest to the point within 700 real metres. `accept(place)` may veto labels (e.g. labels lying in another ward).
    * The current name is kept until another label is clearly closer, so it does not flicker on boundaries.
    */
   townAt(x, z, accept) {
@@ -326,7 +327,7 @@ export class World {
       const pl = tile.data.places;
       for (let i = 0; i < pl.length; i++) {
         const p = pl[i], d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z);
-        if (d > 490000) continue;
+        if (d > 490000 * WS * WS) continue; // 700 real metres
         const c = p.cls;
         if (c === 'neighbourhood') list.push({ p, s: Math.sqrt(d) });
         else if (c === 'quarter' || c === 'suburb' || c === 'village' || c === 'hamlet') list.push({ p, s: Math.sqrt(d) / 0.6 }); // districts win only when clearly nearer
@@ -336,7 +337,7 @@ export class World {
     // town boundaries follow railways and rivers far more often than they cut across them: a label on the other side
     // of the tracks or of open water is treated as 1.6 × further away (checked for the nearest few labels only)
     const m = Math.min(list.length, 6);
-    for (let i = 0; i < m; i++) { const e = list[i]; if (e.s < 900 && this._separated(x, z, e.p.x, e.p.z)) e.s *= 1.6; }
+    for (let i = 0; i < m; i++) { const e = list[i]; if (e.s < 900 * WS && this._separated(x, z, e.p.x, e.p.z)) e.s *= 1.6; }
     list.sort((a, b) => a.s - b.s);
     const ok = (p) => { if (!accept) return true; try { return accept(p) !== false; } catch (e) { return true; } };
     let pick = null, ps = Infinity;
@@ -351,11 +352,11 @@ export class World {
       }
     }
     // hysteresis: stay with the current label unless the new one is ≥ 20 % (at most 25 m) closer
-    const jumped = Math.abs(t.x - x) > 150 || Math.abs(t.z - z) > 150;
+    const jumped = Math.abs(t.x - x) > 150 * WS || Math.abs(t.z - z) > 150 * WS;
     if (t.label && pick && !jumped && pick.name !== t.label.name) {
       let cs = Infinity;
       for (let i = 0; i < list.length; i++) if (list[i].p === t.label || (list[i].p.name === t.label.name && list[i].p.cls === t.label.cls)) { cs = list[i].s; break; }
-      if (cs < Infinity && ok(t.label) && ps > cs - Math.min(25, cs * 0.2)) pick = t.label;
+      if (cs < Infinity && ok(t.label) && ps > cs - Math.min(25 * WS, cs * 0.2)) pick = t.label;
     }
     t.x = x; t.z = z; t.v = this._tileVersion; t.cb = this.stats.cellsBuilt; t.label = pick; t.name = pick ? pick.name : null;
     return t.name;
@@ -657,9 +658,9 @@ export class World {
   }
   _ensureWorker() {
     if (this._workerMode !== 'none') return;
-    const init = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0 };
+    const init = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE };
     try {
-      const w = new Worker(new URL('./tileworker.js', import.meta.url));
+      const w = new Worker(new URL('./tileworker.js?v=2', import.meta.url));
       w.onmessage = (e) => this._onTile(e.data);
       w.onerror = (e) => {
         // the worker script could not be started: run the same pipeline on the main thread instead
@@ -681,8 +682,8 @@ export class World {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js'),
+      fetch(new URL('./tileworker.js?v=2', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=2'),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT;
       new Function('self', src)(fake);
@@ -742,7 +743,7 @@ export class World {
     while (i < a.length) {
       const nh = a[i + 9], holes = [];
       for (let h = 0; h < nh; h++) holes.push(sub(a[i + 10 + h * 2], a[i + 11 + h * 2]));
-      cell.buildings.push({ ring: sub(a[i], a[i + 1]), holes, h: a[i + 2], minH: a[i + 3], cx: a[i + 4], cz: a[i + 5], rad: a[i + 6], area: a[i + 7], estimated: a[i + 8] === 1, _q: 0, _x0: 0, _z0: 0, _x1: 0, _z1: 0 });
+      cell.buildings.push({ ring: sub(a[i], a[i + 1]), holes, h: a[i + 2], minH: a[i + 3], cx: a[i + 4], cz: a[i + 5], rad: a[i + 6], area: a[i + 7], estimated: (a[i + 8] & 1) === 1, colour: a[i + 8] >= 2 ? Math.floor(a[i + 8] / 2) - 1 : -1, _q: 0, _x0: 0, _z0: 0, _x1: 0, _z1: 0 });
       i += 10 + nh * 2;
     }
     a = list(1);
@@ -751,7 +752,7 @@ export class World {
       cell.roads.push({
         cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
         bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: a[i + 8] ? S[a[i + 8]] : null, len: a[i + 9],
-        swSide: a[i + 10], elev: yo >= 0 ? d.elevY.subarray(yo, yo + n) : null,
+        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, elev: yo >= 0 ? d.elevY.subarray(yo, yo + n) : null,
       });
     }
     a = list(2); i = 0;

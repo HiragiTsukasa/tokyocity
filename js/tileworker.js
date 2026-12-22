@@ -1,18 +1,20 @@
 /* Tokyo Walk — tile worker (classic Worker, no imports).
  * Fetches OpenFreeMap z14 vector tiles (OpenMapTiles schema, © OpenStreetMap contributors),
- * decodes them, converts to absolute world metres (same math as js/geo.js), clips to the tile,
+ * decodes them, converts to absolute in-game world metres (same math as js/geo.js, including the WORLD_SCALE layout
+ * compression: positions × WORLD_SCALE, road widths and building heights × √WORLD_SCALE), clips to the tile,
  * builds the road-junction graph, sidewalk strips / corners / stop lines, and buckets everything
  * into CELLS×CELLS cells. Results are posted back as flat typed arrays (transferred): all per-cell record
  * lists are packed into one Float64Array `nums`, indexed by `idx` = [offset, length] per (cell, kind).
  *
- * Messages in :  {type:'init', tilejson, CELLS, LON0, LAT0, MX, MZ, N}
+ * Messages in :  {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE}
  *                {type:'load', id, tx, ty}
  * Messages out:  {type:'tile', id, tx, ty, ok:true, data} | {type:'tile', id, tx, ty, ok:false, error}
  */
 'use strict';
 
-var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, MX: 0, MZ: 110946.0, N: 16384 };
-CFG.MX = 111319.49 * Math.cos(CFG.LAT0 * Math.PI / 180);
+var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, WORLD_SCALE: 0.6, MX: 0, MZ: 0, N: 16384 };
+// WS: layout scale (in-game metres per real metre); WF: width factor for roads / tracks; HF: building height factor
+var WS = 1, WF = 1, HF = 1, AREAL = 1;
 var tplPromise = null, tplValue = null;
 var utf8 = new TextDecoder('utf-8');
 
@@ -236,10 +238,47 @@ function pointInRing(r, n, x, z) {
 var CLS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'path', 'rail', 'transit'];
 var CLSI = {}; CLS.forEach(function (c, i) { CLSI[c] = i; });
 //            motorway trunk primary secondary tertiary minor service
-var WIDTH = [14, 16, 14, 10, 8, 5.5, 4];
-var SIDEW = [0, 3.5, 3.5, 3, 2, 0, 0];
-var ONEW  = [8, 9.5, 8.5, 6.5, 6, 4.5, 3.5]; // one-way carriageways (halves of divided roads)
+// real-world widths; applyScale() derives the in-game tables (× WF, with minimums that keep every street drivable / walkable)
+var WIDTH0 = [14, 16, 14, 10, 8, 5.5, 4];
+var SIDEW0 = [0, 3.5, 3.5, 3, 2, 0, 0];
+var ONEW0  = [8, 9.5, 8.5, 6.5, 6, 4.5, 3.5]; // one-way carriageways (halves of divided roads)
+var WMIN   = [6, 6, 6, 5.5, 5, 4, 3];
+var WIDTH = WIDTH0.slice(), SIDEW = SIDEW0.slice(), ONEW = ONEW0.slice();
+var W_ALLEY = 3.2, W_RAMP0 = 7, W_RAMP = 6, W_STEPS = 2.5, W_PED = 5, W_PIER = 4, W_PATH = 3, W_RAIL = 3.5, RAIL_OFF = 2.15;
 var ELEV_Y = 9;
+function applyScale() {
+  WS = +CFG.WORLD_SCALE > 0 ? +CFG.WORLD_SCALE : 1;
+  WF = Math.sqrt(WS); HF = Math.sqrt(WS); AREAL = 1 / (WS * WS);
+  CFG.MX = 111319.49 * Math.cos(CFG.LAT0 * Math.PI / 180) * WS;
+  CFG.MZ = 110946.0 * WS;
+  for (var i = 0; i < 7; i++) {
+    WIDTH[i] = Math.min(WIDTH0[i], Math.max(WMIN[i], WIDTH0[i] * WF));
+    ONEW[i] = Math.min(ONEW0[i], Math.max(i >= 5 ? WMIN[i] : 4.6, ONEW0[i] * WF));
+    SIDEW[i] = SIDEW0[i] > 0 ? Math.min(SIDEW0[i], Math.max(1.8, SIDEW0[i] * WF)) : 0;
+  }
+  W_ALLEY = Math.min(3.2, Math.max(2.6, 3.2 * WF));
+  W_RAMP0 = Math.min(7, Math.max(5, 7 * WF)); W_RAMP = Math.min(6, Math.max(4.4, 6 * WF));
+  W_STEPS = Math.min(2.5, Math.max(2, 2.5 * WF)); W_PED = Math.min(5, Math.max(3, 5 * WF));
+  W_PIER = Math.min(4, Math.max(2.6, 4 * WF)); W_PATH = Math.min(3, Math.max(2, 3 * WF));
+  W_RAIL = Math.min(3.5, Math.max(2.6, 3.5 * WF)); RAIL_OFF = W_RAIL / 2 + 0.4;
+}
+applyScale();
+
+// Real facade colour (OSM building:colour → OpenMapTiles `colour`): '#rgb', '#rrggbb' or a CSS colour name → 0xRRGGBB, -1 if unknown
+var CSS_COLOURS = 'aliceblue:f0f8ff,antiquewhite:faebd7,aqua:00ffff,aquamarine:7fffd4,azure:f0ffff,beige:f5f5dc,bisque:ffe4c4,black:000000,blanchedalmond:ffebcd,blue:0000ff,blueviolet:8a2be2,brown:a52a2a,burlywood:deb887,cadetblue:5f9ea0,chartreuse:7fff00,chocolate:d2691e,coral:ff7f50,cornflowerblue:6495ed,cornsilk:fff8dc,crimson:dc143c,cyan:00ffff,darkblue:00008b,darkcyan:008b8b,darkgoldenrod:b8860b,darkgray:a9a9a9,darkgreen:006400,darkgrey:a9a9a9,darkkhaki:bdb76b,darkmagenta:8b008b,darkolivegreen:556b2f,darkorange:ff8c00,darkorchid:9932cc,darkred:8b0000,darksalmon:e9967a,darkseagreen:8fbc8f,darkslateblue:483d8b,darkslategray:2f4f4f,darkslategrey:2f4f4f,darkturquoise:00ced1,darkviolet:9400d3,deeppink:ff1493,deepskyblue:00bfff,dimgray:696969,dimgrey:696969,dodgerblue:1e90ff,firebrick:b22222,floralwhite:fffaf0,forestgreen:228b22,fuchsia:ff00ff,gainsboro:dcdcdc,ghostwhite:f8f8ff,gold:ffd700,goldenrod:daa520,gray:808080,green:008000,greenyellow:adff2f,grey:808080,honeydew:f0fff0,hotpink:ff69b4,indianred:cd5c5c,indigo:4b0082,ivory:fffff0,khaki:f0e68c,lavender:e6e6fa,lavenderblush:fff0f5,lawngreen:7cfc00,lemonchiffon:fffacd,lightblue:add8e6,lightcoral:f08080,lightcyan:e0ffff,lightgoldenrodyellow:fafad2,lightgray:d3d3d3,lightgreen:90ee90,lightgrey:d3d3d3,lightpink:ffb6c1,lightsalmon:ffa07a,lightseagreen:20b2aa,lightskyblue:87cefa,lightslategray:778899,lightslategrey:778899,lightsteelblue:b0c4de,lightyellow:ffffe0,lime:00ff00,limegreen:32cd32,linen:faf0e6,magenta:ff00ff,maroon:800000,mediumaquamarine:66cdaa,mediumblue:0000cd,mediumorchid:ba55d3,mediumpurple:9370db,mediumseagreen:3cb371,mediumslateblue:7b68ee,mediumspringgreen:00fa9a,mediumturquoise:48d1cc,mediumvioletred:c71585,midnightblue:191970,mintcream:f5fffa,mistyrose:ffe4e1,moccasin:ffe4b5,navajowhite:ffdead,navy:000080,oldlace:fdf5e6,olive:808000,olivedrab:6b8e23,orange:ffa500,orangered:ff4500,orchid:da70d6,palegoldenrod:eee8aa,palegreen:98fb98,paleturquoise:afeeee,palevioletred:db7093,papayawhip:ffefd5,peachpuff:ffdab9,peru:cd853f,pink:ffc0cb,plum:dda0dd,powderblue:b0e0e6,purple:800080,red:ff0000,rosybrown:bc8f8f,royalblue:4169e1,saddlebrown:8b4513,salmon:fa8072,sandybrown:f4a460,seagreen:2e8b57,seashell:fff5ee,sienna:a0522d,silver:c0c0c0,skyblue:87ceeb,slateblue:6a5acd,slategray:708090,slategrey:708090,snow:fffafa,springgreen:00ff7f,steelblue:4682b4,tan:d2b48c,teal:008080,thistle:d8bfd8,tomato:ff6347,turquoise:40e0d0,violet:ee82ee,wheat:f5deb3,white:ffffff,whitesmoke:f5f5f5,yellow:ffff00,yellowgreen:9acd32';
+var CSS_MAP = null;
+function parseColour(v) {
+  if (v === undefined || v === null) return -1;
+  var s = String(v).toLowerCase().replace(/[\s_-]/g, '');
+  if (!s) return -1;
+  if (s.charAt(0) !== '#') {
+    if (!CSS_MAP) { CSS_MAP = {}; var parts = CSS_COLOURS.split(','); for (var i = 0; i < parts.length; i++) { var kv = parts[i].split(':'); CSS_MAP[kv[0]] = kv[1]; } }
+    if (!CSS_MAP[s]) return -1;
+    s = '#' + CSS_MAP[s];
+  }
+  if (/^#[0-9a-f]{3}$/.test(s)) s = '#' + s.charAt(1) + s.charAt(1) + s.charAt(2) + s.charAt(2) + s.charAt(3) + s.charAt(3);
+  return /^#[0-9a-f]{6}$/.test(s) ? parseInt(s.slice(1), 16) : -1;
+}
 
 function classifyRoad(p) {
   var c = p['class'], sub = p.subclass || '', ramp = +p.ramp === 1;
@@ -260,13 +299,13 @@ function classifyRoad(p) {
   if (i <= 6) {
     r.width = ow ? ONEW[i] : WIDTH[i];
     r.sidewalk = SIDEW[i];
-    if (ramp) { r.width = Math.min(r.width, i === 0 ? 7 : 6); if (i <= 1) r.sidewalk = 0; }
+    if (ramp) { r.width = Math.min(r.width, i === 0 ? W_RAMP0 : W_RAMP); if (i <= 1) r.sidewalk = 0; }
     if (ow && i >= 1 && i <= 3 && r.sidewalk > 0) r.swSide = 1; // divided road half: kerb side only (left-hand traffic)
-    if (r.sub === 'alley') r.width = 3.2;
+    if (r.sub === 'alley') r.width = W_ALLEY;
   } else if (r.cls === 'path') {
-    r.width = sub === 'steps' ? 2.5 : sub === 'pedestrian' ? 5 : sub === 'pier' ? 4 : 3;
+    r.width = sub === 'steps' ? W_STEPS : sub === 'pedestrian' ? W_PED : sub === 'pier' ? W_PIER : W_PATH;
   } else {
-    r.width = 3.5;
+    r.width = W_RAIL;
   }
   return r;
 }
@@ -367,7 +406,7 @@ function processTile(buf, tx, ty) {
   var BB = [0, 0, 0, 0];
 
   // ------------------------------------------------------------------ buildings
-  var bf = feats('building'), known = [];
+  var bf = feats('building'), known = [], blds = [];
   for (fi = 0; fi < bf.length; fi++) { var hh = +bf[fi].props.render_height; if (hh && hh !== 5 && !bf[fi].props.hide_3d) known.push(hh, bf[fi].geom.length); }
   var ctx = 1;
   if (known.length) { // weighted median of mapped heights in this tile → density context for unmapped ones
@@ -378,7 +417,7 @@ function processTile(buf, tx, ty) {
     for (i = 0; i < hs.length; i++) { acc += hs[i][1]; if (acc >= tot / 2) { med = hs[i][0]; break; } }
     ctx = Math.min(2.6, Math.max(0.8, med / 10));
   }
-  function estimateHeight(area, cx, cz) {
+  function estimateHeight(area, cx, cz) { // area in real m²; returns a real-world height
     var r = hash01(cx, cz), fl;
     if (area < 45) return 3 + r * 1.2;
     if (area < 160) fl = r < 0.72 ? 2 : 3;
@@ -391,6 +430,7 @@ function processTile(buf, tx, ty) {
     f = bf[fi];
     if (f.type !== 3 || f.props.hide_3d) continue;
     var rh = +f.props.render_height || 5, rmin = +f.props.render_min_height || 0;
+    var fcol = parseColour(f.props.colour);
     if (rmin >= rh) rmin = Math.max(0, rh - 3);
     var polys = [], cur = null;
     for (j = 0; j < f.geom.length; j++) {
@@ -421,7 +461,7 @@ function processTile(buf, tx, ty) {
       rn = ring.length >> 1;
       var area = Math.abs(ringArea(ring, rn));
       for (k = 0; k < holes.length; k++) area -= Math.abs(ringArea(holes[k], holes[k].length >> 1));
-      if (rn < 3 || area < 4) continue;
+      if (rn < 3 || area * AREAL < 5) continue; // sheds below 5 real m²
       // centroid (area weighted, outer ring) and bounding radius
       var cxs = 0, czs = 0, as = 0, q, pj = rn - 1;
       for (q = 0; q < rn; pj = q++) {
@@ -438,13 +478,14 @@ function processTile(buf, tx, ty) {
       if (rh === 5 && rmin === 0) {
         est = 1;
         // long thin footprints without a mapped height are platform canopies, arcades and sheds: keep them low
-        if (area > 150 && area < 0.11 * Math.PI * rad * rad) h = 5.2;
-        else h = estimateHeight(area, cx, cz);
+        if (area * AREAL > 150 && area < 0.11 * Math.PI * rad * rad) h = 5.2;
+        else h = estimateHeight(area * AREAL, cx, cz);
       }
-      if (h < 3) h = 3;
-      var rec = cells[cellZ(cz) * K + cellX(cx)].b;
-      rec.push(pushCoords(ring, rn * 2), rn, h, rmin, cx, cz, rad, area, est, holes.length);
-      for (k = 0; k < holes.length; k++) rec.push(pushCoords(holes[k], holes[k].length), holes[k].length >> 1);
+      // the skyline shrinks with √scale; parts that leave headroom in reality (decks, overpasses) keep it
+      var smin = rmin * HF;
+      if (rmin >= 3 && smin < 2.7) smin = Math.min(rmin, 2.7);
+      h = Math.max(3, h * HF, smin + (rh - rmin >= 2.5 ? 2.5 : 1));
+      blds.push({ ring: ring, holes: holes, h: h, minH: smin, cx: cx, cz: cz, rad: rad, area: area, est: est, col: fcol });
     }
   }
 
@@ -480,7 +521,7 @@ function processTile(buf, tx, ty) {
       roads.push({
         pts: lw, n: lw.length >> 1, cum: null, cls: rc.cls, ci: ci, sub: rc.sub, width: rc.width, hw: rc.width / 2,
         sw: tunnel ? 0 : rc.sidewalk, swSide: rc.swSide, bridge: bridge, tunnel: tunnel, oneway: oneway, layer: layer,
-        name: null, ys: null, elevated: ci === 0 && bridge,
+        name: null, ys: null, elevated: ci === 0 && bridge, surf: p.surface === 'unpaved' ? 16 : p.surface === 'paved' ? 32 : 0,
         veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null
       });
     }
@@ -529,7 +570,7 @@ function processTile(buf, tx, ty) {
         var p2 = pointAt(R2.pts, R2.cum, R2.n, Math.min(L, L * q / 4 + 2)), ux = p2[0] - px, uz = p2[1] - pz, ul = Math.sqrt(ux * ux + uz * uz);
         if (ul < 0.01) continue;
         ux /= ul; uz /= ul;
-        var best = 30, gxc = Math.floor(px / G), gzc = Math.floor(pz / G);
+        var best = 30 * WS, gxc = Math.floor(px / G), gzc = Math.floor(pz / G);
         for (var ox = -1; ox <= 1; ox++) for (var oz = -1; oz <= 1; oz++) {
           var l2 = grid.get((gxc + ox) * 100003 + gzc + oz);
           if (!l2) continue;
@@ -540,13 +581,13 @@ function processTile(buf, tx, ty) {
             if (el < 0.01 || (ex * ux + ez * uz) / el > -0.75) continue;            // must run the opposite way
             var t = ((px - sx) * ex + (pz - sz) * ez) / (el * el); t = t < 0 ? 0 : t > 1 ? 1 : t;
             var dx = sx + ex * t - px, dz = sz + ez * t - pz, d = Math.sqrt(dx * dx + dz * dz);
-            if (d < 3 || dx * -uz + dz * ux < d * 0.8) continue;                   // must lie to the right
+            if (d < 3 * WS || dx * -uz + dz * ux < d * 0.8) continue;                   // must lie to the right
             if (d < best) best = d;
           }
         }
-        if (best < 30) found.push(best);
+        if (best < 30 * WS) found.push(best);
       }
-      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(17, Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
+      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(17 * WF, Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
     }
     for (var w = 0; w < widths.length; w += 2) { roads[widths[w]].width = widths[w + 1]; roads[widths[w]].hw = widths[w + 1] / 2; }
   })();
@@ -831,6 +872,120 @@ function processTile(buf, tx, ty) {
     if (sr.ci <= 6 || sr.ci >= 8) surface.addRoad(sr, i);
   }
 
+  // ---- buildings versus road corridors. Streets are wider than the compressed blocks allow (widths shrink by √scale,
+  //      the layout by the full scale) and mapped widths are nominal anyway, so frontages that reach into a carriageway
+  //      or sidewalk are set back to the edge of the corridor. Footprints that genuinely span a road (stations, decks
+  //      mapped without a height) are left alone; kiosks that would end up standing in the roadway are dropped.
+  (function () {
+    var corr = new SegGrid(24), CAP = 3.2, cand = [], a, q;
+    for (a = 0; a < roads.length; a++) {
+      var R = roads[a];
+      if (R.ci > 7 || R.tunnel || R.bridge || R.elevated || R.sub === 'platform' || R.layer > 0) continue;
+      corr.addRoad(R, a);
+    }
+    var PX = 0, PZ = 0, PD = 0;
+    // deepest penetration of (x,z) into any candidate corridor → PD (>0), PX/PZ = unit direction out of it
+    function pen(x, z) {
+      var best = 0, S = corr.s;
+      for (var c = 0; c < cand.length; c++) {
+        var o = cand[c], R = roads[S[o + 4]], ax = S[o], az = S[o + 1], ex = S[o + 2] - ax, ez = S[o + 3] - az, l2 = ex * ex + ez * ez;
+        if (l2 < 1e-6) continue;
+        var t = ((x - ax) * ex + (z - az) * ez) / l2, l = Math.sqrt(l2);
+        if (t < 0 || t > 1) {
+          // free ends of a way stop square; inner vertices are round joins
+          var first = ax === R.pts[0] && az === R.pts[1], last = S[o + 2] === R.pts[R.n * 2 - 2] && S[o + 3] === R.pts[R.n * 2 - 1];
+          if ((t < 0 && first) || (t > 1 && last)) continue;
+          t = t < 0 ? 0 : 1;
+        }
+        var qx = ax + ex * t, qz = az + ez * t, dx = x - qx, dz = z - qz, d = Math.sqrt(dx * dx + dz * dz);
+        var left = (x - ax) * ez - (z - az) * ex >= 0; // left of the way's direction
+        var half = R.hw + (R.ci <= 6 ? (R.swSide === 1 && !left ? 0 : R.sw) : 0) + 0.05, p = half - d;
+        if (p <= best) continue;
+        best = p;
+        if (d > 1e-4) { PX = dx / d; PZ = dz / d; } else { PX = ez / l; PZ = -ex / l; }
+      }
+      PD = best;
+      return best;
+    }
+    function onRoadway(x, z) {
+      var S = corr.s;
+      for (var c = 0; c < cand.length; c++) {
+        var o = cand[c], R = roads[S[o + 4]];
+        if (R.ci <= 5 && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < R.hw) return true;
+      }
+      return false;
+    }
+    var E = 1e-6;
+    for (var bi = 0; bi < blds.length; bi++) {
+      var B = blds[bi];
+      if (B.minH >= 2.4) continue;
+      var ring = B.ring, n = ring.length >> 1;
+      bbox(ring, n, BB);
+      cand.length = 0;
+      corr.each(BB[0] - 9.5, BB[1] - 9.5, BB[2] + 9.5, BB[3] + 9.5, function (o) { cand.push(o); });
+      if (!cand.length) continue;
+      // work list: original vertices plus samples on long edges that dip into a corridor between their ends
+      var pts = [], moved = 0, inside = 0, maxPen = 0, any = false;
+      for (q = 0; q < n; q++) {
+        var ax = ring[q * 2], az = ring[q * 2 + 1], nx2 = ring[((q + 1) % n) * 2], nz2 = ring[((q + 1) % n) * 2 + 1];
+        var p0 = pen(ax, az);
+        if (p0 > 0) { inside++; if (p0 > maxPen) maxPen = p0; }
+        pts.push(ax, az, 0);
+        var el = Math.sqrt((nx2 - ax) * (nx2 - ax) + (nz2 - az) * (nz2 - az));
+        if (el > 5) {
+          var parts = Math.ceil(el / 4), tmp = [], dip = false;
+          for (var k2 = 1; k2 < parts; k2++) {
+            var sx = ax + (nx2 - ax) * k2 / parts, sz = az + (nz2 - az) * k2 / parts, ps = pen(sx, sz);
+            tmp.push(sx, sz, 1);
+            if (ps > 0.12) { dip = true; if (ps > maxPen) maxPen = ps; }
+          }
+          if (dip) for (k2 = 0; k2 < tmp.length; k2++) pts.push(tmp[k2]);
+        }
+      }
+      if (maxPen <= 0.02) continue;
+      if (inside === n) { // the whole footprint lies within a corridor
+        if (onRoadway(B.cx, B.cz) && B.area * AREAL < 400) B.drop = true;
+        continue;
+      }
+      if (maxPen > CAP) continue;
+      var m = pts.length / 3, out = [];
+      for (q = 0; q < m; q++) {
+        var x = pts[q * 3], z = pts[q * 3 + 1], x0 = x, z0 = z;
+        var lockX = Math.abs(x - TX0) < E || Math.abs(x - TX1) < E, lockZ = Math.abs(z - TZ0) < E || Math.abs(z - TZ1) < E;
+        for (var it = 0; it < 3; it++) {
+          if (pen(x, z) <= 0.01) break;
+          x += PX * PD; z += PZ * PD;
+          if (lockX) x = x0;
+          if (lockZ) z = z0;
+        }
+        if (x !== x0 || z !== z0) { moved++; any = true; }
+        else if (pts[q * 3 + 2] === 1) continue; // an untouched helper sample
+        out.push(x, z);
+      }
+      if (!any) continue;
+      var nr = cleanRing(out), ok = false, na = 0;
+      if (nr && nr.length >= 6) { na = ringArea(nr, nr.length >> 1); ok = na > 0.45 * B.area && na * AREAL >= 5; }
+      if (!ok) { if (B.area * AREAL < 120 && onRoadway(B.cx, B.cz)) B.drop = true; continue; }
+      var rn2 = nr.length >> 1, cxs = 0, czs = 0, as = 0, pj = rn2 - 1;
+      for (q = 0; q < rn2; pj = q++) {
+        var cr = nr[pj * 2] * nr[q * 2 + 1] - nr[q * 2] * nr[pj * 2 + 1];
+        as += cr; cxs += (nr[pj * 2] + nr[q * 2]) * cr; czs += (nr[pj * 2 + 1] + nr[q * 2 + 1]) * cr;
+      }
+      if (Math.abs(as) < 1e-6) continue;
+      var ncx = cxs / (3 * as), ncz = czs / (3 * as), rad = 0;
+      for (q = 0; q < rn2; q++) { var ddx = nr[q * 2] - ncx, ddz = nr[q * 2 + 1] - ncz, dd = ddx * ddx + ddz * ddz; if (dd > rad) rad = dd; }
+      for (q = 0; q < B.holes.length; q++) na -= Math.abs(ringArea(B.holes[q], B.holes[q].length >> 1));
+      B.ring = nr; B.cx = ncx; B.cz = ncz; B.rad = Math.sqrt(rad); B.area = Math.max(na, 1);
+    }
+  })();
+  for (i = 0; i < blds.length; i++) {
+    var bo = blds[i];
+    if (bo.drop) continue;
+    var brec = cells[cellZ(bo.cz) * K + cellX(bo.cx)].b, brn = bo.ring.length >> 1;
+    brec.push(pushCoords(bo.ring, brn * 2), brn, bo.h, bo.minH, bo.cx, bo.cz, bo.rad, bo.area, bo.est + (bo.col >= 0 ? (bo.col + 1) * 2 : 0), bo.holes.length);
+    for (k = 0; k < bo.holes.length; k++) brec.push(pushCoords(bo.holes[k], bo.holes[k].length), bo.holes[k].length >> 1);
+  }
+
   // ---- elevated motorway height profile. A viaduct only comes down where its free end really joins a road on the
   //      ground (on/off ramps); ends that merely stop in the data keep their height. Ramps are shortened so the deck
   //      has full headroom before the first street or track that passes underneath.
@@ -882,7 +1037,7 @@ function processTile(buf, tx, ty) {
             if (t < 0) return;
             var W = roads[S[o + 4]], d = travelled + s0 + (fwd ? t : 1 - t) * sl;
             if (d < 12) return; // the road the ramp merges into
-            d -= W.ci >= 8 ? 2.5 : W.hw + W.sw;
+            d -= W.ci >= 8 ? W_RAIL / 2 + 0.75 : W.hw + W.sw;
             if (d < hitAt) hitAt = d;
           });
         }
@@ -929,7 +1084,7 @@ function processTile(buf, tx, ty) {
   //      beside platforms and between parallel tracks) and paved plates at the crossings
   var fences = [], plates = [], guards = [];
   (function () {
-    var rails = [], OFF = 2.15, STEP = 2.5, a, q;
+    var rails = [], OFF = RAIL_OFF, STEP = 2.5, a, q;
     for (a = 0; a < roads.length; a++) { var R = roads[a]; if (R.ci >= 8 && !R.tunnel && R.sub !== 'tram') rails.push(a); }
     if (!rails.length) return;
     var tracks = new SegGrid(16), ways = new SegGrid(24), plat = new SegGrid(16);
@@ -962,7 +1117,7 @@ function processTile(buf, tx, ty) {
         var ax = S[o], az = S[o + 1], ex = S[o + 2] - ax, ez = S[o + 3] - az, l2 = ex * ex + ez * ez;
         var t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
         var vx = ax + ex * t - px, vz = az + ez * t - pz, lat = vx * sx + vz * sz;
-        if (lat > 0.3 && lat < 7.5 && Math.abs(vx * ux + vz * uz) < 2.5) hit = true;
+        if (lat > 0.3 && lat < 7.5 * WF && Math.abs(vx * ux + vz * uz) < 2.5) hit = true;
       });
       return hit;
     }
@@ -987,7 +1142,7 @@ function processTile(buf, tx, ty) {
             xs.push(ix, iz, Math.min(14, (half + OFF * cs) / sn + 0.3), ux, uz, rails[ri], S[o + 4]);
             if (!l) xg.set(key, l = []);
             l.push(id);
-            if (inTile(ix, iz)) plates.push(ix, iz, wx, wz, W.hw, Math.min(9, 1.95 / sn), W.ci <= 6 ? 0 : 1);
+            if (inTile(ix, iz)) plates.push(ix, iz, wx, wz, W.hw, Math.min(9, (W_RAIL / 2 + 0.2) / sn), W.ci <= 6 ? 0 : 1);
           });
         })(R1.pts[sg * 2], R1.pts[sg * 2 + 1], R1.pts[sg * 2 + 2], R1.pts[sg * 2 + 3]);
       }
@@ -1045,7 +1200,7 @@ function processTile(buf, tx, ty) {
       for (var dir = -1; dir <= 1; dir += 2) {
         var gx = cx + vx * g * dir, gz = cz + vz * g * dir;
         if (!onTrack(gx, gz) || inOpening(gx, gz, 0.2, xs[xi + 6])) continue;
-        var ext0 = trackBeside(gx, gz, vx, vz, -vz, vx, self) ? 3.9 : OFF, ext1 = trackBeside(gx, gz, vx, vz, vz, -vx, self) ? 3.9 : OFF;
+        var ext0 = trackBeside(gx, gz, vx, vz, -vz, vx, self) ? OFF + 1.75 * WF : OFF, ext1 = trackBeside(gx, gz, vx, vz, vz, -vx, self) ? OFF + 1.75 * WF : OFF;
         var line = [], bestRun = null, STEPS = 6;
         for (var wi = 0; wi <= STEPS; wi++) {
           var w = -ext0 + (ext0 + ext1) * wi / STEPS, lx = gx + vz * w, lz = gz - vx * w;
@@ -1073,7 +1228,7 @@ function processTile(buf, tx, ty) {
   for (i = 0; i < roads.length; i++) {
     (function (R) {
       bbox(R.pts, R.n, BB);
-      var flags = (R.bridge ? 1 : 0) | (R.tunnel ? 2 : 0) | (R.oneway ? 4 : 0) | (R.elevated ? 8 : 0);
+      var flags = (R.bridge ? 1 : 0) | (R.tunnel ? 2 : 0) | (R.oneway ? 4 : 0) | (R.elevated ? 8 : 0) | (R.surf || 0);
       var ci = S(R.cls), si = S(R.sub), ni = R.name ? S(R.name) : 0;
       forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
         pieces.length = 0;
@@ -1183,7 +1338,7 @@ function processTile(buf, tx, ty) {
   }
   // small waterways without a mapped water area become narrow water ribbons
   var wwf = feats('waterway');
-  var WWW = { river: 6, canal: 5, stream: 2.4 };
+  var WWW = { river: 6 * WF, canal: 5 * WF, stream: Math.max(1.6, 2.4 * WF) };
   var wbb = waterRings.map(function (r) { return bbox(r, r.length >> 1, [0, 0, 0, 0]); });
   function inWater(x, z) {
     for (var q = 0; q < waterRings.length; q++) {
@@ -1341,7 +1496,7 @@ self.onmessage = function (e) {
   var m = e.data;
   if (m.type === 'init') {
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
-    CFG.MX = 111319.49 * Math.cos(CFG.LAT0 * Math.PI / 180);
+    applyScale();
     return;
   }
   if (m.type === 'load') {

@@ -3,7 +3,9 @@
 // street lamps, vending machines, shop signs (real POI names), guard rails / hedges,
 // bus stops, post boxes and station name signs (real station names + line colours).
 import * as THREE from '../lib/three.module.min.js';
-import { lonLatToWorld } from './geo.js';
+import { lonLatToWorld } from './geo.js?v=2';
+import { CONFIG } from './config.js?v=2';
+const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -883,9 +885,9 @@ export class Props {
         if (!sb) continue;
         sb = Math.min(sb, 16);
         const isMaj = MAJOR.has(a.cls), w = a.width;
-        const want = sig ? (isMaj || w >= 5) : isMaj ? (i === firstMaj && hn < 0.3) : (anySide && w >= 4 && hash(nd.x + a.dx * 5, nd.z + a.dz * 5, 12) < 0.5);
+        const want = sig ? (isMaj || w >= 5 * WS) : isMaj ? (i === firstMaj && hn < 0.3) : (anySide && w >= 4 * WS && hash(nd.x + a.dx * 5, nd.z + a.dz * 5, 12) < 0.5);
         if (!want) continue;
-        const depth = isMaj ? (w >= 12 ? 4 : 3) : 2.4, lx = -a.dz, lz = a.dx;
+        const depth = isMaj ? (w >= 12 * WS ? 4 : 3) : 2.4, lx = -a.dz, lz = a.dx;
         const mx = nd.x + a.dx * (sb + depth / 2), mz = nd.z + a.dz * (sb + depth / 2);
         P.c(0xf1f1ec);
         const cnt = Math.max(1, Math.floor((w - 0.7 + 0.45) / 0.9)), st = -(cnt * 0.9 - 0.45) / 2 + 0.225;
@@ -895,7 +897,7 @@ export class Props {
         }
         const stopD = sb + depth + 1.3;
         if (sig || isMaj) {
-          const half = w >= 7, u0 = half ? 0.15 : -w / 2 + 0.3, u1 = w / 2 - 0.3, um = (u0 + u1) / 2;
+          const half = w >= 7 * WS, u0 = half ? 0.15 : -w / 2 + 0.3, u1 = w / 2 - 0.3, um = (u0 + u1) / 2;
           P.face(nd.x + a.dx * stopD + lx * um, PY, nd.z + a.dz * stopD + lz * um, lx * (u1 - u0) / 2, 0, lz * (u1 - u0) / 2, a.dx * 0.22, 0, a.dz * 0.22, 0, 1, 0);
         }
         if (!sig) continue;
@@ -927,7 +929,7 @@ export class Props {
           }
         }
         // --- pedestrian signals on both sides of this arm's crosswalk
-        if (w >= 6) {
+        if (w >= 6 * WS) {
           const pgrp = 1 - grp, cbx = nd.x + a.dx * (sb + depth + 0.5), cbz = nd.z + a.dz * (sb + depth + 0.5);
           for (let sd = 0; sd < 2; sd++) {
             const dx = sd === 0 ? ux : -ux, dz = sd === 0 ? uz : -uz;
@@ -1442,11 +1444,11 @@ export class Props {
     };
     let dx = a.x - st.x, dz = a.z - st.z;
     const a0 = Math.hypot(dx, dz) > 1 ? Math.atan2(dz, dx) : hash(st.x, st.z, 81) * 6.283;
-    const RR = [4, 5, 6, 7, 8, 9.5, 11, 13, 15, 18, 21, 25, 30, 35, 40];
+    const RR = [7, 8, 9.5, 11, 13, 15, 18, 21, 25, 30, 35, 40, 6, 5, 4];   // far enough for the whole board to be in view on arrival
     let best = null, bs = Infinity;
     for (let ri = 0; ri < RR.length; ri++) {
       const R = RR[ri];
-      if (best && R > 15 && bs < R) break;
+      if (best && (R < 7 || (R > 15 && bs < R))) break;   // the close rings are only a fallback
       for (let k = 0; k < 16; k++) {
         const rel = k * 0.3927 + (ri & 1) * 0.19635, an = a0 + rel, x = a.x + Math.cos(an) * R, z = a.z + Math.sin(an) * R;
         if (!q.clear(x, z, 0.9) || q.railNear(x, z, 6) || q.deck(x, z, 3) || q.bldNear(x, z, 0.8) || q.inWater(x, z)) continue;

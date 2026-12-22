@@ -11,7 +11,7 @@
 <meta name="description" content="実在の東京を歩くウォーキングシミュレーション。OpenStreetMap の地図データから街を生成します。">
 <title>Tokyo Walk — 東京をあるく</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1622'/%3E%3Cpath d='M32 10 22 54h6l1.6-9h4.8l1.6 9h6z' fill='%23ff5a3c'/%3E%3Crect x='25' y='28' width='14' height='4' fill='%23fff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=2">
 </head>
 <body>
 <div id="app">
@@ -67,7 +67,10 @@
       <div class="sheet-body">
         <section class="tabpane on" data-pane="travel">
           <div class="travel-top">
-            <input id="travel-filter" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="駅名・路線名・地点名で絞り込み">
+            <div class="travel-search">
+              <input id="travel-filter" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="駅・路線・スポットを検索" aria-label="行き先を検索">
+              <button id="travel-clear" class="hidden" type="button" aria-label="検索語を消す"></button>
+            </div>
             <div id="travel-count"></div>
           </div>
           <div id="travel-list"></div>
@@ -96,7 +99,8 @@
           <ul class="notes">
             <li>スタート地点は東京駅 丸の内側です。実際の道路をたどって、銀座・有楽町・秋葉原・上野・新宿・渋谷など東京都内のどこへでも歩いて行けます。</li>
             <li>街は現在地のまわりだけを読み込みます。離れた場所は自動的に破棄されます。</li>
-            <li>駅や主要スポットに近づくと「発見」として記録され、ファストトラベルで一瞬で戻れるようになります。</li>
+            <li>メニューの「ファストトラベル」から、すべての駅と主要スポットへいつでも一瞬で移動できます。行き先は検索するか、路線ごとの一覧から選べます。</li>
+            <li>歩いて近づいた駅や主要スポットは「発見」として記録され、一覧に ✓（訪問済み）が付きます。</li>
             <li>駅では実在の路線・駅順で電車に乗れます。</li>
             <li>訪れた場所と現在地はこの端末に自動保存されます。</li>
           </ul>
@@ -232,7 +236,7 @@
   });
 })();
 </script>
-<script type="module" src="js/main.js" onerror="window.__bootFail()"></script>
+<script type="module" src="js/main.js?v=2" onerror="window.__bootFail()"></script>
 <noscript><div style="position:fixed;inset:0;display:grid;place-items:center;background:#0f1622;color:#fff;font-family:sans-serif;padding:24px;text-align:center">Tokyo Walk を遊ぶには JavaScript を有効にしてください。</div></noscript>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // Real railway network: loads data/rail.json, computes world coordinates, spatial station lookup.
-import { lonLatToWorld } from './geo.js';
+import { lonLatToWorld } from './geo.js?v=2';
 
 const GRID = 500; // m, spatial hash cell
 

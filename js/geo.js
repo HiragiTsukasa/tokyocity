@@ -1,10 +1,13 @@
-// Coordinate helpers. World: meters, +x east, -z north, origin at Tokyo Station.
+// Coordinate helpers. World: in-game meters, +x east, -z north, origin at Tokyo Station.
+// The horizontal layout is compressed by CONFIG.WORLD_SCALE: one real metre on the map is WORLD_SCALE in-game metres.
+import { CONFIG } from './config.js?v=2';
+export const WORLD_SCALE = CONFIG.WORLD_SCALE;
 export const LON0 = 139.7671, LAT0 = 35.6812;
 export const TILE_Z = 14;
 const N = 2 ** TILE_Z;
 const D2R = Math.PI / 180;
-const MX = 111319.49 * Math.cos(LAT0 * D2R); // meters per degree longitude at LAT0
-const MZ = 110946.0;                          // meters per degree latitude near 35.7N
+export const MX = 111319.49 * Math.cos(LAT0 * D2R) * WORLD_SCALE; // in-game meters per degree longitude at LAT0
+export const MZ = 110946.0 * WORLD_SCALE;                          // in-game meters per degree latitude near 35.7N
 
 export function lonLatToWorld(lon, lat) { return { x: (lon - LON0) * MX, z: -(lat - LAT0) * MZ }; }
 export function worldToLonLat(x, z) { return { lon: LON0 + x / MX, lat: LAT0 - z / MZ }; }
