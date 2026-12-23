@@ -39,6 +39,8 @@ const WALL_R = 0.1;        // half thickness of an extra wall line (m)
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const DEM_WAIT = 7000;     // a cell waits this long (ms) for elevation tiles that are still loading, then it is built on the fallback surface
+const BED_FLAT = 8, BED_BLEND = 8, BED_STEP = 4;   // road beds (m): level this far beyond the road's edge, blended back to the terrain over the next stretch; spacing of the profile samples
+const REDO_HOLD = 6000;     // ms a cell with elevation tiles still failing waits after the last improvement before it is rebuilt
 const Q_FULL = 3;          // terrain QUALITY.FULL
 const DECK_RING = [1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866];
 const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
@@ -81,7 +83,7 @@ export class World {
     this.status = { loading: 0, failed: false, error: null };
     this.buildBudgetMs = 8;
     this.lastBuildMs = 0;              // total CPU time spent meshing the most recently finished cell
-    this.stats = { cellsBuilt: 0, buildMsTotal: 0, buildMsMax: 0 };
+    this.stats = { cellsBuilt: 0, buildMsTotal: 0, buildMsMax: 0, stepMsMax: 0 };   // stepMsMax: longest uninterrupted piece of a cell build (ms)
     this._tiles = new Map();           // key -> {key,tx,ty,state,data,error,used}
     this._inflight = 0;
     this._queue = [];                  // tiles waiting to be requested
@@ -647,7 +649,7 @@ export class World {
       const b = this._builder, s0 = now();
       let done = false;
       try {
-        do { done = b.gen.next().done; } while (!done && now() - t0 < budget);
+        do { const q0 = now(); done = b.gen.next().done; const q = now() - q0; if (q > this.stats.stepMsMax) this.stats.stepMsMax = q; } while (!done && now() - t0 < budget);
       } catch (err) {
         console.error('[world] cell build failed', err);
         done = true; b.failed = true;
@@ -773,7 +775,7 @@ export class World {
     this._builder = { cell, gen: this._buildGen(cell), ms: 0, failed: false, redo };
   }
   * _buildGen(cell) {
-    this._surface(cell);
+    yield* this._surface(cell);
     yield;
     cell.over = this._overhang(cell);
     yield;
@@ -900,6 +902,7 @@ export class World {
       if (t && t.statePx && t.ready) {
         const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, st = t.statePx(cell.gx * P - MG, cell.gy * P - MG, P + 2 * MG, P + 2 * MG, this._st);
         if ((st.pending || st.missing) && tnow - since < DEM_WAIT) continue;
+        if (st.failed && tnow - since < REDO_HOLD) continue;          // more of it may follow in a moment: one rebuild, not one per tile
         if (st.score > cell.demScore || (cell.terrainQuality < 1 && t.qualityAt(cell.ox, cell.oz) >= 1)) better = true;
       }
       if (!better) { this._redo.delete(key); continue; }
@@ -911,43 +914,115 @@ export class World {
     this._begin(this._tiles.get(best.tx * KEYM + best.ty), best.gx, best.gy, true);
     return true;
   }
+  // Road beds. The elevation data is too coarse to show the shelf a road is built on: on a hillside the surface would
+  // tilt the carriageway sideways with the slope. So the surface nodes near a road or a track at ground level take the
+  // height of the road itself — the elevation along its centre line, averaged over ±8 m — out to BED_FLAT beyond its
+  // edge, and return to the terrain over the next BED_BLEND (the cut or the embankment). Only independent nodes move
+  // (lat.free), so large flat blocks stay as they are. Returns the adjustment for buildLattice, or null.
+  // A node's new height depends only on its position, the ways near it (the same records whichever cell asks: the
+  // cell itself and its eight neighbours cover everything within reach of a border node) and the elevation data, so
+  // both cells that share a node move it alike.
+  _bedOf(cell, demY) {
+    const ways = [], reach = BED_FLAT + BED_BLEND;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
+      if (!tile || tile.state !== 'ready') continue;             // (the cell is built again when that tile arrives: overMissing)
+      const R = this._records(tile, gx, gy).roads;
+      for (let i = 0; i < R.length; i++) {
+        const rd = R[i];
+        if (rd.tunnel || rd.elev || rd.bridge || rd.cls === 'path' || !(rd.width >= 2.5)) continue;
+        const m = rd.width / 2 + reach;
+        if (rd.x1 + m > cell.x0 && rd.x0 - m < cell.x1 && rd.z1 + m > cell.z0 && rd.z0 - m < cell.z1) ways.push(rd);
+      }
+    }
+    if (!ways.length) return null;
+    return (lat) => {
+      const n = lat.n, N1 = n + 1, nn = N1 * N1, h = lat.h, free = lat.free;
+      // per node: the nearest way (by distance beyond its edge), the point on its centre line and the direction there
+      const E = new Float64Array(nn).fill(Infinity), QX = new Float64Array(nn), QZ = new Float64Array(nn), TX = new Float64Array(nn), TZ = new Float64Array(nn);
+      for (let a = 0; a < ways.length; a++) {
+        const rd = ways[a], p = rd.pts, hw = rd.width / 2, R = hw + reach;
+        for (let s = 0; s + 3 < p.length; s += 2) {
+          const ax = p[s], az = p[s + 1], bx = p[s + 2], bz = p[s + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+          if (L2 < 1e-6) continue;
+          const L = Math.sqrt(L2), tx = dx / L, tz = dz / L;
+          const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - R - lat.x0) * lat.ix)), i1 = Math.min(n, Math.floor((Math.max(ax, bx) + R - lat.x0) * lat.ix));
+          const j0 = Math.max(0, Math.ceil((Math.min(az, bz) - R - lat.z0) * lat.iz)), j1 = Math.min(n, Math.floor((Math.max(az, bz) + R - lat.z0) * lat.iz));
+          for (let j = j0; j <= j1; j++) {
+            const z = lat.nodeZ(j);
+            for (let i = i0; i <= i1; i++) {
+              const k = j * N1 + i;
+              if (!free[k]) continue;
+              const x = lat.nodeX(i);
+              let t = ((x - ax) * dx + (z - az) * dz) / L2;
+              t = t < 0 ? 0 : t > 1 ? 1 : t;
+              const qx = ax + dx * t, qz = az + dz * t, e = Math.hypot(x - qx, z - qz) - hw, o = E[k];
+              if (e >= reach || e > o) continue;
+              // (ties — a node as near to two pieces of a road — are settled the same way in every cell)
+              if (e < o || qx < QX[k] || (qx === QX[k] && (qz < QZ[k] || (qz === QZ[k] && (tx < TX[k] || (tx === TX[k] && tz < TZ[k])))))) { E[k] = e; QX[k] = qx; QZ[k] = qz; TX[k] = tx; TZ[k] = tz; }
+            }
+          }
+        }
+      }
+      for (let k = 0; k < nn; k++) {
+        const e = E[k];
+        if (!(e < reach)) continue;
+        let sum = 0;
+        for (let m = -2; m <= 2; m++) sum += demY(QX[k] + TX[k] * m * BED_STEP, QZ[k] + TZ[k] * m * BED_STEP);
+        let w = e <= BED_FLAT ? 1 : 1 - (e - BED_FLAT) / BED_BLEND;
+        w = w * w * (3 - 2 * w);
+        h[k] += w * (sum / 5 - h[k]);
+      }
+    };
+  }
   // block division of a cell (js/lattice.js: quadtree), from the elevation window of the cell being built
-  _mapOf(win, gx, gy, P) {
+  _mapOf(win, gx, gy, P, final) {
     const key = gx * KEYM + gy;
     let m = this._nCache.get(key);
     if (m !== undefined) return m;
     m = quadtree(win, gx * P, gy * P, P);
-    if (this.G.terrain.statePx(gx * P - 2, gy * P - 2, P + 4, P + 4, this._st2).quality >= Q_FULL) {
+    if (final) {                       // (the window itself is all final data: nothing in it will change any more)
       if (this._nCache.size > 1500) this._nCache.clear();
       this._nCache.set(key, m);
     }
     return m;
   }
-  // gives a cell its height surface and the absolute profiles of its viaducts
-  _surface(cell) {
-    const t0 = now(), t = this.G && this.G.terrain, gx = cell.gx, gy = cell.gy, rect = this._cellRect(gx, gy);
+  // gives a cell its height surface and the absolute profiles of its viaducts (in pieces: none of them is long)
+  * _surface(cell) {
+    let t0 = now();
+    const t = this.G && this.G.terrain, gx = cell.gx, gy = cell.gy, rect = this._cellRect(gx, gy), ts = this.terrainStats;
     if (t && t.windowPx) {
       const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, w = P + 2 * MG;
       const win = this._win = t.windowPx(gx * P - MG, gy * P - MG, w, w, this._win);
       cell.demScore = t.statePx(gx * P - MG, gy * P - MG, w, w, this._st).score;
-      cell.lat = buildLattice(win, gx, gy, P, (ax, ay) => this._mapOf(win, ax, ay, P), rect);
-      cell.terrainQuality = cell.lat.quality = win.quality;
+      // the block divisions of the cell and of its four neighbours (most of them known from earlier cells)
+      const final = win.quality >= Q_FULL, maps = new Map();
+      const at = (ax, ay) => { const k = ax * KEYM + ay; let m = maps.get(k); if (!m) { m = this._mapOf(win, ax, ay, P, final); maps.set(k, m); } return m; };
+      at(gx, gy); at(gx, gy - 1);
+      ts.latticeMs += now() - t0; yield; t0 = now();
+      // (the window is this cell's own until the lattice is made: nothing else reads elevation windows in between)
+      at(gx + 1, gy); at(gx, gy + 1); at(gx - 1, gy);
       cell.demY = (x, z) => t.heightAt(x, z);
+      cell.lat = buildLattice(win, gx, gy, P, at, rect, this._bedOf(cell, cell.demY));
+      cell.terrainQuality = cell.lat.quality = win.quality;
     } else {
       const lat = cell.lat = flatLattice(rect);
       cell.terrainQuality = 0; cell.demScore = Infinity;
       cell.demY = (x, z) => lat.heightAt(x, z);
     }
     cell.deckY = (x, z, rel) => this._deckY(cell, x, z, rel);
+    ts.latticeMs += now() - t0; ts.lattices++;
+    yield;
     const roads = cell.roads;
+    let pts = 0;
     for (let i = 0; i < roads.length; i++) {
       const rd = roads[i], rel = rd.elev;
       if (!rel) continue;
       const p = rd.pts, n = Math.min(rel.length, p.length >> 1), abs = new Float32Array(n);
       for (let k = 0; k < n; k++) abs[k] = this._deckY(cell, p[k * 2], p[k * 2 + 1], rel[k]);
       rd.elevRel = rel; rd.elev = abs;
+      if ((pts += n) > 60) { pts = 0; yield; }
     }
-    this.terrainStats.latticeMs += now() - t0; this.terrainStats.lattices++;
   }
   // Height of a viaduct deck that the map data puts `rel` above the ground. Low down (ramps) it follows the ground it
   // rises from; from 4 m up it stands that high above the ground averaged over a 64 m disc, so a viaduct crosses a

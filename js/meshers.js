@@ -1275,7 +1275,24 @@ let SKIRT = FOOTING;
 function buildingBase(cell, b, tb) {
   const ring = b.ring, n = ring.length >> 1;
   cell.lat.rangeUnder(ring, RNG);
-  const lo = RNG.min;
+  let lo = RNG.min, extra = 0;
+  if (RNG.outside) {
+    // the part that stands on a neighbouring cell: measured on the elevation data (that cell's surface follows it
+    // within its tolerance), and the walls reach that much deeper
+    const lat = cell.lat;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 3));
+      for (let k = 1; k <= steps; k++) {
+        const x = ax + (bx - ax) * k / steps, z = az + (bz - az) * k / steps;
+        if (x >= lat.x0 && x <= lat.x1 && z >= lat.z0 && z <= lat.z1) continue;
+        const y = cell.demY(x, z);
+        if (y < lo) lo = y;
+      }
+    }
+    extra = 0.75;
+  }
+  if (!(lo < Infinity)) lo = cell.lat.heightAt(b.cx, b.cz);
   let base = lo, seam = Infinity;
   for (let i = 0, j = n - 1; i < n; j = i++) {
     const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
@@ -1284,7 +1301,7 @@ function buildingBase(cell, b, tb) {
     }
   }
   if (seam < Infinity) base = Math.round(seam * 16) / 16;
-  SKIRT = FOOTING + Math.max(0, base - lo);
+  SKIRT = FOOTING + extra + Math.max(0, base - lo);
   return base;
 }
 function stopLine(g, st, i, ox, oz) {

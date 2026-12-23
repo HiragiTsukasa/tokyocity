@@ -144,27 +144,29 @@ export class Lattice {
   nodeX(i) { return this.x0 + (this.x1 - this.x0) * (i / this.n); }
   nodeZ(j) { return this.z0 + (this.z1 - this.z0) * (j / this.n); }
   /**
-   * Lowest and highest surface height under a polygon (flat [x, z, …] world coordinates, closed implicitly), written
-   * to out { min, max }. Exact for the part inside the cell: the surface is piecewise linear, so its extremes lie on
-   * polygon vertices, on crossings of polygon edges with lattice lines, or on lattice nodes inside the polygon.
-   * Parts outside the cell are measured on the continued border triangles.
+   * Lowest and highest surface height under the part of a polygon that lies inside the cell (flat [x, z, …] world
+   * coordinates, closed implicitly), written to out { min, max, outside }. Exact: the surface is piecewise linear, so
+   * its extremes lie on polygon vertices, on crossings of polygon edges with lattice lines (the cell border included),
+   * or on lattice nodes inside the polygon. outside = true when the polygon reaches beyond the cell (that part is not
+   * measured); min = Infinity when nothing of it is inside.
    */
   rangeUnder(ring, out = {}) {
-    const m = ring.length >> 1, n = this.n;
-    let lo = Infinity, hi = -Infinity, bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity;
+    const m = ring.length >> 1, n = this.n, E = 1e-7;
+    let lo = Infinity, hi = -Infinity, bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity, outside = false;
     const take = (y) => { if (y < lo) lo = y; if (y > hi) hi = y; };
     for (let a = 0, b = m - 1; a < m; b = a++) {
       const ax = ring[b * 2], az = ring[b * 2 + 1], bx = ring[a * 2], bz = ring[a * 2 + 1];
-      take(this.heightAt(bx, bz));
       if (bx < bx0) bx0 = bx; if (bx > bx1) bx1 = bx; if (bz < bz0) bz0 = bz; if (bz > bz1) bz1 = bz;
-      // crossings with the three families of lattice lines: u = const, v = const, u − v = const
       const u0 = (ax - this.x0) * this.ix, v0 = (az - this.z0) * this.iz, u1 = (bx - this.x0) * this.ix, v1 = (bz - this.z0) * this.iz;
+      if (u1 < -E || u1 > n + E || v1 < -E || v1 > n + E) outside = true; else take(this.heightAt(bx, bz));
+      // crossings with the three families of lattice lines: u = const, v = const, u − v = const
       for (let f = 0; f < 3; f++) {
         const p0 = f === 0 ? u0 : f === 1 ? v0 : u0 - v0, p1 = f === 0 ? u1 : f === 1 ? v1 : u1 - v1;
         if (p0 === p1) continue;
         const lo2 = Math.min(p0, p1), hi2 = Math.max(p0, p1);
         for (let c = Math.max(f === 2 ? -n : 0, Math.ceil(lo2)); c <= Math.min(n, Math.floor(hi2)); c++) {
-          const t = (c - p0) / (p1 - p0);
+          const t = (c - p0) / (p1 - p0), u = u0 + (u1 - u0) * t, v = v0 + (v1 - v0) * t;
+          if (u < -E || u > n + E || v < -E || v > n + E) continue;
           take(this.heightAt(ax + (bx - ax) * t, az + (bz - az) * t));
         }
       }
@@ -184,7 +186,7 @@ export class Lattice {
         if (inside) take(this.h[j * (n + 1) + i]);
       }
     }
-    out.min = lo; out.max = hi;
+    out.min = lo; out.max = hi; out.outside = outside;
     return out;
   }
 }
