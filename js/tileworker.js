@@ -1,8 +1,9 @@
 /* Tokyo Walk — tile worker (classic Worker, no imports).
  * Fetches OpenFreeMap z14 vector tiles (OpenMapTiles schema, © OpenStreetMap contributors),
- * decodes them, converts to absolute in-game world metres (same math as js/geo.js, including the WORLD_SCALE layout
- * compression: positions × WORLD_SCALE, road widths and building heights × √WORLD_SCALE), clips to the tile,
- * builds the road-junction graph, sidewalk strips / corners / stop lines, and buckets everything
+ * decodes them, converts to absolute in-game world metres (same math as js/geo.js; WORLD_SCALE is 1 = true scale,
+ * a smaller value would compress positions × WORLD_SCALE and road widths / building heights × √WORLD_SCALE), clips to
+ * the tile, fits every street's corridor between the real building frontages, builds the road-junction graph,
+ * sidewalk strips / corners / stop lines, and buckets everything
  * into CELLS×CELLS cells. Results are posted back as flat typed arrays (transferred): all per-cell record
  * lists are packed into one Float64Array `nums`, indexed by `idx` = [offset, length] per (cell, kind).
  *
@@ -12,7 +13,7 @@
  */
 'use strict';
 
-var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, WORLD_SCALE: 0.6, MX: 0, MZ: 0, N: 16384 };
+var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, WORLD_SCALE: 1, MX: 0, MZ: 0, N: 16384 };
 // WS: layout scale (in-game metres per real metre); WF: width factor for roads / tracks; HF: building height factor
 var WS = 1, WF = 1, HF = 1, AREAL = 1;
 var tplPromise = null, tplValue = null;
@@ -238,29 +239,47 @@ function pointInRing(r, n, x, z) {
 var CLS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'path', 'rail', 'transit'];
 var CLSI = {}; CLS.forEach(function (c, i) { CLSI[c] = i; });
 //            motorway trunk primary secondary tertiary minor service
-// real-world widths; applyScale() derives the in-game tables (× WF, with minimums that keep every street drivable / walkable)
-var WIDTH0 = [14, 16, 14, 10, 8, 5.5, 4];
-var SIDEW0 = [0, 3.5, 3.5, 3, 2, 0, 0];
-var ONEW0  = [8, 9.5, 8.5, 6.5, 6, 4.5, 3.5]; // one-way carriageways (halves of divided roads)
+// The map carries no road widths, so each class starts from the nominal real-world cross-section of a Japanese road
+// of that kind (道路構造令: 3.0–3.25 m lanes, 0.5 m shoulders, sidewalks of 2 m and more): four lanes for an undivided
+// national / main prefectural road, two wide lanes for a prefectural road, two lanes for a collector, a 5 m
+// residential street. The corridor pass in processTile() then narrows every block to the space that really exists
+// between the building frontages. applyScale() derives the in-game tables (× WF if the layout is ever compressed,
+// with minimums that keep every street drivable / walkable; at true scale they are the nominal values themselves).
+var WIDTH0 = [14, 16, 14, 9, 7, 5, 4];
+var SIDEW0 = [0, 4, 3.5, 3, 2, 0, 0];
+var ONEW0  = [8, 9.5, 8.5, 6.5, 6, 4.5, 3.5]; // one-way carriageways (halves of divided roads): two expressway lanes, three lanes, two wide lanes, two lanes, one lane + margin, …
+var HALFMAX0 = [0, 13, 13, 10];                // widest one-way half of a divided road: four lanes, three on a prefectural road
+var RURAL0 = [14, 7, 7, 6, 5.5, 4, 3.5];      // two-way roads in mountain valleys: two plain lanes, no sidewalks, single-track lanes
 var WMIN   = [6, 6, 6, 5.5, 5, 4, 3];
-var WIDTH = WIDTH0.slice(), SIDEW = SIDEW0.slice(), ONEW = ONEW0.slice();
-var W_ALLEY = 3.2, W_RAMP0 = 7, W_RAMP = 6, W_STEPS = 2.5, W_PED = 5, W_PIER = 4, W_PATH = 3, W_RAIL = 3.5, RAIL_OFF = 2.15;
+var WIDTH = WIDTH0.slice(), SIDEW = SIDEW0.slice(), ONEW = ONEW0.slice(), RURAL = RURAL0.slice(), HALFMAX = HALFMAX0.slice();
+var W_ALLEY = 3.2, W_RAMP0 = 7, W_RAMP = 6, W_STEPS = 2.5, W_PED = 5, W_PIER = 4, W_PATH = 3, W_RAIL = 3.8, RAIL_OFF = 2.3;
 var ELEV_Y = 9;
+// Narrowest carriageway half-widths the corridor pass may fall back to. HC: a plain two-lane road (one lane for a
+// one-way street) that still leaves room for sidewalks. HFLOOR: the least a road of the class really is (two narrow
+// lanes; one lane where one-way; a 2.7 m back street, as narrow as 2項道路 get; a driveway; an alley a person walks
+// through; a footpath). Frontages closer than the floor mean that the map disagrees with itself.
+var HC = [3.25, 3.25, 3.25, 3, 2.75, 1.5, 1.2], HC_ONE = 1.6;
+var HFLOOR = [3, 3, 3, 2.75, 2.5, 1.35, 1.1], HFLOOR_ONE = 1.5, HFLOOR_ALLEY = 0.9, HFLOOR_PATH = 0.6;
 function applyScale() {
   WS = +CFG.WORLD_SCALE > 0 ? +CFG.WORLD_SCALE : 1;
   WF = Math.sqrt(WS); HF = Math.sqrt(WS); AREAL = 1 / (WS * WS);
-  CFG.MX = 111319.49 * Math.cos(CFG.LAT0 * Math.PI / 180) * WS;
-  CFG.MZ = 110946.0 * WS;
+  // metres per degree at LAT0 on the GRS80 ellipsoid (the same frame as js/geo.js)
+  var s0 = Math.sin(CFG.LAT0 * Math.PI / 180), w0 = Math.sqrt(1 - 0.00669438002290 * s0 * s0);
+  CFG.MX = 6378137 / w0 * Math.cos(CFG.LAT0 * Math.PI / 180) * Math.PI / 180 * WS;
+  CFG.MZ = 6378137 * (1 - 0.00669438002290) / (w0 * w0 * w0) * Math.PI / 180 * WS;
   for (var i = 0; i < 7; i++) {
     WIDTH[i] = Math.min(WIDTH0[i], Math.max(WMIN[i], WIDTH0[i] * WF));
     ONEW[i] = Math.min(ONEW0[i], Math.max(i >= 5 ? WMIN[i] : 4.6, ONEW0[i] * WF));
+    RURAL[i] = Math.min(RURAL0[i], Math.max(Math.min(WMIN[i], RURAL0[i]), RURAL0[i] * WF));
     SIDEW[i] = SIDEW0[i] > 0 ? Math.min(SIDEW0[i], Math.max(1.8, SIDEW0[i] * WF)) : 0;
+    if (i < HALFMAX0.length) HALFMAX[i] = Math.max(ONEW[i], HALFMAX0[i] * WF);
   }
   W_ALLEY = Math.min(3.2, Math.max(2.6, 3.2 * WF));
   W_RAMP0 = Math.min(7, Math.max(5, 7 * WF)); W_RAMP = Math.min(6, Math.max(4.4, 6 * WF));
   W_STEPS = Math.min(2.5, Math.max(2, 2.5 * WF)); W_PED = Math.min(5, Math.max(3, 5 * WF));
   W_PIER = Math.min(4, Math.max(2.6, 4 * WF)); W_PATH = Math.min(3, Math.max(2, 3 * WF));
-  W_RAIL = Math.min(3.5, Math.max(2.6, 3.5 * WF)); RAIL_OFF = W_RAIL / 2 + 0.4;
+  // one track bed: tracks of a double line lie 3.8 m apart, so neighbouring beds join into one ballast surface
+  W_RAIL = Math.min(3.8, Math.max(2.6, 3.8 * WF)); RAIL_OFF = W_RAIL / 2 + 0.4;
 }
 applyScale();
 
@@ -280,7 +299,7 @@ function parseColour(v) {
   return /^#[0-9a-f]{6}$/.test(s) ? parseInt(s.slice(1), 16) : -1;
 }
 
-function classifyRoad(p) {
+function classifyRoad(p, rural) {
   var c = p['class'], sub = p.subclass || '', ramp = +p.ramp === 1;
   var r = { cls: '', sub: sub, width: 0, sidewalk: 0, swSide: 0 };
   var ow = +p.oneway === 1 || +p.oneway === -1;
@@ -297,8 +316,8 @@ function classifyRoad(p) {
   }
   var i = CLSI[r.cls];
   if (i <= 6) {
-    r.width = ow ? ONEW[i] : WIDTH[i];
-    r.sidewalk = SIDEW[i];
+    r.width = ow ? ONEW[i] : rural ? RURAL[i] : WIDTH[i];
+    r.sidewalk = rural && !ow ? 0 : SIDEW[i];
     if (ramp) { r.width = Math.min(r.width, i === 0 ? W_RAMP0 : W_RAMP); if (i <= 1) r.sidewalk = 0; }
     if (ow && i >= 1 && i <= 3 && r.sidewalk > 0) r.swSide = 1; // divided road half: kerb side only (left-hand traffic)
     if (r.sub === 'alley') r.width = W_ALLEY;
@@ -406,7 +425,17 @@ function processTile(buf, tx, ty) {
   var BB = [0, 0, 0, 0];
 
   // ------------------------------------------------------------------ buildings
-  var bf = feats('building'), known = [], blds = [];
+  var bf = feats('building'), known = [], blds = [], fronts = [], frontArea = [], strips = [], builtArea = 0;
+  // mean width of a footprint: twice its area over the length of its outline (holes included)
+  function meanWidth(po) {
+    var P = 0, A = po.a;
+    for (var k = -1; k < po.holes.length; k++) {
+      var r = k < 0 ? po.o : po.holes[k], n = r.length >> 1;
+      if (k >= 0) A -= Math.abs(ringArea(r, n));
+      for (var i = 0, j = n - 1; i < n; j = i++) P += Math.sqrt((r[i * 2] - r[j * 2]) * (r[i * 2] - r[j * 2]) + (r[i * 2 + 1] - r[j * 2 + 1]) * (r[i * 2 + 1] - r[j * 2 + 1]));
+    }
+    return P > 0 ? 2 * A / P : 0;
+  }
   for (fi = 0; fi < bf.length; fi++) { var hh = +bf[fi].props.render_height; if (hh && hh !== 5 && !bf[fi].props.hide_3d) known.push(hh, bf[fi].geom.length); }
   var ctx = 1;
   if (known.length) { // weighted median of mapped heights in this tile → density context for unmapped ones
@@ -438,11 +467,15 @@ function processTile(buf, tx, ty) {
       var w = toWorld(f.geom[j], true), wn = w.length >> 1;
       if (wn < 3) continue;
       var a = ringArea(w, wn);
-      if (a > 0) { cur = { o: w, a: a, holes: [] }; polys.push(cur); }
+      if (a > 0) {
+        cur = { o: w, a: a, holes: [], f: -1, over: false }; polys.push(cur);
+        if (rmin < 3 && rmin * HF < 2.4 && a * AREAL >= 5) { cur.f = fronts.length; fronts.push(w); frontArea.push(a * AREAL); } // walls that stand on the ground (tile buffer included)
+      }
       else if (a < 0 && cur) cur.holes.push(w);
     }
     for (j = 0; j < polys.length; j++) {
       var po = polys[j], ring = po.o, rn = ring.length >> 1, holes = po.holes;
+      if (po.f >= 0 && meanWidth(po) < 1.5 * WS) strips.push(po);   // no wider than a wall: see "structures over a street"
       bbox(ring, rn, BB);
       if (BB[2] <= TX0 || BB[0] >= TX1 || BB[3] <= TZ0 || BB[1] >= TZ1) continue;
       if (BB[0] < TX0 || BB[2] > TX1 || BB[1] < TZ0 || BB[3] > TZ1) {
@@ -485,8 +518,20 @@ function processTile(buf, tx, ty) {
       var smin = rmin * HF;
       if (rmin >= 3 && smin < 2.7) smin = Math.min(rmin, 2.7);
       h = Math.max(3, h * HF, smin + (rh - rmin >= 2.5 ? 2.5 : 1));
-      blds.push({ ring: ring, holes: holes, h: h, minH: smin, cx: cx, cz: cz, rad: rad, area: area, est: est, col: fcol });
+      blds.push({ ring: ring, holes: holes, h: h, minH: smin, cx: cx, cz: cz, rad: rad, area: area, est: est, col: fcol, src: po });
+      builtArea += area;
     }
+  }
+  // Mountain valleys (奥多摩, 檜原 …): hardly any buildings, mostly forest. Undivided national and prefectural roads
+  // there are plain two-lane roads and the lanes between the houses are single-track, unlike the streets of the city.
+  var rural = false;
+  if (builtArea < 0.07 * (TX1 - TX0) * (TZ1 - TZ0)) {
+    var woodArea = 0, lcf = feats('landcover');
+    for (fi = 0; fi < lcf.length; fi++) {
+      if (lcf[fi].type !== 3 || lcf[fi].props['class'] !== 'wood') continue;
+      for (j = 0; j < lcf[fi].geom.length; j++) { var wr = toWorld(lcf[fi].geom[j], true); woodArea += ringArea(wr, wr.length >> 1); } // holes count negative
+    }
+    rural = woodArea > 0.3 * (TX1 - TX0) * (TZ1 - TZ0);
   }
 
   // ------------------------------------------------------------------ transportation
@@ -507,7 +552,7 @@ function processTile(buf, tx, ty) {
       continue;
     }
     if (f.type !== 2) continue;
-    var rc = classifyRoad(p);
+    var rc = classifyRoad(p, rural);
     if (!rc) continue;
     var layer = +p.layer || 0, bridge = p.brunnel === 'bridge', tunnel = p.brunnel === 'tunnel';
     if (rc.cls === 'path' && (layer < 0 || p.indoor)) tunnel = true;
@@ -541,7 +586,9 @@ function processTile(buf, tx, ty) {
   for (i = 0; i < roads.length; i++) roads[i].cum = cumLen(roads[i].pts, roads[i].n);
 
   // ---- divided roads: OSM maps each direction as its own one-way line. Widen each half so the two
-  //      carriageways meet at the median (the twin runs on the right-hand side under left-hand traffic).
+  //      carriageways meet at the median (the twin runs on the right-hand side under left-hand traffic), but to no
+  //      more than four lanes (three on a prefectural road): halves further apart than that have a real median
+  //      between them (planting, a fence, the piers of an expressway), and it stays open.
   (function () {
     var G = 32, grid = new Map(), segs = [];
     function eligible(R) { return R.oneway && R.ci >= 1 && R.ci <= 3 && !R.tunnel && R.sub !== 'alley'; }
@@ -587,9 +634,258 @@ function processTile(buf, tx, ty) {
         }
         if (best < 30 * WS) found.push(best);
       }
-      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(17 * WF, Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
+      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(HALFMAX[R2.ci], Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
     }
     for (var w = 0; w < widths.length; w += 2) { roads[widths[w]].width = widths[w + 1]; roads[widths[w]].hw = widths[w + 1] / 2; }
+  })();
+
+  // ---- blocks. The tiles merge a street into long lines, but the width of a street is a property of each block.
+  //      Vehicle roads are cut where another road meets them, so that every block gets its own corridor below and
+  //      every arm of a junction ends at that junction.
+  (function () {
+    var H = roadHits(), cuts = {}, out = [], q;
+    for (q = 0; q < H.f.length; q++) (cuts[H.f[q]] || (cuts[H.f[q]] = [])).push(H.s[q]);
+    for (var a = 0; a < roads.length; a++) {
+      var R = roads[a], c = cuts[a];
+      if (!c) { out.push(R); continue; }
+      var L = R.cum[R.n - 1], at = [0];
+      c.sort(function (x, y) { return x - y; });
+      for (q = 0; q < c.length; q++) if (c[q] > at[at.length - 1] + 4 && c[q] < L - 4) at.push(c[q]);
+      if (at.length === 1) { out.push(R); continue; }
+      at.push(L);
+      for (q = 0; q < at.length - 1; q++) {
+        var P = {}, pts = sliceLine(R.pts, R.cum, R.n, at[q], at[q + 1]);
+        for (var key in R) P[key] = R[key];
+        P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
+        out.push(P);
+      }
+    }
+    roads = out;
+  })();
+
+  // ---- structures over a street. A footprint no wider than a wall (a strip of 1.5 m at most) that lies right across
+  //      the centre line of a street is a signal gantry, a gate arch or a deck mapped without its height (the ring
+  //      over the crossing in 西新宿六丁目, the arch of 歌舞伎町一番街): the street runs below it. It is not a frontage
+  //      and does not stand on the ground, so it is raised to the headroom every carriageway keeps (4.5 m) instead
+  //      of narrowing the street and walling it in. Its real height is not in the map: the 1 m band is an estimate.
+  (function () {
+    if (!strips.length) return;
+    var G = 32, grid = new Map(), cut = new Uint8Array(strips.length), stamp = new Int32Array(strips.length), sid = 0, a, q, gx, gz, l, any = false;
+    for (a = 0; a < strips.length; a++) {
+      bbox(strips[a].o, strips[a].o.length >> 1, BB);
+      for (gx = Math.floor(BB[0] / G); gx <= Math.floor(BB[2] / G); gx++) for (gz = Math.floor(BB[1] / G); gz <= Math.floor(BB[3] / G); gz++) {
+        var key = gx * 100003 + gz;
+        l = grid.get(key);
+        if (!l) grid.set(key, l = []);
+        l.push(a);
+      }
+    }
+    for (var r = 0; r < roads.length; r++) {
+      var R = roads[r];
+      if (R.ci > 6 || (R.ci === 6 && R.sub !== 'alley') || R.tunnel || R.bridge || R.elevated || R.layer > 0) continue;
+      for (q = 0; q < R.n - 1; q++) {
+        var ax = R.pts[q * 2], az = R.pts[q * 2 + 1], bx = R.pts[q * 2 + 2], bz = R.pts[q * 2 + 3], ex = bx - ax, ez = bz - az;
+        sid++;
+        for (gx = Math.floor(Math.min(ax, bx) / G); gx <= Math.floor(Math.max(ax, bx) / G); gx++) for (gz = Math.floor(Math.min(az, bz) / G); gz <= Math.floor(Math.max(az, bz) / G); gz++) {
+          l = grid.get(gx * 100003 + gz);
+          if (!l) continue;
+          for (var i = 0; i < l.length; i++) {
+            a = l[i];
+            if (cut[a] >= 2 || stamp[a] === sid) continue;
+            stamp[a] = sid;
+            // crossings of the centre line with the outline: in and out again makes two
+            var ring = strips[a].o, n = ring.length >> 1;
+            for (var k = 0, j = n - 1; k < n && cut[a] < 2; j = k++) {
+              var px = ring[j * 2], pz = ring[j * 2 + 1], fx = ring[k * 2] - px, fz = ring[k * 2 + 1] - pz;
+              var d1 = ex * (pz - az) - ez * (px - ax), d2 = ex * (pz + fz - az) - ez * (px + fx - ax);
+              if ((d1 > 0) === (d2 > 0)) continue;
+              var d3 = fx * (az - pz) - fz * (ax - px), d4 = fx * (bz - pz) - fz * (bx - px);
+              if ((d3 > 0) !== (d4 > 0)) cut[a]++;
+            }
+          }
+        }
+      }
+    }
+    for (a = 0; a < strips.length; a++) if (cut[a] >= 2) { strips[a].over = true; fronts[strips[a].f] = null; any = true; }
+    if (!any) return;
+    var nf = [], na = [], up = Math.max(2.7, 4.5 * HF);
+    for (a = 0; a < fronts.length; a++) if (fronts[a]) { nf.push(fronts[a]); na.push(frontArea[a]); }
+    fronts = nf; frontArea = na;
+    for (a = 0; a < blds.length; a++) {
+      var B = blds[a];
+      if (B.src.over) { B.minH = up; B.h = B.est ? up + 1 : Math.max(B.h, up + 1); }
+    }
+  })();
+
+  // ---- corridors versus real frontages. Buildings stand at their real positions and none stands in a street, so the
+  //      nearest frontage on either side bounds the road reserve of a block. Where that is closer than the nominal
+  //      cross-section of the class, the sidewalks give way first, then the carriageway (down to two plain lanes),
+  //      then the sidewalks go and the carriageway runs from wall to wall. A street is never drawn wider than its
+  //      class and no footprint is moved for it. Pedestrian streets are paved from shop front to shop front, so
+  //      they take the measured width instead.
+  //      Small free-standing structures (subway entrances, police boxes, kiosks: under 30 m², nothing within 1.5 m)
+  //      stand on the sidewalk in front of the building line. They are not the building line: the sidewalk runs past
+  //      them, and only the carriageway keeps clear of them. Where the frontages leave a half of a divided road less
+  //      room than its share up to the median, the half is narrowed and a paved median remains between the two.
+  (function () {
+    if (!fronts.length) return;
+    var G = 16, grid = new Map(), fgrid = new Map(), bgrid = new Map(), W = [], Wr = [], a, q, gx, gz;
+    function put(m, key, v) { var l = m.get(key); if (!l) m.set(key, l = []); l.push(v); }
+    function num(x, y) { return x - y; }
+    for (a = 0; a < fronts.length; a++) {
+      var ring = fronts[a], n = ring.length >> 1;
+      bbox(ring, n, BB);
+      for (gx = Math.floor(BB[0] / G); gx <= Math.floor(BB[2] / G); gx++) for (gz = Math.floor(BB[1] / G); gz <= Math.floor(BB[3] / G); gz++) put(bgrid, gx * 100003 + gz, a);
+      for (q = 0; q < n; q++) {
+        var ax = ring[q * 2], az = ring[q * 2 + 1], k2 = (q + 1) % n, bx = ring[k2 * 2], bz = ring[k2 * 2 + 1], id = W.length;
+        W.push(ax, az, bx, bz); Wr.push(a);
+        var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
+        for (gx = gx0; gx <= gx1; gx++) for (gz = gz0; gz <= gz1; gz++) put(grid, gx * 100003 + gz, id);
+      }
+    }
+    // free-standing small structures: no wall of another footprint within 1.5 m of their outline, and not inside one
+    var FREE = 1.5, free = new Uint8Array(fronts.length), nfree = 0;
+    function lonely(a, x, z) {
+      for (var gx = Math.floor((x - FREE) / G); gx <= Math.floor((x + FREE) / G); gx++) for (var gz = Math.floor((z - FREE) / G); gz <= Math.floor((z + FREE) / G); gz++) {
+        var l = grid.get(gx * 100003 + gz);
+        if (!l) continue;
+        for (var i = 0; i < l.length; i++) {
+          var o = l[i];
+          if (Wr[o >> 2] === a) continue;
+          var ex = W[o + 2] - W[o], ez = W[o + 3] - W[o + 1], l2 = ex * ex + ez * ez, t = l2 > 0 ? ((x - W[o]) * ex + (z - W[o + 1]) * ez) / l2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          var dx = W[o] + ex * t - x, dz = W[o + 1] + ez * t - z;
+          if (dx * dx + dz * dz < FREE * FREE) return false;
+        }
+      }
+      var lb = bgrid.get(Math.floor(x / G) * 100003 + Math.floor(z / G));
+      if (lb) for (i = 0; i < lb.length; i++) if (lb[i] !== a && pointInRing(fronts[lb[i]], fronts[lb[i]].length >> 1, x, z)) return false;
+      return true;
+    }
+    for (a = 0; a < fronts.length; a++) {
+      if (frontArea[a] >= 30) continue;
+      ring = fronts[a]; n = ring.length >> 1;
+      var alone = true;
+      for (q = 0; q < n && alone; q++) {
+        k2 = (q + 1) % n;
+        alone = lonely(a, ring[q * 2], ring[q * 2 + 1]) && lonely(a, (ring[q * 2] + ring[k2 * 2]) / 2, (ring[q * 2 + 1] + ring[k2 * 2 + 1]) / 2);
+      }
+      if (alone) { free[a] = 1; nfree++; }
+    }
+    if (nfree) {              // their walls move to a grid of their own
+      var g2 = new Map();
+      grid.forEach(function (l, key) {
+        var keep = [], fr = [];
+        for (var i = 0; i < l.length; i++) (free[Wr[l[i] >> 2]] ? fr : keep).push(l[i]);
+        if (keep.length) g2.set(key, keep);
+        if (fr.length) fgrid.set(key, fr);
+      });
+      grid = g2;
+    }
+    function indoors(x, z) {
+      var l = bgrid.get(Math.floor(x / G) * 100003 + Math.floor(z / G));
+      if (l) for (var i = 0; i < l.length; i++) { var r = fronts[l[i]]; if (pointInRing(r, r.length >> 1, x, z)) return true; }
+      return false;
+    }
+    // distance from (px,pz) along the unit vector (dx,dz) to the first wall in grid g, at most `max`
+    function reach(g, px, pz, dx, dz, max) {
+      var best = max, ex = px + dx * max, ez = pz + dz * max;
+      var gx0 = Math.floor(Math.min(px, ex) / G), gx1 = Math.floor(Math.max(px, ex) / G), gz0 = Math.floor(Math.min(pz, ez) / G), gz1 = Math.floor(Math.max(pz, ez) / G);
+      for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+        var l = g.get(gx * 100003 + gz);
+        if (!l) continue;
+        for (var i = 0; i < l.length; i++) {
+          var o = l[i], wx = W[o + 2] - W[o], wz = W[o + 3] - W[o + 1], den = dx * wz - dz * wx;
+          if (den > -1e-9 && den < 1e-9) continue;
+          var rx = W[o] - px, rz = W[o + 1] - pz, t = (rx * wz - rz * wx) / den;
+          if (t < 0 || t >= best) continue;
+          var u = (rx * dz - rz * dx) / den;
+          if (u >= 0 && u <= 1) best = t;
+        }
+      }
+      return best;
+    }
+    var STEP = 2.5, MARGIN = 0.2, cl = [], cr = [], both = [];
+    for (a = 0; a < roads.length; a++) {
+      var R = roads[a];
+      if (R.ci > 7 || R.ci === 0 || R.tunnel || R.bridge || R.elevated || R.layer > 0 || R.sub === 'platform' || R.sub === 'pier') continue;
+      var ped = R.ci === 7 && R.sub === 'pedestrian', H0 = R.hw, S0 = R.ci <= 6 ? R.sw : 0, max = ped ? 8 : H0 + S0 + MARGIN + 0.05;
+      var half1 = R.swSide === 1 && S0 > 0;                // half of a divided road: only its left side has a sidewalk
+      cl.length = 0; cr.length = 0; both.length = 0;
+      var hF = max;                                        // nearest free-standing small structure
+      // clearance to the left and to the right, sampled every 2.5 m along the block
+      for (q = 0; q < R.n - 1; q++) {
+        var sx = R.pts[q * 2], sz = R.pts[q * 2 + 1], dx2 = R.pts[q * 2 + 2] - sx, dz2 = R.pts[q * 2 + 3] - sz, len = Math.sqrt(dx2 * dx2 + dz2 * dz2);
+        if (len < 0.05) continue;
+        var ux = dx2 / len, uz = dz2 / len, m = Math.max(1, Math.round(len / STEP));
+        for (var k = 0; k < m; k++) {
+          var px = sx + dx2 * (k + 0.5) / m, pz = sz + dz2 * (k + 0.5) / m;
+          if (indoors(px, pz)) continue;       // a passage through or under a building mapped without a height says nothing
+          var dl = reach(grid, px, pz, uz, -ux, max), dr = reach(grid, px, pz, -uz, ux, max);
+          cl.push(dl); cr.push(dr); both.push(dl < dr ? dl : dr);
+          if (nfree) { dl = reach(fgrid, px, pz, uz, -ux, hF); if (dl < hF) hF = dl; dr = reach(fgrid, px, pz, -uz, ux, hF); if (dr < hF) hF = dr; }
+        }
+      }
+      var ns = both.length;
+      if (!ns) continue;
+      // … plus every corner of a footprint that reaches into the nominal corridor between two samples
+      if (!ped) for (q = 0; q < R.n - 1; q++) {
+        sx = R.pts[q * 2]; sz = R.pts[q * 2 + 1]; dx2 = R.pts[q * 2 + 2] - sx; dz2 = R.pts[q * 2 + 3] - sz; len = Math.sqrt(dx2 * dx2 + dz2 * dz2);
+        if (len < 0.05) continue;
+        ux = dx2 / len; uz = dz2 / len;
+        var ex2 = sx + dx2, ez2 = sz + dz2;
+        var cx0 = Math.floor((Math.min(sx, ex2) - max) / G), cx1 = Math.floor((Math.max(sx, ex2) + max) / G), cz0 = Math.floor((Math.min(sz, ez2) - max) / G), cz1 = Math.floor((Math.max(sz, ez2) + max) / G);
+        for (gx = cx0; gx <= cx1; gx++) for (gz = cz0; gz <= cz1; gz++) {
+          var wl = grid.get(gx * 100003 + gz);
+          if (!wl) continue;
+          for (k = 0; k < wl.length; k++) {
+            var vx = W[wl[k]] - sx, vz = W[wl[k] + 1] - sz, along = vx * ux + vz * uz;
+            if (along < 0 || along > len) continue;
+            var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
+            if (dv >= max || dv < 0.02) continue;
+            both.push(dv);
+            if (lat > 0) cl.push(dv);
+          }
+          wl = nfree ? fgrid.get(gx * 100003 + gz) : null;
+          if (wl) for (k = 0; k < wl.length; k++) {
+            vx = W[wl[k]] - sx; vz = W[wl[k] + 1] - sz; along = vx * ux + vz * uz;
+            if (along < 0 || along > len) continue;
+            lat = vx * uz - vz * ux; dv = lat < 0 ? -lat : lat;
+            if (dv < hF && dv >= 0.02) hF = dv;
+          }
+        }
+      }
+      hF -= MARGIN;
+      // the nearest frontage of the block; one stray 2.5 m sample per 50 m is not taken for the building line
+      var skip = Math.floor(ns * 0.05), hw = H0, sw = S0;
+      both.sort(num);
+      var hC = both[skip] - MARGIN, hS = hC;
+      if (half1) { cl.sort(num); hS = cl[skip] - MARGIN; }
+      if (ped) {
+        var cov = 0;
+        for (q = 0; q < ns; q++) if (cl[q] < max && cr[q] < max) cov++;
+        if (cov >= ns * 0.5) hw = Math.min(7, Math.max(1.2, both[Math.floor(ns * 0.25)] - 0.1));
+        else if (hC < hw) hw = Math.max(1, hC);
+      } else if (R.ci === 7) {
+        if (hF < hC) hC = hF;
+        if (hC < hw) hw = Math.max(Math.min(hw, HFLOOR_PATH), hC);
+      } else {
+        var hc = Math.min(H0, R.oneway ? HC_ONE : HC[R.ci]);
+        var fl = Math.min(H0, R.sub === 'alley' ? HFLOOR_ALLEY : R.oneway ? Math.min(HFLOOR[R.ci], HFLOOR_ONE) : HFLOOR[R.ci]);
+        if (sw > 0 && hS < hw + sw) {
+          if (hS >= hw + 1.5) sw = hS - hw;
+          else if (hS >= hc + 1.5) { hw = hS - 1.5; sw = 1.5; }
+          else if (hS >= hc + 1) { hw = hc; sw = hS - hc; }
+          else sw = 0;
+        }
+        if (hw > hC) hw = Math.max(fl, hC);
+        if (hF < hw) {            // keep the carriageway clear of a kiosk on the sidewalk; the sidewalk takes the room
+          var nh = Math.max(fl, hF);
+          if (nh < hw) { if (sw > 0) sw += hw - nh; hw = nh; }
+        }
+      }
+      R.hw = hw; R.width = hw * 2; R.sw = sw;
+    }
   })();
 
   // ---- road names: nearest transportation_name segment to the road's midpoint
@@ -633,9 +929,9 @@ function processTile(buf, tx, ty) {
     }
   })();
 
-  // ---- junction graph over at-grade vehicle roads (service roads excluded: driveways do not break kerbs)
-  var junctions = [];
-  (function () {
+  // ---- where at-grade vehicle roads meet (service roads excluded: driveways do not break kerbs). Returns the hits as
+  //      parallel lists: position, road index, arc length along that road (two entries per meeting point).
+  function roadHits() {
     var G = 24, TOL = 0.6, grid = new Map(), sf = [], sidx = [];
     var hx = [], hz = [], hf = [], hs = [];
     for (var r = 0; r < roads.length; r++) {
@@ -693,6 +989,13 @@ function processTile(buf, tx, ty) {
         vertexOnSeg(b1x, b1z, rb, sb, ra, sa, same); vertexOnSeg(b2x, b2z, rb, sb + 1, ra, sa, same);
       }
     });
+    return { x: hx, z: hz, f: hf, s: hs };
+  }
+
+  // ---- junction graph
+  var junctions = [];
+  (function () {
+    var H = roadHits(), hx = H.x, hz = H.z, hf = H.f, hs = H.s;
     // cluster hits
     var cg = new Map(), CS = 1.2, clusters = [];
     for (var h = 0; h < hx.length; h++) {
@@ -872,15 +1175,18 @@ function processTile(buf, tx, ty) {
     if (sr.ci <= 6 || sr.ci >= 8) surface.addRoad(sr, i);
   }
 
-  // ---- buildings versus road corridors. Streets are wider than the compressed blocks allow (widths shrink by √scale,
-  //      the layout by the full scale) and mapped widths are nominal anyway, so frontages that reach into a carriageway
-  //      or sidewalk are set back to the edge of the corridor. Footprints that genuinely span a road (stations, decks
-  //      mapped without a height) are left alone; kiosks that would end up standing in the roadway are dropped.
+  // ---- footprints that really stand in a carriageway. Every block's corridor has been fitted between the real
+  //      frontages above, so a footprint only overlaps a street where the map disagrees with itself (a way drawn
+  //      through the corner of a building, a gap narrower than the least a street of that class can be, a kiosk
+  //      mapped on the roadway). Only there is a wall touched: the part inside the carriageway of a street or alley
+  //      is set back to its edge so that the street stays passable. Sidewalks, driveways and footpaths never move a
+  //      wall. Footprints that genuinely span a road (stations, decks mapped without a height) are left alone;
+  //      kiosks standing in the roadway are dropped.
   (function () {
     var corr = new SegGrid(24), CAP = 3.2, cand = [], a, q;
     for (a = 0; a < roads.length; a++) {
       var R = roads[a];
-      if (R.ci > 7 || R.tunnel || R.bridge || R.elevated || R.sub === 'platform' || R.layer > 0) continue;
+      if (R.ci > 6 || (R.ci === 6 && R.sub !== 'alley') || R.tunnel || R.bridge || R.elevated || R.layer > 0) continue;
       corr.addRoad(R, a);
     }
     var PX = 0, PZ = 0, PD = 0;
@@ -898,8 +1204,7 @@ function processTile(buf, tx, ty) {
           t = t < 0 ? 0 : 1;
         }
         var qx = ax + ex * t, qz = az + ez * t, dx = x - qx, dz = z - qz, d = Math.sqrt(dx * dx + dz * dz);
-        var left = (x - ax) * ez - (z - az) * ex >= 0; // left of the way's direction
-        var half = R.hw + (R.ci <= 6 ? (R.swSide === 1 && !left ? 0 : R.sw) : 0) + 0.05, p = half - d;
+        var half = R.hw + 0.05, p = half - d;
         if (p <= best) continue;
         best = p;
         if (d > 1e-4) { PX = dx / d; PZ = dz / d; } else { PX = ez / l; PZ = -ex / l; }

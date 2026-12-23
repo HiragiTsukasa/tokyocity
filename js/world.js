@@ -1,22 +1,23 @@
 // World: streams real map data around the player.
 //  - z14 vector tiles are fetched/decoded in js/tileworker.js (≤2 in flight, tiles ahead of the player are prefetched), ≤8 decoded tiles kept (LRU)
+//    A z14 tile is ≈ 1987 m wide at Tokyo, so at most 4 are needed at once; the rest of the cache serves walking back.
 //  - each tile is split into CONFIG.CELLS² cells; cells near the player are meshed (≤1 at a time, time-sliced)
 //  - cells are built up to viewRadius+48 m, hidden once fully inside the fog, disposed beyond viewRadius+150 m
 //  - collision queries run against a per-cell spatial hash of building footprints (+ water areas, track-side fences)
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=3';
-import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=3';
-import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=3';
+import { CONFIG } from './config.js?v=4';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=4';
+import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=4';
 
 const K = CONFIG.CELLS;
 const KEYM = 1048576;
-const MAX_TILES = 9;
+const MAX_TILES = 8;
 const BUCKET = 8;          // collision grid bucket (m)
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
 const PREFETCH = 48;       // cells are requested this far beyond the view radius …
 const GATE_SLACK = 40;     // … and the walk gate only waits for neighbours this far inside it
-const TILE_AHEAD = 220;    // tiles are downloaded this far beyond the view radius (a z14 tile is ≈ 1470 m × WORLD_SCALE wide)
-const WS = CONFIG.WORLD_SCALE;
+const TILE_AHEAD = 220;    // tiles are downloaded this far beyond the view radius (≈ 40 s ahead of a running player)
+const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS
 const WALL_R = 0.1;        // half thickness of an extra wall line (m)
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
@@ -739,7 +740,7 @@ export class World {
     if (this._workerMode !== 'none') return;
     const init = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE };
     try {
-      const w = new Worker(new URL('./tileworker.js?v=3', import.meta.url));
+      const w = new Worker(new URL('./tileworker.js?v=4', import.meta.url));
       w.onmessage = (e) => this._onTile(e.data);
       w.onerror = (e) => {
         // the worker script could not be started: run the same pipeline on the main thread instead
@@ -761,8 +762,8 @@ export class World {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=3', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=3'),
+      fetch(new URL('./tileworker.js?v=4', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=4'),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT;
       new Function('self', src)(fake);

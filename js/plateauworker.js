@@ -7,8 +7,11 @@
 //   { type:'init', draco, ver, mx, mz, lon0, lat0, ws, hs, range, cacheMB, maxTex, fac:{ S, dim, tints, roofFlat, roofTile, soffit, plain, roofFlatP, roofTileP } }
 //   { type:'set',  id, url }                       tileset.json → leaf tiles
 //   { type:'load', id, url, ox, oz, texBudget }     ox/oz: world origin the geometry is made local to; texBudget: texture pixels
+//                                                   optional: plain (the files of this directory cannot be fetched in parts),
+//                                                   shape (url is the edition without photos: this says nothing about the photos)
 //                                                   (0 = none: where the host allows it only the geometry part of the file is downloaded)
 //   { type:'cancel', id }                           abort a 'load' that is still running
+//   { type:'near', urls }                           the tiles wanted now, nearest first (which payloads the cache keeps)
 //   { type:'cache', mb }                            resize the payload cache
 // Messages out:
 //   { type:'set',  id, ok, rects:Float64Array [x0,z0,x1,z1]×n (world), uris:[string]×n } | { type:'set', id, ok:false, error, status }
@@ -25,13 +28,26 @@
 //   { type:'tile', id, ok:false, error, status, aborted }
 'use strict';
 let CFG = null, dracoReady = null, rangeOK = true, rangeProven = false;
+// Directories whose files the host stores compressed (新宿区 in the 2025 edition): it answers most Range requests with
+// the whole file, uncompressed. Such an answer is used as it is (never thrown away), and from then on the tiles of
+// that directory are fetched with plain requests, which arrive gzip-encoded (less than half the bytes).
+const plainDirs = new Set();
+const dirOf = (url) => url.slice(0, url.lastIndexOf('/') + 1);
 const aborts = new Map();
 // compressed payloads of the last tiles, so a tile can be rebuilt with other textures without a second download.
-// entry: { json, bin (Uint8Array: the glb's binary chunk from byte binOff on), binOff, rtc, size, full (images included) }
+// entry: { json, bin (Uint8Array: the glb's binary chunk from byte binOff on), binOff, rtc, size, full (images included),
+//          img (geometry-only entries: { at, i0, i1 } = where the images are in the file and in the binary chunk) }
+// Over the limit, payloads of tiles the player has left go first (oldest first), then those of the tiles farthest
+// from the player: the tiles next to the player are the ones rebuilt (sharper photos when near, photos added to a
+// tile that came as a shape), and their payloads were fetched long before, when they were still far away.
 const cache = new Map(); let cacheBytes = 0;
+let nearRank = new Map();          // tile url -> place in the manager's list of wanted tiles, nearest first
 function cacheTrim() {
   const max = (CFG.cacheMB || 0) * 1048576;
-  for (const [k, v] of cache) { if (cacheBytes <= max) break; cache.delete(k); cacheBytes -= v.size; }
+  if (cacheBytes <= max) return;
+  for (const [k, v] of cache) { if (cacheBytes <= max) return; if (!nearRank.has(k)) { cache.delete(k); cacheBytes -= v.size; } }
+  const rest = [...cache.keys()].sort((a, b) => nearRank.get(b) - nearRank.get(a));
+  for (const k of rest) { if (cacheBytes <= max) return; cacheBytes -= cache.get(k).size; cache.delete(k); }
 }
 function cachePut(url, f) {
   const max = (CFG.cacheMB || 0) * 1048576; if (!max || f.size > max / 2) return;
@@ -73,31 +89,60 @@ async function fetchBytes(url, range, signal) {
   try {
     const r = await fetch(url, range ? { headers: { Range: range }, signal: ac.signal } : { signal: ac.signal });
     if (!r.ok) { ac.abort(); throw httpError(r.status); }
-    if (!r.body || !r.body.getReader) return { status: r.status, data: new Uint8Array(await r.arrayBuffer()) };
+    // bytes that crossed the network: the Content-Length of a compressed answer, otherwise the size of the data
+    const enc = r.headers.get('content-encoding'), cl = +r.headers.get('content-length');
+    const wire = (n) => (enc && enc !== 'identity' && cl > 0 && cl < n ? cl : n);
+    if (!r.body || !r.body.getReader) { const d = new Uint8Array(await r.arrayBuffer()); return { status: r.status, data: d, wire: wire(d.length) }; }
     const rd = r.body.getReader(), parts = [];
     let n = 0;
     for (;;) { const c = await rd.read(); if (c.done) break; parts.push(c.value); n += c.value.length; kick(); }
-    if (parts.length === 1) return { status: r.status, data: parts[0] };
+    if (parts.length === 1) return { status: r.status, data: parts[0], wire: wire(n) };
     const data = new Uint8Array(n);
     for (let i = 0, o = 0; i < parts.length; i++) { data.set(parts[i], o); o += parts[i].length; }
-    return { status: r.status, data };
+    return { status: r.status, data, wire: wire(n) };
   } catch (e) {
     if (stalled) { const er = new Error('timeout'); er.timeout = true; throw er; }
     throw e;
   } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); }
 }
 // → cache entry (see above) + { bytes (downloaded now), range }. With range requests the (often multi-megabyte) batch
-// table of a b3dm is never downloaded, and a tile that is shown without photos comes without its images.
+// table of a b3dm is never downloaded, a tile that is shown without photos comes without its images, and when its
+// photos are wanted later only the images are fetched (the geometry is not downloaded twice).
 async function fetchTile(url, sig, needTex) {
   const hit = cache.get(url);
   if (hit && (hit.full || !needTex)) { cache.delete(url); cache.set(url, hit); return { ...hit, bytes: 0, range: false }; }
   let f = null;
-  if (!needTex && CFG.range && rangeOK) {
+  const ranged = () => CFG.range && rangeOK && !plainDirs.has(dirOf(url));
+  if (hit && hit.img && ranged()) {
+    try { f = await fetchImagesNet(url, sig, hit); } catch (e) { if (e.status || e.timeout || sig.aborted) throw e; f = null; }
+  }
+  if (!f && !needTex && ranged()) {
     try { f = await fetchGeomNet(url, sig); } catch (e) { if (e.status || e.timeout || sig.aborted) throw e; f = null; }
   }
-  if (!f) { const g = await fetchTileNet(url, sig), pg = parseGlb(g.glb); f = { json: pg.json, bin: pg.bin, binOff: 0, rtc: g.rtc, size: g.glb.length, full: true, bytes: g.bytes, range: g.range }; }
-  cachePut(url, { json: f.json, bin: f.bin, binOff: f.binOff, rtc: f.rtc, size: f.size, full: f.full });
+  if (!f) { const g = await fetchTileNet(url, sig); f = wholeTile(g); }
+  cachePut(url, { json: f.json, bin: f.bin, binOff: f.binOff, rtc: f.rtc, size: f.size, full: f.full, img: f.img || null });
   return f;
+}
+function wholeTile(g) { const pg = parseGlb(g.glb); return { json: pg.json, bin: pg.bin, binOff: 0, rtc: g.rtc, size: g.glb.length, full: true, bytes: g.bytes, range: g.range }; }
+// The host answered a Range request with a complete file: remember that for the directory and use what arrived.
+function unranged(url, r) {
+  const u8 = r.data;
+  if (u8.length < 28 || (u8[0] !== 0x62 && u8[0] !== 0x67)) return null;           // neither 'b3dm' nor 'glTF'
+  plainDirs.add(dirOf(url));
+  const g = u8[0] === 0x62 ? splitB3dm(u8) : { glb: u8, rtc: null };
+  g.bytes = r.wire; g.range = false;
+  return g;
+}
+// The images of a tile whose geometry is in the cache: one range request, joined with the cached geometry.
+async function fetchImagesNet(url, signal, hit) {
+  const im = hit.img, len = im.i1 - im.i0;
+  const r = await fetchBytes(url, 'bytes=' + im.at + '-' + (im.at + len - 1), signal);
+  if (r.status !== 206) { const g = unranged(url, r); return g ? wholeTile(g) : null; }
+  if (r.data.length !== len) return null;
+  const g0 = hit.binOff, g1 = g0 + hit.bin.length, lo = Math.min(g0, im.i0), hi = Math.max(g1, im.i1);
+  const bin = new Uint8Array(hi - lo);
+  bin.set(hit.bin, g0 - lo); bin.set(r.data, im.i0 - lo);
+  return { json: hit.json, bin, binOff: lo, rtc: hit.rtc, size: bin.length, full: true, bytes: r.wire, range: true };
 }
 // Geometry only: file header, the glb's JSON, then just the byte range that holds the meshes. null = not possible for
 // this file (the caller downloads it whole).
@@ -106,7 +151,8 @@ async function fetchGeomNet(url, signal) {
   let off = 0, rtc = null, bytes = 0;
   if (isB3dm) {
     const r1 = await fetchBytes(url, 'bytes=0-255', signal);
-    if (r1.status !== 206 || r1.data.length < 28) return null;
+    if (r1.status !== 206) { const g = unranged(url, r1); return g ? wholeTile(g) : null; }
+    if (r1.data.length < 28) return null;
     const h = r1.data, dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
     const ftj = dv.getUint32(12, true), ftb = dv.getUint32(16, true), btj = dv.getUint32(20, true), btb = dv.getUint32(24, true);
     if (28 + ftj <= h.length) { try { rtc = JSON.parse(new TextDecoder().decode(h.subarray(28, 28 + ftj))).RTC_CENTER || null; } catch (e) { rtc = null; } }
@@ -114,7 +160,8 @@ async function fetchGeomNet(url, signal) {
   }
   const HEAD = isB3dm ? 8192 : 98304;
   const r2 = await fetchBytes(url, 'bytes=' + off + '-' + (off + HEAD - 1), signal);
-  if (r2.status !== 206 || r2.data.length < 28) return null;
+  if (r2.status !== 206) { const g = unranged(url, r2); return g ? wholeTile(g) : null; }
+  if (r2.data.length < 28) return null;
   rangeProven = true;
   let head = r2.data; bytes += head.length;
   let dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
@@ -123,7 +170,7 @@ async function fetchGeomNet(url, signal) {
   if (need > head.length) {
     if (head.length < HEAD) return null;
     const r3 = await fetchBytes(url, 'bytes=' + (off + head.length) + '-' + (off + need - 1), signal);
-    if (r3.status !== 206) return null;
+    if (r3.status !== 206) { const g = unranged(url, r3); return g ? wholeTile(g) : null; }
     const m = new Uint8Array(head.length + r3.data.length); m.set(head, 0); m.set(r3.data, head.length);
     head = m; bytes += r3.data.length; dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
     if (head.length < need) return null;
@@ -142,14 +189,15 @@ async function fetchGeomNet(url, signal) {
   if (bin0 + g1 <= head.length) bin = head.subarray(bin0 + g0, bin0 + g1);
   else {
     const r4 = await fetchBytes(url, 'bytes=' + (off + bin0 + g0) + '-' + (off + bin0 + g1 - 1), signal);
-    if (r4.status !== 206 || r4.data.length < g1 - g0) return null;
+    if (r4.status !== 206) { const g = unranged(url, r4); return g ? wholeTile(g) : null; }
+    if (r4.data.length < g1 - g0) return null;
     bin = r4.data; bytes += bin.length;
   }
-  return { json, bin, binOff: g0, rtc, size: bin.length, full: false, bytes, range: true };
+  return { json, bin, binOff: g0, rtc, size: bin.length, full: false, bytes, range: true, img: { at: off + bin0 + i0, i0, i1 } };
 }
 async function fetchTileNet(url, signal) {
   const isB3dm = /\.b3dm(\?|$)/.test(url);
-  if (isB3dm && CFG.range && rangeOK) {
+  if (isB3dm && CFG.range && rangeOK && !plainDirs.has(dirOf(url))) {
     try {
       const r1 = await fetchBytes(url, 'bytes=0-255', signal);
       if (r1.status === 206) {
@@ -160,9 +208,10 @@ async function fetchTileNet(url, signal) {
         const off = 28 + ftj + ftb + btj + btb;
         const r2 = await fetchBytes(url, 'bytes=' + off + '-', signal);
         if (r2.status === 206) { rangeProven = true; return { glb: r2.data, rtc: ft.RTC_CENTER || null, bytes: r2.data.length + h.length, range: true }; }
-        return splitB3dm(r2.data);
+        return unranged(url, r2) || splitB3dm(r2.data);
       }
-      return splitB3dm(r1.data); // server ignored the range: this is the whole file
+      const g = unranged(url, r1);   // the host ignored the range: this is the whole file
+      if (g) return g;
     } catch (e) {
       if (e.status || e.timeout || signal.aborted) throw e;
       // A browser that needs a CORS preflight for Range gets no answer from the host: use plain requests from now on.
@@ -170,8 +219,10 @@ async function fetchTileNet(url, signal) {
       if (!rangeProven) rangeOK = false;
     }
   }
-  const u8 = (await fetchBytes(url, null, signal)).data;
-  return isB3dm || (u8[0] === 0x62 && u8[1] === 0x33) ? splitB3dm(u8) : { glb: u8, rtc: null, bytes: u8.length, range: false };
+  const r = await fetchBytes(url, null, signal), u8 = r.data;
+  const g = isB3dm || (u8[0] === 0x62 && u8[1] === 0x33) ? splitB3dm(u8) : { glb: u8, rtc: null, range: false };
+  g.bytes = r.wire;
+  return g;
 }
 function splitB3dm(u8) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -295,6 +346,7 @@ async function load(m, sig) {
   const t0 = performance.now();
   const D = await draco();
   aborted(sig);
+  if (m.plain) plainDirs.add(dirOf(m.url));
   const f = await fetchTile(m.url, sig, m.texBudget > 0);
   aborted(sig);
   const t1 = performance.now();
@@ -698,7 +750,7 @@ async function load(m, sig) {
   aborted(sig);
   const t4 = performance.now();
   self.postMessage({ type: 'tile', id: m.id, ok: true, groups: out, plain, bld, segs, hm: { x0: hx0, z0: hz0, res, nx: hnx, nz: hnz, data: hm },
-    stats: { bytes: f.bytes, tris, plainTris: ptris, darkTris, liftTris, geomOnly: !f.full, wallLuma: STAT, texPx, texSrcPx: totalPx, texFail, buildings: nb, groups: out.length, range: !!f.range,
+    stats: { bytes: f.bytes, tris, plainTris: ptris, darkTris, liftTris, geomOnly: !f.full || !!m.shape, wallLuma: STAT, texPx, texSrcPx: totalPx, texFail, buildings: nb, groups: out.length, range: !!f.range, whole: plainDirs.has(dirOf(m.url)),
       msFetch: t1 - t0, msDraco: t2 - t1, msBuild: t4 - t2 } }, transfer);
 }
 
@@ -726,6 +778,7 @@ self.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'init') { CFG = m; return; }
   if (m.type === 'cache') { CFG.cacheMB = m.mb; cacheTrim(); return; }
+  if (m.type === 'near') { nearRank = new Map(); for (let i = 0; i < m.urls.length; i++) nearRank.set(m.urls[i], i); return; }
   if (m.type === 'cancel') { const ac = aborts.get(m.id); if (ac) ac.abort(); return; }
   if (m.type === 'set') { loadSet(m).catch(e => self.postMessage({ type: 'set', id: m.id, ok: false, error: String(e && e.message || e), status: (e && e.status) || 0 })); return; }
   if (m.type === 'load') {

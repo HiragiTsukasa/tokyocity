@@ -1,19 +1,19 @@
 // Tokyo Walk — boot sequence and main loop.
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=3';
-import { lonLatToWorld } from './geo.js?v=3';
-import { World } from './world.js?v=3';
-import { Props } from './props.js?v=3';
-import { Traffic } from './traffic.js?v=3';
-import { Player } from './player.js?v=3';
-import { Input } from './input.js?v=3';
-import { FollowCamera } from './camera.js?v=3';
-import { Sky } from './sky.js?v=3';
-import { UI } from './ui.js?v=3';
-import { Rail } from './rail.js?v=3';
-import { Places } from './places.js?v=3';
-import { Save } from './save.js?v=3';
-import { Plateau, meteredConnection } from './plateau.js?v=3';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=4';
+import { lonLatToWorld } from './geo.js?v=4';
+import { World } from './world.js?v=4';
+import { Props } from './props.js?v=4';
+import { Traffic } from './traffic.js?v=4';
+import { Player } from './player.js?v=4';
+import { Input } from './input.js?v=4';
+import { FollowCamera } from './camera.js?v=4';
+import { Sky } from './sky.js?v=4';
+import { UI } from './ui.js?v=4';
+import { Rail } from './rail.js?v=4';
+import { Places } from './places.js?v=4';
+import { Save } from './save.js?v=4';
+import { Plateau, meteredConnection } from './plateau.js?v=4';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');

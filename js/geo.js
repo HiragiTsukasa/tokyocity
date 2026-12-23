@@ -1,13 +1,17 @@
 // Coordinate helpers. World: in-game meters, +x east, -z north, origin at Tokyo Station.
-// The horizontal layout is compressed by CONFIG.WORLD_SCALE: one real metre on the map is WORLD_SCALE in-game metres.
-import { CONFIG } from './config.js?v=3';
+// One real metre on the map is CONFIG.WORLD_SCALE in-game metres; the shipped scale is 1 (true scale), so world
+// distances are real distances (local equirectangular projection around Tokyo Station).
+import { CONFIG } from './config.js?v=4';
 export const WORLD_SCALE = CONFIG.WORLD_SCALE;
 export const LON0 = 139.7671, LAT0 = 35.6812;
 export const TILE_Z = 14;
 const N = 2 ** TILE_Z;
 const D2R = Math.PI / 180;
-export const MX = 111319.49 * Math.cos(LAT0 * D2R) * WORLD_SCALE; // in-game meters per degree longitude at LAT0
-export const MZ = 110946.0 * WORLD_SCALE;                          // in-game meters per degree latitude near 35.7N
+// metres per degree at LAT0 on the GRS80 ellipsoid (radii of curvature in the prime vertical and in the meridian):
+// 90,525.2 m per degree of longitude, 110,953.1 m per degree of latitude
+const E2 = 0.00669438002290, SIN0 = Math.sin(LAT0 * D2R), W0 = Math.sqrt(1 - E2 * SIN0 * SIN0);
+export const MX = 6378137 / W0 * Math.cos(LAT0 * D2R) * D2R * WORLD_SCALE;      // in-game metres per degree of longitude
+export const MZ = 6378137 * (1 - E2) / (W0 * W0 * W0) * D2R * WORLD_SCALE;      // in-game metres per degree of latitude
 
 export function lonLatToWorld(lon, lat) { return { x: (lon - LON0) * MX, z: -(lat - LAT0) * MZ }; }
 export function worldToLonLat(x, z) { return { lon: LON0 + x / MX, lat: LAT0 - z / MZ }; }

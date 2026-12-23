@@ -1,9 +1,9 @@
 // UI: HUD (place name, station hint, minimap, compass, buttons), menus (fast travel, help, quality, credits),
 // train boarding flow, loading / error overlays, toasts.
-import { CONFIG, QUALITY, setQuality } from './config.js?v=3';
-import { worldToLonLat } from './geo.js?v=3';
-import { Minimap } from './minimap.js?v=3';
-import { TrainRide } from './trainride.js?v=3';
+import { CONFIG, QUALITY, setQuality } from './config.js?v=4';
+import { worldToLonLat } from './geo.js?v=4';
+import { Minimap } from './minimap.js?v=4';
+import { TrainRide } from './trainride.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -67,6 +67,7 @@ export class UI {
       mmWrap: $('minimap-wrap'), mm: $('minimap'), rose: $('compass-rose'),
       btnMenu: $('btn-menu'), btnRun: $('btn-run'), btnBoard: $('btn-board'), boardName: $('board-name'),
       loading: $('loading-pill'), fail: $('fail-banner'), failRetry: $('btn-fail-retry'), toasts: $('toasts'),
+      mapview: $('mapview'), travelMap: $('travel-map'), mmFull: $('minimap-full'),
       menu: $('menu'), travelFilter: $('travel-filter'), travelList: $('travel-list'), travelCount: $('travel-count'), travelClear: $('travel-clear'), qNote: $('quality-note'), plateauToggle: $('plateau-toggle'), plateauLite: $('plateau-lite'), plateauNote: $('plateau-note'),
       train: $('train'), trainTitle: $('train-title'), trainSub: $('train-sub'), trainBody: $('train-body'), trainBack: $('train-back'),
       ride: $('ride'), rideCanvas: $('ride-canvas'), skip: $('btn-skip'), fade: $('fade'),
@@ -81,7 +82,8 @@ export class UI {
     this.busy = false;          // a teleport / ride is in progress
     this.holding = false;       // set by main: player is waiting for the map ahead to load
     this.nearStation = null;    // nearest station within boarding distance
-    this._open = null;          // 'menu' | 'train' | null
+    this._open = null;          // 'menu' | 'train' | 'map' | null
+    this.mapView = null;        // js/mapview.js, loaded when the map of Tokyo is first opened
     this._acc = 1; this._holdT = 0; this._loadT = 0;
     this._wardName = null; this._townName = null;
     this._camBearing = 0; this._lastRose = 9;
@@ -114,6 +116,16 @@ export class UI {
     // keep game key handlers away from the text field
     for (const ev of ['keydown', 'keyup', 'keypress']) d.travelFilter.addEventListener(ev, (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     d.trainBack.addEventListener('click', () => this._trainLines());
+    if (d.travelMap) d.travelMap.addEventListener('click', () => this.openMap());
+    // (the button sits inside the enlarged minimap: its click must not reach the minimap, which would shrink it)
+    if (d.mmFull) d.mmFull.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.openMap(); });
+    if (d.mapview) {
+      const on = (id, fn) => { const b = d.mapview.querySelector(id); if (b) b.addEventListener('click', fn); };
+      on('#map-close', () => this.closeAll());
+      on('#map-back', () => this.openMenu('travel'));
+      on('#map-tolist', () => this.openMenu('travel'));
+      on('#map-retry', () => this.openMap());
+    }
 
     window.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -121,11 +133,12 @@ export class UI {
       const typing = e.target && e.target.closest && e.target.closest('input, textarea');
       if (e.code === 'Escape') {
         if (this._open === 'train' && this._trainStep === 2) this._trainLines();
+        else if (this._open === 'map' && this.mapView && this.mapView.back()) { /* the chosen point was put away first */ }
         else if (this._open) this.closeAll();
         else this.openMenu();
         e.preventDefault();
       } else if (typing) { /* text input */ }
-      else if (e.code === 'KeyM') { if (this._open === 'menu') this.closeAll(); else if (!this._open) this.openMenu(); }
+      else if (e.code === 'KeyM') { if (this._open === 'menu' || this._open === 'map') this.closeAll(); else if (!this._open) this.openMenu(); }
       else if (e.code === 'KeyE') { if (!this._open && this.nearStation) this.openTrain(); }
     });
   }
@@ -194,8 +207,11 @@ export class UI {
     });
   }
 
-  fade(on) {
-    this.d.fade.classList.toggle('on', !!on);
+  /** Darken / clear the screen for a trip. `text` names where it goes (shown with a spinner when the trip takes a while). */
+  fade(on, text) {
+    const f = this.d.fade, t = f.querySelector('#fade-text');
+    if (on && t) t.textContent = text || '移動しています…';
+    f.classList.toggle('on', !!on);
     return sleep(on ? 340 : 60);
   }
 
@@ -250,8 +266,9 @@ export class UI {
   /**
    * A place to stand near (x,z) in front of a station: the pavement of a real street (or a footpath / station
    * forecourt), clear of buildings, water, railway tracks and traffic lanes. null if nothing suitable is loaded.
+   * `accept(x, z)` may veto spots (a freely chosen point must not end beyond the border of Tokyo).
    */
-  _streetSpot(x, z) {
+  _streetSpot(x, z, accept) {
     const world = this.G.world;
     if (!world || !world.cells || !world.cells.forEach) return null;
     const R = 280;
@@ -337,6 +354,7 @@ export class UI {
           }
         }
         if (world.isBlocked(c.x, c.z, WALL_CLEAR, true)) continue;
+        if (accept && !accept(c.x, c.z)) continue;
         return c;
         }
         return null;
@@ -376,18 +394,158 @@ export class UI {
   }
 
   /**
+   * Where a trip to a freely chosen map point (x,z) ends: on or beside a street, the standing place of that street;
+   * on open ground that is not walled in, the point itself; otherwise the nearest pavement, path or open ground.
+   * Never inside buildings, water or railway land, never on the carriageway of a main road and never outside Tokyo.
+   * null if nothing suitable is loaded around the point.
+   */
+  _pointSpot(x, z) {
+    const G = this.G, world = G.world;
+    if (!world || !world.cells || !world.cells.forEach) return null;
+    const inTokyo = (px, pz) => { if (!G.places) return true; const l = worldToLonLat(px, pz); return !!G.places.wardAt(l.lon, l.lat); };
+    try {
+      const s = this._streetSpot(x, z, inTokyo);
+      const ds = s ? Math.hypot(s.x - x, s.z - z) : Infinity;
+      if (ds <= 8) return s;
+      // ---- the ground around the point: railway tracks, carriageways of main roads, ways a person can walk along
+      const RR = 200, MAIN = { motorway: 1, trunk: 1, primary: 1, secondary: 1, tertiary: 1 };
+      const rails = [], lanes = [], laneHW = [], ways = [], wayHW = [];
+      world.cells.forEach((c) => {
+        if (!c.roads || c.x1 < x - RR || c.x0 > x + RR || c.z1 < z - RR || c.z0 > z + RR) return;
+        for (const r of c.roads) {
+          if (r.tunnel) continue;
+          const isRail = r.cls === 'rail' || r.cls === 'transit';
+          const lane = !isRail && !r.elev && MAIN[r.cls];                 // elevated decks pass overhead
+          const way = !isRail && !r.elev && !r.bridge && r.cls !== 'motorway' && r.cls !== 'pier' && r.sub !== 'platform';
+          const pts = r.pts;
+          for (let i = 0; i + 3 < pts.length; i += 2) {
+            const ax = pts[i], az = pts[i + 1], bx = pts[i + 2], bz = pts[i + 3];
+            if (Math.max(ax, bx) < x - RR || Math.min(ax, bx) > x + RR || Math.max(az, bz) < z - RR || Math.min(az, bz) > z + RR) continue;
+            if (isRail) rails.push(ax, az, bx, bz);
+            if (lane) { lanes.push(ax, az, bx, bz); laneHW.push(r.width / 2); }
+            if (way) { ways.push(ax, az, bx, bz); wayHW.push(r.width / 2 + (r.sidewalk || 0)); }
+          }
+        }
+      });
+      const near = { x: 0, z: 0 };
+      // squared distance from (px,pz) to segment i of a flat [ax,az,bx,bz,...] list; the closest point goes to `near`
+      const segD2 = (arr, i, px, pz) => {
+        const ax = arr[i], az = arr[i + 1], ex = arr[i + 2] - ax, ez = arr[i + 3] - az, l2 = ex * ex + ez * ez;
+        let t = l2 > 1e-9 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        near.x = ax + ex * t; near.z = az + ez * t;
+        return (near.x - px) * (near.x - px) + (near.z - pz) * (near.z - pz);
+      };
+      // nothing pushes a body of radius r away from (px,pz): no building, wall or fence, and it is not out on open water
+      // (far from every bank there is nowhere to push to, so the water is asked about separately)
+      const free = (px, pz, r) => { const c = world.collide(px, pz, r); return Math.abs(c.x - px) < 0.02 && Math.abs(c.z - pz) < 0.02 && !world.isBlocked(px, pz, r, true); };
+      const offRails = (px, pz, clear) => { for (let k = 0; k < rails.length; k += 4) if (segD2(rails, k, px, pz) < clear * clear) return false; return true; };
+      const side = new Float64Array(32);
+      // a place to stand: free ground in a built cell, off the tracks (and not on a strip with tracks on both sides),
+      // off the carriageway of every main road, inside Tokyo
+      const stand = (px, pz) => {
+        if (!world.cellAt(px, pz) || !free(px, pz, 0.45)) return false;
+        let rn = 0;
+        for (let k = 0; k < rails.length; k += 4) {
+          const d2 = segD2(rails, k, px, pz);
+          if (d2 < 36) return false;
+          if (d2 < 32 * 32) {
+            const d = Math.sqrt(d2), ux = (near.x - px) / d, uz = (near.z - pz) / d;
+            for (let m = 0; m < rn; m += 2) if (ux * side[m] + uz * side[m + 1] < -0.5) return false;
+            if (rn < side.length) { side[rn++] = ux; side[rn++] = uz; }
+          }
+        }
+        for (let k = 0, j = 0; k < lanes.length; k += 4, j++) { const lim = laneHW[j] + 0.3; if (segD2(lanes, k, px, pz) < lim * lim) return false; }
+        return inTokyo(px, pz);
+      };
+      const onWay = (px, pz) => { for (let k = 0, j = 0; k < ways.length; k += 4, j++) { const lim = wayHW[j] + 1; if (segD2(ways, k, px, pz) < lim * lim) return true; } return false; };
+      // ---- can a person walk away from grid node (i0,j0)? Yes when a walkable way is reached or 60 m of ground is
+      // covered; no when the ground turns out to be walled in (courtyard, fenced strip, islet). The search works on a
+      // 2 m grid around the chosen point, checks every step for walls and fences, and remembers what it has explored.
+      const STEP = 2, DIRS = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, 1, -1, -1, 1, -1, -1];
+      const seen = new Set(), key = (i, j) => (i + 4096) * 8192 + j + 4096;
+      const t0 = performance.now();
+      let budget = 3200;
+      const spent = () => budget <= 0 || performance.now() - t0 > 350;
+      const roams = (i0, j0) => {
+        const open = [i0, j0];
+        seen.add(key(i0, j0));
+        while (open.length) {
+          // farthest first: open ground is recognised after a few steps
+          let bi = 0, bd = -1;
+          for (let k = 0; k < open.length; k += 2) { const d = (open[k] - i0) * (open[k] - i0) + (open[k + 1] - j0) * (open[k + 1] - j0); if (d > bd) { bd = d; bi = k; } }
+          const ci = open[bi], cj = open[bi + 1];
+          open[bi] = open[open.length - 2]; open[bi + 1] = open[open.length - 1]; open.length -= 2;
+          const cx = x + ci * STEP, cz = z + cj * STEP;
+          if (bd * STEP * STEP >= 3600 || onWay(cx, cz)) return true;
+          for (let k = 0; k < 16; k += 2) {
+            const ni = ci + DIRS[k], nj = cj + DIRS[k + 1], nk = key(ni, nj);
+            if (seen.has(nk)) continue;
+            if (spent()) return false;
+            budget--;
+            const nx = x + ni * STEP, nz = z + nj * STEP, len = Math.hypot(nx - cx, nz - cz);
+            let ok = !!world.cellAt(nx, nz) && offRails(nx, nz, 2.5);
+            for (let t = 0.5; ok && t <= len + 1e-6; t += 0.5) ok = free(cx + (nx - cx) * t / len, cz + (nz - cz) * t / len, 0.35);
+            if (ok) { seen.add(nk); open.push(ni, nj); }
+          }
+        }
+        return false;
+      };
+      // room for the camera behind the player: a few steps off the walls where that is possible
+      const roomy = (p) => {
+        if (!world.isBlocked(p.x, p.z, 2.6)) return p;
+        for (const rr of [1.6, 3.2, 4.8]) for (let k = 0; k < 8; k++) {
+          const ux = Math.sin(k * Math.PI / 4), uz = Math.cos(k * Math.PI / 4), qx = p.x + ux * rr, qz = p.z + uz * rr;
+          if (world.isBlocked(qx, qz, 2.6) || !stand(qx, qz)) continue;
+          let ok = true;
+          for (let t = 0.5; ok && t < rr; t += 0.5) ok = free(p.x + ux * t, p.z + uz * t, 0.35);
+          if (ok) return { x: qx, z: qz };
+        }
+        return p;
+      };
+      // ---- the chosen point itself, or the nearest open ground around it (4 m lattice, nearest first)
+      let g = null;
+      if (stand(x, z) && roams(0, 0)) g = { x, z };
+      else {
+        const GR = 160, n = Math.floor(GR / (STEP * 2)), nodes = [];
+        for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) { const d2 = i * i + j * j; if (d2 > 0 && d2 <= n * n) nodes.push(d2 * 65536 + (i + n) * 256 + j + n); }
+        nodes.sort((a, b) => a - b);
+        for (let q = 0; q < nodes.length && !g && !spent(); q++) {
+          const v = nodes[q] % 65536, i = ((v >> 8) - n) * 2, j = ((v & 255) - n) * 2;
+          if (s && Math.sqrt(i * i + j * j) * STEP > ds - 25) break;      // the street spot is as near as anything still to come
+          const px = x + i * STEP, pz = z + j * STEP;
+          if (seen.has(key(i, j)) || !stand(px, pz)) continue;
+          if (roams(i, j)) g = { x: px, z: pz };
+        }
+      }
+      if (g && (!s || Math.hypot(g.x - x, g.z - z) < ds - 25)) return roomy(g);
+      return s;
+    } catch (e) { console.error(e); }
+    return null;
+  }
+
+  /**
    * Decide where a trip to `target` ends and make sure the map is standing there.
-   * Resolves {spot} (spot may be null: use the fallbacks) or null when the user gave up.
+   * Resolves {spot} (spot may be null: use the fallbacks; for a freely chosen point, null with none:true means that
+   * there is nowhere to stand) or null when the user gave up.
    */
   async _settle(target, wopt) {
-    const G = this.G, world = G.world;
+    const G = this.G, world = G.world, aim = target.alt || target;
     let spot = null;
     for (let i = 0; i < 3; i++) {
-      spot = this._streetSpot(target.x, target.z);
+      spot = target.point ? this._pointSpot(aim.x, aim.z) : this._streetSpot(aim.x, aim.z);
       if (!spot || world.isReadyAt(spot.x, spot.z)) break;
       // the spot lies towards the edge of what is loaded: load around it, then look again with the full picture
       G.focus = { x: spot.x, z: spot.z };
       if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
+    }
+    if (target.point && !spot) {
+      // nothing around the point itself: the nearest walkable way of everything that is loaded, if it is a safe one
+      let w = null;
+      try { w = world.nearestWalkable(aim.x, aim.z); } catch (e) { w = null; }
+      const ll = w && G.places ? worldToLonLat(w.x, w.z) : null;
+      if (w && this._offTracks(w.x, w.z, 6) && !world.isBlocked(w.x, w.z, 0.5, true) && (!ll || G.places.wardAt(ll.lon, ll.lat))) spot = { x: w.x, z: w.z };
+      else return { spot: null, none: true };
     }
     return { spot };
   }
@@ -467,34 +625,43 @@ export class UI {
 
   /**
    * Teleport to a target {x, z, station?}. With opts.ride = {line, stops, terminal} a train ride is shown meanwhile.
+   * A target with point:true is a freely chosen map point: the trip ends at the nearest place where a person can
+   * stand (see _pointSpot); alt:{x,z} names walkable ground to look around instead when the point itself lies far
+   * out on water, label is the place name shown while the trip loads.
    * Resolves true on arrival, false when the trip was called off (the player then stays where they were).
    */
   async travel(target, opts = {}) {
     const G = this.G;
     if (this.busy) return false;
     this.busy = true;
-    const ride = opts.ride || null;
-    let ok = false, failed = false, rideUp = false, loading = true;
+    const ride = opts.ride || null, aim = target.alt || target;
+    let ok = false, failed = false, rideUp = false, loading = true, nowhere = false, moved = 0;
     try {
+      const going = opts.toast || target.label || '';
+      // from the map of Tokyo: the screen goes dark over the map first, so that the 3D view behind it does not flash up
+      const dark = !ride && this._open === 'map';
+      if (dark) await this.fade(true, going && going + ' へ移動しています…');
       this.closeAll(true);
       this._pause(true);
       let rideDone = null;
       if (ride) {
         G.noRender = true; rideUp = true;
         rideDone = this.trainRide.start({ line: ride.line, stops: ride.stops, terminal: ride.terminal, isLoading: () => loading });
-      } else {
-        await this.fade(true);
+      } else if (!dark) {
+        await this.fade(true, going && going + ' へ移動しています…');
       }
-      G.focus = { x: target.x, z: target.z };
+      G.focus = { x: aim.x, z: aim.z };
       const wopt = { cancel: true, cancelLabel: 'やめる' };
       const readyP = (async () => {
-        try { return (await this.waitWorld(target.x, target.z, wopt)) ? await this._settle(target, wopt) : null; }
+        try { return (await this.waitWorld(aim.x, aim.z, wopt)) ? await this._settle(target, wopt) : null; }
         finally { loading = false; }
       })();
       const [res] = await Promise.all([readyP, rideDone]);
-      if (res) {
-        this.placePlayerNear(target.x, target.z, null, res.spot, target.station || null);
+      if (res && res.none) nowhere = true;
+      else if (res) {
+        const p = this.placePlayerNear(aim.x, aim.z, null, res.spot, target.station || null);
         if (target.station) this.setArrival(target.station);
+        if (target.point) moved = Math.hypot(p.x - target.x, p.z - target.z) / (CONFIG.WORLD_SCALE || 1);
         ok = true;
       }
     } catch (e) { console.error(e); ok = false; failed = true; }
@@ -517,18 +684,104 @@ export class UI {
     this._pause(false);
     this.busy = false;
     this._acc = 1;
-    if (ok && opts.toast) this.toast(opts.toast, opts.toastSub);
+    if (ok && target.point) {
+      // name the place of arrival as the HUD is about to; say so when the chosen point itself could not be stood on
+      const p = G.player.pos, ll = worldToLonLat(p.x, p.z), w = G.places ? G.places.wardAt(ll.lon, ll.lat) : null;
+      let town = null;
+      try { if (w && this._townOk) { this._curWard = w; town = G.world.townAt(p.x, p.z, this._townOk); } } catch (e) { town = null; }
+      const name = w ? w.name + (town && town !== w.name ? ' ' + town : '') : '';
+      if (name) this.toast(name, opts.toastSub);
+      if (moved > 50) this.toast(`約 ${moved < 995 ? Math.round(moved / 10) * 10 + ' m' : (moved / 1000).toFixed(1) + ' km'} はなれた歩ける場所に到着しました`, 'えらんだ地点には立てないため', 5200);
+    } else if (ok && opts.toast) this.toast(opts.toast, opts.toastSub);
+    else if (nowhere) this.toast('歩ける場所が見つかりませんでした', '別の地点をえらんでください', 4200);
     else if (failed) this.toast('移動できませんでした', 'もう一度お試しください');
     return ok;
+  }
+
+  // Fast travel destinations (list and map): a station, a landmark, or a freely chosen point of the map.
+  travelToStation(s) {
+    return this.travel({ x: s.x, z: s.z, station: s }, { toast: stName(s), toastSub: 'ファストトラベル' }).then((ok) => { if (ok) this._visit(s, true); return ok; });
+  }
+
+  travelToLandmark(l) {
+    return this.travel({ x: l.x, z: l.z }, { toast: l.name, toastSub: 'ファストトラベル' }).then((ok) => { if (ok && this.G.save) this.G.save.visitLandmark(l.id); return ok; });
+  }
+
+  /** p: {x, z, alt?, label?} — a point picked on the map of Tokyo. Stations and landmarks are not marked as visited by this. */
+  travelToPoint(p) {
+    const G = this.G, ll = worldToLonLat(p.x, p.z);
+    if (G.places && !G.places.wardAt(ll.lon, ll.lat)) { this.toast('東京都の外へは移動できません', '地図の明るい部分からえらんでください', 4200); return Promise.resolve(false); }
+    return this.travel({ x: p.x, z: p.z, point: true, alt: p.alt || null, label: p.label || '' }, { toastSub: 'ファストトラベル' });
   }
 
   // ------------------------------------------------------------------ menu
   closeAll(keepPaused) {
     const d = this.d;
     d.menu.classList.add('hidden'); d.train.classList.add('hidden');
+    this._closeMap();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     this._open = null;
     if (!keepPaused && this.started && !this.busy) this._pause(false);
+  }
+
+  // ------------------------------------------------------------------ map of Tokyo (fast travel to any point)
+  /**
+   * Open the full-screen map. The 3D view is not drawn while it is up (two WebGL scenes at once are too much for a
+   * phone); the map itself lives in js/mapview.js, which is fetched on first use together with its library.
+   */
+  openMap() {
+    if (!this.started || this.busy) return;
+    const G = this.G, d = this.d;
+    if (!d.mapview) return;
+    this.closeAll(true);
+    this._open = 'map';
+    this._pause(true);
+    this.minimap.toggle(false);
+    G.noRender = true;
+    d.mapview.classList.remove('hidden');
+    document.getElementById('app').classList.add('map-open');
+    if (this.mapView) { this.mapView.open(); return; }
+    this.mapStatus(true, '地図を準備しています…');
+    const gen = this._mapGen = (this._mapGen || 0) + 1;
+    this._mapModules().then(([m, style]) => {
+      if (!this.mapView) this.mapView = new m.MapView(G, this, style);
+      if (this._open === 'map' && gen === this._mapGen) this.mapView.open();
+    }, () => {
+      if (this._open === 'map' && gen === this._mapGen) this.mapStatus(false, '地図を読み込めませんでした', '通信環境を確認して、もう一度お試しください。一覧からは、これまでどおり行き先をえらべます。');
+    });
+  }
+
+  /**
+   * The two modules of the map view, fetched when the map is first opened. Some browsers remember an import that
+   * failed and never fetch it again, so a module that did not arrive is asked for under a new address on the next
+   * attempt (only that module: one that has arrived is never loaded a second time).
+   */
+  _mapModules() {
+    const t = this._mapTry || (this._mapTry = [0, 0]);
+    const again = (i) => (t[i] ? '&r=' + t[i] : '');
+    const got = (i, p) => p.catch((e) => { t[i]++; throw e; });
+    return Promise.all([got(0, import('./mapview.js?v=4' + again(0))), got(1, import('./mapstyle.js?v=4' + again(1)))]);
+  }
+
+  /** The panel over the map: wait = true shows a spinner, false a message with 「一覧からえらぶ」「再試行」; no title hides it. */
+  mapStatus(wait, title, msg) {
+    const mv = this.d.mapview, box = mv && mv.querySelector('#map-status');
+    if (!box) return;
+    mv.classList.toggle('stat', !!title);
+    box.classList.toggle('hidden', !title);
+    box.classList.toggle('wait', !!wait);
+    mv.querySelector('#map-status-title').textContent = title || '';
+    mv.querySelector('#map-status-msg').textContent = msg || '';
+  }
+
+  _closeMap() {
+    const d = this.d;
+    if (this._open !== 'map' || !d.mapview) return;
+    this._mapGen = (this._mapGen || 0) + 1;
+    if (this.mapView) this.mapView.close();
+    d.mapview.classList.add('hidden');
+    document.getElementById('app').classList.remove('map-open');
+    this.G.noRender = false;
   }
 
   openMenu(tab) {
@@ -789,10 +1042,10 @@ export class UI {
     }
     if (t.dataset.st) {
       const s = this.G.rail.byId(t.dataset.st);
-      if (s) this.travel({ x: s.x, z: s.z, station: s }, { toast: stName(s), toastSub: 'ファストトラベル' }).then((ok) => { if (ok) this._visit(s, true); });
+      if (s) this.travelToStation(s);
     } else {
       const l = this.G.places && this.G.places.landmarkById(t.dataset.lm);
-      if (l) this.travel({ x: l.x, z: l.z }, { toast: l.name, toastSub: 'ファストトラベル' }).then((ok) => { if (ok && this.G.save) this.G.save.visitLandmark(l.id); });
+      if (l) this.travelToLandmark(l);
     }
   }
 
@@ -959,7 +1212,8 @@ export class UI {
     const ll = worldToLonLat(x, z);
     const ward = G.places ? G.places.wardAt(ll.lon, ll.lat) : null;
     let town = null;
-    // a town label lying in another ward cannot be the town we are in (千代田区 + 八重洲 would be impossible)
+    // a town label lying in another ward cannot be the town we are in (千代田区 + 八重洲 would be impossible), and the
+    // label of the municipality itself is not a town in it (the 全体地図 names places by the same rule)
     if (!this._townOk) {
       const seen = this._labelWard = new WeakMap();
       this._townOk = (pl) => {
@@ -967,7 +1221,7 @@ export class UI {
         if (!cur || !G.places) return true;
         let w = seen.get(pl);
         if (w === undefined) { const l = worldToLonLat(pl.x, pl.z); w = G.places.wardAt(l.lon, l.lat) || null; seen.set(pl, w); }
-        return !w || w === cur;
+        return (!w || w === cur) && pl.name !== cur.name;
       };
     }
     this._curWard = ward;

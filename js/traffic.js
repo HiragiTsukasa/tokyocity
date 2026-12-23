@@ -2,8 +2,8 @@
 // sidewalks / footpaths, and trains on surface rail lines. Everything is driven by the road data of
 // the currently loaded cells (G.world.cells) and rendered with 9 InstancedMeshes in one re-based Group.
 import * as THREE from '../lib/three.module.min.js';
-import { QUALITY, CONFIG } from './config.js?v=3';
-const WF = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): lane thresholds follow
+import { QUALITY, CONFIG } from './config.js?v=4';
+const WF = CONFIG.WIDTH_SCALE || 1;   // 1 at true scale; lane thresholds and train lengths follow it if the layout is ever compressed
 
 // ---------------------------------------------------------------- constants
 const K_VEH = 1, K_WALK = 2, K_RAIL = 4;
@@ -19,7 +19,7 @@ const CAR_LEN = [4.5, 3.4, 4.5, 5.4, 10.6];
 const CAR_HALF_W = [0.85, 0.74, 0.85, 0.95, 1.25];
 const VEH_SPEED = { motorway: 16.7, trunk: 13.9, primary: 12.5, secondary: 11.1, tertiary: 8.6, minor: 5.6 };
 const PED_BOXES = 10, PED_HEADS = 2;
-const TRAIN_CAR = 20.0, TRAIN_GAP = 0.6, TRAIN_SPEED = 16.7, MAX_TRAINS = 2, MAX_TRAIN_CARS = 8, CHAIN = 32;
+const TRAIN_CAR = 20.0, TRAIN_GAP = 0.6, TRAIN_SPEED = 16.7, MAX_TRAINS = 2, MAX_TRAIN_CARS = 15, CHAIN = 32;
 const S_OFF = 0, S_IN = 1, S_ON = 2, S_OUT = 3;
 
 function lin(hex) { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }
@@ -36,6 +36,34 @@ const SKIN_COLORS = [0xf0c8a4, 0xe8bc98, 0xf4d2b4, 0xd9a983].map(lin);
 const HAIR_COLORS = [0x16130f, 0x16130f, 0x16130f, 0x2a1d14, 0x3a2a1c, 0x5a4634, 0x8a8a8a].map(lin);
 const SHOE_COLORS = [0x15151a, 0x2b2118, 0xe8e8e8, 0x5a3a26].map(lin);
 const TRAIN_COLORS = [0x9acd32, 0x00b2e5, 0xf15a22, 0xffd400, 0x00ac9b, 0xf68b1e].map(lin); // 山手, 京浜東北, 中央, 総武, 埼京, 東海道
+// Real formations of the lines in data/rail.json: [cars per train, car length in m]. Where a line runs several
+// formations the commonest one is listed. The car model itself is one generic 20 m commuter car (scaled in length).
+const TRAIN_FORMS = {
+  'jr-yamanote': [11, 20], 'jr-keihin-tohoku': [10, 20], 'jr-chuo-rapid': [12, 20], 'jr-chuo-sobu': [10, 20], 'jr-sobu-rapid': [15, 20],
+  'jr-saikyo': [10, 20], 'jr-shonan-shinjuku': [15, 20], 'jr-ueno-tokyo': [15, 20], 'jr-yokosuka': [15, 20], 'jr-joban-rapid': [15, 20],
+  'jr-joban-local': [10, 20], 'jr-keiyo': [10, 20], 'jr-musashino': [8, 20], 'jr-nambu': [6, 20], 'jr-yokohama': [8, 20], 'jr-ome': [10, 20],
+  'jr-itsukaichi': [6, 20], 'jr-hachiko': [4, 20],
+  'metro-ginza': [6, 16], 'metro-marunouchi': [6, 18], 'metro-marunouchi-branch': [6, 18], 'metro-hibiya': [7, 20], 'metro-tozai': [10, 20],
+  'metro-chiyoda': [10, 20], 'metro-yurakucho': [10, 20], 'metro-hanzomon': [10, 20], 'metro-namboku': [6, 20], 'metro-fukutoshin': [10, 20],
+  'toei-asakusa': [8, 18], 'toei-mita': [8, 20], 'toei-shinjuku': [10, 20], 'toei-oedo': [8, 16.5],
+  'keio-line': [10, 20], 'keio-new': [10, 20], 'keio-sagamihara': [10, 20], 'keio-takao': [10, 20], 'keio-dobutsuen': [4, 20], 'keio-keibajo': [2, 20],
+  'keio-inokashira': [5, 20], 'odakyu-odawara': [10, 20], 'odakyu-tama': [10, 20],
+  'tokyu-toyoko': [8, 20], 'tokyu-meguro': [8, 20], 'tokyu-denentoshi': [10, 20], 'tokyu-oimachi': [5, 20], 'tokyu-ikegami': [3, 18],
+  'tokyu-tamagawa': [3, 18], 'tokyu-setagaya': [2, 12],
+  'seibu-ikebukuro': [10, 20], 'seibu-shinjuku': [10, 20], 'seibu-toshima': [8, 20], 'seibu-yurakucho': [10, 20], 'seibu-haijima': [10, 20],
+  'seibu-tamako': [4, 20], 'seibu-kokubunji': [6, 20], 'seibu-tamagawa': [4, 20], 'seibu-seibuen': [4, 20], 'tama-monorail': [4, 15],
+  'tobu-skytree': [10, 20], 'tobu-kameido': [2, 20], 'tobu-daishi': [2, 20], 'tobu-tojo': [10, 20],
+  'keisei-main': [8, 18], 'keisei-oshiage': [8, 18], 'keisei-kanamachi': [4, 18], 'keikyu-main': [8, 18], 'keikyu-airport': [8, 18],
+  'tokyo-monorail': [6, 15], 'yurikamome': [6, 9], 'rinkai': [10, 20], 'tsukuba-express': [6, 20], 'nippori-toneri': [5, 9],
+  'toden-arakawa': [1, 13], 'hokuso': [8, 18],
+};
+const TRAIN_FORM_DEFAULT = [10, 20];   // the commonest Tokyo formation, for tracks no listed line can be matched to
+function segDist2(px, pz, ax, az, bx, bz) {
+  const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
+  let t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const dx = px - ax - ex * t, dz = pz - az - ez * t;
+  return dx * dx + dz * dz;
+}
 
 // ---------------------------------------------------------------- geometry builder (flat shaded, vertex colour + tint flag)
 class GB {
@@ -273,7 +301,7 @@ export class Traffic {
     });
     this.trains = []; for (let i = 0; i < MAX_TRAINS; i++) this.trains.push({
       on: false, cSeg: new Array(CHAIN).fill(null), cDir: new Int8Array(CHAIN), cA: new Float64Array(CHAIN), n: 0, t: 0, over: 0, ended: false,
-      v: TRAIN_SPEED, ncars: 6, col: TRAIN_COLORS[0], hx: 0, hz: 0, hhx: 0, hhz: 1,
+      v: TRAIN_SPEED, ncars: 10, clen: TRAIN_CAR, col: TRAIN_COLORS[0], hx: 0, hz: 0, hhx: 0, hhz: 1,
     });
 
     // ---- meshes (≤9 draw calls: 5 vehicle types, pedestrian limbs, pedestrian heads, train cars, train cab ends)
@@ -305,7 +333,7 @@ export class Traffic {
     const q = (this.G.config && this.G.config.q) || QUALITY.mid;
     this.maxCars = Math.min(this.capCars, Math.max(0, q.cars | 0));
     this.maxPeds = Math.min(this.capPeds, Math.max(0, q.peds | 0));
-    this.maxTrains = q.viewRadius >= 380 ? 2 : 1;
+    this.maxTrains = q.viewRadius >= 450 ? 2 : 1;
     const sh = !!q.shadow;
     for (const m of this.carMeshes) m.castShadow = sh;
     this.pedBox.castShadow = sh; this.pedHead.castShadow = sh; this.trainMesh.castShadow = sh; this.cabMesh.castShadow = sh;
@@ -398,7 +426,7 @@ export class Traffic {
     if (cls === 'rail') { if (sub === 'subway' || sub === 'platform') return null; kind = K_RAIL; }
     else if (cls === 'motorway') { kind = K_VEH; if (road.bridge) y = DECK_Y; }
     else if (cls === 'trunk' || cls === 'primary' || cls === 'secondary' || cls === 'tertiary') { kind = K_VEH | K_WALK; pedW = sidewalk > 0 ? 1 : 0.25; }
-    else if (cls === 'minor') { kind = K_VEH | K_WALK; pedW = 0.5; }
+    else if (cls === 'minor') { kind = width >= 3 * WF ? K_VEH | K_WALK : K_WALK; pedW = 0.5; }   // a back street narrower than 3 m takes no cars
     else if (cls === 'service') { kind = K_WALK; pedW = 0.12; }
     else if (cls === 'path') { if (sub === 'platform') return null; kind = K_WALK; pedW = sub === 'cycleway' ? 0.3 : 0.9; }
     else return null;
@@ -543,11 +571,19 @@ export class Traffic {
   }
 
   // ------------------------------------------------------------ cars
-  _carLane(c, seg) {   // signed left offset (travel frame) for this car on seg
-    const w = seg.width;
-    if (seg.ow) { if (w < 7 * WF) return 0; return c.laneSign * w * 0.25; }
-    if (w >= 12 * WF) return w * (c.lane ? 0.375 : 0.125);
-    return w * 0.25;
+  // signed left offset (travel frame) for this car on seg. The lanes are the ones the world mesher paints on a
+  // carriageway of this width (≈ 3 m each); lane 0 is the kerb lane (left-hand traffic keeps left).
+  _carLane(c, seg) {
+    const w = seg.width, hw = w * 0.5;
+    if (seg.ow) {
+      const lanes = Math.min(6, Math.max(1, Math.floor((w - 0.45 * WF) / (3 * WF))));
+      if (lanes === 1) return 0;
+      const k = ((c.laneSign > 0 ? 0 : 1) + c.lane * 2) % lanes;
+      return hw - 0.35 - (w - 0.7) / lanes * (k + 0.5);
+    }
+    if (w < 3.8 * WF) return Math.max(0, hw - 1.0);      // single-track street: keep left as far as the width allows
+    const per = w >= 5.5 * WF ? Math.min(4, Math.max(1, Math.floor((hw - 0.2 * WF) / (2.9 * WF)))) : 1;
+    return (hw - 0.35) * (per - 0.5 - (c.lane % per)) / per;
   }
 
   _spawnCar(burst) {
@@ -859,34 +895,44 @@ export class Traffic {
       let busy = false; for (const tr of this.trains) if (tr.on && tr.cSeg[tr.n - 1] === seg) busy = true;
       if (busy) continue;
       t.on = true; t.n = 1; t.cSeg[0] = seg; t.cDir[0] = dir; t.cA[0] = dir > 0 ? 0 : seg.len; t.t = 0; t.over = 0; t.ended = false;
-      t.v = TRAIN_SPEED; t.ncars = Math.round(6 * WF) + ((Math.random() * 3) | 0);   // platforms are shorter in the compressed layout
+      t.v = TRAIN_SPEED;
       const q = dir > 0 ? 0 : seg.n - 2; t.hhx = seg.dx[q] * dir; t.hhz = seg.dz[q] * dir; t.hx = x; t.hz = z;
-      t.col = this._lineColor(x, z);
+      // the real line this track most likely belongs to gives the train its colour and its formation
+      const line = this._lineAt(x, z), form = (line && TRAIN_FORMS[line.id]) || TRAIN_FORM_DEFAULT;
+      let cars = form[0];
+      if (line && line.id === 'jr-ome') { const ome = this.G.rail.byId('ome'); if (ome && x < ome.x - 300) cars = 4; }   // 青梅〜奥多摩 runs 4-car sets
+      t.ncars = Math.max(1, Math.min(MAX_TRAIN_CARS, Math.round(cars * WF))); t.clen = form[1];
+      t.col = line && line.color ? lin(line.color) : pick(TRAIN_COLORS);
       return true;
     }
     return false;
   }
 
-  // colour of a real line serving the nearest station, when the rail database is available
-  _lineColor(x, z) {
+  // The line of the rail database whose course passes nearest to (x,z). A line's course is taken as the straight
+  // chords between its consecutive stations; lines sharing a corridor (within 60 m of the best) are equally likely.
+  // Underground lines only win where no surface line is near (their open-air sections).
+  _lineAt(x, z) {
     try {
       const rail = this.G.rail;
-      if (rail && typeof rail.nearestStation === 'function') {
-        const st = rail.nearestStation(x, z, 2500);
-        const lines = st && (typeof rail.linesAt === 'function' ? rail.linesAt(st) : null);
-        if (lines && lines.length) {
-          let c = null; const start = (Math.random() * lines.length) | 0;
-          for (let k = 0; k < lines.length; k++) {                        // surface trains are almost always JR / private railways
-            const l = lines[(start + k) % lines.length]; if (!l || !l.color) continue;
-            const op = String(l.operator || '') + String(l.name || '');
-            if (/メトロ|都営|地下鉄|Metro|Toei/i.test(op)) continue;
-            c = l.color; break;
-          }
-          if (c) return lin(c);
+      if (!rail || typeof rail.stationsNear !== 'function' || typeof rail.linesAt !== 'function') return null;
+      const near = rail.stationsNear(x, z, 2500), seen = new Set(), cand = [];
+      let best = Infinity;
+      for (let i = 0; i < near.length && i < 8; i++) for (const l of rail.linesAt(near[i].station)) {
+        if (!l || seen.has(l.id)) continue;
+        seen.add(l.id);
+        const ids = l.stations, m = ids.length - (l.loop ? 0 : 1);
+        let d2 = Infinity;
+        for (let k = 0; k < m; k++) {
+          const a = rail.byId(ids[k]), b = rail.byId(ids[(k + 1) % ids.length]);
+          if (a && b) d2 = Math.min(d2, segDist2(x, z, a.x, a.z, b.x, b.z));
         }
+        const d = Math.sqrt(d2) + (l.underground ? 150 : 0);
+        if (d < 1200) { cand.push(l, d); if (d < best) best = d; }
       }
-    } catch (e) { /* fall through */ }
-    return pick(TRAIN_COLORS);
+      const ok = [];
+      for (let i = 0; i < cand.length; i += 2) if (cand[i + 1] <= best + 60) ok.push(cand[i]);
+      return ok.length ? pick(ok) : null;
+    } catch (e) { return null; }
   }
 
   _updTrains(dt) {
@@ -904,7 +950,7 @@ export class Traffic {
       }
       if (t.v > vmax) t.v = vmax; else { t.v += 0.9 * dt; if (t.v > vmax) t.v = vmax; }
       const mv = t.v * dt;
-      if (t.ended) { t.over += mv; if (t.over > t.ncars * TRAIN_CAR + 2) this._killTrain(t); continue; }
+      if (t.ended) { t.over += mv; if (t.over > t.ncars * t.clen + 2) this._killTrain(t); continue; }
       t.t += mv;
       let guard = 0;
       while (guard++ < 8) {
@@ -985,8 +1031,9 @@ export class Traffic {
     let nt = 0, nk = 0;
     for (const t of this.trains) {
       if (!t.on) continue;
+      const cl = t.clen, ls = cl / TRAIN_CAR;                              // car length of this formation; the 20 m model is scaled along the track
       for (let k = 0; k < t.ncars; k++) {
-        let d = k * TRAIN_CAR + TRAIN_CAR * 0.5 - t.over; if (d < 0) continue;
+        let d = k * cl + cl * 0.5 - t.over; if (d < 0) continue;
         let j = t.n - 1, avail = t.t;
         while (j >= 0 && d > avail) { d -= avail; j--; if (j >= 0) avail = t.cDir[j] > 0 ? t.cSeg[j].len - t.cA[j] : t.cA[j]; }
         if (j < 0) continue;
@@ -994,10 +1041,10 @@ export class Traffic {
         let s = t.cA[j] + dir * (avail - d); if (s < 0) s = 0; else if (s > seg.len) s = seg.len;
         const i = this._pieceAt(seg, s); this._sample(seg, i, s);
         const hx = seg.dx[i] * dir, hz = seg.dz[i] * dir;
-        wm(ta, nt * 16, this._sx - bx, 0.12, this._sz - bz, hx, hz, 0, 1, 1, 1, 1);
+        wm(ta, nt * 16, this._sx - bx, 0.12, this._sz - bz, hx, hz, 0, 1, 1, 1, ls);
         this._col(tc, nt++, t.col);
-        if (k === 0) { wm(ka, nk * 16, this._sx - bx, 0.12, this._sz - bz, hx, hz, 0, 1, 1, 1, 1); this._col(kc, nk++, t.col); }
-        if (k === t.ncars - 1) { wm(ka, nk * 16, this._sx - bx, 0.12, this._sz - bz, -hx, -hz, 0, 1, 1, 1, 1); this._col(kc, nk++, t.col); }
+        if (k === 0) { wm(ka, nk * 16, this._sx - bx, 0.12, this._sz - bz, hx, hz, 0, 1, 1, 1, ls); this._col(kc, nk++, t.col); }
+        if (k === t.ncars - 1) { wm(ka, nk * 16, this._sx - bx, 0.12, this._sz - bz, -hx, -hz, 0, 1, 1, 1, ls); this._col(kc, nk++, t.col); }
       }
     }
     this.trainMesh.count = nt; this.cabMesh.count = nk;

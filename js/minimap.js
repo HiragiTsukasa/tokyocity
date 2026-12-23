@@ -1,7 +1,11 @@
 // North-up 2D minimap drawn from the active world cells (real roads, water, rails, stations).
-import { CONFIG } from './config.js?v=3';
+// Buildings: where a real PLATEAU model is on screen its own footprint is drawn (from the model's ground-level
+// footprint raster), everywhere else the footprint of the map data. Roads are drawn at the width they have in the
+// world (carriageway + sidewalks of each block), never thinner than a legible line.
+import { CONFIG } from './config.js?v=4';
 const WF = CONFIG.WIDTH_SCALE || 1;
-const R_SMALL = Math.round(170 * WF), R_BIG = Math.round(430 * WF);   // in-game metres from the player to the map edge
+const R_SMALL = Math.round(170 * WF), R_BIG = Math.round(430 * WF);   // metres from the player to the map edge
+const REAL_PX = 1.2;                                                  // metres per pixel of a real-footprint raster
 const COL = {
   void: '#cdc8bb', land: '#ece8de', green: '#cfe4bd', wood: '#bcd8a8', water: '#a5cdea', bldg: '#d6cfc2',
   casing: '#b9b2a4', minor: '#ffffff', mid: '#fff6c9', major: '#ffd98a', motorway: '#f3a96c', path: '#f8f4ea',
@@ -21,7 +25,12 @@ function roadGroup(r) {
     default: return r.cls && /_link$/.test(r.cls) ? 'mid' : (r.width ? 'minor' : null);
   }
 }
-const GROUP_W = { motorway: 13 * WF, major: 14 * WF, mid: 9 * WF, minor: 5.5 * WF, path: 2.6 * WF, rail: 3 * WF };
+const GROUP_W = { motorway: 13 * WF, major: 14 * WF, mid: 9 * WF, minor: 5 * WF, path: 2.6 * WF, rail: 3.8 * WF };   // where a way carries no width
+// the width a way is drawn at: its carriageway plus its sidewalks, to the nearest metre
+function roadWidth(r, g) {
+  const w = (r.width > 0 ? r.width : GROUP_W[g]) + (r.sidewalk > 0 ? r.sidewalk * (r.swSide === 1 ? 1 : 2) : 0);
+  return Math.max(1, Math.round(w));
+}
 
 function ringPath(path, ring, ox, oz) {
   if (!ring || ring.length < 6) return;
@@ -39,6 +48,7 @@ export class Minimap {
     this.big = false;
     this.bearing = 0;            // player heading as compass bearing (0 = north, clockwise)
     this._cache = new Map();     // cell.key -> prepared paths
+    this._real = new Map();      // PLATEAU tile key -> { rev, cv, x0, z0, w, h }: footprint raster of the real models
     this._hooked = false;
     this._dirty = true;
     this._lastT = -1; this._lx = 1e9; this._lz = 1e9; this._lb = 0; this._lcb = 0;
@@ -77,10 +87,7 @@ export class Minimap {
         ringPath(e[k], g.ring, ox, oz);
       }
     }
-    if (cell.buildings && cell.buildings.length) {
-      e.bldg = new Path2D();
-      for (const b of cell.buildings) { ringPath(e.bldg, b.ring, ox, oz); if (b.holes) for (const h of b.holes) ringPath(e.bldg, h, ox, oz); }
-    }
+    this._buildings(e, cell);
     if (cell.roads) {
       for (const r of cell.roads) {
         if (r.tunnel) continue;
@@ -88,13 +95,53 @@ export class Minimap {
         if (!g) continue;
         const p = r.pts;
         if (!p || p.length < 4) continue;
-        const set = r.bridge && g !== 'rail' ? e.bridges : e.roads;
-        const path = set[g] || (set[g] = new Path2D());
+        let path;
+        if (g === 'rail') path = e.roads.rail || (e.roads.rail = new Path2D());
+        else {                                         // one path per colour group and width
+          const set = r.bridge ? e.bridges : e.roads, byW = set[g] || (set[g] = new Map()), w = roadWidth(r, g);
+          path = byW.get(w);
+          if (!path) byW.set(w, path = new Path2D());
+        }
         path.moveTo(p[0] - ox, p[1] - oz);
         for (let i = 2; i < p.length; i += 2) path.lineTo(p[i] - ox, p[i + 1] - oz);
       }
     }
     this._cache.set(cell.key, e);
+    return e;
+  }
+  // footprints of the map data, without the buildings that a real model has replaced on screen (see js/plateau.js)
+  _buildings(e, cell) {
+    e.rev = cell.plateauRev | 0; e.bldg = null;
+    if (!cell.buildings || !cell.buildings.length) return;
+    const path = new Path2D();
+    let any = false;
+    for (const b of cell.buildings) {
+      if (b.hidden) continue;
+      any = true;
+      ringPath(path, b.ring, e.ox, e.oz);
+      if (b.holes) for (const h of b.holes) ringPath(path, h, e.ox, e.oz);
+    }
+    if (any) e.bldg = path;
+  }
+  // The ground-level footprint of the real models of one PLATEAU tile as a small picture (REAL_PX metres per pixel,
+  // partly covered pixels are translucent). Roofs that are open below (arcades, platform sheds) are not part of it.
+  _realTile(t) {
+    const h = t.hm, rev = t.mapRev | 0;
+    let e = this._real.get(t.key);
+    if (e && e.rev === rev && e.hm === h) return e;
+    const st = Math.max(1, Math.round(REAL_PX / h.res)), w = Math.ceil(h.nx / st), hg = Math.ceil(h.nz / st), d = h.data;
+    const cv = e && e.cv.width === w && e.cv.height === hg ? e.cv : document.createElement('canvas');
+    cv.width = w; cv.height = hg;
+    const c2 = cv.getContext('2d'), img = c2.createImageData(w, hg), D = img.data;
+    const cr = parseInt(COL.bldg.slice(1, 3), 16), cg = parseInt(COL.bldg.slice(3, 5), 16), cb = parseInt(COL.bldg.slice(5, 7), 16), k = 255 / (st * st);
+    for (let r = 0; r < h.nz; r++) {
+      const row = (r / st | 0) * w, o = r * h.nx;
+      for (let c = 0; c < h.nx; c++) if (d[o + c] & 32768) D[(row + (c / st | 0)) * 4 + 3] += k;
+    }
+    for (let i = 0; i < D.length; i += 4) if (D[i + 3]) { D[i] = cr; D[i + 1] = cg; D[i + 2] = cb; }
+    c2.putImageData(img, 0, 0);
+    e = { rev, hm: h, cv, x0: h.x0, z0: h.z0, w: w * st * h.res, h: hg * st * h.res };
+    this._real.set(t.key, e);
     return e;
   }
 
@@ -135,8 +182,23 @@ export class Minimap {
     if (world.cells && world.cells.forEach) {
       world.cells.forEach((c) => {
         if (c.x1 < px - R || c.x0 > px + R || c.z1 < pz - R || c.z0 > pz + R) return;
-        cells.push(this._cache.get(c.key) || this._build(c));
+        let e = this._cache.get(c.key);
+        if (!e) e = this._build(c); else if (e.rev !== (c.plateauRev | 0)) this._buildings(e, c);
+        cells.push(e);
       });
+    }
+    // real models on screen
+    const real = [], shown = G.plateau && G.plateau.mapTiles ? G.plateau.mapTiles() : null;
+    if (shown && shown.length) {
+      for (const t of shown) {
+        const h = t.hm;
+        if (!h || h.x0 > px + R || h.x0 + h.nx * h.res < px - R || h.z0 > pz + R || h.z0 + h.nz * h.res < pz - R) continue;
+        real.push(this._realTile(t));
+      }
+    }
+    if (this._real.size > (shown ? shown.length : 0)) {          // rasters of tiles that have left the screen
+      const keep = new Set(); if (shown) for (const t of shown) keep.add(t.key);
+      for (const key of this._real.keys()) if (!keep.has(key)) this._real.delete(key);
     }
     const T = (e) => ctx.setTransform(sc, 0, 0, sc, size / 2 + (e.ox - px) * sc, size / 2 + (e.oz - pz) * sc);
 
@@ -148,15 +210,25 @@ export class Minimap {
     }
     ctx.fillStyle = COL.bldg;
     for (const e of cells) if (e.bldg) { T(e); ctx.fill(e.bldg, 'evenodd'); }
+    if (real.length) {
+      ctx.setTransform(sc, 0, 0, sc, size / 2 - px * sc, size / 2 - pz * sc);
+      ctx.imageSmoothingEnabled = true;
+      for (const e of real) ctx.drawImage(e.cv, e.x0, e.z0, e.w, e.h);
+    }
 
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const minW = (cssPx) => cssPx * u / sc;         // metres that equal `cssPx` on screen
     const strokeSet = (key, casing) => {
       for (const g of ROAD_ORDER) {
-        const w = Math.max(GROUP_W[g], minW(g === 'path' ? 0.9 : g === 'minor' ? 1.5 : 2.4));
-        if (casing) { if (g === 'path') continue; ctx.strokeStyle = COL.casing; ctx.lineWidth = w + minW(1.4); }
-        else { ctx.strokeStyle = COL[g]; ctx.lineWidth = w; }
-        for (const e of cells) { const p = e[key][g]; if (p) { T(e); ctx.stroke(p); } }
+        if (casing && g === 'path') continue;
+        const floor = minW(g === 'path' ? 0.9 : g === 'minor' ? 1.5 : 2.4), edge = casing ? minW(1.4) : 0;
+        ctx.strokeStyle = casing ? COL.casing : COL[g];
+        for (const e of cells) {
+          const byW = e[key][g];
+          if (!byW) continue;
+          T(e);
+          for (const [w, p] of byW) { ctx.lineWidth = Math.max(w, floor) + edge; ctx.stroke(p); }
+        }
       }
     };
     strokeSet('roads', true); strokeSet('roads', false);

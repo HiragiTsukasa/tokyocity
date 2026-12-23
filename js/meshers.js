@@ -8,11 +8,11 @@
 //   elevated expressway decks                     0–1 draw call
 // All vertex data is local to the cell centre (cell.group sits at the centre).
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=3';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=3';
+import { CONFIG } from './config.js?v=4';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=4';
 
-// The map layout is compressed (CONFIG.WORLD_SCALE): footprint areas and building heights arrive scaled, so the
-// heuristics below that reason about real buildings convert back with these factors; WF follows the road widths.
+// The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
+// below, which reason about real buildings and real lane widths, stay right if the layout is ever compressed.
 const AREAL = 1 / (CONFIG.WORLD_SCALE * CONFIG.WORLD_SCALE), HREAL = 1 / CONFIG.HEIGHT_SCALE, WF = CONFIG.WIDTH_SCALE;
 
 // ---------------------------------------------------------------------------------------------
@@ -823,6 +823,7 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell) {
   if (gable) eave = Math.max(2.6, h - Math.min(2.4, Math.max(0.9, Math.min(l0, l1) * 0.24)));
   const wallTop = gable ? eave : h;
   const floors = Math.max(1, Math.round((wallTop - y0) / floorH)), v0 = y0 > 0.5 ? 1 : 0;
+  const slab = y0 > 0.5 && wallTop - y0 < floorH * 0.6;   // a deck, beam or gantry thinner than a storey has no row of windows
   const rings = b.holes.length ? [ring].concat(b.holes) : null;
   const nr = rings ? rings.length : 1;
   // a detached house has one front door: only its longest wall gets the ground-floor (door) layer
@@ -842,7 +843,7 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell) {
       const nx = dz / len, nz = -dx / len; // outward for MVT ring orientation (outer cw / holes ccw in x-east z-south)
       const lax = ax - ox, laz = az - oz, lbx = bx - ox, lbz = bz - oz;
       let st = style, u1 = Math.max(1, Math.round(len / bayW)), va = v0, vb = v0 + floors;
-      if (len < bayW * 0.55) { st = -1; u1 = len / PLAIN_PERIOD; va = y0 / PLAIN_PERIOD; vb = wallTop / PLAIN_PERIOD; } // short return: plain wall
+      if (slab || len < bayW * 0.55) { st = -1; u1 = len / PLAIN_PERIOD; va = y0 / PLAIN_PERIOD; vb = wallTop / PLAIN_PERIOD; } // short return: plain wall
       else if (house && (ri > 0 || i !== doorEdge)) { va = 1; vb = 1 + floors; }
       const b0 = g.vf(lax, y0, laz, nx, 0, nz, tr, tg, tbl, 0, va, st), b1 = g.vf(lbx, y0, lbz, nx, 0, nz, tr, tg, tbl, u1, va, st);
       const t1 = g.vf(lbx, wallTop, lbz, nx, 0, nz, tr, tg, tbl, u1, vb, st), t0 = g.vf(lax, wallTop, laz, nx, 0, nz, tr, tg, tbl, 0, vb, st);
@@ -985,22 +986,24 @@ function buildRoad(g, ge, rd, cell) {
     if (rd.width >= 4.4 * WF && rd.sub !== 'alley') { paint(g, n, hw - 0.5, 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); paint(g, n, -(hw - 0.5), 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); }
     return;
   }
-  // edge lines
+  // The markings follow the carriageway this block really has (the tile worker fits it between the frontages), not
+  // the class: one lane per ≈ 3 m of width, as on real Japanese streets (lanes are 3.0–3.25 m, 2.75 m at the least).
+  if (rd.width < 4.4 * WF) return;                       // a single-track lane carries no lines
   paint(g, n, hw - 0.35, 0.15, 6, 0, Y_MARK, C.white, jx, ox, oz);
   paint(g, n, -(hw - 0.35), 0.15, 6, 0, Y_MARK, C.white, jx, ox, oz);
   if (rd.oneway) {
-    if (rd.width >= 6.4 * WF) {
-      const lanes = rd.width >= 9 * WF ? 3 : 2, lw = (rd.width - 0.7) / lanes;
-      for (let l = 1; l < lanes; l++) paint(g, n, -rd.width / 2 + 0.35 + lw * l, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
+    const lanes = Math.min(6, Math.max(1, Math.floor((rd.width - 0.45 * WF) / (3 * WF)))), lw = (rd.width - 0.7) / lanes;
+    for (let l = 1; l < lanes; l++) paint(g, n, -hw + 0.35 + lw * l, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
+  } else if (rd.width >= 5.5 * WF) {                     // two lanes of 2.75 m: room for a centre line
+    const per = Math.min(4, Math.max(1, Math.floor((hw - 0.2 * WF) / (2.9 * WF))));   // lanes per direction
+    if (per > 1) paint(g, n, 0, 0.18, 6, 0, Y_MARK, C.yellow, jx, ox, oz);
+    else if (cls === 'tertiary') paint(g, n, 0, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
+    else paint(g, n, 0, 0.16, 6, 0, Y_MARK, C.yellow, jx, ox, oz);
+    for (let l = 1; l < per; l++) {
+      const o = (hw - 0.35) * l / per;
+      paint(g, n, o, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
+      paint(g, n, -o, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
     }
-  } else if (cls === 'tertiary') {
-    paint(g, n, 0, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
-  } else if (cls === 'secondary') {
-    paint(g, n, 0, 0.16, 6, 0, Y_MARK, C.yellow, jx, ox, oz);
-  } else {
-    paint(g, n, 0, 0.18, 6, 0, Y_MARK, C.yellow, jx, ox, oz);
-    paint(g, n, hw * 0.5, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
-    paint(g, n, -hw * 0.5, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
   }
   if (rd.bridge && cell.water.length) buildParapets(g, rd, cell, n, hw);
 }
