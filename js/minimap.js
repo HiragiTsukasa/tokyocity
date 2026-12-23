@@ -1,5 +1,5 @@
 // North-up 2D minimap drawn from the active world cells (real roads, water, rails, stations).
-import { CONFIG } from './config.js?v=2';
+import { CONFIG } from './config.js?v=3';
 const WF = CONFIG.WIDTH_SCALE || 1;
 const R_SMALL = Math.round(170 * WF), R_BIG = Math.round(430 * WF);   // in-game metres from the player to the map edge
 const COL = {

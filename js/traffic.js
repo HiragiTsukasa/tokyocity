@@ -2,7 +2,7 @@
 // sidewalks / footpaths, and trains on surface rail lines. Everything is driven by the road data of
 // the currently loaded cells (G.world.cells) and rendered with 9 InstancedMeshes in one re-based Group.
 import * as THREE from '../lib/three.module.min.js';
-import { QUALITY, CONFIG } from './config.js?v=2';
+import { QUALITY, CONFIG } from './config.js?v=3';
 const WF = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): lane thresholds follow
 
 // ---------------------------------------------------------------- constants

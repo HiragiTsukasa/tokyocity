@@ -1,5 +1,5 @@
-// Persistent progress (localStorage): visited station / landmark ids, last position, quality.
-import { CONFIG, QUALITY } from './config.js?v=2';
+// Persistent progress (localStorage): visited station / landmark ids, last position, quality, real-building switch.
+import { CONFIG, QUALITY } from './config.js?v=3';
 
 export class Save {
   constructor(G) {
@@ -10,6 +10,8 @@ export class Save {
     this.landmarks = new Set();
     this.pos = null;          // {lon, lat, heading, label}
     this.quality = null;      // 'low' | 'mid' | 'high' | null (= automatic)
+    this.plateau = true;      // real building models (PLATEAU) on / off
+    this.plateauLite = null;  // their data saver: true | false | null (= automatic: on for metered connections)
     this.existed = false;     // a save with a position was found at boot
     this._dirty = false;
     this._last = 0;
@@ -33,6 +35,8 @@ export class Save {
         this.existed = true;
       }
       if (typeof d.quality === 'string' && QUALITY[d.quality]) this.quality = d.quality;
+      if (d.plateau === false) this.plateau = false;
+      if (typeof d.plateauLite === 'boolean') this.plateauLite = d.plateauLite;
     } catch (e) { /* corrupt or unavailable storage: start fresh */ }
   }
 
@@ -43,6 +47,8 @@ export class Save {
   visitLandmark(id) { if (this.landmarks.has(id)) return false; this.landmarks.add(id); this._dirty = true; this.flush(); return true; }
 
   setQuality(name) { if (QUALITY[name]) { this.quality = name; this._dirty = true; this.flush(); } }
+  setPlateau(on) { this.plateau = !!on; this._dirty = true; this.flush(); }
+  setPlateauLite(on) { this.plateauLite = !!on; this._dirty = true; this.flush(); }
 
   /** Remember the current position (cheap; written to storage at most every few seconds). */
   setPos(lon, lat, heading, label) {
@@ -65,6 +71,8 @@ export class Save {
         landmarks: [...this.landmarks],
         pos: this.pos ? { lon: +this.pos.lon.toFixed(6), lat: +this.pos.lat.toFixed(6), heading: +(+this.pos.heading).toFixed(3), label: this.pos.label || '' } : null,
         quality: this.quality,
+        plateau: this.plateau,
+        plateauLite: this.plateauLite,
       }));
     } catch (e) { /* storage full / private mode: progress simply is not persisted */ }
   }

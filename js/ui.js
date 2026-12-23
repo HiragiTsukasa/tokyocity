@@ -1,9 +1,9 @@
 // UI: HUD (place name, station hint, minimap, compass, buttons), menus (fast travel, help, quality, credits),
 // train boarding flow, loading / error overlays, toasts.
-import { CONFIG, QUALITY, setQuality } from './config.js?v=2';
-import { worldToLonLat } from './geo.js?v=2';
-import { Minimap } from './minimap.js?v=2';
-import { TrainRide } from './trainride.js?v=2';
+import { CONFIG, QUALITY, setQuality } from './config.js?v=3';
+import { worldToLonLat } from './geo.js?v=3';
+import { Minimap } from './minimap.js?v=3';
+import { TrainRide } from './trainride.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -67,7 +67,7 @@ export class UI {
       mmWrap: $('minimap-wrap'), mm: $('minimap'), rose: $('compass-rose'),
       btnMenu: $('btn-menu'), btnRun: $('btn-run'), btnBoard: $('btn-board'), boardName: $('board-name'),
       loading: $('loading-pill'), fail: $('fail-banner'), failRetry: $('btn-fail-retry'), toasts: $('toasts'),
-      menu: $('menu'), travelFilter: $('travel-filter'), travelList: $('travel-list'), travelCount: $('travel-count'), travelClear: $('travel-clear'), qNote: $('quality-note'),
+      menu: $('menu'), travelFilter: $('travel-filter'), travelList: $('travel-list'), travelCount: $('travel-count'), travelClear: $('travel-clear'), qNote: $('quality-note'), plateauToggle: $('plateau-toggle'), plateauLite: $('plateau-lite'), plateauNote: $('plateau-note'),
       train: $('train'), trainTitle: $('train-title'), trainSub: $('train-sub'), trainBody: $('train-body'), trainBack: $('train-back'),
       ride: $('ride'), rideCanvas: $('ride-canvas'), skip: $('btn-skip'), fade: $('fade'),
       title: $('title'), bootMsg: $('boot-msg'), bootFill: $('boot-fill'), bootStatus: $('boot-status'), startBtns: $('start-btns'),
@@ -90,6 +90,7 @@ export class UI {
     this._arrival = null;       // {station, x, z}: spot where a trip ended; boarding always works around it
     this._v = null;
     this.onQuality = null;      // set by main: (name) => void, applies renderer-side changes
+    this.onPlateau = null;      // set by main: (on) => void, switches the real building models
 
     this._bind();
   }
@@ -99,12 +100,14 @@ export class UI {
     const d = this.d;
     d.btnMenu.addEventListener('click', () => this.openMenu());
     d.btnBoard.addEventListener('click', () => this.openTrain());
-    d.failRetry.addEventListener('click', () => { const w = this.G.world; if (w && w.retry) w.retry(); d.fail.classList.add('hidden'); this._failShownAt = performance.now(); });
+    d.failRetry.addEventListener('click', () => { const w = this.G.world; if (w && w.retry) w.retry(); if (this.G.plateau) this.G.plateau.retry(); d.fail.classList.add('hidden'); this._failShownAt = performance.now(); });
     for (const ov of [d.menu, d.train]) {
       ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) this.closeAll(); });
     }
     d.menu.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => this._tab(t.dataset.tab)));
-    d.menu.querySelectorAll('.qbtn').forEach((b) => b.addEventListener('click', () => this._setQuality(b.dataset.q)));
+    d.menu.querySelectorAll('.qbtn[data-q]').forEach((b) => b.addEventListener('click', () => this._setQuality(b.dataset.q)));
+    if (d.plateauToggle) d.plateauToggle.addEventListener('click', () => this._setPlateau(d.plateauToggle.getAttribute('aria-checked') !== 'true'));
+    if (d.plateauLite) d.plateauLite.addEventListener('click', () => this._setPlateauLite(d.plateauLite.getAttribute('aria-checked') !== 'true'));
     d.travelFilter.addEventListener('input', () => { this._renderTravel(); d.menu.querySelector('.sheet-body').scrollTop = 0; });
     d.travelList.addEventListener('click', (e) => this._travelClick(e));
     if (d.travelClear) d.travelClear.addEventListener('click', () => { d.travelFilter.value = ''; this._renderTravel(); d.travelFilter.focus(); });
@@ -232,7 +235,7 @@ export class UI {
           if (p && p.then) p.then(ok, ng);
         });
       } catch (e) { err = e; }
-      if (!err) return true;
+      if (!err) { if (G.plateau && !opts.noSettle) await G.plateau.whenSettled(x, z); return true; }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const choice = await this.showError(
         offline ? 'インターネットに接続されていないようです。接続を確認して、もう一度お試しください。'
@@ -549,9 +552,39 @@ export class UI {
 
   _markQuality() {
     const cur = CONFIG.quality;
-    this.d.menu.querySelectorAll('.qbtn').forEach((b) => b.classList.toggle('on', b.dataset.q === cur));
+    this.d.menu.querySelectorAll('.qbtn[data-q]').forEach((b) => b.classList.toggle('on', b.dataset.q === cur));
+    const sv = this.G.save, pt = this.d.plateauToggle;
+    const pl = this.G.plateau, on = pl ? pl.enabled : !sv || sv.plateau !== false;
+    if (pt) { pt.setAttribute('aria-checked', on ? 'true' : 'false'); pt.classList.toggle('on', on); }
+    const lt = this.d.plateauLite;
+    if (lt) { const lite = !!(pl && pl.lite); lt.setAttribute('aria-checked', lite ? 'true' : 'false'); lt.classList.toggle('on', lite); lt.disabled = !on; }
+    this._plateauNote();
     const q = CONFIG.q;
     this.d.qNote.textContent = `現在の設定：描画距離 約 ${q.viewRadius} m ／ 影 ${q.shadow ? 'あり' : 'なし'} ／ 車 ${q.cars} 台・歩行者 ${q.peds} 人まで`;
+  }
+
+  _setPlateau(on) {
+    const G = this.G;
+    if (G.save) G.save.setPlateau(on);
+    if (this.onPlateau) this.onPlateau(on);
+    this._markQuality();
+    this.toast(on ? '実在建物（PLATEAU）をオンにしました' : '実在建物（PLATEAU）をオフにしました', on ? '現在地のまわりから順に読み込みます' : '地図から生成した建物を表示します');
+  }
+
+  _setPlateauLite(on) {
+    const G = this.G;
+    if (G.save) G.save.setPlateauLite(on);
+    if (G.plateau) G.plateau.setLite(on);
+    this._markQuality();
+    this.toast(on ? '通信量の節約をオンにしました' : '通信量の節約をオフにしました', on ? '写真はすぐ近くの建物だけ読み込みます' : 'まわりの建物も写真つきで読み込みます');
+  }
+  // how much the real buildings have downloaded since the page was opened
+  _plateauNote() {
+    const el = this.d.plateauNote, pl = this.G.plateau;
+    if (!el) return;
+    const mb = pl ? pl.stats.netBytes / 1048576 : 0;
+    const txt = pl && pl.enabled ? `実在建物の通信量（今回）：約 ${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB` : '実在建物はオフです';
+    if (txt !== this._plNote) { this._plNote = txt; el.textContent = txt; }
   }
 
   _setQuality(name) {
@@ -916,6 +949,7 @@ export class UI {
     } else if (!st || !st.failed) d.fail.classList.add('hidden');
 
     this._acc += dt;
+    if (!d.menu.classList.contains('hidden') && (this._plT = (this._plT || 0) + dt) > 1) { this._plT = 0; this._plateauNote(); }
     if (this._acc < 0.5) return;
     this._acc = 0;
     if (G.paused && !this._open) return;

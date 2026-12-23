@@ -4,9 +4,9 @@
 //  - cells are built up to viewRadius+48 m, hidden once fully inside the fog, disposed beyond viewRadius+150 m
 //  - collision queries run against a per-cell spatial hash of building footprints (+ water areas, track-side fences)
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=2';
-import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=2';
-import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=2';
+import { CONFIG } from './config.js?v=3';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=3';
+import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=3';
 
 const K = CONFIG.CELLS;
 const KEYM = 1048576;
@@ -17,6 +17,7 @@ const PREFETCH = 48;       // cells are requested this far beyond the view radiu
 const GATE_SLACK = 40;     // … and the walk gate only waits for neighbours this far inside it
 const TILE_AHEAD = 220;    // tiles are downloaded this far beyond the view radius (a z14 tile is ≈ 1470 m × WORLD_SCALE wide)
 const WS = CONFIG.WORLD_SCALE;
+const WALL_R = 0.1;        // half thickness of an extra wall line (m)
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
@@ -68,6 +69,8 @@ export class World {
     this._tmp = { x: 0, z: 0 };
     this._hint = { x: 0, z: 0, until: 0 };   // last point a failed isReadyAt() asked about
     this._scanG = { gx: 1e9, gy: 1e9 };
+    this._walls = new Map();           // extra wall lines (see setWalls)
+    this._solid = null; this._escape = null; this._open = null;   // real building models (see setSolid)
   }
 
   // ------------------------------------------------------------------ public API
@@ -138,7 +141,7 @@ export class World {
           const bi = bz * col.nx + bx;
           for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
             const b = cell.buildings[col.items[k]];
-            if (b._q === qid) continue;
+            if (b._q === qid || b.pass) continue;   // (pass: a real model stands in its place and brings its own collision)
             b._q = qid;
             if (px + r < b._x0 || px - r > b._x1 || pz + r < b._z0 || pz - r > b._z1) continue;
             const res = this._probe(b, cell.tileRect, px, pz);
@@ -159,7 +162,13 @@ export class World {
       }
       const f = this._fencePush(px, pz, r);
       if (f) { px = f.x; pz = f.z; moved = true; }
+      if (this._walls.size && !(this._open && this._open(px, pz))) { const w = this._wallPush(px, pz, r); if (w) { px = w.x; pz = w.z; moved = true; } }
       if (!moved) break;
+    }
+    // well inside a real building model (arrived there, or the model appeared around this spot): out to open ground
+    if (this._solid && this._solid(px, pz)) {
+      const e = this._escape(px, pz);
+      if (e) { px = e.x; pz = e.z; const w2 = this._walls.size ? this._wallPush(px, pz, r) : null; if (w2) { px = w2.x; pz = w2.z; } }
     }
     const w = this._waterPush(px, pz);
     if (w) { px = w.x; pz = w.z; }
@@ -179,6 +188,35 @@ export class World {
         const bi = bz * col.nx + bx;
         for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
           const b = cell.buildings[col.items[k]];
+          if (b._q === qid || b.pass) continue;
+          b._q = qid;
+          if (x + r < b._x0 || x - r > b._x1 || z + r < b._z0 || z - r > b._z1) continue;
+          const res = this._probe(b, cell.tileRect, x, z);
+          if (res.inside || res.d < r) return true;
+        }
+      }
+    }
+    if (this._walls.size && !(this._open && this._open(x, z)) && this._wallPush(x, z, r, true)) return true;
+    if (this._solid && this._solid(x, z)) return true;
+    if (water && this._inOpenWater(x, z)) return true;
+    return false;
+  }
+
+  /** The built cell containing (x,z), or null. */
+  cellAt(x, z) { return this._cellAt(x, z); }
+  /** True if (x,z) lies inside a solid building footprint of the map data (shown or hidden), or within r of one of its walls. */
+  inFootprint(x, z, r) {
+    r = r || 0;
+    const qid = ++this._qid;
+    for (const cell of this.cells.values()) {
+      const col = cell._col;
+      if (!col || x + r < col.x0 || x - r > col.x1 || z + r < col.z0 || z - r > col.z1) continue;
+      const bx0 = Math.max(0, Math.floor((x - r - col.x0) / BUCKET)), bx1 = Math.min(col.nx - 1, Math.floor((x + r - col.x0) / BUCKET));
+      const bz0 = Math.max(0, Math.floor((z - r - col.z0) / BUCKET)), bz1 = Math.min(col.nz - 1, Math.floor((z + r - col.z0) / BUCKET));
+      for (let bz = bz0; bz <= bz1; bz++) for (let bx = bx0; bx <= bx1; bx++) {
+        const bi = bz * col.nx + bx;
+        for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
+          const b = cell.buildings[col.items[k]];
           if (b._q === qid) continue;
           b._q = qid;
           if (x + r < b._x0 || x - r > b._x1 || z + r < b._z0 || z - r > b._z1) continue;
@@ -187,8 +225,49 @@ export class World {
         }
       }
     }
-    if (water && this._inOpenWater(x, z)) return true;
     return false;
+  }
+
+  /**
+   * Real building models: solid(x,z) → true well inside one, escape(x,z) → nearest open ground {x,z}|null,
+   * open(x,z) → true where a model is only a roof over a street or tracks (its wall lines do not count there).
+   * Used by collide / isBlocked in addition to the wall lines below.
+   */
+  setSolid(solid, escape, open) { this._solid = solid || null; this._escape = escape || null; this._open = open || null; }
+  /**
+   * Extra walls: ground-level wall lines of the real building models on screen, so that nobody walks through them
+   * (the generated buildings they replace are marked `pass` and stop blocking). set = { x0,z0,x1,z1 (world bounds), ox, oz, items: Float64Array [x0,z0,x1,z1,first,count]×n
+   * (world bounds of one building + its range in segs), segs: Float32Array [x0,z0,x1,z1]×m relative to ox/oz }; null removes.
+   */
+  setWalls(key, set) { if (set && set.items.length) this._walls.set(key, set); else this._walls.delete(key); }
+  // pushes a circle off the extra walls it overlaps; returns the corrected point or null (test = only report a hit)
+  _wallPush(x, z, r, test) {
+    const rr = r + WALL_R;
+    let hit = false, px = x, pz = z;
+    for (const w of this._walls.values()) {
+      if (px + rr < w.x0 || px - rr > w.x1 || pz + rr < w.z0 || pz - rr > w.z1) continue;
+      const it = w.items, sg = w.segs, lx = px - w.ox, lz = pz - w.oz;
+      let qx = lx, qz = lz;
+      for (let i = 0; i < it.length; i += 6) {
+        if (px + rr < it[i] || px - rr > it[i + 2] || pz + rr < it[i + 1] || pz - rr > it[i + 3]) continue;
+        for (let k = it[i + 4] * 4, e = k + it[i + 5] * 4; k < e; k += 4) {
+          const ax = sg[k], az = sg[k + 1], ex = sg[k + 2] - ax, ez = sg[k + 3] - az, l2 = ex * ex + ez * ez;
+          let t = l2 > 0 ? ((qx - ax) * ex + (qz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const cx = ax + ex * t, cz = az + ez * t;
+          let ox = qx - cx, oz = qz - cz, d = Math.sqrt(ox * ox + oz * oz);
+          if (d >= rr) continue;
+          if (test) return true;
+          if (d < 1e-5) { const l = Math.sqrt(l2) || 1; ox = ez / l; oz = -ex / l; d = 1; }
+          qx = cx + ox / d * (rr + 0.002); qz = cz + oz / d * (rr + 0.002);
+          hit = true;
+        }
+      }
+      px = qx + w.ox; pz = qz + w.oz;
+    }
+    if (!hit) return null;
+    const out = this._wp || (this._wp = { x: 0, z: 0 });
+    out.x = px; out.z = pz;
+    return out;
   }
 
   /** Nearest free point on a walkable road/path of the loaded cells (kerb side where the road has a sidewalk). */
@@ -660,7 +739,7 @@ export class World {
     if (this._workerMode !== 'none') return;
     const init = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE };
     try {
-      const w = new Worker(new URL('./tileworker.js?v=2', import.meta.url));
+      const w = new Worker(new URL('./tileworker.js?v=3', import.meta.url));
       w.onmessage = (e) => this._onTile(e.data);
       w.onerror = (e) => {
         // the worker script could not be started: run the same pipeline on the main thread instead
@@ -682,8 +761,8 @@ export class World {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=2', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=2'),
+      fetch(new URL('./tileworker.js?v=3', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=3'),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT;
       new Function('self', src)(fake);

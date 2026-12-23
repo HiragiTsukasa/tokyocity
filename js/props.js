@@ -3,8 +3,8 @@
 // street lamps, vending machines, shop signs (real POI names), guard rails / hedges,
 // bus stops, post boxes and station name signs (real station names + line colours).
 import * as THREE from '../lib/three.module.min.js';
-import { lonLatToWorld } from './geo.js?v=2';
-import { CONFIG } from './config.js?v=2';
+import { lonLatToWorld } from './geo.js?v=3';
+import { CONFIG } from './config.js?v=3';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";
@@ -776,6 +776,27 @@ export class Props {
     });
   }
 
+  /** Ask for the props of a cell to be generated again (the real buildings on screen there have changed). */
+  regenerate(cell) {
+    if (!cell || !this.recs.has(cell.key) || this.queue.indexOf(cell) >= 0) return;
+    if (this._job && this._job.cell === cell) this._abortJob();
+    this.queue.push(cell);
+  }
+  // A wall-mounted item on a building that is drawn as a real model: move the mounting point from the map outline onto
+  // the model's own wall and take the model's height there (wl.rh). false = the model has no matching wall nearby.
+  _realWall(wl) {
+    const pl = this.G.plateau;
+    if (!pl || !pl.wallNear) return false;
+    const r = pl.wallNear(wl.x, wl.z, wl.nx, wl.nz, 3);
+    if (!r) return false;
+    const flip = r.ex * wl.ex + r.ez * wl.ez < 0;
+    wl.x = r.x; wl.z = r.z; wl.nx = r.nx; wl.nz = r.nz; wl.ex = flip ? -r.ex : r.ex; wl.ez = flip ? -r.ez : r.ez;
+    if (r.t0 + r.t1 >= 2) { wl.t0 = flip ? r.t1 : r.t0; wl.t1 = flip ? r.t0 : r.t1; }
+    else { wl.t0 = Math.min(wl.t0, 1.2); wl.t1 = Math.min(wl.t1, 1.2); }   // a finely divided wall: stay close to the found point
+    wl.rh = r.top;
+    return true;
+  }
+
   _tab(cell) {
     let t = this.tabs.get(cell.key);
     if (!t) { t = roadTable(cell); this.tabs.set(cell.key, t); }
@@ -814,6 +835,7 @@ export class Props {
     W.reset(ox, oz);
     const rec = { cell, group: new THREE.Group(), geos: [], mats: [], texs: [], dens, occ: null, signs: null, seen: null };
     rec.group.name = 'props';
+    cell._propRev = cell.plateauRev | 0;   // which real buildings were on screen when the wall-mounted items were placed
     job.rec = rec;
     const nodes = cell.nodes || [], pois = cell.pois || [], greens = cell.green || [];
 
@@ -1046,7 +1068,7 @@ export class Props {
             }
             if (h < 0.62) {                             // service drop to the nearest house
               const wl = nearestWall(px, pz, 13);
-              if (wl && wl.d > 1) W.wire(px, 7.2, pz, wl.x, Math.min(wl.b.h - 0.2, 6.2), wl.z, 0.25);
+              if (wl && wl.d > 1 && (!wl.b.hidden || this._realWall(wl))) W.wire(px, 7.2, pz, wl.x, Math.min((wl.rh || wl.b.h) - 0.2, 6.2), wl.z, 0.25);
             }
             prev = prev || {}; prev.x = px; prev.z = pz; prev.nx = nx; prev.nz = nz;
           });
@@ -1189,8 +1211,9 @@ export class Props {
       let wl = null;
       if (inB) { if (nr) wl = exitWall(inB, p.x, p.z, rx, rz); if (!wl) { const o = { x: 0, z: 0, nx: 0, nz: 0, ex: 1, ez: 0, t0: 0, t1: 0, b: null, d: 0 }; wallOnRing(inB, p.x, p.z, Infinity, o); if (o.b) wl = orient(o); } }
       else wl = nearestWall(p.x, p.z, 12, true);
+      if (wl && wl.b && wl.b.hidden && !this._realWall(wl)) continue;   // the real model has no wall there to mount on
       if (wl && wl.b) {
-        const b = wl.b, bh = b.h || 3, edge = wl.t0 + wl.t1;
+        const b = wl.b, bh = wl.rh || b.h || 3, edge = wl.t0 + wl.t1;
         const vertical = nch <= 9 && nch >= 2 && bh >= 5.5 && (c.h < 0.3 || edge < 2.2);
         if (vertical) {
           const estH = Math.min(2.5, nch * 0.46 + 0.3);
@@ -1462,12 +1485,12 @@ export class Props {
     if (best) return best;
     // no room on the ground: a name board on the nearest solid wall
     const wl = q.nearestWall(a.x, a.z, 32, true);
-    if (!wl || !wl.b || wl.b.h < 4.6) return null;
+    if (!wl || !wl.b || (wl.b.hidden && !this._realWall(wl)) || (wl.rh || wl.b.h) < 4.6) return null;
     const edge = wl.t0 + wl.t1, w = Math.min(3.2, edge - 0.3), h = w / 2;
     if (w < 1.8) return null;
     let sh = 0;
     if (wl.t0 < w / 2 + 0.15) sh = w / 2 + 0.15 - wl.t0; else if (wl.t1 < w / 2 + 0.15) sh = -(w / 2 + 0.15 - wl.t1);
-    const x = wl.x + wl.ex * sh, z = wl.z + wl.ez * sh, top = wl.b.h - 0.1;
+    const x = wl.x + wl.ex * sh, z = wl.z + wl.ez * sh, top = (wl.rh || wl.b.h) - 0.1;
     let y = Math.min(3.7, top - h / 2);
     const signs = [];
     this.recs.forEach(r => { if (r.signs && r.signs.length) signs.push(r.signs); });

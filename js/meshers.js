@@ -8,8 +8,8 @@
 //   elevated expressway decks                     0–1 draw call
 // All vertex data is local to the cell centre (cell.group sits at the centre).
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=2';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=2';
+import { CONFIG } from './config.js?v=3';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=3';
 
 // The map layout is compressed (CONFIG.WORLD_SCALE): footprint areas and building heights arrive scaled, so the
 // heuristics below that reason about real buildings convert back with these factors; WF follows the road widths.
@@ -1334,11 +1334,42 @@ export function* buildCellMeshes(cell) {
   // ---- buildings
   const gb = new GB(true, 8192), tb = cell.tileRect, urban = isUrbanCore(cell);
   for (let i = 0; i < cell.buildings.length; i++) {
-    buildBuilding(gb, cell.buildings[i], ox, oz, tb, urban, cell);
+    const b = cell.buildings[i];
+    b._i0 = gb.ni;
+    buildBuilding(gb, b, ox, oz, tb, urban, cell);
+    b._i1 = gb.ni;   // index range of this building in the cell's building mesh (see applyHiddenBuildings)
     if ((i & 15) === 15) yield;
   }
-  add(gb.geometry(), M.building, { receive: true, cast: true, name: 'buildings' });
+  cell.bldMesh = add(gb.geometry(), M.building, { receive: true, cast: true, name: 'buildings' });
   cell.meshes = meshes;
+}
+
+/**
+ * Show / hide individual buildings of a built cell according to their `hidden` flag (set where a real PLATEAU model
+ * stands in for the generated one). A hidden building's triangles are collapsed in the index buffer; the footprint
+ * data of the cell (collision, minimap, props) is untouched.
+ */
+export function applyHiddenBuildings(cell) {
+  const mesh = cell.bldMesh;
+  if (!mesh) return 0;
+  const idx = mesh.geometry.index, arr = idx.array, bs = cell.buildings;
+  let changed = 0;
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i], hide = !!b.hidden;
+    if (hide === !!b._hid || b._i1 === b._i0) { b._hid = hide; continue; }
+    if (!cell._bIdx) cell._bIdx = arr.slice();
+    if (hide) arr.fill(0, b._i0, b._i1); else arr.set(cell._bIdx.subarray(b._i0, b._i1), b._i0);
+    b._hid = hide; changed++;
+  }
+  if (changed) idx.needsUpdate = true;
+  return changed;
+}
+/** The shared facade material of generated buildings (attributes: position, normal, color, fuv). */
+export function buildingMaterial() { return M ? M.building : null; }
+/** Facade tables for js/plateauworker.js, which lays the same facades over real models that carry no photo texture. */
+export function facadeSpec() {
+  return { S: STYLE, dim: STYLE_DIM, tints: STYLE_TINTS, roofFlat: ROOF_FLAT, roofTile: ROOF_TILE, soffit: ROOF_BOTTOM,
+    plain: PLAIN_PERIOD, roofFlatP: ROOF_FLAT_PERIOD, roofTileP: ROOF_TILE_PERIOD };
 }
 
 /** Dispose every geometry created by buildCellMeshes for this cell (materials/textures are shared). */
@@ -1350,5 +1381,5 @@ export function disposeCellMeshes(cell) {
     if (m.parent) m.parent.remove(m);
     m.geometry.dispose();
   }
-  cell.meshes = null;
+  cell.meshes = null; cell.bldMesh = null; cell._bIdx = null;
 }

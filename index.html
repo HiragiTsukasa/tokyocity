@@ -11,7 +11,7 @@
 <meta name="description" content="実在の東京を歩くウォーキングシミュレーション。OpenStreetMap の地図データから街を生成します。">
 <title>Tokyo Walk — 東京をあるく</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1622'/%3E%3Cpath d='M32 10 22 54h6l1.6-9h4.8l1.6 9h6z' fill='%23ff5a3c'/%3E%3Crect x='25' y='28' width='14' height='4' fill='%23fff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=2">
+<link rel="stylesheet" href="css/style.css?v=3">
 </head>
 <body>
 <div id="app">
@@ -49,7 +49,7 @@
     <button id="btn-run" class="ui" type="button" aria-pressed="false"><span class="ico-run"></span><span>走る</span></button>
   </div>
 
-  <a id="attrib" class="ui" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / OpenFreeMap</a>
+  <div id="attrib" class="ui"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / OpenFreeMap</a><span> ・ </span><a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">国土交通省 PLATEAU</a></div>
 
   <!-- ===== Menu ===== -->
   <div id="menu" class="ui overlay hidden" role="dialog" aria-modal="true" aria-label="メニュー">
@@ -114,6 +114,10 @@
             <button class="qbtn" data-q="high" type="button"><b>高</b><span>きれいさ優先。遠くまで描画・高解像度</span></button>
           </div>
           <p class="fine" id="quality-note"></p>
+          <h3>建物</h3>
+          <button class="qbtn qswitch" id="plateau-toggle" type="button" role="switch" aria-checked="true"><i class="sw" aria-hidden="true"></i><span><strong>実在建物 (PLATEAU)</strong>国土交通省の 3D 都市モデルで、現在地のまわりの建物を実物の形と写真で表示します。通信量が増えるため、気になるときは下の「通信量を節約」を使うか、オフにしてください（オフのあいだは地図から生成した建物になります）。</span></button>
+          <button class="qbtn qswitch" id="plateau-lite" type="button" role="switch" aria-checked="false"><i class="sw" aria-hidden="true"></i><span><strong>通信量を節約</strong>実物の写真はすぐ近くの建物だけにして、まわりは形だけを読み込みます（通信量はおよそ 3 分の 1）。モバイル回線やデータセーバーを検出したときは、最初からオンになります。</span></button>
+          <p class="fine" id="plateau-note"></p>
         </section>
 
         <section class="tabpane" data-pane="credits">
@@ -122,13 +126,15 @@
             <li><b>© OpenStreetMap contributors</b><span>道路・建物・鉄道・地名などすべての地図データ。Open Database License (ODbL) 1.0 で提供されています。</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">openstreetmap.org/copyright</a></li>
             <li><b>OpenFreeMap</b><span>ベクタータイルの配信。</span><a href="https://openfreemap.org/" target="_blank" rel="noopener">openfreemap.org</a></li>
             <li><b>OpenMapTiles</b><span>ベクタータイルのスキーマ（© OpenMapTiles）。</span><a href="https://openmaptiles.org/" target="_blank" rel="noopener">openmaptiles.org</a></li>
+            <li><b>国土交通省 Project PLATEAU</b><span>建物の 3D 都市モデル（形状・高さ・外壁の写真）。東京都内の各区市町村の建築物モデルを実行時に取得しています。出典：国土交通省 PLATEAU（CC BY 4.0）。表示にあたり、縮尺の変更・高さの基準の変更・テクスチャの縮小などの加工を行っています。</span><a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">mlit.go.jp/plateau</a></li>
             <li><b>Nominatim</b><span>区市町村の境界データの取得（データ © OpenStreetMap contributors）。</span><a href="https://nominatim.org/" target="_blank" rel="noopener">nominatim.org</a></li>
           </ul>
           <h3>ソフトウェア</h3>
           <ul class="credits">
             <li><b>three.js</b><span>3D 描画ライブラリ。MIT License © three.js authors</span><a href="https://threejs.org/" target="_blank" rel="noopener">threejs.org</a></li>
+            <li><b>Draco</b><span>3D 形状データの展開ライブラリ。Apache License 2.0 © Google</span><a href="https://github.com/google/draco" target="_blank" rel="noopener">github.com/google/draco</a></li>
           </ul>
-          <p class="fine">路線名・駅名・駅の位置は OpenStreetMap のデータにもとづく実在のものです。建物の形と高さも OpenStreetMap の登録内容から生成しているため、実際の外観とは異なります。</p>
+          <p class="fine">路線名・駅名・駅の位置は OpenStreetMap のデータにもとづく実在のものです。建物は国土交通省 PLATEAU の 3D 都市モデルを優先して表示し、モデルが届くまでのあいだ・モデルのない場所・「実在建物」をオフにしたときは、OpenStreetMap の登録内容から生成した建物（実際の外観とは異なります）を表示します。写真付きのモデルが公開されているのは都心部と主要駅の周辺が中心で、それ以外の建物は実物の形と高さに生成した外壁を組み合わせています。</p>
         </section>
       </div>
     </div>
@@ -236,7 +242,7 @@
   });
 })();
 </script>
-<script type="module" src="js/main.js?v=2" onerror="window.__bootFail()"></script>
+<script type="module" src="js/main.js?v=3" onerror="window.__bootFail()"></script>
 <noscript><div style="position:fixed;inset:0;display:grid;place-items:center;background:#0f1622;color:#fff;font-family:sans-serif;padding:24px;text-align:center">Tokyo Walk を遊ぶには JavaScript を有効にしてください。</div></noscript>
 </body>
 </html>

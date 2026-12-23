@@ -1,6 +1,6 @@
 // Coordinate helpers. World: in-game meters, +x east, -z north, origin at Tokyo Station.
 // The horizontal layout is compressed by CONFIG.WORLD_SCALE: one real metre on the map is WORLD_SCALE in-game metres.
-import { CONFIG } from './config.js?v=2';
+import { CONFIG } from './config.js?v=3';
 export const WORLD_SCALE = CONFIG.WORLD_SCALE;
 export const LON0 = 139.7671, LAT0 = 35.6812;
 export const TILE_Z = 14;

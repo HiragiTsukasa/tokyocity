@@ -1,18 +1,19 @@
 // Tokyo Walk — boot sequence and main loop.
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=2';
-import { lonLatToWorld } from './geo.js?v=2';
-import { World } from './world.js?v=2';
-import { Props } from './props.js?v=2';
-import { Traffic } from './traffic.js?v=2';
-import { Player } from './player.js?v=2';
-import { Input } from './input.js?v=2';
-import { FollowCamera } from './camera.js?v=2';
-import { Sky } from './sky.js?v=2';
-import { UI } from './ui.js?v=2';
-import { Rail } from './rail.js?v=2';
-import { Places } from './places.js?v=2';
-import { Save } from './save.js?v=2';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=3';
+import { lonLatToWorld } from './geo.js?v=3';
+import { World } from './world.js?v=3';
+import { Props } from './props.js?v=3';
+import { Traffic } from './traffic.js?v=3';
+import { Player } from './player.js?v=3';
+import { Input } from './input.js?v=3';
+import { FollowCamera } from './camera.js?v=3';
+import { Sky } from './sky.js?v=3';
+import { UI } from './ui.js?v=3';
+import { Rail } from './rail.js?v=3';
+import { Places } from './places.js?v=3';
+import { Save } from './save.js?v=3';
+import { Plateau, meteredConnection } from './plateau.js?v=3';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -20,7 +21,7 @@ const canvas = document.getElementById('game');
 const G = {
   THREE, scene: null, camera: null, renderer: null, config: CONFIG,
   world: null, props: null, traffic: null, player: null, input: null, followCam: null, sky: null,
-  ui: null, rail: null, places: null, save: null,
+  ui: null, rail: null, places: null, save: null, plateau: null,
   time: 0, dt: 0, paused: true,
   focus: null,        // {x,z}: where the world should load while the player is being moved (teleport / train)
   noRender: true,     // 3D rendering suspended (title screen, train ride)
@@ -58,6 +59,7 @@ function applyQuality() {
   if (G.renderer) { G.renderer.setSize(vw, vh, false); G.renderer.shadowMap.enabled = true; G.renderer.shadowMap.needsUpdate = true; }
   if (G.camera) { G.camera.far = Math.max(1500, CONFIG.q.fogFar * 3); G.camera.updateProjectionMatrix(); }
   for (const m of [G.sky, G.traffic, G.props, G.world]) if (m && typeof m.applyQuality === 'function') m.applyQuality();
+  if (G.plateau) G.plateau.setQuality(CONFIG.quality);
 }
 
 // ---------------------------------------------------------------- main loop
@@ -125,6 +127,7 @@ function frame(now) {
 
   const f = G.focus;
   world.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z);
+  if (G.plateau) guard('plateau', () => G.plateau.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z));
 
   if (!G.noRender) {
     G.followCam.update(dt);
@@ -223,6 +226,12 @@ async function boot() {
       }
     }
   }
+  // --- real buildings (PLATEAU). Optional: without them the generated buildings of the map layer are shown.
+  // (the data saver follows the saved choice; without one it is on for metered connections; ?lite=1 / ?lite=0 force it)
+  const lite = qs.has('lite') ? qs.get('lite') !== '0' : save.plateauLite != null ? save.plateauLite : meteredConnection();
+  G.plateau = new Plateau(G, { enabled: save.plateau !== false && qs.get('plateau') !== '0', lite });
+  G.plateau.init().catch(() => { /* index unavailable: generated buildings only */ });
+  ui.onPlateau = (on) => { G.plateau.setEnabled(on); };
   applyQuality();
 
   // --- where to start
