@@ -1,4 +1,5 @@
-// Third-person follow camera: orbits behind/above the player, avoids clipping into buildings.
+// Third-person follow camera: orbits behind/above the player, avoids clipping into buildings and stays above the
+// terrain: the boom is lifted over the ground between the camera and the player (and shortened where that is not enough).
 // Angles: yaw = compass direction the camera looks (0 = north / -z, +π/2 = east / +x),
 //         pitch = downward tilt in radians (positive looks down, negative looks up).
 const PITCH_MIN = -0.62, PITCH_MAX = 1.25;
@@ -13,6 +14,8 @@ const NEAR_TIGHT = 0.14;      // near plane when a wall is within reach of the n
 const NEAR_CLEAR = 0.5;       // clearance needed around the camera for NEAR_FAR
 const HIDE_AT = 0.75, FADE_AT = 1.25;   // boom lengths: avatar hidden below / fully opaque above
 const RAISE = 0.42;           // extra camera height when the boom is squeezed (look over the head)
+const TERRAIN_CLEAR = 0.3;    // clearance kept between the boom and the ground along its whole run
+const LIFT_MAX = 2.2;         // the camera is lifted over rising ground by at most this; beyond it the boom shortens
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function wrapPi(a) { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; }
@@ -37,6 +40,7 @@ export class FollowCamera {
     this._cur = this._limit(this._distNow());
     this._idle = 0;
     this._inited = true;
+    this._lift = 0;
     this._apply();
   }
 
@@ -80,6 +84,26 @@ export class FollowCamera {
     return free;                 // a probed, free position
   }
 
+  /**
+   * Lowest camera height at boom length d from which the straight line to the pivot clears the terrain by
+   * TERRAIN_CLEAR everywhere (and the camera itself stays CAM_MIN_Y above the ground under it).
+   */
+  _over(dx, dz, d) {
+    const w = this.G.world;
+    if (!w || typeof w.terrainY !== 'function') return this._py - PIVOT_H + CAM_MIN_Y;
+    let need = -Infinity;
+    try {
+      const n = d > 6 ? 6 : d > 2.5 ? 4 : 2;
+      for (let i = 1; i <= n; i++) {
+        const f = i / n, g = w.terrainY(this._px - dx * d * f, this._pz - dz * d * f) + (i === n ? CAM_MIN_Y : TERRAIN_CLEAR);
+        // the line pivot → camera passes at pivot + f · (camera − pivot) over this sample
+        const y = this._py + (g - this._py) / f;
+        if (y > need) need = y;
+      }
+    } catch (e) { return this._py - PIVOT_H + CAM_MIN_Y; }
+    return need;
+  }
+
   /** Near plane: as far as the surroundings allow so its corners never cut a wall beside the camera. */
   _nearFor(x, z) {
     const w = this.G.world;
@@ -99,16 +123,26 @@ export class FollowCamera {
     }
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const dx = Math.sin(this.yaw) * cp, dz = -Math.cos(this.yaw) * cp; // look direction (horizontal part)
-    const d = this._cur;
-    const ground = this._py - PIVOT_H;
+    let d = this._cur;
     // squeezed boom: lift the camera so it looks over the character's head instead of into the back
-    const raise = RAISE * smooth(0.15, 0.8, d) * (1 - smooth(1.0, 2.3, d));
-    let y = this._py + sp * d + 0.12 + raise;
-    if (y < ground + CAM_MIN_Y) y = ground + CAM_MIN_Y;
+    const ideal = (len) => this._py + sp * len + 0.12 + RAISE * smooth(0.15, 0.8, len) * (1 - smooth(1.0, 2.3, len));
+    let y = ideal(d), need = this._over(dx, dz, d);
+    if (need - y > LIFT_MAX && d > 1) {
+      // a bank or a hillside between the camera and the player: come closer until a modest lift clears it
+      let lo = 0.6, hi = d;
+      for (let i = 0; i < 5; i++) { const m = (lo + hi) * 0.5; if (this._over(dx, dz, m) - ideal(m) > LIFT_MAX) hi = m; else lo = m; }
+      d = lo; y = ideal(d); need = this._over(dx, dz, d);
+      if (d < this._cur) this._cur = d;
+    }
+    // the lift is eased so walking over rough ground does not shake the view; it is never less than what is needed
+    const lift = need > y ? need - y : 0;
+    this._lift = lift > (this._lift || 0) ? lift : (this._lift || 0) + (lift - (this._lift || 0)) * 0.12;
+    y += this._lift;
     const cx = this._px - dx * d, cz = this._pz - dz * d;
     cam.position.set(cx, y, cz);
     cam.rotation.order = 'YXZ';
-    cam.rotation.set(-this.pitch, -this.yaw, 0);
+    // a lifted camera looks down a little more, so the character stays where it was in the frame
+    cam.rotation.set(-(this.pitch + Math.atan2(this._lift, Math.max(1.2, d)) * 0.7), -this.yaw, 0);
     if (cam.isPerspectiveCamera) {
       const near = this._nearFor(cx, cz);
       if (near !== cam.near) { cam.near = near; cam.updateProjectionMatrix(); }
@@ -161,7 +195,8 @@ export class FollowCamera {
     else {
       const k = 1 - Math.exp(-14 * dt);
       this._px += ex * k; this._pz += ez * k;
-      this._py += (ty - this._py) * (1 - Math.exp(-8 * dt));
+      // (a jump in height is the ground itself being replaced by better elevation data: follow at once)
+      if (Math.abs(ty - this._py) > 3) this._py = ty; else this._py += (ty - this._py) * (1 - Math.exp(-8 * dt));
     }
 
     // boom length with collision: pull in at once, ease back out slowly

@@ -4,10 +4,27 @@
 //  - each tile is split into CONFIG.CELLS² cells; cells near the player are meshed (≤1 at a time, time-sliced)
 //  - cells are built up to viewRadius+48 m, hidden once fully inside the fog, disposed beyond viewRadius+150 m
 //  - collision queries run against a per-cell spatial hash of building footprints (+ water areas, track-side fences)
+//  - relief: every cell carries ONE height surface, cell.lat (js/lattice.js), made from the elevation data of
+//    G.terrain (js/terrain.js) when the cell is built. It is what is drawn (js/meshers.js lays every flat layer on it)
+//    and what terrainY() / groundY() answer from. A cell waits for its elevation tiles; if they cannot be had it is built
+//    on the coarse or level fallback and rebuilt when the terrain reports better data (see "terrain" below).
+//
+// Surface API (all heights are world y in metres; the surface is defined wherever a cell is built, elsewhere the raw
+// elevation data answers):
+//   terrainY(x, z)            height of the ground surface (the drawn lattice triangles)
+//   groundY(x, z)             height of the walking surface = terrainY + kerbAt (raised pavements, platforms)
+//   kerbAt(x, z)              0, 0.15 on a pavement or kerb corner, 0.156 on a platform
+//   surfaceQuality(x, z)      3 final data, 2 data with coarser parts, 1 coarse stand-in, 0 level fallback
+//   surfaceRange(ring, out)   { min, max } of the surface under a polygon (flat [x, z, …])
+//   surfaceNormal(x, z, out)  { x, y, z, slope } of the triangle under a point
+//   drape(ring, y, out)       triangles of a flat convex polygon laid on the surface at offset y → out [x, y, z, …]
+//   onCellBuilt / onCellDisposed: a cell whose surface changed is disposed and built again (cell.rebuilt = true)
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=4';
 import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=4';
+import { buildLattice, chooseN, flatLattice } from './lattice.js?v=4';
+import { drapePolygon } from './drape.js?v=4';
 
 const K = CONFIG.CELLS;
 const KEYM = 1048576;
@@ -21,6 +38,9 @@ const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances belo
 const WALL_R = 0.1;        // half thickness of an extra wall line (m)
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
+const DEM_WAIT = 7000;     // a cell waits this long (ms) for elevation tiles that are still loading, then it is built on the fallback surface
+const Q_FULL = 3;          // terrain QUALITY.FULL
+const DECK_RING = [1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866];
 const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
 const GREEN_TONE = ['park', 'wood', 'grass', 'farm', 'sand'];
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -37,6 +57,21 @@ function pointInRing(r, x, z) {
     if ((zi > z) !== (zj > z) && x < (r[j * 2] - r[i * 2]) * (z - zi) / (zj - zi) + r[i * 2]) inside = !inside;
   }
   return inside;
+}
+
+// the part of a polygon (flat [x, z, …]) inside a rectangle { x0, z0, x1, z1 }
+function clipRing(ring, r) {
+  let a = Array.prototype.slice.call(ring);
+  for (let e = 0; e < 4 && a.length >= 6; e++) {
+    const b = [], m = a.length >> 1, ax = e < 2 ? 0 : 1, lim = e === 0 ? r.x0 : e === 1 ? r.x1 : e === 2 ? r.z0 : r.z1, sg = e & 1 ? -1 : 1;
+    for (let i = 0, j = m - 1; i < m; j = i++) {
+      const pj = (a[j * 2 + ax] - lim) * sg, pi = (a[i * 2 + ax] - lim) * sg;
+      if ((pj >= 0) !== (pi >= 0)) { const t = pj / (pj - pi); b.push(a[j * 2] + (a[i * 2] - a[j * 2]) * t, a[j * 2 + 1] + (a[i * 2 + 1] - a[j * 2 + 1]) * t); }
+      if (pi >= 0) b.push(a[i * 2], a[i * 2 + 1]);
+    }
+    a = b;
+  }
+  return a;
 }
 
 export class World {
@@ -72,10 +107,23 @@ export class World {
     this._scanG = { gx: 1e9, gy: 1e9 };
     this._walls = new Map();           // extra wall lines (see setWalls)
     this._solid = null; this._escape = null; this._open = null;   // real building models (see setSolid)
+    // terrain
+    this._nCache = new Map();          // cell key → lattice resolution (kept only when derived from final elevation data)
+    this._win = null;                  // scratch elevation window of the cell being built
+    this._st = {}; this._st2 = {};     // scratch results of terrain.statePx
+    this._demSince = new Map();        // cell key → when it started to wait for elevation data
+    this._redo = new Map();            // cell key → when better elevation data for a built cell was last reported
+    this._areaKey = '';                // what the terrain was last asked for
+    this._lastCell = null;             // most recent answer of _cellAt
+    this.terrainStats = { fallbackBuilds: 0, rebuilds: 0, latticeMs: 0, lattices: 0 };
   }
 
   // ------------------------------------------------------------------ public API
-  async init() { try { this._ensureWorker(); } catch (e) { /* created lazily on first use instead */ } }
+  async init() {
+    try { this._ensureWorker(); } catch (e) { /* created lazily on first use instead */ }
+    const t = this.G && this.G.terrain;
+    if (t && t.on && !this._terrainHooked) { this._terrainHooked = true; t.on('update', (e) => this._onTerrain(e)); }
+  }
   onCellBuilt(fn) { this._builtCbs.push(fn); this.cells.forEach((c) => { try { fn(c); } catch (e) { console.error(e); } }); }
   onCellDisposed(fn) { this._disposedCbs.push(fn); }
 
@@ -336,13 +384,20 @@ export class World {
     return best;
   }
 
-  /**
-   * Height of the walking surface: raised sidewalks, kerb corners and station platforms; 0 on carriageways and open ground.
-   */
-  groundY(x, z) {
-    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
-    const own = this.cells.get(gx * KEYM + gy);
+  /** Height of the ground surface (world y): the lattice triangles of the cell under the point, as drawn. */
+  terrainY(x, z) {
+    const c = this._cellAt(x, z);
+    if (c) return c.lat.heightAt(x, z);
+    const t = this.G && this.G.terrain;
+    return t && t.heightAt ? t.heightAt(x, z) : 0;
+  }
+  /** Height of the walking surface: the ground plus raised sidewalks, kerb corners and station platforms. */
+  groundY(x, z) { return this.terrainY(x, z) + this.kerbAt(x, z); }
+  /** What stands on the ground under a walker: 0.15 on a sidewalk or kerb corner, 0.156 on a platform, else 0. */
+  kerbAt(x, z) {
+    const own = this._cellAt(x, z);
     if (!own) return 0;
+    const gx = own.gx, gy = own.gy;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = (dx || dy) ? this.cells.get((gx + dx) * KEYM + gy + dy) : own;
       if (!cell || (cell !== own && rectDist(cell, x, z) > 16)) continue;
@@ -351,6 +406,65 @@ export class World {
     const ar = own.areas;
     for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'platform' && pointInRing(ar[i].ring, x, z)) return Y_PLATFORM;
     return 0;
+  }
+  /**
+   * How good the surface under a point is: 3 = final elevation data, 2 = data with coarser parts (final data on its
+   * way), 1 = the coarse stand-in raster, 0 = level fallback (no elevation data could be had).
+   */
+  surfaceQuality(x, z) {
+    const c = this._cellAt(x, z);
+    if (c) return c.terrainQuality;
+    const t = this.G && this.G.terrain;
+    return t && t.qualityAt ? t.qualityAt(x, z) : 0;
+  }
+  /**
+   * Lowest and highest surface height under a polygon (ring: flat [x, z, …] world coordinates, closed implicitly),
+   * written to out { min, max }. Exact where cells are built; elsewhere the elevation data at the vertices answers.
+   */
+  surfaceRange(ring, out = {}) {
+    const m = ring.length >> 1;
+    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity, lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < m; i++) { const x = ring[i * 2], z = ring[i * 2 + 1]; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (z < bz0) bz0 = z; if (z > bz1) bz1 = z; }
+    const g0 = this._cellCoord(bx0, bz0), gx0 = g0.gx, gy0 = g0.gy, g1 = this._cellCoord(bx1, bz1), gx1 = g1.gx, gy1 = g1.gy;
+    const r = this._rng || (this._rng = { min: 0, max: 0 });
+    let open = false;
+    for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
+      const cell = this.cells.get(gx * KEYM + gy);
+      if (!cell) { open = true; continue; }
+      const part = gx0 === gx1 && gy0 === gy1 ? ring : clipRing(ring, cell.lat);
+      if (part.length < 6) continue;
+      cell.lat.rangeUnder(part, r);
+      if (r.min < lo) lo = r.min;
+      if (r.max > hi) hi = r.max;
+    }
+    if (open || lo === Infinity) for (let i = 0; i < m; i++) { const y = this.terrainY(ring[i * 2], ring[i * 2 + 1]); if (y < lo) lo = y; if (y > hi) hi = y; }
+    out.min = lo; out.max = hi;
+    return out;
+  }
+  /** Unit normal of the surface triangle under a point, written to out { x, y, z, slope } (slope = rise / run). */
+  surfaceNormal(x, z, out = {}) {
+    const c = this._cellAt(x, z);
+    if (c) return c.lat.normalAt(x, z, out);
+    const t = this.G && this.G.terrain;
+    if (t && t.normalAt) { t.normalAt(x, z, out); out.slope = out.y > 1e-6 ? Math.sqrt(Math.max(0, 1 - out.y * out.y)) / out.y : 1e6; }
+    else { out.x = 0; out.y = 1; out.z = 0; out.slope = 0; }
+    return out;
+  }
+  /**
+   * Lays a flat convex polygon on the surface (paint, decals): ring = flat [x, z, …] world coordinates, y = offset above
+   * the ground. Appends triangles [x, y, z] × 3 (world coordinates, facing up, cut along the lattice lines so they lie
+   * exactly parallel to the drawn ground) to `out` and returns it. Parts over cells that are not built are left out.
+   */
+  drape(ring, y = 0, out = []) {
+    const m = ring.length >> 1;
+    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity;
+    for (let i = 0; i < m; i++) { const x = ring[i * 2], z = ring[i * 2 + 1]; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (z < bz0) bz0 = z; if (z > bz1) bz1 = z; }
+    const g0 = this._cellCoord(bx0, bz0), gx0 = g0.gx, gy0 = g0.gy, g1 = this._cellCoord(bx1, bz1), gx1 = g1.gx, gy1 = g1.gy;
+    for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
+      const cell = this.cells.get(gx * KEYM + gy);
+      if (cell) drapePolygon(cell.lat, ring, y, out);
+    }
+    return out;
   }
   _onSidewalk(cell, x, z) {
     const walks = cell.walks;
@@ -486,7 +600,13 @@ export class World {
     t.gx = Math.floor(lonToTileX(ll.lon) * K); t.gy = Math.floor(latToTileY(ll.lat) * K);
     return t;
   }
-  _cellAt(x, z) { const g = this._cellCoord(x, z); return this.cells.get(g.gx * KEYM + g.gy) || null; }
+  _cellAt(x, z) {
+    const c = this._lastCell;
+    if (c && x >= c.x0 && x < c.x1 && z >= c.z0 && z < c.z1) return c;
+    const g = this._cellCoord(x, z), cell = this.cells.get(g.gx * KEYM + g.gy) || null;
+    if (cell) this._lastCell = cell;
+    return cell;
+  }
   _cellRect(gx, gy) {
     const key = gx * KEYM + gy;
     let r = this._cellRectCache.get(key);
@@ -553,6 +673,7 @@ export class World {
     { const g = this._cellCoord(this._px, this._pz); this._scanG.gx = g.gx; this._scanG.gy = g.gy; }
     const pts = this._interest(this._ipts || (this._ipts = []));
     const R = this._viewRadius(), RW = R + PREFETCH, RT = R + TILE_AHEAD, wanted = this._wanted;
+    this._ensureDem(pts, RW);
     wanted.length = 0;
     const needTiles = this._needTiles || (this._needTiles = new Map());
     needTiles.clear();
@@ -571,6 +692,16 @@ export class World {
         const prev = needTiles.get(tkey);
         if (prev === undefined || score < prev) needTiles.set(tkey, score);
         if (d > RW) continue;
+        // a cell also draws what the ways of its neighbours put on its ground: at a tile border their tiles are needed too
+        const ex = gx - tx * K, ey = gy - ty * K;
+        if (ex === 0 || ex === K - 1 || ey === 0 || ey === K - 1) {
+          for (let ny = -1; ny <= 1; ny++) for (let nx = -1; nx <= 1; nx++) {
+            const nk = Math.floor((gx + nx) / K) * KEYM + Math.floor((gy + ny) / K);
+            if (nk === tkey) continue;
+            const pv = needTiles.get(nk);
+            if (pv === undefined || score + 1 < pv) needTiles.set(nk, score + 1);
+          }
+        }
         if (seen.has(key)) { if (!this.cells.has(key)) { for (const w of wanted) if (w.key === key && score < w.d) w.d = score; } continue; }
         seen.add(key);
         if (!this.cells.has(key)) wanted.push({ gx, gy, key, d: score, tkey });
@@ -626,20 +757,37 @@ export class World {
       if (this.cells.has(w.key)) { wanted.splice(i--, 1); continue; }
       const tile = this._tiles.get(w.tkey);
       if (!tile || tile.state !== 'ready') continue;
+      if (this._neighbourTiles(w.gx, w.gy) === 1) continue;        // a neighbour's map tile is still on its way
+      if (this._demState(w.gx, w.gy, w.key) === 1) continue;       // so is the elevation data
       wanted.splice(i, 1);
-      tile.used = now();
-      const cell = this._makeCell(tile, w.gx, w.gy);
-      if (!this._mat) this._mat = initMeshers(this.G && this.G.renderer);
-      this._builder = { cell, gen: buildCellMeshes(cell), ms: 0, failed: false };
+      this._begin(tile, w.gx, w.gy, false);
       return true;
     }
-    return false;
+    return this._startRebuild();
+  }
+  _begin(tile, gx, gy, redo) {
+    tile.used = now();
+    const cell = this._makeCell(tile, gx, gy);
+    if (!this._mat) this._mat = initMeshers(this.G && this.G.renderer);
+    this._demSince.delete(cell.key);
+    this._builder = { cell, gen: this._buildGen(cell), ms: 0, failed: false, redo };
+  }
+  * _buildGen(cell) {
+    this._surface(cell);
+    yield;
+    cell.over = this._overhang(cell);
+    yield;
+    yield* buildCellMeshes(cell);
+    cell.over = null;
   }
 
   _finishBuild(b) {
     this._builder = null;
     const cell = b.cell;
-    if (b.failed) { disposeCellMeshes(cell); cell.group.clear(); }
+    if (b.failed) { disposeCellMeshes(cell); cell.group.clear(); cell.over = null; if (!cell.lat) cell.lat = flatLattice(this._cellRect(cell.gx, cell.gy)); }
+    // a rebuilt cell replaces the standing one in the same step: nobody sees a hole or a cell without its surface
+    const old = this.cells.get(cell.key);
+    if (old) { this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
     this._buildCollision(cell);
     this.cells.set(cell.key, cell);
     const scene = this.G && this.G.scene;
@@ -647,6 +795,7 @@ export class World {
     this.lastBuildMs = b.ms;
     cell.buildMs = b.ms;
     this.stats.cellsBuilt++; this.stats.buildMsTotal += b.ms; if (b.ms > this.stats.buildMsMax) this.stats.buildMsMax = b.ms;
+    if (cell.terrainQuality < Q_FULL) { this.terrainStats.fallbackBuilds++; this._redo.set(cell.key, now()); }
     for (const fn of this._builtCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellBuilt handler failed', e); } }
     if (this._waiters.length) this._checkWaiters();
   }
@@ -657,15 +806,231 @@ export class World {
     if (!b) return;
     try { b.gen.return(); } catch (e) { /* generator already finished */ }
     for (const m of b.cell.group.children.slice()) { b.cell.group.remove(m); if (m.geometry) m.geometry.dispose(); }
+    b.cell.meshes = null; b.cell.over = null;
   }
 
   _disposeCell(cell) {
     this.cells.delete(cell.key);
+    if (this._lastCell === cell) this._lastCell = null;
+    this._redo.delete(cell.key);
     for (const fn of this._disposedCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellDisposed handler failed', e); } }
     disposeCellMeshes(cell);
     if (cell.group.parent) cell.group.parent.remove(cell.group);
     cell.group.clear();
     cell._col = null;
+  }
+
+  // ------------------------------------------------------------------ terrain
+  // Elevation data is asked for around every point of interest whenever the cell under one of them changes. The last
+  // request names the area the terrain keeps in memory and retries: the arrival point while somebody waits for one,
+  // otherwise the player.
+  _ensureDem(pts, RW) {
+    const t = this.G && this.G.terrain;
+    if (!t || !t.ensureArea || !t.ready) return;
+    let key = RW + (t.online ? 'o' : 'x');
+    for (let i = 0; i < pts.length; i += 3) { const g = this._cellCoord(pts[i], pts[i + 1]); key += '|' + g.gx + ',' + g.gy; }
+    if (key === this._areaKey) return;
+    this._areaKey = key;
+    const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2;
+    for (let i = pts.length - 3; i >= 0; i -= 3) {
+      const a = this._cellCoord(pts[i] - RW, pts[i + 1] - RW), ax = a.gx, ay = a.gy, b = this._cellCoord(pts[i] + RW, pts[i + 1] + RW);
+      const r = t.pixelRectToWorld(ax * P - MG, ay * P - MG, (b.gx - ax + 1) * P + 2 * MG, (b.gy - ay + 1) * P + 2 * MG);
+      const pr = t.ensureArea(r.x0 + 0.01, r.z0 + 0.01, r.x1 - 0.01, r.z1 - 0.01);
+      if (pr && pr.catch) pr.catch(() => {});
+    }
+  }
+  // Elevation data for cell (gx, gy): 0 = all there, 1 = still loading (wait), 2 = build on the fallback surface (what is
+  // missing has failed for now, or has kept the cell waiting too long); such a cell is rebuilt when the data arrives.
+  _demState(gx, gy, key) {
+    const t = this.G && this.G.terrain;
+    if (!t || !t.statePx) return 0;
+    if (t.ready) {
+      const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, st = t.statePx(gx * P - MG, gy * P - MG, P + 2 * MG, P + 2 * MG, this._st);
+      if (st.ready) return 0;
+      if (st.missing) this._areaKey = '';              // never asked for, or dropped since: ask again at the next scan
+      else if (!st.pending) return 2;
+    }
+    const tnow = now();
+    let w = this._demSince.get(key);
+    if (!w || tnow - w[1] > 3000) { if (this._demSince.size > 2000) this._demSince.clear(); this._demSince.set(key, w = [tnow, tnow]); }
+    w[1] = tnow;
+    return tnow - w[0] > DEM_WAIT ? 2 : 1;
+  }
+  // map tiles of the eight neighbours: 0 = all decoded, 1 = some still loading, 2 = some failed (and none loading)
+  _neighbourTiles(gx, gy) {
+    const own = Math.floor(gx / K) * KEYM + Math.floor(gy / K);
+    const ex = gx - Math.floor(gx / K) * K, ey = gy - Math.floor(gy / K) * K;
+    if (ex > 0 && ex < K - 1 && ey > 0 && ey < K - 1) return 0;
+    let res = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const k = Math.floor((gx + dx) / K) * KEYM + Math.floor((gy + dy) / K);
+      if (k === own) continue;
+      const t = this._tiles.get(k);
+      if (!t) { this._dirty = true; return 1; }
+      if (t.state === 'failed') res = 2;
+      else if (t.state !== 'ready') return 1;
+    }
+    return res;
+  }
+  // the terrain loaded or improved a tile: cells that stand on a fallback surface over it are due for a rebuild
+  _onTerrain(e) {
+    const t = this.G && this.G.terrain;
+    if (!t || !this.cells.size) return;
+    const tnow = now();
+    if (e.base) { for (const c of this.cells.values()) if (c.terrainQuality < 1) this._redo.set(c.key, tnow); return; }
+    if (e.z !== t.z) return;
+    const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, i0 = e.tx * 256, j0 = e.ty * 256;
+    for (const c of this.cells.values()) {
+      if (c.terrainQuality >= Q_FULL) continue;
+      if (c.gx * P - MG < i0 + 256 && c.gx * P + P + MG > i0 && c.gy * P - MG < j0 + 256 && c.gy * P + P + MG > j0) this._redo.set(c.key, tnow);
+    }
+  }
+  // One rebuild per cell once everything that was on its way has arrived (or has kept it waiting DEM_WAIT), nearest first.
+  _startRebuild() {
+    if (!this._redo.size) return false;
+    const t = this.G && this.G.terrain, tnow = now();
+    let best = null, bd = Infinity;
+    for (const [key, since] of this._redo) {
+      const cell = this.cells.get(key);
+      if (!cell) { this._redo.delete(key); continue; }
+      const tile = this._tiles.get(cell.tx * KEYM + cell.ty);
+      if (!tile || tile.state !== 'ready') continue;               // its map tile is being fetched again
+      if (this._neighbourTiles(cell.gx, cell.gy) === 1) continue;
+      let better = !!cell.overRedo;
+      if (t && t.statePx && t.ready) {
+        const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, st = t.statePx(cell.gx * P - MG, cell.gy * P - MG, P + 2 * MG, P + 2 * MG, this._st);
+        if ((st.pending || st.missing) && tnow - since < DEM_WAIT) continue;
+        if (st.score > cell.demScore || (cell.terrainQuality < 1 && t.qualityAt(cell.ox, cell.oz) >= 1)) better = true;
+      }
+      if (!better) { this._redo.delete(key); continue; }
+      const d = this._hasPos ? rectDist(cell, this._px, this._pz) : 0;
+      if (d < bd) { bd = d; best = cell; }
+    }
+    if (!best) return false;
+    this._redo.delete(best.key);
+    this._begin(this._tiles.get(best.tx * KEYM + best.ty), best.gx, best.gy, true);
+    return true;
+  }
+  // lattice resolution of a cell (js/lattice.js: chooseN), from the elevation window of the cell being built
+  _nOf(win, gx, gy, P) {
+    const key = gx * KEYM + gy;
+    let n = this._nCache.get(key);
+    if (n !== undefined) return n;
+    n = chooseN(win, gx * P, gy * P, P);
+    const m = P >> 4;
+    if (this.G.terrain.statePx(gx * P - m, gy * P - m, P + 2 * m, P + 2 * m, this._st2).quality >= Q_FULL) {
+      if (this._nCache.size > 6000) this._nCache.clear();
+      this._nCache.set(key, n);
+    }
+    return n;
+  }
+  // gives a cell its height surface and the absolute profiles of its viaducts
+  _surface(cell) {
+    const t0 = now(), t = this.G && this.G.terrain, gx = cell.gx, gy = cell.gy, rect = this._cellRect(gx, gy);
+    if (t && t.windowPx) {
+      const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, w = P + 2 * MG;
+      const win = this._win = t.windowPx(gx * P - MG, gy * P - MG, w, w, this._win);
+      cell.demScore = t.statePx(gx * P - MG, gy * P - MG, w, w, this._st).score;
+      cell.lat = buildLattice(win, gx, gy, P, (ax, ay) => this._nOf(win, ax, ay, P), rect);
+      cell.terrainQuality = cell.lat.quality = win.quality;
+      cell.demY = (x, z) => t.heightAt(x, z);
+    } else {
+      const lat = cell.lat = flatLattice(rect);
+      cell.terrainQuality = 0; cell.demScore = Infinity;
+      cell.demY = (x, z) => lat.heightAt(x, z);
+    }
+    cell.deckY = (x, z, rel) => this._deckY(cell, x, z, rel);
+    const roads = cell.roads;
+    for (let i = 0; i < roads.length; i++) {
+      const rd = roads[i], rel = rd.elev;
+      if (!rel) continue;
+      const p = rd.pts, n = Math.min(rel.length, p.length >> 1), abs = new Float32Array(n);
+      for (let k = 0; k < n; k++) abs[k] = this._deckY(cell, p[k * 2], p[k * 2 + 1], rel[k]);
+      rd.elevRel = rel; rd.elev = abs;
+    }
+    this.terrainStats.latticeMs += now() - t0; this.terrainStats.lattices++;
+  }
+  // Height of a viaduct deck that the map data puts `rel` above the ground. Low down (ramps) it follows the ground it
+  // rises from; from 4 m up it stands that high above the ground averaged over a 64 m disc, so a viaduct crosses a
+  // hollow or a cutting level instead of dipping into it — but never closer than 2 m to the ground right under it.
+  // A function of the position alone (surface heights agree on cell borders), so the pieces of one viaduct meet.
+  _deckY(cell, x, z, rel) {
+    const s = cell.lat.heightAt(x, z);
+    if (!(rel > 0.05)) return s + rel;
+    const f = cell.demY;
+    let g = f(x, z);
+    for (let i = 0; i < 12; i += 2) g += f(x + DECK_RING[i] * 32, z + DECK_RING[i + 1] * 32) + f(x + DECK_RING[i] * 64, z + DECK_RING[i + 1] * 64);
+    g /= 13;
+    const y = s + rel + (rel >= 4 ? 1 : rel / 4) * (g - s), lo = s + (rel < 2 ? rel : 2);
+    return y > lo ? y : lo;
+  }
+  // Flat-layer records of the eight neighbours that reach into the cell (a carriageway along the border, a pavement,
+  // a junction corner …): the cell lays them on its own surface, cut at its border (js/meshers.js).
+  _overhang(cell) {
+    const out = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1;
+    cell.overMissing = null;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const gx = cell.gx + dx, gy = cell.gy + dy, tkey = Math.floor(gx / K) * KEYM + Math.floor(gy / K), tile = this._tiles.get(tkey);
+      if (!tile || tile.state !== 'ready') { (cell.overMissing || (cell.overMissing = [])).push(tkey); continue; }
+      const R = this._records(tile, gx, gy);
+      const o = { ctx: { ox: cell.ox, oz: cell.oz, junctionBoxes: R.junctionBoxes, areas: R.areas, green: R.green, water: R.water, roads: R.roads }, src: R, roads: [], walks: [], patches: [], crossings: [], stops: [] };
+      for (let i = 0; i < R.roads.length; i++) {
+        const rd = R.roads[i];
+        if (rd.tunnel || rd.elev) continue;
+        const m = rd.width / 2 + rd.sidewalk + 0.4;
+        if (rd.x1 + m > x0 && rd.x0 - m < x1 && rd.z1 + m > z0 && rd.z0 - m < z1) o.roads.push(rd);
+      }
+      for (let i = 0; i < R.walks.length; i++) {
+        const wk = R.walks[i], m = wk.hw + wk.sw + 0.1;
+        if (wk.x1 + m > x0 && wk.x0 - m < x1 && wk.z1 + m > z0 && wk.z0 - m < z1) o.walks.push(wk);
+      }
+      const pt = R.patches;
+      for (let i = 0; i + 11 < pt.length; i += 12) {
+        let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
+        for (let k = 0; k < 12; k += 2) { const x = pt[i + k], z = pt[i + k + 1]; if (x < ax) ax = x; if (x > bx) bx = x; if (z < az) az = z; if (z > bz) bz = z; }
+        if (bx > x0 && ax < x1 && bz > z0 && az < z1) o.patches.push(i);
+      }
+      const xr = R.railCrossings;
+      for (let i = 0; i + 6 < xr.length; i += 7) { const m = xr[i + 4] + xr[i + 5]; if (xr[i] + m > x0 && xr[i] - m < x1 && xr[i + 1] + m > z0 && xr[i + 1] - m < z1) o.crossings.push(i); }
+      const sl = R.stopLines;
+      for (let i = 0; i + 3 < sl.length; i += 4) {
+        if (Math.max(sl[i], sl[i + 2]) + 0.3 > x0 && Math.min(sl[i], sl[i + 2]) - 0.3 < x1 && Math.max(sl[i + 1], sl[i + 3]) + 0.3 > z0 && Math.min(sl[i + 1], sl[i + 3]) - 0.3 < z1) o.stops.push(i);
+      }
+      if (o.roads.length || o.walks.length || o.patches.length || o.crossings.length || o.stops.length) out.push(o);
+    }
+    return out;
+  }
+  // the flat-layer records of one cell of a decoded tile, with their bounds (kept with the tile)
+  _records(tile, gx, gy) {
+    const d = tile.data, cx = gx - tile.tx * K, cy = gy - tile.ty * K, ci = cy * K + cx;
+    const recs = tile.recs || (tile.recs = new Array(K * K));
+    let R = recs[ci];
+    if (R) return R;
+    const C = d.coords, S = d.strs, NUMS = d.nums, IDX = d.idx, ib = ci * d.kinds * 2;
+    const list = (kind) => NUMS.subarray(IDX[ib + kind * 2], IDX[ib + kind * 2] + IDX[ib + kind * 2 + 1]);
+    const sub = (o, n) => C.subarray(o, o + n * 2);
+    const box = (o, p) => {
+      let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
+      for (let k = 0; k < p.length; k += 2) { if (p[k] < ax) ax = p[k]; if (p[k] > bx) bx = p[k]; if (p[k + 1] < az) az = p[k + 1]; if (p[k + 1] > bz) bz = p[k + 1]; }
+      o.x0 = ax; o.z0 = az; o.x1 = bx; o.z1 = bz;
+      return o;
+    };
+    R = recs[ci] = { roads: [], walks: [], water: [], green: [], areas: [], patches: list(9), stopLines: list(10), junctionBoxes: list(11), railCrossings: list(13) };
+    let a = list(1);
+    for (let i = 0; i < a.length; i += 12) {
+      const n = a[i + 1], fl = a[i + 6];
+      R.roads.push(box({
+        cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
+        bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: null, len: a[i + 9],
+        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, elev: a[i + 11] >= 0,
+      }, sub(a[i], n)));
+    }
+    a = list(3); for (let i = 0; i < a.length; i += 2) R.water.push(sub(a[i], a[i + 1]));
+    a = list(5); for (let i = 0; i < a.length; i += 3) R.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
+    a = list(7); for (let i = 0; i < a.length; i += 3) R.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] });
+    a = list(8); for (let i = 0; i < a.length; i += 5) R.walks.push(box({ pts: sub(a[i], a[i + 1]), hw: a[i + 2], sw: a[i + 3], side: a[i + 4] }, sub(a[i], a[i + 1])));
+    return R;
   }
 
   _updateStatus() {
@@ -785,7 +1150,11 @@ export class World {
     const key = m.tx * KEYM + m.ty, tile = this._tiles.get(key);
     if (!tile || tile.state !== 'loading') return; // duplicate answer (main-thread fallback re-send)
     this._inflight = Math.max(0, this._inflight - 1);
-    if (m.ok) { tile.state = 'ready'; tile.data = m.data; tile.error = null; this._tileVersion++; }
+    if (m.ok) {
+      tile.state = 'ready'; tile.data = m.data; tile.error = null; this._tileVersion++;
+      // cells that were built without this tile's share of their ground layers get it now
+      for (const c of this.cells.values()) if (c.overMissing && c.overMissing.indexOf(key) >= 0) { c.overRedo = true; this._redo.set(c.key, now()); }
+    }
     else { tile.state = 'failed'; tile.error = this._friendlyError(m.error); console.warn('[world] tile ' + m.tx + '/' + m.ty + ' failed: ' + m.error); }
     tile.used = now();
     this._dirty = true;
@@ -817,6 +1186,9 @@ export class World {
       waterHoles: [], landuse: [], areas: [], walks: [], patches: list(9), stopLines: list(10), junctionBoxes: list(11),
       fences: [], railCrossings: list(13), barriers: [],   // barriers: fences + unseen crossing guards (collision)
       tileRect: { x0: d.xb[0], z0: d.zb[0], x1: d.xb[K], z1: d.zb[K] }, meshes: null, _col: null, _wkbb: null, _fbb: null, buildMs: 0,
+      // relief (see _surface): the height surface, how good its elevation data was (terrain QUALITY 0 … 3), whether this
+      // cell replaced an earlier build of itself, and what the mesher needs to seat viaducts and buildings
+      lat: null, terrainQuality: 0, demScore: 0, rebuilt: false, demY: null, deckY: null, over: null, overMissing: null, overRedo: false,
     };
     const sub = (o, n) => C.subarray(o, o + n * 2);
     let a = list(0), i = 0;

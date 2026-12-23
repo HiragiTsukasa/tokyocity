@@ -189,7 +189,7 @@ export class Sky {
     const G = this.G;
     this._uniforms.uTime.value += Math.min(dt || 0, 0.1);
     const p = G.player;
-    if (p && p.pos) this._place(p.pos.x, 0, p.pos.z);
+    if (p && p.pos) this._place(p.pos.x, p.groundY || 0, p.pos.z);   // the shadow box sits on the ground the player stands on
     else if (G.camera) this._place(G.camera.position.x, 0, G.camera.position.z);
   }
 }

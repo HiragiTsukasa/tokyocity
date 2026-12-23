@@ -258,12 +258,18 @@ export class Player {
     return true;
   }
 
-  _ground(snap) {
+  // The walking surface under the feet: the terrain itself is followed exactly (it is continuous, so a slope is climbed
+  // without lag or steps), only what stands on it — a kerb, a platform edge — is stepped onto smoothly.
+  _ground(snap, dt) {
     const w = this.G.world;
-    let gy = 0;
-    if (w && typeof w.groundY === 'function') { try { gy = +w.groundY(this.pos.x, this.pos.z) || 0; } catch (e) { gy = 0; } }
-    this._gyTarget = gy;
-    if (snap) this.groundY = gy;
+    let ty = 0, kerb = 0;
+    if (w && typeof w.terrainY === 'function') {
+      try { ty = +w.terrainY(this.pos.x, this.pos.z) || 0; kerb = +w.kerbAt(this.pos.x, this.pos.z) || 0; } catch (e) { ty = 0; kerb = 0; }
+    } else if (w && typeof w.groundY === 'function') { try { kerb = +w.groundY(this.pos.x, this.pos.z) || 0; } catch (e) { kerb = 0; } }
+    if (snap || this._kerb === undefined) this._kerb = kerb;
+    else this._kerb += (kerb - this._kerb) * (1 - Math.exp(-14 * (dt || 0)));
+    this.terrainY = ty;
+    this.groundY = ty + this._kerb;
   }
 
   _sync() {
@@ -348,8 +354,7 @@ export class Player {
     }
     this._turnRate += (turn - this._turnRate) * (1 - Math.exp(-8 * dt));
 
-    this._ground(false);
-    this.groundY += (this._gyTarget - this.groundY) * (1 - Math.exp(-14 * dt));
+    this._ground(false, dt);
     this._sync();
     this._animate(dt);
   }

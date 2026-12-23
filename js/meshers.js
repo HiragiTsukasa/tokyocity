@@ -1,14 +1,17 @@
 // Cell geometry builders: turns one cell of decoded map data into a handful of merged meshes.
-//   ground (+ land-use surfaces, green areas)    1 draw call   (stencil-cut where there is water)
-//   roads / markings / sidewalks / rails / paving 1 draw call
-//   buildings (walls + roofs)                     1 draw call
+//   ground (the cell's height surface + land-use surfaces, green areas)   1 draw call
+//   roads / markings / sidewalks / rails / paving                         1 draw call
+//   buildings (walls + roofs)                                             1 draw call
+//   water surface                                                         0–1 draw call
+//   elevated expressway decks                                             0–1 draw call
 // Surfaces are textured from two procedural layer stacks (js/textures.js): every ground vertex carries a surface code
 // (`mt`) and every building vertex a facade code; the vertex colour is a tint on top of the texture.
-//   water surface (+ stencil mask)                0–3 draw calls
-//   elevated expressway decks                     0–1 draw call
-// All vertex data is local to the cell centre (cell.group sits at the centre).
+// Relief: cell.lat (js/lattice.js) is the ground. Every flat layer is built as on a level plain and then laid on that
+// surface by js/drape.js; buildings and viaducts are rigid and stand on it.
+// All vertex data is local to the cell centre in x / z (cell.group sits at the centre, at y = 0) and absolute in y.
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
+import { drape, emitGround, makeCover } from './drape.js?v=4';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=4';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
@@ -802,7 +805,8 @@ function pickStyle(b, hv, urban, lu) {
   _ps.style = style; _ps.tint = tint;
   return _ps;
 }
-function buildBuilding(g, b, ox, oz, tb, urban, cell) {
+// sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
+function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
   const ring = b.ring, n = ring.length >> 1, hv = hash2(b.cx, b.cz);
   const ps = pickStyle(b, hv, urban, cell.landuse.length ? landuseAt(cell, b.cx, b.cz) : 0), style = ps.style, tint = ps.tint;
   const shade = b.colour >= 0 ? 0.95 + ((hv >>> 20) & 255) / 255 * 0.05 : 0.9 + ((hv >>> 20) & 255) / 255 * 0.14;
@@ -845,7 +849,9 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell) {
       let st = style, u1 = Math.max(1, Math.round(len / bayW)), va = v0, vb = v0 + floors;
       if (slab || len < bayW * 0.55) { st = -1; u1 = len / PLAIN_PERIOD; va = y0 / PLAIN_PERIOD; vb = wallTop / PLAIN_PERIOD; } // short return: plain wall
       else if (house && (ri > 0 || i !== doorEdge)) { va = 1; vb = 1 + floors; }
-      const b0 = g.vf(lax, y0, laz, nx, 0, nz, tr, tg, tbl, 0, va, st), b1 = g.vf(lbx, y0, lbz, nx, 0, nz, tr, tg, tbl, u1, va, st);
+      // the footing continues the wall below the floor line (same facade, so nothing shows where the ground is cut)
+      const yb = y0 > 0.5 ? y0 : y0 - sk, vs = y0 > 0.5 ? va : va - sk / (st === -1 ? PLAIN_PERIOD : floorH);
+      const b0 = g.vf(lax, yb, laz, nx, 0, nz, tr, tg, tbl, 0, vs, st), b1 = g.vf(lbx, yb, lbz, nx, 0, nz, tr, tg, tbl, u1, vs, st);
       const t1 = g.vf(lbx, wallTop, lbz, nx, 0, nz, tr, tg, tbl, u1, vb, st), t0 = g.vf(lax, wallTop, laz, nx, 0, nz, tr, tg, tbl, 0, vb, st);
       g.tri(b1, b0, t0); g.tri(b1, t0, t1);
     }
@@ -947,7 +953,7 @@ function buildRoad(g, ge, rd, cell) {
   if (n < 2) return;
   prep(rd.pts, n, ox, oz);
   const cls = rd.cls;
-  if (rd.elev) { buildDeck(ge, rd, n, hw, cell); return; }
+  if (rd.elev) { if (ge) buildDeck(ge, rd, n, hw, cell); return; }
   if (cls === 'rail' || cls === 'transit') {
     ribbon(g, n, -hw, hw, Y_BALLAST, C.ballast, null, 0, GROUND_PERIOD[GROUND.TRACK], 0.5 - hw / TRACK_ACROSS, 0.5 + hw / TRACK_ACROSS);
     for (let s = -1; s <= 1; s += 2) {
@@ -1064,8 +1070,36 @@ function buildParapets(g, rd, cell, n, hw) {
     }
   }
 }
-function buildDeck(g, rd, n, hw, cell) {
-  const ys = rd.elev, ox = cell.ox, oz = cell.oz;
+// Elevated deck. rd.elev holds the absolute height of the road surface at every vertex and rd.elevRel its height above
+// the ground (js/world.js makes both from the map data's relative profile and the terrain). Between two vertices the
+// deck is a straight girder: where the ground under a long piece rises or falls, the piece is cut so that the girder
+// keeps its clearance.
+let DP = new Float64Array(256), DY = new Float64Array(128);
+function deckLine(rd, n, cell) {
+  const p = rd.pts, ya = rd.elev, yr = rd.elevRel, f = cell.deckY;
+  let m = 0;
+  const put = (x, z, y) => {
+    if (m * 2 + 2 > DP.length) { const a = new Float64Array(DP.length * 2); a.set(DP); DP = a; const c = new Float64Array(DY.length * 2); c.set(DY); DY = c; }
+    DP[m * 2] = x; DP[m * 2 + 1] = z; DY[m++] = y;
+  };
+  const cut = (ax, az, ay, ar, bx, bz, by, br, depth) => {
+    const dx = bx - ax, dz = bz - az;
+    if (depth < 5 && dx * dx + dz * dz > 144) {
+      const mx = (ax + bx) / 2, mz = (az + bz) / 2, mr = (ar + br) / 2, my = f(mx, mz, mr);
+      if (Math.abs(my - (ay + by) / 2) > 0.3) { cut(ax, az, ay, ar, mx, mz, my, mr, depth + 1); put(mx, mz, my); cut(mx, mz, my, mr, bx, bz, by, br, depth + 1); }
+    }
+  };
+  put(p[0], p[1], ya[0]);
+  for (let i = 1; i < n; i++) {
+    if (f && yr) cut(p[i * 2 - 2], p[i * 2 - 1], ya[i - 1], yr[i - 1], p[i * 2], p[i * 2 + 1], ya[i], yr[i], 0);
+    put(p[i * 2], p[i * 2 + 1], ya[i]);
+  }
+  return m;
+}
+function buildDeck(g, rd, n0, hw, cell) {
+  const ox = cell.ox, oz = cell.oz, lat = cell.lat;
+  const n = deckLine(rd, n0, cell), ys = DY;
+  prep(DP, n, ox, oz);
   const TH = 1.1, PW = 0.28, PH = 0.95, ow = hw + PW;
   ribbon(g, n, -hw, hw, 0, C.deckRoad, ys, 0);
   ribbonDown(g, n, -ow, ow, C.deckUnder, ys, -TH);
@@ -1077,10 +1111,11 @@ function buildDeck(g, rd, n, hw, cell) {
   paint(g, n, hw - 0.4, 0.15, 6, 0, 0, C.white, null, 0, 0, ys, 0.03);
   paint(g, n, -(hw - 0.4), 0.15, 6, 0, 0, C.white, null, 0, 0, ys, 0.03);
   if (rd.width >= 6.4 * WF) paint(g, n, 0, 0.14, 6, 9, 0, C.white, null, 0, 0, ys, 0.03);
+  const gy = (lx, lz) => lat.heightAt(lx + ox, lz + oz);
   // end faces: closes the girder where the viaduct stops (hidden inside the next piece where it continues)
   for (let e = 0; e < 2; e++) {
     const i = e ? n - 1 : 0, k = e ? n - 2 : 0, y = ys[i];
-    if (y - TH < 1.5) continue;
+    if (y - TH - gy(LP[i * 2], LP[i * 2 + 1]) < 1.5) continue;
     const dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.sqrt(dx * dx + dz * dz);
     if (L < 1e-3) continue;
     const f = e ? 1 : -1, ux = dx / L * f, uz = dz / L * f, lx = dz / L, lz = -dx / L, x = LP[i * 2], z = LP[i * 2 + 1], c = C.deckSide;
@@ -1090,8 +1125,10 @@ function buildDeck(g, rd, n, hw, cell) {
     if (e) { g.tri(a, b, t1); g.tri(a, t1, t0); } else { g.tri(b, a, t0); g.tri(b, t0, t1); }
   }
   // piers every 28 m. A pier never stands in a carriageway or on a track: it is moved along the deck, and where the
-  // viaduct follows a street it becomes a portal frame (or a cantilever) with its columns beside the lanes.
+  // viaduct follows a street it becomes a portal frame (or a cantilever) with its columns beside the lanes. Every
+  // column goes 0.6 m into the ground it stands on.
   const free = (lx, lz) => wayClearance(cell, rd, lx + ox, lz + oz, true, 1.2) > 0.75;
+  const foot = (lx, lz) => gy(lx, lz) - 0.6;
   const ALONG = [0, 5, -5, 9, -9];
   let acc = 14 - ((Math.abs(rd.pts[0] + rd.pts[1]) % 28));
   for (let i = 0; i < n - 1; i++) {
@@ -1100,14 +1137,14 @@ function buildDeck(g, rd, n, hw, cell) {
     const ux = dx / L, uz = dz / L, nx = uz, nz = -ux;
     while (acc < L) {
       const y = ys[i] + (ys[i + 1] - ys[i]) * (acc / L) - TH;
-      if (y > 2.2) {
+      if (y - gy(ax + ux * acc, az + uz * acc) > 2.2) {
         const a = 0.8, w = Math.min(2.4, hw * 0.55), cap = Math.min(hw * 0.95, w + 2.2);
         let done = false;
         for (let q = 0; q < ALONG.length && !done; q++) {
           const px = ax + ux * (acc + ALONG[q]), pz = az + uz * (acc + ALONG[q]);
           if (!free(px, pz) || !free(px + nx * w, pz + nz * w) || !free(px - nx * w, pz - nz * w)) continue;
-          pier(g, px, pz, ux, uz, nx, nz, a, w, 0, y - 0.9);
-          pier(g, px, pz, ux, uz, nx, nz, a + 0.15, cap, y - 0.9, y); // cap beam
+          pier(g, px, pz, ux, uz, nx, nz, a, w, Math.min(foot(px + nx * w, pz + nz * w), foot(px - nx * w, pz - nz * w)), y - 0.9, false);
+          pier(g, px, pz, ux, uz, nx, nz, a + 0.15, cap, y - 0.9, y, true); // cap beam
           done = true;
         }
         if (!done) {
@@ -1123,9 +1160,9 @@ function buildDeck(g, rd, n, hw, cell) {
           else l = r = 0;
           if (l || r) {
             o0 = r ? -r - 0.7 : -reach; o1 = l ? l + 0.7 : reach;
-            if (l) pier(g, px + nx * l, pz + nz * l, ux, uz, nx, nz, 0.75, 0.7, 0, y - 1.3);
-            if (r) pier(g, px - nx * r, pz - nz * r, ux, uz, nx, nz, 0.75, 0.7, 0, y - 1.3);
-            pier(g, px + nx * (o0 + o1) / 2, pz + nz * (o0 + o1) / 2, ux, uz, nx, nz, 0.9, (o1 - o0) / 2, y - 1.3, y); // cross beam
+            if (l) pier(g, px + nx * l, pz + nz * l, ux, uz, nx, nz, 0.75, 0.7, foot(px + nx * l, pz + nz * l), y - 1.3, false);
+            if (r) pier(g, px - nx * r, pz - nz * r, ux, uz, nx, nz, 0.75, 0.7, foot(px - nx * r, pz - nz * r), y - 1.3, false);
+            pier(g, px + nx * (o0 + o1) / 2, pz + nz * (o0 + o1) / 2, ux, uz, nx, nz, 0.9, (o1 - o0) / 2, y - 1.3, y, true); // cross beam
           }
         }
       }
@@ -1134,7 +1171,8 @@ function buildDeck(g, rd, n, hw, cell) {
     acc -= L;
   }
 }
-function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1) {
+// column (beam = false: stands in the ground) or beam (closed underneath and on top) of a viaduct
+function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, beam) {
   const c = C.pillar, cx = [px - ux * a - nx * w, px + ux * a - nx * w, px + ux * a + nx * w, px - ux * a + nx * w], cz = [pz - uz * a - nz * w, pz + uz * a - nz * w, pz + uz * a + nz * w, pz - uz * a + nz * w];
   for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4, ex = cx[j] - cx[i], ez = cz[j] - cz[i], l = Math.sqrt(ex * ex + ez * ez) || 1;
@@ -1146,7 +1184,7 @@ function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1) {
     const t1 = g.v(cx[j], y1, cz[j], fx, 0, fz, c[0], c[1], c[2]), t0 = g.v(cx[i], y1, cz[i], fx, 0, fz, c[0], c[1], c[2]);
     if (out) { g.tri(b1, b0, t0); g.tri(b1, t0, t1); } else { g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
   }
-  if (y0 > 0.5) { // beams: soffit
+  if (beam) { // soffit and top
     const u = C.deckUnder;
     g.use(u);
     const i0 = g.v(cx[0], y0, cz[0], 0, -1, 0, u[0], u[1], u[2]), i1 = g.v(cx[1], y0, cz[1], 0, -1, 0, u[0], u[1], u[2]);
@@ -1227,20 +1265,52 @@ function buildPatch(g, pt, o, cell) {
 // ---------------------------------------------------------------------------------------------
 // Cell build (generator: yields between work chunks so the caller can spread it over frames)
 // ---------------------------------------------------------------------------------------------
-function onCellEdge(cell, ax, az, bx, bz) {
-  const e = 1e-6;
-  return (Math.abs(ax - bx) < e && (Math.abs(ax - cell.x0) < e || Math.abs(ax - cell.x1) < e)) || (Math.abs(az - bz) < e && (Math.abs(az - cell.z0) < e || Math.abs(az - cell.z1) < e));
+const RNG = { min: 0, max: 0 };
+const FOOTING = 1.5;
+// Floor level of a generated building: the lowest ground under its footprint, so that no wall ever hangs in the air;
+// on a slope the uphill side stands in the ground, as real buildings do. The two halves of a building cut by a map-tile
+// border take the level from the ends of the cut (the same for both halves). Returns the level; SKIRT = how far the
+// walls must reach below it to stay in the ground everywhere.
+let SKIRT = FOOTING;
+function buildingBase(cell, b, tb) {
+  const ring = b.ring, n = ring.length >> 1;
+  cell.lat.rangeUnder(ring, RNG);
+  const lo = RNG.min;
+  let base = lo, seam = Infinity;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
+    if ((ax === bx && (Math.abs(ax - tb.x0) < 1e-6 || Math.abs(ax - tb.x1) < 1e-6)) || (az === bz && (Math.abs(az - tb.z0) < 1e-6 || Math.abs(az - tb.z1) < 1e-6))) {
+      seam = Math.min(seam, cell.demY(ax, az), cell.demY(bx, bz));
+    }
+  }
+  if (seam < Infinity) base = Math.round(seam * 16) / 16;
+  SKIRT = FOOTING + Math.max(0, base - lo);
+  return base;
+}
+function stopLine(g, st, i, ox, oz) {
+  const c = C.white;
+  g.use(c);
+  const ax = st[i] - ox, az = st[i + 1] - oz, bx = st[i + 2] - ox, bz = st[i + 3] - oz, dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz) || 1;
+  const px = -dz / l * 0.22, pz = dx / l * 0.22;
+  g.flatQuad(ax - px, az - pz, bx - px, bz - pz, bx + px, bz + pz, ax + px, az + pz, Y_MARK, c[0], c[1], c[2]);
 }
 
-/** Generator that fills cell.group with meshes. cell.tileRect = world rect of the parent tile. */
+/**
+ * Generator that fills cell.group with meshes. Needs, besides the map records of the cell:
+ *   cell.tileRect  world rect of the parent map tile
+ *   cell.lat       the cell's height surface (js/lattice.js)
+ *   cell.demY      (x, z) => elevation data at a world position (identical for every cell that asks)
+ *   cell.deckY     (x, z, rel) => height of a viaduct deck that is `rel` above the ground (roads carry .elev / .elevRel)
+ *   cell.over      flat-layer records of the neighbouring cells that reach into this one:
+ *                  [{ ctx, src, roads, walks, patches, crossings, stops }] (see World._overhang)
+ */
 export function* buildCellMeshes(cell) {
-  const ox = cell.ox, oz = cell.oz, group = cell.group, stencil = M.stencil;
+  const ox = cell.ox, oz = cell.oz, group = cell.group, lat = cell.lat;
   const meshes = [];
   const add = (geo, mat, opt) => {
     if (!geo) return null;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.matrixAutoUpdate = false;
-    if (opt.y) mesh.position.y = opt.y;
     mesh.updateMatrix();
     mesh.receiveShadow = !!opt.receive; mesh.castShadow = !!opt.cast;
     if (opt.order !== undefined) mesh.renderOrder = opt.order;
@@ -1248,103 +1318,87 @@ export function* buildCellMeshes(cell) {
     group.add(mesh); meshes.push(mesh);
     return mesh;
   };
+  cell.meshes = meshes;   // (set at once so an abandoned build can be disposed of)
 
-  // ---- ground
-  const gg = new GB(false, 256);
+  // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
+  // Where a fill covers a whole lattice triangle that triangle is drawn once, in the fill's surface.
   {
-    const c = C.ground;
-    gg.use(c);
-    gg.flatQuad(cell.x0 - ox, cell.z0 - oz, cell.x1 - ox, cell.z0 - oz, cell.x1 - ox, cell.z1 - oz, cell.x0 - ox, cell.z1 - oz, 0, c[0], c[1], c[2]);
-    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; fillPoly(gg, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; fillPoly(gg, gr.ring, null, ox, oz, gr.kind === 'wood' ? 0.012 : 0.008, GREEN_COL[gr.tone] || C.grass, false); }
+    const sf = new GB(false, 512), gg = new GB(false, 1024);
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, false); }
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
+    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
+    yield;
+    const cover = makeCover(lat);
+    if (sf.ni) yield* drape(sf, gg, lat, ox, oz, { cover });
+    emitGround(gg, lat, ox, oz, cover, C.ground);
+    add(gg.geometry(), M.ground, { receive: true, order: -20, name: 'ground' });
   }
   yield;
 
-  // ---- water (+ banks into the flat mesh)
-  const gf = new GB(false, 4096);
+  // ---- water: a thin sheet on the surface (the elevation data is filled in from bank to bank under open water),
+  // islands painted back on top
+  const sf = new GB(false, 4096);
   if (cell.water.length) {
-    const gw = new GB(false, 512);
-    for (let i = 0; i < cell.water.length; i++) fillPoly(gw, cell.water[i], null, ox, oz, 0, C.ground, false);
+    const sw = new GB(false, 512), gw = new GB(false, 1024);
+    for (let i = 0; i < cell.water.length; i++) fillPoly(sw, cell.water[i], null, ox, oz, 0, C.ground, false);
+    yield* drape(sw, gw, lat, ox, oz, { y: 0.014, level: true });
     const wgeo = gw.geometry();
-    if (wgeo) {
-      wgeo.deleteAttribute('color');
-      if (stencil) {
-        add(wgeo, M.mask, { order: -30, name: 'waterMask' });
-        if (cell.waterHoles.length) {
-          const gh = new GB(false, 256);
-          for (let i = 0; i < cell.waterHoles.length; i++) fillPoly(gh, cell.waterHoles[i], null, ox, oz, 0, C.ground, false);
-          const hgeo = gh.geometry();
-          if (hgeo) { hgeo.deleteAttribute('color'); add(hgeo, M.maskHole, { order: -29, name: 'waterIslandMask' }); }
-        }
-        const surf = add(wgeo, M.water, { y: -0.55, receive: true, name: 'water' });
-        surf.userData.sharedGeometry = true;
-        const bank = C.bank;
-        const banks = (ring, sign) => {
-          gf.use(bank);
-          const n = ring.length >> 1;
-          for (let i = 0, j = n - 1; i < n; j = i++) {
-            const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
-            if (onCellEdge(cell, ax, az, bx, bz)) continue;
-            const dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz);
-            if (l < 0.05) continue;
-            const nx = -dz / l * sign, nz = dx / l * sign; // towards the water
-            const b0 = gf.v(ax - ox, -0.6, az - oz, nx, 0, nz, bank[0], bank[1], bank[2]), b1 = gf.v(bx - ox, -0.6, bz - oz, nx, 0, nz, bank[0], bank[1], bank[2]);
-            const t1 = gf.v(bx - ox, 0, bz - oz, nx, 0, nz, bank[0], bank[1], bank[2]), t0 = gf.v(ax - ox, 0, az - oz, nx, 0, nz, bank[0], bank[1], bank[2]);
-            if (sign > 0) { gf.tri(b0, b1, t1); gf.tri(b0, t1, t0); } else { gf.tri(b1, b0, t0); gf.tri(b1, t0, t1); }
-          }
-        };
-        for (let i = 0; i < cell.water.length; i++) banks(cell.water[i], 1);
-        for (let i = 0; i < cell.waterHoles.length; i++) banks(cell.waterHoles[i], 1);
-      } else {
-        // no stencil buffer: draw the water as a thin sheet over the ground, islands painted back on top
-        add(wgeo, M.water, { y: 0.014, receive: true, name: 'water' });
-        for (let i = 0; i < cell.waterHoles.length; i++) fillPoly(gf, cell.waterHoles[i], null, ox, oz, 0.016, C.ground, false);
-      }
-    }
+    if (wgeo) { wgeo.deleteAttribute('color'); add(wgeo, M.water, { receive: true, name: 'water' }); }
+    for (let i = 0; i < cell.waterHoles.length; i++) fillPoly(sf, cell.waterHoles[i], null, ox, oz, 0.016, C.ground, false);
+    yield;
   }
-  add(gg.geometry(), M.ground, { receive: true, order: -20, name: 'ground' });
-  yield;
 
-  // ---- paved areas, roads, rails
+  // ---- paved areas, roads, rails: built as on a level plain …
   for (let i = 0; i < cell.areas.length; i++) {
     const ar = cell.areas[i];
-    fillPoly(gf, ar.ring, null, ox, oz, Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian, false);
+    fillPoly(sf, ar.ring, null, ox, oz, Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian, false);
   }
   const ge = new GB(false, 512);
   let t = 0;
   for (let i = 0; i < cell.roads.length; i++) {
-    buildRoad(gf, ge, cell.roads[i], cell);
+    buildRoad(sf, ge, cell.roads[i], cell);
     if ((++t & 31) === 0) yield;
   }
   yield;
-  for (let i = 0; i < cell.walks.length; i++) { buildWalk(gf, cell.walks[i], cell); if ((++t & 63) === 0) yield; }
-  for (let i = 0; i < cell.patches.length; i += 12) buildPatch(gf, cell.patches, i, cell);
-  if (cell.railCrossings) for (let i = 0; i + 6 < cell.railCrossings.length; i += 7) buildCrossing(gf, cell.railCrossings, i, cell);
-  if (cell.fences) for (let i = 0; i < cell.fences.length; i++) buildFence(gf, cell.fences[i], cell);
-  {
-    const st = cell.stopLines, c = C.white;
-    gf.use(c);
-    for (let i = 0; i < st.length; i += 4) {
-      const ax = st[i] - ox, az = st[i + 1] - oz, bx = st[i + 2] - ox, bz = st[i + 3] - oz, dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz) || 1;
-      const px = -dz / l * 0.22, pz = dx / l * 0.22;
-      gf.flatQuad(ax - px, az - pz, bx - px, bz - pz, bx + px, bz + pz, ax + px, az + pz, Y_MARK, c[0], c[1], c[2]);
+  for (let i = 0; i < cell.walks.length; i++) { buildWalk(sf, cell.walks[i], cell); if ((++t & 63) === 0) yield; }
+  for (let i = 0; i < cell.patches.length; i += 12) buildPatch(sf, cell.patches, i, cell);
+  if (cell.railCrossings) for (let i = 0; i + 6 < cell.railCrossings.length; i += 7) buildCrossing(sf, cell.railCrossings, i, cell);
+  if (cell.fences) for (let i = 0; i < cell.fences.length; i++) buildFence(sf, cell.fences[i], cell);
+  for (let i = 0; i + 3 < cell.stopLines.length; i += 4) stopLine(sf, cell.stopLines, i, ox, oz);
+  // … together with what the neighbouring cells' ways, pavements and corners put on this cell's ground
+  const over = cell.over;
+  if (over) {
+    for (let k = 0; k < over.length; k++) {
+      const o = over[k], ctx = o.ctx, R = o.src;
+      for (let i = 0; i < o.roads.length; i++) { buildRoad(sf, null, o.roads[i], ctx); if ((++t & 31) === 0) yield; }
+      for (let i = 0; i < o.walks.length; i++) buildWalk(sf, o.walks[i], ctx);
+      for (let i = 0; i < o.patches.length; i++) buildPatch(sf, R.patches, o.patches[i], ctx);
+      for (let i = 0; i < o.crossings.length; i++) buildCrossing(sf, R.railCrossings, o.crossings[i], ctx);
+      for (let i = 0; i < o.stops.length; i++) stopLine(sf, R.stopLines, o.stops[i], ox, oz);
     }
   }
-  add(gf.geometry(), M.flat, { receive: true, name: 'roads' });
+  yield;
+  // … and laid on the surface
+  {
+    const gf = new GB(false, 8192);
+    yield* drape(sf, gf, lat, ox, oz);
+    add(gf.geometry(), M.flat, { receive: true, name: 'roads' });
+  }
   add(ge.geometry(), M.elevated, { receive: true, cast: true, name: 'elevated' });
   yield;
 
-  // ---- buildings
+  // ---- buildings: rigid, each on its own floor level
   const gb = new GB(true, 8192), tb = cell.tileRect, urban = isUrbanCore(cell);
   for (let i = 0; i < cell.buildings.length; i++) {
-    const b = cell.buildings[i];
+    const b = cell.buildings[i], v0 = gb.nv;
     b._i0 = gb.ni;
-    buildBuilding(gb, b, ox, oz, tb, urban, cell);
+    const base = b.baseY = buildingBase(cell, b, tb);
+    buildBuilding(gb, b, ox, oz, tb, urban, cell, SKIRT);
+    for (let k = v0 * 3 + 1, e = gb.nv * 3, P = gb.p; k < e; k += 3) P[k] += base;
     b._i1 = gb.ni;   // index range of this building in the cell's building mesh (see applyHiddenBuildings)
     if ((i & 15) === 15) yield;
   }
   cell.bldMesh = add(gb.geometry(), M.building, { receive: true, cast: true, name: 'buildings' });
-  cell.meshes = meshes;
 }
 
 /**

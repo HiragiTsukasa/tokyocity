@@ -3,6 +3,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=4';
 import { lonLatToWorld } from './geo.js?v=4';
 import { World } from './world.js?v=4';
+import { Terrain } from './terrain.js?v=4';
 import { Props } from './props.js?v=4';
 import { Traffic } from './traffic.js?v=4';
 import { Player } from './player.js?v=4';
@@ -20,7 +21,7 @@ const canvas = document.getElementById('game');
 
 const G = {
   THREE, scene: null, camera: null, renderer: null, config: CONFIG,
-  world: null, props: null, traffic: null, player: null, input: null, followCam: null, sky: null,
+  world: null, terrain: null, props: null, traffic: null, player: null, input: null, followCam: null, sky: null,
   ui: null, rail: null, places: null, save: null, plateau: null,
   time: 0, dt: 0, paused: true,
   focus: null,        // {x,z}: where the world should load while the player is being moved (teleport / train)
@@ -198,6 +199,9 @@ async function boot() {
   G.rail = new Rail(G);
   G.input = new Input(G);
   G.input.enabled = false;
+  // elevation data (地理院タイル). Optional by design: it never rejects and never blocks — without it the ground is level
+  G.terrain = new Terrain();
+  G.terrain.init();
   G.world = new World(G);
   G.sky = new Sky(G);
   G.player = new Player(G);

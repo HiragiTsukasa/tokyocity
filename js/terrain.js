@@ -544,16 +544,62 @@ export class Terrain {
    *   v = (1 − ln(tan φ + 1 / cos φ) / π) / 2 · 2^z · 256 − 0.5 are the lattice coordinates of a longitude / latitude.
    */
   window(x0, z0, x1, z1, margin = 0) {
-    const r = this._range(x0 - margin, z0 - margin, x1 + margin, z1 + margin), w = r.i1 - r.i0 + 1, h = r.j1 - r.j0 + 1;
-    const data = new Float32Array(w * h), voids = new Uint8Array(w * h);
+    const r = this._range(x0 - margin, z0 - margin, x1 + margin, z1 + margin);
+    return this.windowPx(r.i0, r.j0, r.i1 - r.i0 + 1, r.j1 - r.j0 + 1);
+  }
+  /**
+   * The same for a rectangle of global pixel indices (i0 ≤ i < i0 + w, j0 ≤ j < j0 + h) of the detail zoom. A cell of the
+   * world grid is a whole number of pixels (see pixelsPerCell), which is what js/lattice.js builds the ground from.
+   * `out` may be an earlier result whose arrays are large enough: they are then reused instead of allocated.
+   */
+  windowPx(i0, j0, w, h, out) {
+    const n = w * h;
+    const data = out && out.data && out.data.length >= n ? out.data : new Float32Array(n), voids = out && out.voids && out.voids.length >= n ? out.voids : new Uint8Array(n);
+    const fb = this.opts.fallbackHeight / (this.vs || 1), S = this._s;
     let q = QUALITY.FULL, k = 0;
-    for (let j = r.j0; j <= r.j1; j++) for (let i = r.i0; i <= r.i1; i++, k++) {
-      const t = this._tile(i >> 8, j >> 8);
-      if (t) { const p = (j & 255) * PX + (i & 255); data[k] = t.h[p]; voids[k] = t.flags[p] & 128 ? 1 : 0; if (t.quality < q) q = t.quality; continue; }
-      const c = this._coarse(tileXToLon((i + 0.5) / this._s), tileYToLat((j + 0.5) / this._s));
-      data[k] = c === c ? c : this.opts.fallbackHeight / (this.vs || 1); voids[k] = 2; q = Math.min(q, c === c ? QUALITY.COARSE : QUALITY.NONE);
+    for (let j = j0; j < j0 + h; j++) {
+      for (let i = i0; i < i0 + w;) {
+        // one run of pixels inside the same tile
+        const t = this._tile(i >> 8, j >> 8), end = Math.min(i0 + w, ((i >> 8) + 1) << 8);
+        if (t) {
+          const th = t.h, tf = t.flags, p = (j & 255) * PX - i + (i & 255);
+          if (t.quality < q) q = t.quality;
+          for (; i < end; i++, k++) { data[k] = th[p + i]; voids[k] = tf[p + i] & 128 ? 1 : 0; }
+        } else {
+          for (; i < end; i++, k++) {
+            const c = this._coarse(tileXToLon((i + 0.5) / S), tileYToLat((j + 0.5) / S));
+            data[k] = c === c ? c : fb; voids[k] = 2; q = Math.min(q, c === c ? QUALITY.COARSE : QUALITY.NONE);
+          }
+        }
+      }
     }
-    return { z: this.z, i0: r.i0, j0: r.j0, w, h, data, voids, vscale: this.vs, quality: q };
+    const res = out || {};
+    res.z = this.z; res.i0 = i0; res.j0 = j0; res.w = w; res.h = h; res.data = data; res.voids = voids; res.vscale = this.vs; res.quality = q;
+    return res;
+  }
+  /** Detail pixels along one side of a z14 map tile divided into `cells` cells (64 at 8 cells and detail zoom 15). */
+  pixelsPerCell(cells) { return (PX << (this.z - 14)) / cells; }
+  /**
+   * Loading state of the detail tiles under a rectangle of global pixel indices, written to out:
+   *   ready    every tile is loaded            pending  tiles queued or loading
+   *   failed   tiles given up for now (retried later)       missing  tiles nobody has asked for (or dropped from memory)
+   *   quality  lowest QUALITY                  score    sum of the tiles' QUALITY (rises whenever the data gets better)
+   */
+  statePx(i0, j0, w, h, out = {}) {
+    let pending = 0, failed = 0, missing = 0, score = 0, q = QUALITY.FULL;
+    for (let ty = j0 >> 8; ty <= (j0 + h - 1) >> 8; ty++) for (let tx = i0 >> 8; tx <= (i0 + w - 1) >> 8; tx++) {
+      const t = this.tiles.get(this._key(tx, ty));
+      if (t && t.h) { if (t.quality < q) q = t.quality; score += t.quality; continue; }
+      if (!t) missing++; else if (t.state === 0) pending++; else failed++;
+      q = Math.min(q, this.baseTiles.size ? QUALITY.COARSE : QUALITY.NONE);
+    }
+    out.ready = !pending && !failed && !missing; out.pending = pending; out.failed = failed; out.missing = missing; out.quality = q; out.score = score;
+    return out;
+  }
+  /** World rectangle { x0, z0, x1, z1 } covered by a rectangle of global pixel indices (for ensureArea). */
+  pixelRectToWorld(i0, j0, w, h) {
+    const s = this._s, a = lonLatToWorld(tileXToLon(i0 / s), tileYToLat(j0 / s)), b = lonLatToWorld(tileXToLon((i0 + w) / s), tileYToLat((j0 + h) / s));
+    return { x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z) };
   }
 
   /**
