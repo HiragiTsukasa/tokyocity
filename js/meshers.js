@@ -443,7 +443,7 @@ function patchBuilding(mat, tex) {
     sh.uniforms.twFx = { value: STYLE_FX.map((f) => new THREE.Vector4(f[0], f[1], f[2], f[3])) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 fuv;\nvarying vec3 vFuv;\nvarying float vTwy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = position.y;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = fuv.z > -0.5 ? fuv.y * 3.2 : 0.0;');   // height above the building's own floor (m)
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform highp sampler2DArray twFacade;

@@ -23,7 +23,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=4';
 import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=4';
-import { buildLattice, chooseN, flatLattice } from './lattice.js?v=4';
+import { buildLattice, quadtree, flatLattice } from './lattice.js?v=4';
 import { drapePolygon } from './drape.js?v=4';
 
 const K = CONFIG.CELLS;
@@ -108,7 +108,7 @@ export class World {
     this._walls = new Map();           // extra wall lines (see setWalls)
     this._solid = null; this._escape = null; this._open = null;   // real building models (see setSolid)
     // terrain
-    this._nCache = new Map();          // cell key → lattice resolution (kept only when derived from final elevation data)
+    this._nCache = new Map();          // cell key → block division of its surface (kept only when derived from final elevation data)
     this._win = null;                  // scratch elevation window of the cell being built
     this._st = {}; this._st2 = {};     // scratch results of terrain.statePx
     this._demSince = new Map();        // cell key → when it started to wait for elevation data
@@ -911,18 +911,17 @@ export class World {
     this._begin(this._tiles.get(best.tx * KEYM + best.ty), best.gx, best.gy, true);
     return true;
   }
-  // lattice resolution of a cell (js/lattice.js: chooseN), from the elevation window of the cell being built
-  _nOf(win, gx, gy, P) {
+  // block division of a cell (js/lattice.js: quadtree), from the elevation window of the cell being built
+  _mapOf(win, gx, gy, P) {
     const key = gx * KEYM + gy;
-    let n = this._nCache.get(key);
-    if (n !== undefined) return n;
-    n = chooseN(win, gx * P, gy * P, P);
-    const m = P >> 4;
-    if (this.G.terrain.statePx(gx * P - m, gy * P - m, P + 2 * m, P + 2 * m, this._st2).quality >= Q_FULL) {
-      if (this._nCache.size > 6000) this._nCache.clear();
-      this._nCache.set(key, n);
+    let m = this._nCache.get(key);
+    if (m !== undefined) return m;
+    m = quadtree(win, gx * P, gy * P, P);
+    if (this.G.terrain.statePx(gx * P - 2, gy * P - 2, P + 4, P + 4, this._st2).quality >= Q_FULL) {
+      if (this._nCache.size > 1500) this._nCache.clear();
+      this._nCache.set(key, m);
     }
-    return n;
+    return m;
   }
   // gives a cell its height surface and the absolute profiles of its viaducts
   _surface(cell) {
@@ -931,7 +930,7 @@ export class World {
       const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, w = P + 2 * MG;
       const win = this._win = t.windowPx(gx * P - MG, gy * P - MG, w, w, this._win);
       cell.demScore = t.statePx(gx * P - MG, gy * P - MG, w, w, this._st).score;
-      cell.lat = buildLattice(win, gx, gy, P, (ax, ay) => this._nOf(win, ax, ay, P), rect);
+      cell.lat = buildLattice(win, gx, gy, P, (ax, ay) => this._mapOf(win, ax, ay, P), rect);
       cell.terrainQuality = cell.lat.quality = win.quality;
       cell.demY = (x, z) => t.heightAt(x, z);
     } else {

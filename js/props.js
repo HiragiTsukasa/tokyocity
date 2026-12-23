@@ -48,6 +48,11 @@ function pointInRing(r, x, z) {
 }
 
 // ---------------------------------------------------------------- mesh builder
+// Height of the ground under a point while a cell's props are being generated (null: level ground, e.g. templates).
+// Every vertex is lifted by the surface under it (templates by the surface under their foot), so whatever was laid
+// out on a level plain stands on the terrain.
+let LIFT = null;
+function liftOf(w) { return w && typeof w.terrainY === 'function' ? (x, z) => { const g = w.terrainY(x, z); return g === g ? g : 0; } : null; }
 class MB {
   constructor() {
     this.cap = 4096; this.icap = 8192;
@@ -67,7 +72,7 @@ class MB {
       a = new Float32Array(this.cap * 2); a.set(this.uv); this.uv = a;
     }
     const i = this.n++, j = i * 3;
-    this.pos[j] = x - this.ox; this.pos[j + 1] = y; this.pos[j + 2] = z - this.oz;
+    this.pos[j] = x - this.ox; this.pos[j + 1] = LIFT ? y + LIFT(x, z) : y; this.pos[j + 2] = z - this.oz;
     this.nor[j] = nx * 127; this.nor[j + 1] = ny * 127; this.nor[j + 2] = nz * 127;
     this.col[j] = this.r; this.col[j + 1] = this.g; this.col[j + 2] = this.b;
     this.uv[i * 2] = u === undefined ? this.u : u; this.uv[i * 2 + 1] = w === undefined ? this.w : w;
@@ -136,12 +141,14 @@ class MB {
   // append a template (built around the origin) rotated about Y, scaled and tinted
   tpl(T, x, y, z, s, sy, rot, tint) {
     const base = this.n, cs = Math.cos(rot), sn = Math.sin(rot), P = T.pos, N = T.nor, Cc = T.col;
+    const lift = LIFT; if (lift) { y += lift(x, z); LIFT = null; }
     for (let i = 0, j = 0; i < T.n; i++, j += 3) {
       const px = P[j], pz = P[j + 2], nx = N[j] / 127, nz = N[j + 2] / 127;
       this.r = Math.min(255, Cc[j] * tint); this.g = Math.min(255, Cc[j + 1] * tint); this.b = Math.min(255, Cc[j + 2] * tint);
       this.v(x + (px * cs + pz * sn) * s, y + P[j + 1] * sy, z + (-px * sn + pz * cs) * s, nx * cs + nz * sn, N[j + 1] / 127, -nx * sn + nz * cs);
     }
     for (let i = 0; i < T.ni; i += 3) this._i(base + T.idx[i], base + T.idx[i + 1], base + T.idx[i + 2]);
+    LIFT = lift;
   }
   snapshot() { return { n: this.n, ni: this.ni, pos: this.pos.slice(0, this.n * 3), nor: this.nor.slice(0, this.n * 3), col: this.col.slice(0, this.n * 3), idx: this.idx.slice(0, this.ni) }; }
   geometry(withUV) {
@@ -162,6 +169,7 @@ class LineB {
   seg(x0, y0, z0, x1, y1, z1) {
     if (this.n + 2 > this.cap) { this.cap *= 2; const a = new Float32Array(this.cap * 3); a.set(this.pos); this.pos = a; }
     const p = this.pos; let j = this.n * 3;
+    if (LIFT) { y0 += LIFT(x0, z0); y1 += LIFT(x1, z1); }
     p[j++] = x0 - this.ox; p[j++] = y0; p[j++] = z0 - this.oz; p[j++] = x1 - this.ox; p[j++] = y1; p[j++] = z1 - this.oz;
     this.n += 2;
   }
@@ -673,8 +681,11 @@ export class Props {
   _step(budget) {
     const job = this._job, t0 = nowMs();
     let done = false;
+    const w = this.G.world;
+    LIFT = liftOf(w);
     try { do { done = job.gen.next().done; } while (!done && nowMs() - t0 < budget); }
     catch (e) { console.warn('props: build failed for cell', job.cell && job.cell.key, e); done = true; if (job.rec && this.recs.get(job.cell.key) !== job.rec) this._free(job.rec); }
+    LIFT = null;
     const ms = nowMs() - t0;
     job.ms += ms; if (budget < 1e6 && ms > this.stats.maxStepMs) this.stats.maxStepMs = ms;
     if (done) {
@@ -1501,6 +1512,10 @@ export class Props {
   }
 
   _makeSign(rec, cell, st, spot) {
+    LIFT = liftOf(this.G.world);
+    try { return this._makeSignOn(rec, cell, st, spot); } finally { LIFT = null; }
+  }
+  _makeSignOn(rec, cell, st, spot) {
     const G = this.G, S = this.SP.reset(cell.ox, cell.oz), T = this.TP.reset(cell.ox, cell.oz);
     // real line colours of this station
     const cols = [], ids = st.lines || [], rail = G.rail;

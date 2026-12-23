@@ -1,39 +1,47 @@
 // The ground surface of one world cell.
 //
 // A cell (see CONFIG.CELLS) is exactly PX × PX pixels of the elevation raster (64 at 8 cells per z14 tile and elevation
-// zoom 15), and its borders fall on pixel edges. Each cell carries ONE height surface: a regular lattice of n × n quads,
-// n ∈ {8, 16, 32, 64}, every quad split along the same diagonal (north-west → south-east). That piecewise-linear surface
-// is the ground: the mesh that is drawn, every road / pavement / land-use layer laid on it, world.groundY() and the
-// camera all evaluate these same triangles.
+// zoom 15), and its borders fall on pixel edges. Each cell carries ONE height surface. That surface is the ground: the
+// mesh that is drawn, every road / pavement / land-use layer laid on it, world.groundY() and the camera all evaluate
+// the same triangles.
 //
-// Resolution. n is the smallest lattice that is close enough to the elevation data of the cell, judged from the data
-// alone (chooseN): a level is accepted when at most 5 % of the cell's ground pixels are further than its tolerance from
-// the lattice surface (0.5 m at n = 8, 1 m at 16, 2 m at 32). Flat lowland — a few decimetres of survey noise, the odd
-// ramp or pit — stays at 8; ordinary slopes take 16; embankments, cuttings, moats, scarps and mountains take 32, and 64
-// is left for the roughest mountain cells.
+// Shape. The cell is divided like a quadtree into square BLOCKS of 64, 32, 16, 8, 4 or 2 pixels (248 m … 7.75 m). A
+// block is two flat triangles (every block is split along the same diagonal, north-west → south-east). A block is
+// kept whole when the elevation data inside it stays close to those two triangles — within TOL_COARSE for all but a
+// small share of its ground pixels (OUT) — and is divided into four otherwise (quadtree()). Flat lowland, with its few
+// decimetres of survey noise, the odd ramp or light well, ends up as a handful of large blocks; a street that climbs a
+// hill as a few blocks along its even gradient; embankments, cuttings, moats, scarps and mountain sides take the small
+// ones. The division is judged from the elevation pixels of the cell alone, so every cell that needs to know its
+// neighbour's blocks along the common border finds the same answer.
 //
-// Node heights. A node sits on a pixel corner. For the two fine levels its height is the mean of the four pixels
-// around the corner (the bilinear value); for the coarse levels it is the MEDIAN of the s × s pixels around it (s = the
-// node spacing in pixels), so a car-park ramp or a light well a few metres wide does not pull a 31 m facet down.
+// Because large blocks really are flat, a road or a pavement lying on one needs no cutting at all: geometry draped on
+// the surface (js/drape.js) is cut only where the surface bends — on block edges and on the diagonals.
 //
-// Shared edges. Along the border of two cells the coarser cell's nodes are used by both: the finer cell's extra border
-// nodes are linear interpolations of them, and the coarser cell draws its border triangles as fans through those points,
-// so there are neither cracks nor T-junctions. Corner nodes take the coarsest of the four cells that meet there. All of
-// it is a pure function of the elevation pixels (and of the node adjustments handed in by the caller), so two cells —
-// also across a map-tile border — compute bit-identical border heights.
+// Node heights. A node sits on a pixel corner and its height is the median of the 4 × 4 pixels around it, whatever the
+// size of the blocks that meet there (so the test above measures the surface that is used). A corner of a small block
+// that lies on the edge of a larger one ("hanging" node) is put on that edge's straight line, here and across cell
+// borders alike, so the surface has no cracks; the larger block is drawn as a fan through those points, so there are
+// no T-junctions either. All of it is a pure function of the elevation pixels (and of the node adjustments handed in by
+// the caller), so two cells — also across a map-tile border — compute bit-identical border heights.
+//
+// Storage. The heights are kept as a regular lattice of n × n quads, n = PX / (2 · smallest block of the cell) … the
+// spacing of the cell's smallest block; nodes inside a larger block lie on its two triangles. heightAt() therefore is a
+// plain array look-up, and lv tells which block a lattice quad belongs to.
 
-export const LEVELS = [8, 16, 32, 64];
-/** Tolerance (m) of the levels 8, 16 and 32; 64 takes what is left. */
-export const TOL = [0.5, 1.0, 2.0];
-/** Share of a cell's ground pixels that may lie further than the tolerance from the lattice surface. */
-export const OUTLIERS = 0.05;
+/** Smallest block, in elevation pixels. */
+export const PXMIN = 2;
+/** Tolerance (m) of blocks of 8 pixels and more, and of 4-pixel blocks. */
+export const TOL_COARSE = 0.6, TOL_FINE = 1.0;
+/** Share of a block's ground pixels that may lie further than the tolerance from its two triangles (S = block size in pixels). */
+export function OUT(S) { return S >= 64 ? 0.03 : S >= 32 ? 0.04 : S >= 16 ? 0.06 : S >= 8 ? 0.08 : 0.0625; }
 
 const fround = Math.fround;
 const MED = new Float32Array(64 * 64);
 
 /**
- * Height (m) of the lattice node on pixel corner (I, J) — global pixel indices, the corner is the top-left corner of
- * pixel (I, J) — for a node spacing of s pixels. win: { i0, j0, w, h, data } as returned by Terrain.window().
+ * Robust ground height (m) at pixel corner (I, J) — global pixel indices, the corner is the top-left corner of pixel
+ * (I, J): the median of the s × s pixels around it (s ≤ 2: the mean of the four pixels that meet there).
+ * win: { i0, j0, w, h, data } as returned by Terrain.windowPx().
  */
 export function nodeHeight(win, I, J, s) {
   const d = win.data, w = win.w, a = (J - win.j0) * w + (I - win.i0);
@@ -41,48 +49,51 @@ export function nodeHeight(win, I, J, s) {
   const r = s >> 1, k = s * s;
   let q = 0;
   for (let j = -r; j < r; j++) { const o = a + j * w; for (let i = -r; i < r; i++) MED[q++] = d[o + i]; }
-  // insertion sort for the small windows, the native sort for 8 × 8 and larger
   if (k <= 16) {
     for (let i = 1; i < k; i++) { const v = MED[i]; let j = i - 1; while (j >= 0 && MED[j] > v) { MED[j + 1] = MED[j]; j--; } MED[j + 1] = v; }
   } else MED.subarray(0, k).sort();
   return 0.5 * (MED[(k >> 1) - 1] + MED[k >> 1]);
 }
+/** Pixels of the median window of a node (see nodeHeight). */
+export const NODE_WINDOW = 4;
 
-const NODES = new Float32Array(33 * 33);
+let QH = new Float32Array(65 * 65);
 /**
- * Lattice resolution of the cell whose north-west pixel is (I0, J0): the smallest n ∈ LEVELS whose surface leaves at
- * most OUTLIERS of the cell's ground pixels further than TOL away. Needs the window to cover the cell plus PX / 16
- * pixels on every side. Water (void) pixels do not count; a cell that is nearly all water is 8.
- * @returns {number} n
+ * Block division of the cell whose north-west pixel is (I0, J0). Needs the window to cover the cell plus 2 pixels on
+ * every side. Water (void) pixels do not count.
+ * @returns {Uint8Array} (PX / PXMIN)² entries, row by row from the north-west: the side, in units of PXMIN pixels, of
+ *          the block that covers that place (1, 2, 4, …)
  */
-export function chooseN(win, I0, J0, PX) {
+export function quadtree(win, I0, J0, PX) {
+  const NB = PX / PXMIN, map = new Uint8Array(NB * NB), N1 = PX + 1;
+  if (QH.length < N1 * N1) QH = new Float32Array(N1 * N1);
+  QH.fill(NaN, 0, N1 * N1);
   const d = win.data, vd = win.voids, w = win.w, o0 = (J0 - win.j0) * w + (I0 - win.i0);
-  let valid = 0;
-  for (let j = 0; j < PX; j++) { const o = o0 + j * w; for (let i = 0; i < PX; i++) if (vd[o + i] !== 1) valid++; }
-  if (valid < PX * PX * 0.06) return LEVELS[0];
-  const allow = valid * OUTLIERS;
-  for (let lv = 0; lv < 3; lv++) {
-    const n = LEVELS[lv], s = PX / n, N1 = n + 1, tol = TOL[lv];
-    if (s < 1) return n;
-    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) NODES[j * N1 + i] = nodeHeight(win, I0 + i * s, J0 + j * s, s);
-    let over = 0;
-    const inv = 1 / s;
-    scan:
-    for (let qj = 0; qj < n; qj++) for (let qi = 0; qi < n; qi++) {
-      const k = qj * N1 + qi, h00 = NODES[k], h10 = NODES[k + 1], h01 = NODES[k + N1], h11 = NODES[k + N1 + 1];
-      for (let b = 0; b < s; b++) {
-        const o = o0 + (qj * s + b) * w + qi * s, fv = (b + 0.5) * inv;
-        for (let a = 0; a < s; a++) {
+  const H = (i, j) => { const k = j * N1 + i; let v = QH[k]; if (v !== v) v = QH[k] = nodeHeight(win, I0 + i, J0 + j, NODE_WINDOW); return v; };
+  const rec = (i0, j0, S) => {
+    let whole = S <= PXMIN;
+    if (!whole) {
+      const h00 = H(i0, j0), h10 = H(i0 + S, j0), h01 = H(i0, j0 + S), h11 = H(i0 + S, j0 + S), inv = 1 / S, tol = S >= 8 ? TOL_COARSE : TOL_FINE;
+      let valid = 0, over = 0;
+      for (let b = 0; b < S; b++) {
+        const o = o0 + (j0 + b) * w + i0, fv = (b + 0.5) * inv;
+        for (let a = 0; a < S; a++) {
           if (vd[o + a] === 1) continue;
+          valid++;
           const fu = (a + 0.5) * inv;
           const e = (fu >= fv ? h00 + fu * (h10 - h00) + fv * (h11 - h10) : h00 + fv * (h01 - h00) + fu * (h11 - h01)) - d[o + a];
-          if ((e > tol || e < -tol) && ++over > allow) break scan;
+          if (e > tol || e < -tol) over++;
         }
       }
+      whole = over <= Math.floor(valid * OUT(S));
     }
-    if (over <= allow) return n;
-  }
-  return LEVELS[3];
+    if (whole) {
+      const z = S / PXMIN, a0 = i0 / PXMIN, b0 = j0 / PXMIN;
+      for (let b = 0; b < z; b++) map.fill(z, (b0 + b) * NB + a0, (b0 + b) * NB + a0 + z);
+    } else { const h = S >> 1; rec(i0, j0, h); rec(i0 + h, j0, h); rec(i0, j0 + h, h); rec(i0 + h, j0 + h, h); }
+  };
+  rec(0, 0, PX);
+  return map;
 }
 
 /** One cell's surface. Row j = 0 is the north edge (z0), column i = 0 the west edge (x0). */
@@ -94,8 +105,12 @@ export class Lattice {
     this.ix = n / (rect.x1 - rect.x0); this.iz = n / (rect.z1 - rect.z0);
     this.h = new Float32Array((n + 1) * (n + 1));       // node heights (world y)
     this.nrm = new Int8Array((n + 1) * (n + 1) * 3);    // smooth node normals × 127
-    this.nb = [n, n, n, n];                             // lattice resolution of the north, east, south, west neighbour
+    this.lv = new Uint8Array(n * n).fill(1);            // per lattice quad: side (in lattice quads) of the block it belongs to
+    this.q = 1;                                         // PXMIN-pixel units per lattice quad
+    this.eb = null;                                     // [north, east, south, west]: the neighbour's block sides along the border (PXMIN units, per unit)
+    this.ebn = null;                                    // … and the normals × 127 at every PXMIN unit of the four borders
     this.free = null;                                   // Uint8 per node: 1 where the caller may adjust the height (see buildLattice)
+    this.blocks = n * n;                                // number of blocks
     this.ymin = 0; this.ymax = 0;
     this.quality = 0;                                   // terrain QUALITY of the elevation data it was made from
   }
@@ -176,148 +191,209 @@ export class Lattice {
 
 /**
  * Builds the surface of cell (gx, gy).
- * @param win    elevation pixels around the cell: { i0, j0, w, h, data (m), voids, vscale } covering the cell plus
- *               PX / 16 + 1 pixels on every side (Terrain.window / windowPx)
+ * @param win    elevation pixels around the cell: { i0, j0, w, h, data (m), voids, vscale } covering the cell, its four
+ *               neighbours where mapOf has to work them out, and 3 pixels more (Terrain.windowPx)
  * @param PX     pixels per cell side
- * @param nOf    (gx, gy) => lattice resolution of a cell (chooseN); asked for the cell and its eight neighbours
+ * @param mapOf  (gx, gy) => block division of a cell (quadtree()); asked for the cell and its four edge neighbours
  * @param rect   world rectangle { x0, z0, x1, z1 } of the cell (x0 west, z0 north)
- * @param adjust optional (lat) => void, called once the independent nodes are set and before the interpolated border
- *               nodes and the normals are derived: it may change lat.h[k] wherever lat.free[k] === 1. A border node is
- *               free only when every cell that shares it has at least `minFree` quads per side, so that all of them
- *               can apply the same adjustment; the caller must make that adjustment a pure function of the node's
- *               position (lat.nodeX / nodeZ) and of data both cells see.
- * @param minFree smallest n whose nodes may be adjusted (default: none)
+ * @param adjust optional (lat) => void, called once the independent nodes are set and before the hanging and inner
+ *               nodes and the normals are derived: it may change lat.h[k] wherever lat.free[k] === 1. A node on the
+ *               border is free in both cells or in neither; the caller must make its adjustment a pure function of the
+ *               node's position (lat.nodeX / nodeZ) and of data both cells see.
  */
-export function buildLattice(win, gx, gy, PX, nOf, rect, adjust, minFree = Infinity) {
-  const n = nOf(gx, gy), N1 = n + 1, s = PX / n, I0 = gx * PX, J0 = gy * PX, vs = win.vscale === undefined ? 1 : win.vscale;
-  const lat = new Lattice(n, rect), h = lat.h;
-  const nN = nOf(gx, gy - 1), nE = nOf(gx + 1, gy), nS = nOf(gx, gy + 1), nW = nOf(gx - 1, gy);
-  lat.nb = [nN, nE, nS, nW];
-  const free = lat.free = new Uint8Array(N1 * N1);
-  const canAdjust = n >= minFree ? 1 : 0;
-  // interior nodes
-  for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) { h[j * N1 + i] = fround(nodeHeight(win, I0 + i * s, J0 + j * s, s) * vs); free[j * N1 + i] = canAdjust; }
-  // corner nodes: the coarsest of the four cells around the corner decides
-  const corner = (i, j, a, b, c) => {
-    const m = Math.min(n, a, b, c);
-    h[j * N1 + i] = fround(nodeHeight(win, I0 + i * s, J0 + j * s, PX / m) * vs);
-    free[j * N1 + i] = m >= minFree ? 1 : 0;
-  };
-  corner(0, 0, nN, nW, nOf(gx - 1, gy - 1)); corner(n, 0, nN, nE, nOf(gx + 1, gy - 1));
-  corner(0, n, nS, nW, nOf(gx - 1, gy + 1)); corner(n, n, nS, nE, nOf(gx + 1, gy + 1));
-  // border nodes that exist on the coarser side's lattice
-  const edges = [[nN, 1, 0, 0, 0], [nE, 0, 1, n, 0], [nS, 1, 0, 0, n], [nW, 0, 1, 0, 0]];   // [neighbour n, di, dj, i0, j0]
+export function buildLattice(win, gx, gy, PX, mapOf, rect, adjust) {
+  const NB = PX / PXMIN, own = mapOf(gx, gy), I0 = gx * PX, J0 = gy * PX, vs = win.vscale === undefined ? 1 : win.vscale;
+  let q = NB;
+  for (let k = 0; k < own.length; k++) if (own[k] < q) q = own[k];
+  const n = NB / q, N1 = n + 1, sp = PX / n;
+  const lat = new Lattice(n, rect), h = lat.h, lv = lat.lv;
+  lat.q = q;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) lv[j * n + i] = own[j * q * NB + i * q] / q;
+  // the neighbours' blocks along the four borders
+  const mN = mapOf(gx, gy - 1), mE = mapOf(gx + 1, gy), mS = mapOf(gx, gy + 1), mW = mapOf(gx - 1, gy);
+  const eb = lat.eb = [new Uint8Array(NB), new Uint8Array(NB), new Uint8Array(NB), new Uint8Array(NB)];
+  for (let p = 0; p < NB; p++) { eb[0][p] = mN[(NB - 1) * NB + p]; eb[1][p] = mE[p * NB]; eb[2][p] = mS[p]; eb[3][p] = mW[p * NB + NB - 1]; }
+  // hanging nodes: the largest block edge that has the node in its interior (hz = its length, ha = where it starts, hd = 1: it runs north-south)
+  const nn = N1 * N1, hz = new Uint8Array(nn), ha = new Uint8Array(nn), hd = new Uint8Array(nn), free = lat.free = new Uint8Array(nn);
+  const mark = (i, j, dir, start, z) => { const k = j * N1 + i; if (z > hz[k]) { hz[k] = z; ha[k] = start; hd[k] = dir; } };
+  let blocks = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const z = lv[j * n + i];
+    if ((i & (z - 1)) || (j & (z - 1))) continue;
+    blocks++;
+    for (let r = 1; r < z; r++) { mark(i + r, j, 0, i, z); mark(i + r, j + z, 0, i, z); mark(i, j + r, 1, j, z); mark(i + z, j + r, 1, j, z); }
+  }
+  lat.blocks = blocks;
   for (let e = 0; e < 4; e++) {
-    const E = edges[e], m = Math.min(n, E[0]), q = n / m, se = PX / m, f = m >= minFree ? 1 : 0;
-    for (let k = q; k < n; k += q) {
-      const i = E[3] + E[1] * k, j = E[4] + E[2] * k;
-      h[j * N1 + i] = fround(nodeHeight(win, I0 + i * s, J0 + j * s, se) * vs); free[j * N1 + i] = f;
+    const E = eb[e];
+    for (let p = 0; p < NB;) {
+      const zf = E[p];
+      if (zf > q) {
+        const z = zf / q, s0 = p / q;
+        for (let r = 1; r < z; r++) { if (e === 0) mark(s0 + r, 0, 0, s0, z); else if (e === 2) mark(s0 + r, n, 0, s0, z); else if (e === 1) mark(n, s0 + r, 1, s0, z); else mark(0, s0 + r, 1, s0, z); }
+      }
+      p += zf;
     }
+  }
+  // independent nodes: block corners that hang on nothing
+  h.fill(NaN);
+  const corner = (i, j) => { const k = j * N1 + i; if (hz[k] === 0 && h[k] !== h[k]) { h[k] = fround(nodeHeight(win, I0 + i * sp, J0 + j * sp, NODE_WINDOW) * vs); free[k] = 1; } };
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const z = lv[j * n + i];
+    if ((i & (z - 1)) || (j & (z - 1))) continue;
+    corner(i, j); corner(i + z, j); corner(i, j + z); corner(i + z, j + z);
   }
   if (adjust) {
     adjust(lat);
-    for (let k = 0; k < h.length; k++) h[k] = fround(h[k]);
+    for (let k = 0; k < nn; k++) if (free[k]) h[k] = fround(h[k]);
   }
-  // the finer side's extra border nodes: on the straight line between the coarser side's nodes
-  for (let e = 0; e < 4; e++) {
-    const E = edges[e], m = Math.min(n, E[0]), q = n / m;
-    if (q === 1) continue;
-    for (let k = 0; k < n; k++) {
-      const r = k % q;
-      if (!r) continue;
-      const k0 = k - r, a = h[(E[4] + E[2] * k0) * N1 + E[3] + E[1] * k0], b = h[(E[4] + E[2] * (k0 + q)) * N1 + E[3] + E[1] * (k0 + q)];
-      const o = (E[4] + E[2] * k) * N1 + E[3] + E[1] * k;
-      h[o] = fround(edgePoint(a, b, r, q)); free[o] = 0;
+  // hanging nodes, longest edge first (the ends of an edge hang, if at all, on longer ones)
+  for (let z = n; z >= 2; z >>= 1) {
+    for (let k = 0; k < nn; k++) {
+      if (hz[k] !== z) continue;
+      const i = k % N1, j = (k - i) / N1, s0 = ha[k];
+      if (hd[k]) h[k] = fround(edgePoint(h[s0 * N1 + i], h[(s0 + z) * N1 + i], j - s0, z));
+      else h[k] = fround(edgePoint(h[j * N1 + s0], h[j * N1 + s0 + z], i - s0, z));
+    }
+  }
+  // nodes inside a block: on its two triangles
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const z = lv[j * n + i];
+    if (z < 2 || (i & (z - 1)) || (j & (z - 1))) continue;
+    const k = j * N1 + i, h00 = h[k], h10 = h[k + z], h01 = h[k + z * N1], h11 = h[k + z * N1 + z];
+    for (let b = 1; b < z; b++) for (let a = 1; a < z; a++) {
+      const u = a / z, v = b / z;
+      h[k + b * N1 + a] = fround(u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01));
     }
   }
   finishLattice(lat, win, I0, J0, PX);
   return lat;
 }
-/** Height of the r-th of q − 1 points between two border nodes a and b (the one expression both cells use). */
+/** Height of the r-th of q − 1 points between two nodes a and b of a block edge (the one expression every cell uses). */
 export function edgePoint(a, b, r, q) { return a + (b - a) * (r / q); }
 
-// normals (interior: central differences of the lattice; border: of the elevation data, the same for both cells) and range
+// normals (inside: central differences of the lattice; on the border: of the elevation data, the same for both cells) and range
 function finishLattice(lat, win, I0, J0, PX) {
-  const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, s = PX / n, vs = win.vscale === undefined ? 1 : win.vscale;
+  const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, NB = PX / PXMIN, q = lat.q, vs = win.vscale === undefined ? 1 : win.vscale;
   let lo = Infinity, hi = -Infinity;
   for (let k = 0; k < h.length; k++) { const v = h[k]; if (v < lo) lo = v; if (v > hi) hi = v; }
   lat.ymin = lo; lat.ymax = hi;
-  const e = Math.max(1, Math.min(8, s)), ex = lat.sx * e / s, ez = lat.sz * e / s;   // border stencil: e pixels each way
+  const ex = 2 * (lat.x1 - lat.x0) / PX, ez = 2 * (lat.z1 - lat.z0) / PX;          // border stencil: 2 pixels each way
+  const ebn = lat.ebn = [new Int8Array((NB + 1) * 3), new Int8Array((NB + 1) * 3), new Int8Array((NB + 1) * 3), new Int8Array((NB + 1) * 3)];
+  for (let e = 0; e < 4; e++) for (let p = 0; p <= NB; p++) {
+    const I = I0 + (e === 1 ? PX : e === 3 ? 0 : p * PXMIN), J = J0 + (e === 0 ? 0 : e === 2 ? PX : p * PXMIN);
+    const gx = (nodeHeight(win, I + 2, J, 1) - nodeHeight(win, I - 2, J, 1)) * vs / (2 * ex), gz = (nodeHeight(win, I, J + 2, 1) - nodeHeight(win, I, J - 2, 1)) * vs / (2 * ez);
+    const l = 127 / Math.sqrt(gx * gx + gz * gz + 1), o = p * 3;
+    ebn[e][o] = Math.round(-gx * l); ebn[e][o + 1] = Math.round(l); ebn[e][o + 2] = Math.round(-gz * l);
+  }
   for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
-    let gx, gz;
+    const o = (j * N1 + i) * 3;
     if (i > 0 && i < n && j > 0 && j < n) {
-      gx = (h[j * N1 + i + 1] - h[j * N1 + i - 1]) / (2 * lat.sx); gz = (h[(j + 1) * N1 + i] - h[(j - 1) * N1 + i]) / (2 * lat.sz);
+      const gx = (h[j * N1 + i + 1] - h[j * N1 + i - 1]) / (2 * lat.sx), gz = (h[(j + 1) * N1 + i] - h[(j - 1) * N1 + i]) / (2 * lat.sz);
+      const l = 127 / Math.sqrt(gx * gx + gz * gz + 1);
+      nr[o] = Math.round(-gx * l); nr[o + 1] = Math.round(l); nr[o + 2] = Math.round(-gz * l);
     } else {
-      const I = I0 + i * s, J = J0 + j * s;
-      gx = (nodeHeight(win, I + e, J, 1) - nodeHeight(win, I - e, J, 1)) * vs / (2 * ex); gz = (nodeHeight(win, I, J + e, 1) - nodeHeight(win, I, J - e, 1)) * vs / (2 * ez);
+      const e = j === 0 ? 0 : j === n ? 2 : i === 0 ? 3 : 1, s = ((e & 1) ? j : i) * q * 3, B = ebn[e];
+      nr[o] = B[s]; nr[o + 1] = B[s + 1]; nr[o + 2] = B[s + 2];
     }
-    const l = 127 / Math.sqrt(gx * gx + gz * gz + 1), o = (j * N1 + i) * 3;
-    nr[o] = Math.round(-gx * l); nr[o + 1] = Math.round(l); nr[o + 2] = Math.round(-gz * l);
   }
 }
 
 /**
  * Calls fn(V, quad, half, K) for every triangle of the surface as it is drawn (counter-clockwise seen from above).
  * V holds the three corners as [x, z, y, nx, ny, nz] × 3 (world position, smooth normal × 127); K their node indices
- * (j · (n + 1) + i, or −1 for a point that only exists on the finer neighbour's lattice); quad = j · n + i and half = 0
- * for the south-west triangle of the quad (NW, SW, SE), 1 for the north-east one (NW, SE, NE). Border triangles next to
- * a finer neighbour are split into fans through that neighbour's border nodes; the pieces are coplanar with the plain
- * triangle, so heightAt() is unaffected and there is no T-junction along the border.
+ * (j · (n + 1) + i, or −1 for a point that only exists on a finer neighbour cell's lattice); quad = j · n + i of the
+ * block's north-west lattice quad and half = 0 for the south-west triangle of the block (NW, SW, SE), 1 for the
+ * north-east one (NW, SE, NE). A block triangle next to smaller blocks is split into a fan through their corners; the
+ * pieces are coplanar with the plain triangle, so heightAt() is unaffected and there is no T-junction.
  */
 export function forEachTriangle(lat, fn) {
-  const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, nb = lat.nb;
-  const rN = Math.max(1, nb[0] / n), rE = Math.max(1, nb[1] / n), rS = Math.max(1, nb[2] / n), rW = Math.max(1, nb[3] / n);
+  const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, lv = lat.lv, q = lat.q, eb = lat.eb, ebn = lat.ebn, NBq = n * q;
   const V = new Float64Array(18), K = new Int32Array(3);
-  const C = new Float64Array(6 * 20), CK = new Int32Array(20);
+  let C = new Float64Array(6 * 80), CK = new Int32Array(80), T = new Float64Array(80);
   let m = 0;
-  const node = (x, z, k) => { const o = m * 6; CK[m++] = k; C[o] = x; C[o + 1] = z; C[o + 2] = h[k]; C[o + 3] = nr[k * 3]; C[o + 4] = nr[k * 3 + 1]; C[o + 5] = nr[k * 3 + 2]; };
-  // r-th of q − 1 points on the border between nodes ka and kb
-  const mid = (x, z, ka, kb, r, q) => {
-    const o = m * 6, t = r / q;
+  const dx = lat.x1 - lat.x0, dz = lat.z1 - lat.z0;
+  const room = () => { if (m >= CK.length) { const c = new Float64Array(C.length * 2); c.set(C); C = c; const k = new Int32Array(CK.length * 2); k.set(CK); CK = k; } };
+  const node = (i, j) => { room(); const k = j * N1 + i, o = m * 6; CK[m++] = k; C[o] = lat.nodeX(i); C[o + 1] = lat.nodeZ(j); C[o + 2] = h[k]; C[o + 3] = nr[k * 3]; C[o + 4] = nr[k * 3 + 1]; C[o + 5] = nr[k * 3 + 2]; };
+  // point at PXMIN unit p of border e, between the lattice nodes ka and kb of a block edge that is zz units long and starts at unit s0
+  const mid = (e, p, ka, kb, s0, zz) => {
+    room();
+    const o = m * 6, B = ebn[e], f = p / NBq;
     CK[m++] = -1;
-    C[o] = x; C[o + 1] = z; C[o + 2] = fround(edgePoint(h[ka], h[kb], r, q));
-    C[o + 3] = nr[ka * 3] + (nr[kb * 3] - nr[ka * 3]) * t; C[o + 4] = nr[ka * 3 + 1] + (nr[kb * 3 + 1] - nr[ka * 3 + 1]) * t; C[o + 5] = nr[ka * 3 + 2] + (nr[kb * 3 + 2] - nr[ka * 3 + 2]) * t;
+    C[o] = e === 1 ? lat.x1 : e === 3 ? lat.x0 : lat.x0 + dx * f; C[o + 1] = e === 0 ? lat.z0 : e === 2 ? lat.z1 : lat.z0 + dz * f;
+    C[o + 2] = fround(edgePoint(h[ka], h[kb], p - s0, zz));
+    C[o + 3] = B[p * 3]; C[o + 4] = B[p * 3 + 1]; C[o + 5] = B[p * 3 + 2];
+  };
+  // offsets (lattice quads, or PXMIN units on a cell border: neg) of the points strictly inside one edge of block (i0, j0, z); count returned
+  let onBorder = false;
+  const inner = (e, i0, j0, z) => {
+    let c = 0;
+    const cellEdge = e === 0 ? j0 === 0 : e === 2 ? j0 + z === n : e === 3 ? i0 === 0 : i0 + z === n;
+    onBorder = cellEdge;
+    if (cellEdge) {
+      if (!eb) return 0;
+      const E = eb[e], s0 = ((e & 1) ? j0 : i0) * q, zz = z * q;
+      if (E[s0] >= zz) return 0;
+      for (let p = s0 + E[s0]; p < s0 + zz; p += E[p]) { if (c >= T.length) { const t = new Float64Array(T.length * 2); t.set(T); T = t; } T[c++] = p; }
+      return c;
+    }
+    for (let r = 0; r < z;) {
+      const zo = e === 0 ? lv[(j0 - 1) * n + i0 + r] : e === 2 ? lv[(j0 + z) * n + i0 + r] : e === 3 ? lv[(j0 + r) * n + i0 - 1] : lv[(j0 + r) * n + i0 + z];
+      if (zo >= z) return 0;
+      r += zo;
+      if (r < z) T[c++] = r;
+    }
+    return c;
+  };
+  // pushes the inner points of edge e, forward (north → south, west → east) or backward
+  const chain = (e, i0, j0, z, back) => {
+    const c = inner(e, i0, j0, z);
+    if (!c) return;
+    const border = onBorder;
+    const ka = e === 0 ? j0 * N1 + i0 : e === 2 ? (j0 + z) * N1 + i0 : e === 3 ? j0 * N1 + i0 : j0 * N1 + i0 + z;
+    const kb = (e & 1) ? ka + z * N1 : ka + z, s0 = ((e & 1) ? j0 : i0) * q;
+    for (let a = 0; a < c; a++) {
+      const t = T[back ? c - 1 - a : a];
+      if (border) {
+        if (t % q === 0) { const r = t / q; if (e & 1) node(e === 3 ? 0 : n, r); else node(r, e === 0 ? 0 : n); }
+        else mid(e, t, ka, kb, s0, z * q);
+      } else if (e & 1) node(e === 3 ? i0 : i0 + z, j0 + t); else node(i0 + t, e === 0 ? j0 : j0 + z);
+    }
   };
   const tri = (a, b, c, quad, half) => {
-    for (let q = 0; q < 6; q++) { V[q] = C[a * 6 + q]; V[6 + q] = C[b * 6 + q]; V[12 + q] = C[c * 6 + q]; }
+    for (let k = 0; k < 6; k++) { V[k] = C[a * 6 + k]; V[6 + k] = C[b * 6 + k]; V[12 + k] = C[c * 6 + k]; }
     K[0] = CK[a]; K[1] = CK[b]; K[2] = CK[c];
     fn(V, quad, half, K);
   };
-  const dx = lat.x1 - lat.x0, dz = lat.z1 - lat.z0;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const k00 = j * N1 + i, k10 = k00 + 1, k01 = k00 + N1, k11 = k01 + 1, quad = j * n + i;
-    const x0 = lat.nodeX(i), x1 = lat.nodeX(i + 1), z0 = lat.nodeZ(j), z1 = lat.nodeZ(j + 1);
-    const w = i === 0 && rW > 1, so = j === n - 1 && rS > 1, ea = i === n - 1 && rE > 1, no = j === 0 && rN > 1;
+    const z = lv[j * n + i];
+    if ((i & (z - 1)) || (j & (z - 1))) continue;
+    const quad = j * n + i;
     // south-west triangle: chain NW, (west points), SW, (south points), SE
     m = 0;
-    node(x0, z0, k00);
-    if (w) for (let r = 1; r < rW; r++) mid(x0, lat.z0 + dz * ((j * rW + r) / (n * rW)), k00, k01, r, rW);
-    node(x0, z1, k01);
+    node(i, j); chain(3, i, j, z, false); node(i, j + z);
     let cw = m - 1;                                   // SW
-    if (so) for (let r = 1; r < rS; r++) mid(lat.x0 + dx * ((i * rS + r) / (n * rS)), z1, k01, k11, r, rS);
-    node(x1, z1, k11);
+    chain(2, i, j, z, false); node(i + z, j + z);
     // fan from SE over NW … the last west point, then from that point over SW and the south chain
     for (let a = 0; a < cw - 1; a++) tri(m - 1, a, a + 1, quad, 0);
     for (let a = cw; a < m - 1; a++) tri(cw - 1, a, a + 1, quad, 0);
     // north-east triangle: chain SE, (east points going north), NE, (north points going west), NW
     m = 0;
-    node(x1, z1, k11);
-    if (ea) for (let r = rE - 1; r >= 1; r--) mid(x1, lat.z0 + dz * ((j * rE + r) / (n * rE)), k10, k11, r, rE);
-    node(x1, z0, k10);
+    node(i + z, j + z); chain(1, i, j, z, true); node(i + z, j);
     cw = m - 1;                                       // NE
-    if (no) for (let r = rN - 1; r >= 1; r--) mid(lat.x0 + dx * ((i * rN + r) / (n * rN)), z0, k00, k10, r, rN);
-    node(x0, z0, k00);
+    chain(0, i, j, z, true); node(i, j);
     // fan from NW over SE … the last east point, then from that point over NE and the north chain
     for (let a = 0; a < cw - 1; a++) tri(m - 1, a, a + 1, quad, 1);
     for (let a = cw; a < m - 1; a++) tri(cw - 1, a, a + 1, quad, 1);
   }
 }
 
-/** A level surface (all nodes at height y): what a cell stands on when no elevation data can be had at all. */
-export function flatLattice(rect, y = 0, n = LEVELS[0]) {
-  const lat = new Lattice(n, rect);
+/** A level surface (one block at height y): what a cell stands on when no elevation data can be had at all. */
+export function flatLattice(rect, y = 0) {
+  const lat = new Lattice(1, rect);
   lat.h.fill(fround(y));
   for (let k = 1; k < lat.nrm.length; k += 3) lat.nrm[k] = 127;
   lat.ymin = lat.ymax = fround(y);
+  lat.blocks = 1;
   return lat;
 }
