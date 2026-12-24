@@ -43,7 +43,8 @@ cell.group (same meshes / draw calls as before), world.terrainY / groundY / surf
   absolute profiles (`rd.elev`, relative profile kept in `rd.elevRel`). Layer depth bias (`LAYER_BIAS`, attribute `lr`).
 - `js/terrain.js`: added `windowPx`, `pixelsPerCell`, `statePx`, `pixelRectToWorld` (pixel-exact windows and load state per cell).
 - `js/main.js` creates `G.terrain` (`new Terrain(); init()` — never rejects) before the world, and calls `player.reseat()` in
-  the frame in which a rebuilt cell replaced its ground. `js/player.js`: feet on `terrainY` exactly + eased kerb; `reseat()`. `js/camera.js`: boom lifted / shortened so the line camera → player clears the terrain. `js/sky.js`:
+  the frame in which a rebuilt cell replaced its ground. `js/player.js`: feet on `terrainY` exactly + eased kerb; `reseat()`.
+  `js/camera.js`: boom lifted / shortened so the line camera → player clears the terrain (sampled every 0.33 m). `js/sky.js`:
   shadow box at the player's ground height.
 - Minimal hooks only (to keep the game error-free and things on the ground): `js/props.js` `LIFT` (every vertex lifted by the
   surface under it, templates by the surface under their foot), `js/traffic.js` `_gy` (cars at terrain + their road offset, pitch
@@ -72,9 +73,10 @@ cell.group (same meshes / draw calls as before), world.terrainY / groundY / surf
 
 Internals: `_finishBuild` :793, `_ensureDem` :839, `_demState` :856, `_onTerrain` :888, `_startRebuild` :901, `_standIn` :933,
 `_bedOf` :946, `_surface` :1012, `_beyond` :1054, `_checkFootings` :1073, `_deckY` :1094, `_overhang` :1111; js/meshers.js
-`LAYER_BIAS` :396, `buildingBase` :1299, `buildCellMeshes` :1352; js/drape.js `layerRank` :159, `drape` :178, `emitGround` :369,
-`drapePolygon` :413; js/lattice.js `quadtree` :67, `buildLattice` :206, `forEachTriangle` :312, `flatLattice` :394; js/terrain.js
-`windowPx` :555, `pixelsPerCell` :581, `statePx` :588, `pixelRectToWorld` :600 (`waterAt` :623 and `isVoid` :258 are unused so far).
+`LAYER_BIAS` :396, `buildDeck` :1123, `buildingBase` :1309, `buildCellMeshes` :1362; js/drape.js `layerRank` :159, `drape` :178,
+`emitGround` :369, `drapePolygon` :413; js/lattice.js `quadtree` :67, `buildLattice` :206, `forEachTriangle` :312, `flatLattice`
+:394; js/terrain.js `_hostAnswers` :446, `windowPx` :572, `pixelsPerCell` :598, `statePx` :605, `pixelRectToWorld` :617
+(`waterAt` :640 and `isVoid` :259 are not used by the world so far); js/camera.js `_over` :91; js/player.js `reseat` :276.
 
 Layer offsets above the surface (m): fills 0.004 / 0.008 / 0.012, water sheet 0.014, areas 0.016, paths 0.02, carriageways
 0.024–0.036, paint 0.04–0.062, ballast 0.07, pavement top 0.15, platform 0.156, rail 0.17; traffic ROAD_Y 0.05.
@@ -109,8 +111,8 @@ Layer offsets above the surface (m): fills 0.004 / 0.008 / 0.012, water sheet 0.
    (two 24-bit depth steps per rank, nothing moves on screen).
 7. ELEVATION AREA = built cells + one cell + 6 px on every side (a cell needs its 4 neighbours' block maps and the 4 × 4 median
    window) → usually 9 zoom-15 tiles at start-up: 0.5–1.5 MB, above the 200–350 KB the data notes predicted.
-8. REBUILD POLICY (`_startRebuild`; js/terrain.js `_hostAnswers` shortens the tiles' back-off when the host is back). A cell on a fallback surface is rebuilt when better data for its window (cell ± 70 px)
-   is in: after `REDO_SETTLE` 1.5 s without further news (tiles arrive in bursts), after `DEM_WAIT` 7 s for tiles still loading,
+8. REBUILD POLICY (`_startRebuild`; js/terrain.js `_hostAnswers` shortens the tiles' back-off when the host is back). A cell
+   on a fallback surface is rebuilt when better data for its window (cell ± 70 px) is in: after `REDO_SETTLE` 1.5 s without further news (tiles arrive in bursts), after `DEM_WAIT` 7 s for tiles still loading,
    after `REDO_HOLD` 6 s for tiles that failed. A cell on the LEVEL fallback (quality 0) is never rebuilt on a patchwork (real
    heights where tiles have arrived, level where not — measured at 奥多摩: surfaces spanning 0…403 m and the player lifted to
    69 m on a cliff face): it waits until its whole window is loaded, or until the coarse stand-in covers it (`_standIn`, once per
@@ -135,7 +137,8 @@ Correctness
   943 → 9,210 buildings (955 straddle a cell border), 0 floating, 0 with a gap under a wall — at the wall corners and along the
   whole outline every metre; 0 rebuilds needed. (The run before the last edits: 9,362 buildings / 969 straddling, same result;
   the totals differ by one cell at the edge of the view radius that was or was not loaded yet when the test looked —
-  `t_cells.js` shows the loaded set itself is the same in every boot: 渋谷 17 cells, 1,835 buildings.) Around the cell that had the 5 cm gap (多摩センター 116297,51639), approached from 5 sides: 0 gaps.
+  `t_cells.js` shows the loaded set itself is the same in every boot: 渋谷 17 cells, 1,835 buildings.) Around the cell that
+  had the 5 cm gap (多摩センター 116297,51639), approached from 5 sides: 0 gaps.
   Rebuild path exercised in a scratch copy with the estimate weakened to 0.3 m: 5 rebuilds, then 0 gaps, 0 errors.
   Uphill side in the ground (ground at the wall corners above the floor; median / p90 / p99 / max): 世田谷 0.13 / 0.63 / 2.36 /
   6.89 m; 神楽坂 0.54 / 2.18 / 5.55 / 21.96; 渋谷 0.73 / 3.07 / 6.03 / 9.73; 多摩センター 1.25 / 3.78 / 10.11 / 13.53; 奥多摩
@@ -144,6 +147,12 @@ Correctness
   1.7 / 15.1 / 20.6 %; 高尾山口 7.8 / 32.2 / 49.4 % → 0.9 / 7.0 / 8.2 %; 多摩センター 2.1 / 17.6 / 22.9 % → 0.8 / 6.0 / 7.8 %;
   道玄坂 1.7 / 9.1 / 12 % → 1.0 / 4.4 / 3.1 %; 神楽坂 1.5 / 9.4 → 0.9 / 4.2 (3.3 %); 九段 1.1 / 6.2 → 0.8 / 3.0 (0.9 %);
   東京駅 0.2 / 0.9 → 0.2 / 0.8.
+- Arrivals: saved position restored (`t_save.js`: 高尾山口 190.29 m, 奥多摩駅 339.26 m, 道玄坂 31.17 m — on the final surface
+  in the first walkable frame, 0 rebuilds); train rides (`t_train.js`: 京王高尾線 狭間 → 高尾山口 189.99 m, 青梅線 鳩ノ巣 → 奥多摩
+  339.26 m, quality 3, 0 cells not final); both use the same gate as fast travel (`ui.travel` → `waitWorld` →
+  `world.whenReadyAt`). 0 errors.
+- Elevation layer cannot start (`t_noworker.js`): index `data/dem.json` unavailable → normal start, all cells quality 3 (the
+  layer works without its index); worker script unavailable → walkable after 3.0–3.2 s on the level surface, no error dialog.
 - Motorway viaducts (`t_deck.js`, 渋谷, 九段, 東京駅, 銀座, q=high): 67 deck roads, 910 profile points: height above the ground
   median 9.1–10.7 m (map profile 9 m), no point with a profile ≥ 4 m closer than 2 m to the ground (the profile is carried over
   ground averaged over 32–64 m, so the girder does not follow every bump: up to 4.75 m from "ground + profile"). Pier columns:
@@ -184,11 +193,11 @@ Correctness
 - plateau=1 boots at 東京駅, 渋谷 and 道玄坂 with 0 errors (models not seated: see 6; pictures `out/pl1_dogen_0.png`, `_1.png`).
 
 Cost (baseline 8a3aff3 → now)
-- Triangles, low / mid / high (run of `matrix_final.log`; ±0.2 points between runs, +4 on 東京駅 high): 東京駅 +11.7 / +11.4 / +11.1 %; 銀座 +9.0 / +7.7 / +10.2; 世田谷 +15.2 / +13.0 / +14.3; 神楽坂
-  +27.0 / +23.8 / +20.9; 渋谷 +39.6 / +32.7 / +30.2; 高尾山口 +40.0 / +40.7 / +34.7; 奥多摩 +40.3 / +30.7 / +26.4; 多摩センター
-  +63.5 / +56.8 / +50.3 (mid absolute: 85,401 → 95,145; 69,525 → 74,875; 65,618 → 74,164; 75,065 → 92,907; 102,084 → 135,501;
-  58,356 → 82,126; 76,894 → 100,521; 98,972 → 155,194). Draw calls unchanged (mid 59 → 59, 47 → 46, 70 → 70, 53 → 53, 43 → 43,
-  59 → 59, 35 → 35, 46 → 47).
+- Triangles, low / mid / high, iPhone emulation (`out/matrix_final2.log`; ±0.2 points between runs): 東京駅 +11.4 / +11.5 /
+  +15.3 %; 銀座 +8.9 / +7.7 / +10.1; 世田谷 +15.2 / +13.1 / +15.7; 神楽坂 +26.9 / +23.6 / +21.5; 渋谷 +39.5 / +32.6 / +30.1;
+  高尾山口 +40.2 / +40.8 / +34.7; 奥多摩 +40.3 / +30.7 / +26.3; 多摩センター +63.6 / +56.6 / +50.1 (mid absolute: 85,401 →
+  95,193; 69,525 → 74,911; 65,618 → 74,212; 75,065 → 92,799; 102,084 → 135,321; 58,356 → 82,138; 76,894 → 100,497; 98,972 →
+  154,942). Draw calls unchanged (mid 59 → 59, 47 → 46, 43 → 43, 53 → 53, 70 → 69, 35 → 35, 46 → 47, 59 → 57).
 - Blocks per cell (mid): 東京駅 69, 銀座 55, 世田谷 102, 渋谷 277, 神楽坂 299, 多摩センター 458, 高尾山口 706, 奥多摩 747.
   n histogram (n = 32 / smallest block of the cell): 東京駅 {1:2, 2:2, 4:1, 8:1, 32:10}; 銀座 {1:5, 2:4, 4:1, 8:2, 32:5}; 世田谷
   {2:1, 4:1, 32:14}; 渋谷 / 神楽坂 / 多摩センター / 高尾山口 / 奥多摩: all 32.
@@ -217,6 +226,16 @@ Cost (baseline 8a3aff3 → now)
 - Props: templates are rigid at their foot, everything else is lifted per vertex → on steep ground parts sink (奥多摩駅: 1,900 of
   84,555 prop vertices more than 5 cm below the ground, 37 more than 50 cm; 道玄坂 19 / 0). Pedestrians' eased height lags by
   up to 8 cm on slopes.
+- PLATEAU models are not seated (next agent): with plateau=1 — the default — they stand with their lowest point at y = 0 and
+  are buried by the terrain height, while the generated buildings they replace are hidden. Not releasable in this state.
+- Generated buildings are rigid: on slopes the uphill side stands in the ground (numbers in 4), the wall under the floor on the
+  downhill side shows as a plain continuation of the facade (windows continue; no base course).
+- Water follows the ground instead of lying level (numbers in 4); no banks.
+- The surface is faceted: flat blocks of 7.75 m and more, so slopes change in steps of gradient (vertical speed changes of up
+  to ≈ 1 m/s at 3.8 m/s on 神楽坂) and anything narrower than a block (stairs, retaining walls, embankment edges) is smoothed.
+- During a rebuild after an elevation outage the props of a rebuilt cell disappear until the props queue has made them again.
+- A cell built while only part of its elevation window is loaded AND the stand-in raster is in (quality 1–2) can contain a step
+  where the two data sources meet, until it is rebuilt.
 - `M.mask` / `M.maskHole` and the stencil test on the ground material in js/meshers.js are leftovers no mesh uses any more.
 - An earlier `git add -A` also committed `.github/dev-notes/workflows/terrain-b.js`, an untracked file that was already in the
   working tree (not created by this agent).
@@ -235,6 +254,8 @@ level, and bridges / decks over valleys and rivers are open (see 5). `quadtree()
 Dependents (js/props.js, js/traffic.js, js/trainride.js): replace the `LIFT` hook by per-prop anchors (`world.terrainY`,
 `surfaceNormal`) and `world.drape` for flat decals; crosswalk / stop-line paint made in props; fences and walls along slopes;
 traffic: ramps between ground and deck, pedestrians' height easing; js/trainride.js draws its own view and was not touched.
+Props of a rebuilt cell: keep the old record until the new one is ready (`_onDisposed` / `_onBuilt` in js/props.js run in the
+same step when `cell.rebuilt`).
 
 ## 7. Scratch tools (not in the repo): /tmp/claude-0/s/543019230490/scratchpad/tg/tools
 
@@ -246,6 +267,7 @@ Run with `NODE_USE_ENV_PROXY=1 NODE_PATH=$(npm root -g) node <tool>`; harness `/
 - `t_misc.js heights|buildings`, `t_cross.js <places>` (cross-fall, surface vs data), `t_kerb.js`, `t_bridge.js`, `t_seat.js`.
 - `t_walk.js <from> <to> <seconds> [--mobile]` — walks along major roads (keyboard or CDP touch joystick).
 - `t_matrix.js --dev mobile,desktop --q low,mid,high --places … --plateau 0` — boot matrix, one JSON line per boot.
+- `t_save.js`, `t_train.js`, `t_noworker.js`, `t_propsredo.js <place> [ms]` (see section 4).
 - `t_deck.js <places> [--q high]` (viaduct clearance, pier feet; `t_deck2.js <place>` lists the shallowest feet).
 - `t_water.js <places>` (water closed to walking, span of the draped water surface), `t_cells.js <place> [runs]` (loaded cells and
   building meshes after boot).
