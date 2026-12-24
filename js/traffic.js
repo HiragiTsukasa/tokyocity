@@ -849,6 +849,7 @@ export class Traffic {
         if (this._pickNext(seg, c.dir, K_VEH, c.type >= T_TRUCK)) { c.nSeg = this._oSeg; c.nDir = this._oDir; c.nVi = this._oVi; c.nDot = this._oDot; }
         else c.nSeg = null;
       }
+      if (c.nPicked && !c.nSeg && dEnd < c.v * 0.35 + c.len * 0.5) { c.st = S_OUT; continue; }      // (nothing to drive on: gone before its front leaves the way)
       if (c.nPicked && c.nSeg && c.nDot < 0.75) { const lim = 3.2 + dEnd * 0.55; if (lim < vmax) vmax = lim; }
       const j = c.i + c.dir;                                    // bend inside the polyline
       if (j >= 0 && j < seg.n - 1) {
@@ -928,7 +929,7 @@ export class Traffic {
       if (hl > 1e-5) { c.hx = hx / hl; c.hz = hz / hl; } else { c.hx = tx; c.hz = tz; }
       c.off += (this._carLane(c, seg) - c.off) * Math.min(1, dt * 1.5);
       this._sample(seg, c.i, c.s);
-      const l = Math.max(0, 1 - dt * 3); c.jx *= l; c.jz *= l;
+      const l = Math.max(0, 1 - way / 5); c.jx *= l; c.jz *= l;      // (on the move: a waiting car does not slide)
       c.x = this._sx + c.hz * c.off + c.jx; c.z = this._sz - c.hx * c.off + c.jz;
       this._pose(c, dt, way);
     }

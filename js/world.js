@@ -179,7 +179,7 @@ export class World {
     this._demNews = 0;                 // when elevation data last arrived
     this._check = null;                // the cell being looked at (see _recheck)
     this._nDecks = 0;                  // decks in all standing cells
-    this._dk = { top: 0, deck: null, roof: 0, slab: 0, over: null };   // answer of _decksAt
+    this._dk = { top: 0, deck: null, street: 0, roof: 0, slab: 0, over: null };   // answer of _decksAt
     this._do = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };   // scratch of deckAt
     this.terrainStats = { fallbackBuilds: 0, rebuilds: 0, latticeMs: 0, lattices: 0 };
   }
@@ -503,15 +503,20 @@ export class World {
     if (!own) return 0;
     const gx = own.gx, gy = own.gy;
     // on a deck only its own pavement counts, below one only those on the ground: 0 any, 1 carried, 2 not carried
-    let lvl = 0;
-    if (this._nDecks) { const d = this._decksAt(x, z, y, 0); lvl = d.top > -Infinity ? 1 : d.roof < Infinity ? 2 : 0; }
+    let lvl = 0, h = Y_SIDEWALK, plate = null;
+    if (this._nDecks) {
+      const d = this._decksAt(x, z, y, 0);
+      if (d.deck) plate = d.deck.ar;
+      lvl = d.top > -Infinity ? 1 : d.roof < Infinity ? 2 : 0;
+      if (lvl === 1 && d.street < d.top) h = Math.max(0, d.street + Y_SIDEWALK - d.top);   // (on a footway of its own beside the street, or a plate: the pavement below it shows as far as it is higher)
+    }
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = (dx || dy) ? this.cells.get((gx + dx) * KEYM + gy + dy) : own;
       if (!cell || (cell !== own && rectDist(cell, x, z) > 16)) continue;
-      if (this._onSidewalk(cell, x, z, lvl)) return Y_SIDEWALK;
+      if (this._onSidewalk(cell, x, z, lvl)) return h;
     }
     const ar = own.areas;
-    for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'platform' && pointInRing(ar[i].ring, x, z)) return Y_PLATFORM;
+    for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'platform' && (lvl !== 1 || ar[i] === plate) && pointInRing(ar[i].ring, x, z)) return Y_PLATFORM;
     return 0;
   }
   /**
@@ -2106,11 +2111,12 @@ export class World {
     return true;
   }
   // The decks at a place, for somebody whose feet are at height y (undefined: the highest one counts): top = the surface
-  // that carries him (−Infinity: none; `inset` m inside its edges), roof = the lowest underside above him, slab = the bed of
+  // that carries him (−Infinity: none; `inset` m inside its edges), street = the highest carriageway among those that could
+  // (a footway beside it may lie a little higher), roof = the lowest underside above him, slab = the bed of
   // a railway bridge at the height of his feet or below (rails: such a one carries, too).
   _decksAt(x, z, y, inset, rails) {
     const R = this._dk, O = this._do, g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
-    R.top = R.slab = -Infinity; R.roof = Infinity; R.deck = R.over = null;
+    R.top = R.street = R.slab = -Infinity; R.roof = Infinity; R.deck = R.over = null;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell) continue;
@@ -2129,6 +2135,7 @@ export class World {
           if (d.rail && !rails) { if (y !== undefined && h > R.slab) R.slab = h; continue; }     // (nobody walks on the tracks of a bridge)
           if (inset && !d.ring && O.e > (O.d >= 0 ? d.l : d.r) - inset) continue;
           if (h > R.top) { R.top = h; R.deck = d; }
+          if (h > R.street && !d.ring && !d.path) R.street = h;
         } else if (h - d.th < R.roof) { R.roof = h - d.th; R.over = d; }
       }
     }
