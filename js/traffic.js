@@ -621,10 +621,11 @@ export class Traffic {
   }
   // What carries somebody at (x, z), beside the place s on piece i of his way, where the ground is at height g: on a bridge its
   // deck, or that of another bridge that joins it there; before and behind it the ground, or the low end of a bridge on it.
-  _floor(seg, i, s, x, z, g) {
+  // (more: a walker on a pavement goes up onto a footway that covers it, even one that lies higher than a step)
+  _floor(seg, i, s, x, z, g, more) {
     const w = this.G.world, up = seg.on !== null && seg.on[i] === 1;
     if (!up && (!w._nDecks || !this._decked(seg))) return g;
-    const h = up ? this._deck(seg, i, s) : g, t = w._decksAt(x, z, h, 0).top;
+    const h = up ? this._deck(seg, i, s) : g, t = w._decksAt(x, z, up && more ? h + more : h, 0).top;
     if (t > h - 1) return t >= g || w._wetAt(x, z) ? t : g;
     return !up || (Math.abs(g - h) < 1 && !w._wetAt(x, z)) ? g : h;
   }
@@ -947,7 +948,7 @@ export class Traffic {
   // A walker has moved on by `way` metres. Steps in the floor and kerbs are taken within a tenth of a second. False where the
   // way leads up or down a wall: nobody goes there.
   _stand(p, dt, way) {
-    const f = this._floor(p.seg, p.i, p.s, p.x, p.z, this._gy(p.x, p.z));
+    const f = this._floor(p.seg, p.i, p.s, p.x, p.z, this._gy(p.x, p.z), 0.5);
     if (p.fy === p.fy) {
       const step = f - p.fy;
       if (way > 0 && Math.abs(step) > 0.6 + way) return false;
@@ -989,7 +990,7 @@ export class Traffic {
     this._sample(seg, i, s);
     const x = this._sx + seg.dz[i] * off, z = this._sz - seg.dx[i] * off;
     if (burst ? !this._spawnOk(x, z, 7, 7, 130) : !this._spawnOk(x, z, 22, 55, 135)) return false;
-    const g = this._gy(x, z), fy = this._floor(seg, i, s, x, z, g);
+    const g = this._gy(x, z), fy = this._floor(seg, i, s, x, z, g, 0.5);
     if (this.G.world.isBlocked(x, z, 0.3, true, fy) || (fy === g && Math.abs(g - this._road(x, z)) > 0.3)) return false;      // (nor on the tracks of a railway)
     for (let k = 0; k < this.peds.length; k++) {
       const o = this.peds[k]; if (o.st !== S_OFF && Math.abs(o.x - x) + Math.abs(o.z - z) < 1.6) return false;
@@ -1031,7 +1032,7 @@ export class Traffic {
         if (!(p.idle > 0) && a > 0 && a < seg.len) {
           const i = this._pieceAt(seg, a); this._sample(seg, i, a);
           const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off;
-          if (Math.abs(this._floor(seg, i, a, x, z, this._gy(x, z)) - p.fy) > 0.6 + len2(x - p.x, z - p.z)) this._turn(p);
+          if (Math.abs(this._floor(seg, i, a, x, z, this._gy(x, z), 0.5) - p.fy) > 0.6 + len2(x - p.x, z - p.z)) this._turn(p);
         }
       }
       if (p.idle > 0) {                                                  // standing around

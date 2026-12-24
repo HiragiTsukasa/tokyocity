@@ -1,9 +1,13 @@
 # terrain-dependents — progress log (roadmap items 3-5, everything that stands or moves on the ground)
 
-Status: IN PROGRESS on branch `claude/dazzling-albattani-mkq9ta`, started from 7f1f767 (work branch only, never main).
+Status: DONE on branch `claude/dazzling-albattani-mkq9ta`, started from 7f1f767 (work branch only, never main; the release gate is the
+coordinator's). Commits: 34eb136 props, debfe75 cars / walkers / trains / arrivals, 473ca9e, ba97e30, 3b5ae94, and the last one ("sides of
+bridge decks that go on …").
 
 Files of this step: js/props.js, js/traffic.js, js/trainride.js, js/ui.js (arrival spots), js/minimap.js if needed, small
-hooks in js/world.js / js/meshers.js. README where it speaks about props, vehicles and trains.
+hooks in js/world.js / js/meshers.js. README where it speaks about props, vehicles and trains. Outside that list, because the arrival and
+the floor needed it: js/player.js (`teleport` with a height, `_ground`), js/save.js (`low`), js/main.js (restore), js/tileworker.js
+(underground platforms). js/trainride.js and js/minimap.js: no change needed.
 
 ## State
 
@@ -12,8 +16,8 @@ hooks in js/world.js / js/meshers.js. README where it speaks about props, vehicl
 | 1. Baseline copy, measuring tools, "before" numbers | done |
 | 2. js/props.js | done (see below) |
 | 3. js/traffic.js: cars, pedestrians, trains | done (see below) |
-| 4. js/ui.js: arrival spots | done (see below); after-run of the 12 stations open |
-| 5. Pictures at all places, boot matrix, timings (alone, not in parallel), README | open |
+| 4. js/ui.js: arrival spots, restore | done (see below) |
+| 5. Pictures at all places, boot matrix, timings (alone, not in parallel), README | done (see "Last round") |
 
 ## Findings before the work (reading of 7f1f767)
 
@@ -113,9 +117,64 @@ What is left belongs to the drawn world, not to the traffic (known defects)
 - 16 difficult arrivals (scratch out/arr_before2, arr_after2): 奥多摩 mountainside slope 0.82 → 0.25, 高尾 view 3 → 60 m, 桜田濠 slope 0.51 at 1.4 m
   from the water → 0.09 on top of the bank; the other 13 as good as before.
 
+## Last round (after debfe75)
+
+Bugs found by the closing checks and fixed
+- **Own bug since debfe75: nothing braked for the player.** js/traffic.js read `player.pos.y`, which does not exist (the height of the feet is
+  `player.groundY`). 道玄坂, `t_stop.js`: 4 of 15 cars stopped and no train braked; now 10 of 10 cars stop 2.6 m short, 4 of 4 trains 5.0 m.
+- **Invisible walls on bridges (from the water step).** `world._keep` lets nobody nearer than 0.3 m to the side of a deck, also where the next
+  deck goes on without a railing (two carriageways, footway beside the street): 聖橋 could not be crossed in the middle at any of 12 tries.
+  `world._goesOn`: floor 1, 15 and 32 cm beyond that side makes it no edge. Open deck sides that can be crossed at walking pace (`sides.js`,
+  9 places): 304 → 1,011 of 1,012. Real edges as before: `xpass` over 110 map tiles 239 → 236 of 14,812 crossings blocked, the same 11 steps;
+  `roam` 800 walks at 5 bridges: 0 into water, 0 trapped, one step of 0.88 m (聖橋, below).
+- Walkers and the player stood 13 – 15 cm above footways of bridges (`kerbAt` took the pavement of the street below, a platform below a bridge
+  counted on it); a walker on a pavement goes up onto a footway deck that covers it (`_floor(…, more)`): 御茶ノ水 worst 0.60 → 0.24 m.
+- A stored position between the rails (御茶ノ水) is moved to the nearest street, the tracks are fenced in now (js/main.js).
+- Walkers turn round before a drop of more than 0.6 m (they look half a metre ahead); cars fade out before their front leaves the last way;
+  no wires where they would hang less than about 3 m above ground or bridge (多摩センター had 15 below 2.5 m, one below the ground).
+- Walkers are written into the instance matrices without garbage: allocations per traffic step 54 → 25 KB (道玄坂), 51 → 31 KB (日本橋); the
+  matrices are bit-identical to those of the former code (300 frames).
+
+Final tables (q = high, desktop, PLATEAU off, 60 s each; share more than 5 cm off the drawn surface, before → after)
+
+| place | cars | walkers | | place | cars | walkers |
+|---|---|---|---|---|---|---|
+| dogenzaka | 6.55 → 0.32 % | 9.71 → 0.32 % | | nihonbashi | 2.41 → 1.66 | 2.55 → 1.12 |
+| kudan | 5.99 → 0.05 | 3.86 → 0.32 | | ichigaya | 7.71 → 0.23 | 7.02 → 0.97 |
+| kagurazaka | 5.61 → 0.17 | 3.90 → 0.00 | | sumida | 1.37 → 1.03 | 6.07 → 0.32 |
+| mejirodai | 0.52 → 0.02 | 7.49 → 0.12 | | tokyo | 0.95 → 0.02 | 0.71 → 0.88 |
+| tamacenter | 6.78 → 1.36 | 3.41 → 0.29 | | nakameguro | – → 5.02 | – → 0.61 |
+| takaosanguchi | 11.97 → 2.95 | 12.59 → 2.24 | | chidori | – → 1.51 | – → 0.01 |
+| okutamaeki | 16.78 → 1.43 | 13.88 → 0.00 | | ochanomizu | – → 0.10 | – → 0.72 |
+
+The traffic is random, so a second run gives other shares (dogenzaka before 6.86 / 7.46, nakameguro after 1.59 and 5.02: more or fewer cars on the
+tilted 山手通り). Largest change from one frame to the next: pitch and roll 1.38° (before 9.2), height 0.13 m for cars, 0.20 m for walkers (kerbs,
+steps); cars in water 0 (before: 621 samples at 日本橋 in one run and none in another, 14 at 隅田川). Trains (9 places): 0 – 5.1 % more than 5 cm off the rail (before 47.6 – 65.6), pitch step
+≤ 0.29°, height step ≤ 0.05 m (before 2.98). Props: 21,672 in 207 cells at 8 places, 100 % within 3 cm of `world.groundY`.
+`update()` alone, 28 cars + 36 walkers, median ms before → after (two runs each): dogenzaka 0.08 / 0.115 → 0.07 / 0.07, okutamaeki 0.07 / 0.085 → 0.115 / 0.12,
+nihonbashi 0.105 / 0.08 → 0.10 / 0.11, tamacenter 0.095 / 0.09 → 0.14 / 0.19; props ≤ 0.005 in both.
+12 station arrivals (phone, mid): foot error 0, slope ≤ 0.06, dry, unblocked, 11 – 16 of 16 directions open, camera boom full. 8 free points of the map
+and 13 restore cases (below / on a bridge, moat, river, tracks, mountainside): all on the surface.
+Boot matrix on the final code, PLATEAU off: 36 boots (desktop and iPhone emulation × low, mid, high × tokyo, dogenzaka, tamacenter, okutamaeki, nihonbashi,
+ochanomizu): 0 console or page errors, 0 warnings.
+
+Known defects of the drawn world, in addition to those above (all for roadmap item 5 unless noted)
+- 中目黒 (-6369, 4305 … 4320): decks of 東横線 / 日比谷線 0.1 – 0.9 m above a side street, cars pass through; 道玄坂上 (-6458, 2822): the ramp 渋谷出口 comes down
+  across a lane of 国道246; 渋谷 (-5985, 2666): a footbridge ends 0.5 m above the street.
+- 目白台, park (-4035, -3576): the path reaches a footbridge about 1 m below its deck, walkers step up there within a few frames.
+- 聖橋, south end (-148, -2107): the street's deck dips to 14.5 m (it ends in the slope of the bank), the footway beside it stays 0.9 m higher.
+- Running at a low frame rate one can step off a deck side by 0.8 – 1.6 m at 3 of 1,862 sides (多摩中央公園通り (-31178, 6624), (-30784, 6394), 浅草通り
+  (2807, -2973)), never into water; the same before this step.
+- The height walked on and the drawn pavement differ by the kerb (0.15 m) at 4 – 12 % of the points on pavements, mostly at junctions; the same before.
+- 新宿: a few underground platforms are still drawn on the ground.
+
 ## Scratch tools (…/scratchpad/td, not in the repo)
 
 `base/` frozen copy of 7f1f767 (`ROOT=…/td/base`), `stage/` newest version under test, `tools/`: lib.js, t_props.js (foot test),
 t_rebuild.js (props) and t_retraffic.js (traffic) while cells are built again, t_traffic.js (`--where N` groups what is off by place),
 run_where.sh / run_trains.sh + cmp.py (tables), t_arrive.js, look.js (contact sheets), viewat.js (pictures from given positions),
 probe.js + `probes/*.js`; `out/*_before.txt`, `out/where_t4.txt`, `out/trains_after2.txt`.
+Later: `t_stop.js` (do vehicles stop for the player), `t_restore.js` / `t_restore2.js` (stored positions), `t_write.js` (walker matrices old / new), `t_alloc.js`,
+`asplayer.js` (ordinary third-person pictures), `run_matrix.sh` + `t_matrix.js` + `mxsum.py`, `xpass_td.sh` + `xpsum.py`, `roam_td.sh` (tests of the water step for a given
+copy), probes `sides.js` (open deck sides), `drive.js` (the player along given lines), `kerbarea.js`, `wires.js`, `why.js`. ROOT must be an absolute path without `..`.
+Run few of them at once: on 24 December the machine ran out of memory with several in parallel and killed a browser.

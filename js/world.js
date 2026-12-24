@@ -2205,6 +2205,7 @@ export class World {
     if (this._nDecks) {
       D = this._decksAt(x, z, y, EDGE);
       if (D.top > -Infinity && (y === undefined || D.top >= y - DROP)) return null;            // on a deck, clear of its edges
+      if (this._goesOn(x, z, y)) return null;                                                  // … or beside another one
     }
     const wet = this._wetAt(x, z), out = this._tmp;
     out.stop = false;
@@ -2236,6 +2237,25 @@ export class World {
       if (m < best && (y === undefined || !this._nDecks || best === Infinity || this.terrainY(tx, tz) >= y - DROP)) { best = m; out.x = tx; out.z = tz; }
     }
     return best < Infinity ? out : null;
+  }
+  // On a deck, nearer than EDGE to its side: does the floor go on beyond it (the other carriageway, a footway, level ground)?
+  // No railing is drawn there (js/meshers.js: buildSpan), so that side is no edge.
+  _goesOn(x, z, y) {
+    const R = this._decksAt(x, z, y, 0), d = R.deck, O = this._do, p = d && d.pts;
+    if (!d || d.ring || (y !== undefined && R.top < y - DROP)) return false;
+    const h = y === undefined ? R.top : y;
+    deckAt(p, d.ey, x, z, O);
+    const i = O.i * 2, e = O.e;
+    if (e < 1e-6) return false;
+    // away from the line of the deck, just over its side and on to where he would be clear of it
+    const nx = (x - p[i] - (p[i + 2] - p[i]) * O.t) / e, nz = (z - p[i + 1] - (p[i + 3] - p[i + 1]) * O.t) / e, q = (O.d >= 0 ? d.l : d.r) - e;
+    for (let k = 0; k < 3; k++) {
+      const m = q + (k === 0 ? 0.01 : k === 1 ? 0.15 : EDGE + 0.02), px = x + nx * m, pz = z + nz * m;
+      if (this._decksAt(px, pz, h, 0).top >= h - DROP) continue;
+      const g = this._wetAt(px, pz) ? -Infinity : this.terrainY(px, pz);
+      if (!(g >= h - DROP && g <= h + STEP_UP)) { this._decksAt(x, z, y, EDGE); return false; }        // (_keep goes on with the record of this place)
+    }
+    return true;
   }
   // the nearest place on a deck at about the height of the feet, EDGE inside its sides: { m (how far), x, z } or null
   _deckNear(x, z, y, reach) {
