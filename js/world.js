@@ -8,6 +8,8 @@
 //    G.terrain (js/terrain.js) when the cell is built. It is what is drawn (js/meshers.js lays every flat layer on it)
 //    and what terrainY() / groundY() answer from. A cell waits for its elevation tiles; if they cannot be had it is built
 //    on the coarse or level fallback and rebuilt when the terrain reports better data (see "terrain" below).
+//    Along roads and tracks at ground level the surface is levelled across the way (_bedOf). Bridges, viaducts and
+//    tunnels have no structure of their own yet: a bridge lies on the ground under it, down into the valley it spans.
 //
 // Surface API (all heights are world y in metres; the surface is defined wherever a cell is built, elsewhere the raw
 // elevation data answers):
@@ -18,7 +20,9 @@
 //   surfaceRange(ring, out)   { min, max } of the surface under a polygon (flat [x, z, …])
 //   surfaceNormal(x, z, out)  { x, y, z, slope } of the triangle under a point
 //   drape(ring, y, out)       triangles of a flat convex polygon laid on the surface at offset y → out [x, y, z, …]
-//   onCellBuilt / onCellDisposed: a cell whose surface changed is disposed and built again (cell.rebuilt = true)
+//   onCellBuilt(fn) / onCellDisposed(fn): a cell whose surface changed (better elevation data, a neighbour's map tile)
+//                             is disposed and built again in the same frame; the new cell has cell.rebuilt = true
+//   cell.lat                  the surface itself (js/lattice.js: heightAt, normalAt, rangeUnder, ymin, ymax, quality)
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=4';
@@ -41,6 +45,7 @@ const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const DEM_WAIT = 7000;     // a cell waits this long (ms) for elevation tiles that are still loading, then it is built on the fallback surface
 const BED_FLAT = 8, BED_BLEND = 8, BED_STEP = 4;   // road beds (m): level this far beyond the road's edge, blended back to the terrain over the next stretch; spacing of the profile samples
 const REDO_HOLD = 6000;     // ms a cell with elevation tiles still failing waits after the last improvement before it is rebuilt
+const REDO_SETTLE = 1500;   // ms without further news before any rebuild starts (tiles arrive in bursts: one rebuild, not one per tile)
 const Q_FULL = 3;          // terrain QUALITY.FULL
 const DECK_RING = [1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866];
 const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
@@ -116,6 +121,7 @@ export class World {
     this._demSince = new Map();        // cell key → when it started to wait for elevation data
     this._redo = new Map();            // cell key → when better elevation data for a built cell was last reported
     this._areaKey = '';                // what the terrain was last asked for
+    this._baseSerial = 0;              // counts the arrivals of coarse stand-in data (see _startRebuild)
     this._lastCell = null;             // most recent answer of _cellAt
     this.terrainStats = { fallbackBuilds: 0, rebuilds: 0, latticeMs: 0, lattices: 0 };
   }
@@ -775,6 +781,7 @@ export class World {
     this._builder = { cell, gen: this._buildGen(cell), ms: 0, failed: false, redo };
   }
   * _buildGen(cell) {
+    cell.overMissing = null;
     yield* this._surface(cell);
     yield;
     cell.over = this._overhang(cell);
@@ -798,6 +805,9 @@ export class World {
     cell.buildMs = b.ms;
     this.stats.cellsBuilt++; this.stats.buildMsTotal += b.ms; if (b.ms > this.stats.buildMsMax) this.stats.buildMsMax = b.ms;
     if (cell.terrainQuality < Q_FULL) { this.terrainStats.fallbackBuilds++; this._redo.set(cell.key, now()); }
+    // a neighbour's map tile that arrived while the cell was being built without it
+    if (cell.overMissing && !b.failed) for (const k of cell.overMissing) { const nt = this._tiles.get(k); if (nt && nt.state === 'ready') { cell.overRedo = true; this._redo.set(cell.key, now()); break; } }
+    if (!b.failed) this._checkFootings(cell);
     for (const fn of this._builtCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellBuilt handler failed', e); } }
     if (this._waiters.length) this._checkWaiters();
   }
@@ -879,7 +889,7 @@ export class World {
     const t = this.G && this.G.terrain;
     if (!t || !this.cells.size) return;
     const tnow = now();
-    if (e.base) { for (const c of this.cells.values()) if (c.terrainQuality < 1) this._redo.set(c.key, tnow); return; }
+    if (e.base) { this._baseSerial++; for (const c of this.cells.values()) if (c.terrainQuality < 1) this._redo.set(c.key, tnow); return; }
     if (e.z !== t.z) return;
     const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, i0 = e.tx * 256, j0 = e.ty * 256;
     for (const c of this.cells.values()) {
@@ -898,12 +908,17 @@ export class World {
       const tile = this._tiles.get(cell.tx * KEYM + cell.ty);
       if (!tile || tile.state !== 'ready') continue;               // its map tile is being fetched again
       if (this._neighbourTiles(cell.gx, cell.gy) === 1) continue;
+      if (tnow - since < REDO_SETTLE) continue;
       let better = !!cell.overRedo;
       if (t && t.statePx && t.ready) {
         const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, st = t.statePx(cell.gx * P - MG, cell.gy * P - MG, P + 2 * MG, P + 2 * MG, this._st);
         if ((st.pending || st.missing) && tnow - since < DEM_WAIT) continue;
         if (st.failed && tnow - since < REDO_HOLD) continue;          // more of it may follow in a moment: one rebuild, not one per tile
-        if (st.score > cell.demScore || (cell.terrainQuality < 1 && t.qualityAt(cell.ox, cell.oz) >= 1)) better = true;
+        if (cell.terrainQuality >= 1) { if (st.score > cell.demScore) better = true; }
+        // A cell on the level fallback is never rebuilt on a patchwork (real heights where tiles have arrived, the
+        // fallback level where they have not — a cliff across the cell): it waits until its whole window has data,
+        // from the detail tiles or, once since it was built, from the coarse stand-in.
+        else if (st.ready || (cell.baseSerial !== this._baseSerial && this._standIn(t, cell))) better = true;
       }
       if (!better) { this._redo.delete(key); continue; }
       const d = this._hasPos ? rectDist(cell, this._px, this._pz) : 0;
@@ -913,6 +928,12 @@ export class World {
     this._redo.delete(best.key);
     this._begin(this._tiles.get(best.tx * KEYM + best.ty), best.gx, best.gy, true);
     return true;
+  }
+  // the coarse stand-in raster answers all around a cell's elevation window (its corners and its centre)
+  _standIn(t, cell) {
+    const m = (cell.x1 - cell.x0) * 1.1 + 8;
+    return t.qualityAt(cell.ox, cell.oz) >= 1 && t.qualityAt(cell.x0 - m, cell.z0 - m) >= 1 && t.qualityAt(cell.x1 + m, cell.z0 - m) >= 1 &&
+      t.qualityAt(cell.x0 - m, cell.z1 + m) >= 1 && t.qualityAt(cell.x1 + m, cell.z1 + m) >= 1;
   }
   // Road beds. The elevation data is too coarse to show the shelf a road is built on: on a hillside the surface would
   // tilt the carriageway sideways with the slope. So the surface nodes near a road or a track at ground level take the
@@ -926,7 +947,7 @@ export class World {
     const ways = [], reach = BED_FLAT + BED_BLEND;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
-      if (!tile || tile.state !== 'ready') continue;             // (the cell is built again when that tile arrives: overMissing)
+      if (!tile || tile.state !== 'ready') { this._missing(cell, Math.floor(gx / K) * KEYM + Math.floor(gy / K)); continue; }   // (built again when that tile arrives)
       const R = this._records(tile, gx, gy).roads;
       for (let i = 0; i < R.length; i++) {
         const rd = R[i];
@@ -994,14 +1015,16 @@ export class World {
     if (t && t.windowPx) {
       const P = t.pixelsPerCell(K), MG = P + (P >> 4) + 2, w = P + 2 * MG;
       const win = this._win = t.windowPx(gx * P - MG, gy * P - MG, w, w, this._win);
-      cell.demScore = t.statePx(gx * P - MG, gy * P - MG, w, w, this._st).score;
+      cell.demScore = t.statePx(gx * P - MG, gy * P - MG, w, w, this._st).score; cell.baseSerial = this._baseSerial;
       // the block divisions of the cell and of its four neighbours (most of them known from earlier cells)
       const final = win.quality >= Q_FULL, maps = new Map();
       const at = (ax, ay) => { const k = ax * KEYM + ay; let m = maps.get(k); if (!m) { m = this._mapOf(win, ax, ay, P, final); maps.set(k, m); } return m; };
       at(gx, gy); at(gx, gy - 1);
       ts.latticeMs += now() - t0; yield; t0 = now();
       // (the window is this cell's own until the lattice is made: nothing else reads elevation windows in between)
-      at(gx + 1, gy); at(gx, gy + 1); at(gx - 1, gy);
+      at(gx + 1, gy); at(gx, gy + 1);
+      ts.latticeMs += now() - t0; yield; t0 = now();
+      at(gx - 1, gy);
       cell.demY = (x, z) => t.heightAt(x, z);
       cell.lat = buildLattice(win, gx, gy, P, at, rect, this._bedOf(cell, cell.demY));
       cell.terrainQuality = cell.lat.quality = win.quality;
@@ -1011,6 +1034,7 @@ export class World {
       cell.demY = (x, z) => lat.heightAt(x, z);
     }
     cell.deckY = (x, z, rel) => this._deckY(cell, x, z, rel);
+    cell.beyond = (ring, out) => this._beyond(cell, ring, out);
     ts.latticeMs += now() - t0; ts.lattices++;
     yield;
     const roads = cell.roads;
@@ -1022,6 +1046,45 @@ export class World {
       for (let k = 0; k < n; k++) abs[k] = this._deckY(cell, p[k * 2], p[k * 2 + 1], rel[k]);
       rd.elevRel = rel; rd.elev = abs;
       if ((pts += n) > 60) { pts = 0; yield; }
+    }
+  }
+  // Lowest surface under the parts of a footprint that stand on the cells around `cell`, as far as those are built
+  // (exact, out.min; Infinity if none). A building is given its floor and footing from this and, where the neighbour is
+  // not built yet, from the elevation data (js/meshers.js: buildingBase).
+  _beyond(cell, ring, out) {
+    const m = ring.length >> 1, r = this._rngB || (this._rngB = { min: 0, max: 0 });
+    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity, lo = Infinity;
+    for (let i = 0; i < m; i++) { const x = ring[i * 2], z = ring[i * 2 + 1]; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (z < bz0) bz0 = z; if (z > bz1) bz1 = z; }
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nb = this.cells.get((cell.gx + dx) * KEYM + cell.gy + dy);
+      if (!nb || nb.terrainQuality < cell.terrainQuality || bx1 < nb.x0 || bx0 > nb.x1 || bz1 < nb.z0 || bz0 > nb.z1) continue;   // (a stand-in surface is no measure)
+      const part = clipRing(ring, nb.lat);
+      if (part.length < 6) continue;
+      nb.lat.rangeUnder(part, r);
+      if (r.min < lo) lo = r.min;
+    }
+    out.min = lo;
+    return out;
+  }
+  // The other half of that: when a cell is built, the buildings of the cells around it that reach onto it got their
+  // footing from the elevation data. Where this cell's surface (road beds, large blocks) lies lower than such a wall
+  // reaches, that neighbour is built once more — now with this surface to measure on.
+  _checkFootings(cell) {
+    const r = this._rngB || (this._rngB = { min: 0, max: 0 });
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nb = this.cells.get((cell.gx + dx) * KEYM + cell.gy + dy);
+      if (!nb || nb.overRedo || cell.terrainQuality < nb.terrainQuality) continue;
+      const bs = nb.buildings;
+      for (let i = 0; i < bs.length; i++) {
+        const b = bs[i];
+        if (!(b.footY === b.footY) || b._x1 < cell.x0 || b._x0 > cell.x1 || b._z1 < cell.z0 || b._z0 > cell.z1) continue;
+        const part = clipRing(b.ring, cell.lat);
+        if (part.length < 6) continue;
+        cell.lat.rangeUnder(part, r);
+        if (r.min < b.footY + 0.05) { nb.overRedo = true; this._redo.set(nb.key, now()); break; }
+      }
     }
   }
   // Height of a viaduct deck that the map data puts `rel` above the ground. Low down (ramps) it follows the ground it
@@ -1038,15 +1101,19 @@ export class World {
     const y = s + rel + (rel >= 4 ? 1 : rel / 4) * (g - s), lo = s + (rel < 2 ? rel : 2);
     return y > lo ? y : lo;
   }
+  // a neighbour's map tile the cell had to be built without (its road beds and its share of the ground layers)
+  _missing(cell, tkey) {
+    const m = cell.overMissing || (cell.overMissing = []);
+    if (m.indexOf(tkey) < 0) m.push(tkey);
+  }
   // Flat-layer records of the eight neighbours that reach into the cell (a carriageway along the border, a pavement,
   // a junction corner …): the cell lays them on its own surface, cut at its border (js/meshers.js).
   _overhang(cell) {
     const out = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1;
-    cell.overMissing = null;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const gx = cell.gx + dx, gy = cell.gy + dy, tkey = Math.floor(gx / K) * KEYM + Math.floor(gy / K), tile = this._tiles.get(tkey);
-      if (!tile || tile.state !== 'ready') { (cell.overMissing || (cell.overMissing = [])).push(tkey); continue; }
+      if (!tile || tile.state !== 'ready') { this._missing(cell, tkey); continue; }
       const R = this._records(tile, gx, gy);
       const o = { ctx: { ox: cell.ox, oz: cell.oz, junctionBoxes: R.junctionBoxes, areas: R.areas, green: R.green, water: R.water, roads: R.roads }, src: R, roads: [], walks: [], patches: [], crossings: [], stops: [] };
       for (let i = 0; i < R.roads.length; i++) {
@@ -1262,7 +1329,7 @@ export class World {
       tileRect: { x0: d.xb[0], z0: d.zb[0], x1: d.xb[K], z1: d.zb[K] }, meshes: null, _col: null, _wkbb: null, _fbb: null, buildMs: 0,
       // relief (see _surface): the height surface, how good its elevation data was (terrain QUALITY 0 … 3), whether this
       // cell replaced an earlier build of itself, and what the mesher needs to seat viaducts and buildings
-      lat: null, terrainQuality: 0, demScore: 0, rebuilt: false, demY: null, deckY: null, over: null, overMissing: null, overRedo: false,
+      lat: null, terrainQuality: 0, demScore: 0, baseSerial: -1, rebuilt: false, demY: null, deckY: null, beyond: null, over: null, overMissing: null, overRedo: false,
     };
     const sub = (o, n) => C.subarray(o, o + n * 2);
     let a = list(0), i = 0;

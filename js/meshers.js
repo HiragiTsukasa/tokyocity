@@ -228,6 +228,7 @@ class GB {
     this.f = withFuv ? new Float32Array(cap * 3) : null;
     this.m = withFuv ? null : new Uint8Array(cap);
     this.t = withFuv ? null : new Int16Array(cap * 2);
+    this.r = withFuv ? null : new Uint8Array(cap);   // layer rank (written by drape(), see LAYER_BIAS)
     this.mt = 0;      // current surface code, written by v()
     this.av = null;   // untextured fallback: average colour of the current surface (linear 0..1)
     this.i = new Uint32Array(this.icap);
@@ -239,6 +240,7 @@ class GB {
     a = new Uint8Array(cap * 3); a.set(this.c); this.c = a;
     if (this.f) { a = new Float32Array(cap * 3); a.set(this.f); this.f = a; }
     if (this.m) { a = new Uint8Array(cap); a.set(this.m); this.m = a; a = new Int16Array(cap * 2); a.set(this.t); this.t = a; }
+    if (this.r) { a = new Uint8Array(cap); a.set(this.r); this.r = a; }
     this.cap = cap;
   }
   _growI(need) {
@@ -291,9 +293,14 @@ class GB {
       g.setAttribute('mt', new THREE.BufferAttribute(this.m.slice(0, this.nv), 1));
       g.setAttribute('tuv', new THREE.BufferAttribute(this.t.slice(0, this.nv * 2), 2));
     }
+    if (this.r) {
+      let any = false;
+      for (let k = 0; k < this.nv; k++) if (this.r[k]) { any = true; break; }
+      if (any) g.setAttribute('lr', new THREE.BufferAttribute(this.r.slice(0, this.nv), 1));
+    }
     g.setIndex(new THREE.BufferAttribute(this.nv < 65536 ? new Uint16Array(this.i.subarray(0, this.ni)) : this.i.slice(0, this.ni), 1));
     g.computeBoundingSphere();
-    this.p = this.n = this.c = this.f = this.i = this.m = this.t = null;
+    this.p = this.n = this.c = this.f = this.i = this.m = this.t = this.r = null;
     return g;
   }
 }
@@ -380,6 +387,20 @@ function arrayTexture(tx, renderer) {
   return t;
 }
 
+// The ground layers lie a few millimetres apart (fills 4 / 8 / 12 mm, water 14, paved areas 16, roads 24 … 36, paint
+// 40 … 62). Close by that is plenty, but on a slope that faces the camera a few hundred metres away the depth buffer
+// cannot tell them apart any more (one step of a 24-bit buffer is 4 mm at about 140 m with the near plane at 0.3 m), and
+// they would flicker through each other. So every vertex of a draped layer carries the rank of its layer (attribute lr,
+// from its height above the surface: drape() in js/drape.js), and the vertex shader moves it towards the camera by two
+// depth-buffer steps per rank — a constant amount in the depth buffer, whatever the distance; on the screen nothing moves.
+const LAYER_BIAS = '#include <project_vertex>\n        gl_Position.z -= lr * 2.4e-7 * gl_Position.w;';
+function patchLayers(mat, key) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float lr;').replace('#include <project_vertex>', LAYER_BIAS);
+  };
+  mat.customProgramCacheKey = () => key;
+}
+
 // Ground family (ground, roads, elevated decks): surface layer picked per vertex, uv in metres anchored to the world
 // (cell origin folded to 64 m so neighbouring cells line up) or laid along the way; vertical faces are mapped along
 // their own direction; a low-frequency map breaks up the repetition.
@@ -391,6 +412,7 @@ function patchGround(mat, tex) {
       .replace('#include <common>', `#include <common>
         attribute float mt;
         attribute vec2 tuv;
+        attribute float lr;
         uniform float twScale[${GROUND.COUNT}];
         varying vec2 vTuv;
         varying vec2 vTwp;
@@ -400,7 +422,8 @@ function patchGround(mat, tex) {
         vMt = mt;
         vTwp = twp * 0.015625;
         if (mt > 31.5) vTuv = tuv * 0.00390625;
-        else vTuv = (abs(normal.y) < 0.5 ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[int(mt + 0.5)];`);
+        else vTuv = (abs(normal.y) < 0.5 ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[int(mt + 0.5)];`)
+      .replace('#include <project_vertex>', LAYER_BIAS);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform highp sampler2DArray twGround;
@@ -538,7 +561,7 @@ export function initMeshers(renderer) {
     facadeTex.wrapT = THREE.ClampToEdgeWrapping; // storeys are stacked in the shader: no bleeding between a tile's top and bottom
     patchGround(flat, groundTex); patchGround(elevated, groundTex); patchGround(ground, groundTex);
     patchBuilding(building, facadeTex);
-  } else patchBuildingBasic(building);
+  } else { patchBuildingBasic(building); patchLayers(flat, 'tw-layers'); patchLayers(ground, 'tw-layers'); }
   if (stencil) {
     ground.stencilWrite = true; ground.stencilFunc = THREE.NotEqualStencilFunc; ground.stencilRef = 1;
     ground.stencilFail = ground.stencilZFail = ground.stencilZPass = THREE.KeepStencilOp;
@@ -553,8 +576,9 @@ export function initMeshers(renderer) {
   water.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = waterTime;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWp;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = position.xz + mod(vec2(modelMatrix[3].x, modelMatrix[3].z), 64.0);');
+      .replace('#include <common>', '#include <common>\nattribute float lr;\nvarying vec2 vWp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = position.xz + mod(vec2(modelMatrix[3].x, modelMatrix[3].z), 64.0);')
+      .replace('#include <project_vertex>', LAYER_BIAS);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec2 vWp;')
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
@@ -1265,7 +1289,7 @@ function buildPatch(g, pt, o, cell) {
 // ---------------------------------------------------------------------------------------------
 // Cell build (generator: yields between work chunks so the caller can spread it over frames)
 // ---------------------------------------------------------------------------------------------
-const RNG = { min: 0, max: 0 };
+const RNG = { min: 0, max: 0 }, RNB = { min: 0 };
 const FOOTING = 1.5;
 // Floor level of a generated building: the lowest ground under its footprint, so that no wall ever hangs in the air;
 // on a slope the uphill side stands in the ground, as real buildings do. The two halves of a building cut by a map-tile
@@ -1291,6 +1315,9 @@ function buildingBase(cell, b, tb) {
       }
     }
     extra = 0.75;
+    // where the neighbour is built already, its own surface is measured (road beds and large blocks leave the data);
+    // where it is not, the world checks this footing when that cell arrives (js/world.js: _checkFootings)
+    if (cell.beyond) { cell.beyond(ring, RNB); if (RNB.min < lo) lo = RNB.min; }
   }
   if (!(lo < Infinity)) lo = cell.lat.heightAt(b.cx, b.cz);
   let base = lo, seam = Infinity;
@@ -1302,6 +1329,7 @@ function buildingBase(cell, b, tb) {
   }
   if (seam < Infinity) base = Math.round(seam * 16) / 16;
   SKIRT = FOOTING + extra + Math.max(0, base - lo);
+  b.footY = RNG.outside ? base - SKIRT : NaN;   // how deep the walls of a building that reaches beyond the cell go
   return base;
 }
 function stopLine(g, st, i, ox, oz) {

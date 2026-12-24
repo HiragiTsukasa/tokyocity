@@ -272,6 +272,9 @@ export class Player {
     this.groundY = ty + this._kerb;
   }
 
+  /** The ground changed under the feet without a step (a cell rebuilt on better elevation data): stand on it at once. */
+  reseat() { this._ground(false, 0); this._sync(); }
+
   _sync() {
     const o = this.object3D;
     o.position.set(this.pos.x, this.groundY, this.pos.z);

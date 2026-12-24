@@ -126,8 +126,10 @@ function frame(now) {
     ui.holding = holding;
   } else ui.holding = false;
 
-  const f = G.focus;
+  const f = G.focus, swaps = world.terrainStats.rebuilds;
   world.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z);
+  // a cell rebuilt on better elevation data replaces its ground in this step: the player stands on the new one at once
+  if (world.terrainStats.rebuilds !== swaps) player.reseat();
   if (G.plateau) guard('plateau', () => G.plateau.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z));
 
   if (!G.noRender) {

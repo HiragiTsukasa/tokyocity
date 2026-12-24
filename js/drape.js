@@ -152,6 +152,15 @@ export function makeCover(lat) {
 }
 
 /**
+ * Rank of a layer that lies dy above the surface, 0 … 24: the order in which the layers are stacked (fills 2 / 4 / 6,
+ * water 7, paved areas 8, paths 10, carriageways 11 … 14, paint 15 … 21, rail bed 23, everything from 7.4 cm up 24).
+ * The ground shaders keep layers of different rank apart in the depth buffer at any distance (js/meshers.js).
+ */
+export function layerRank(dy) {
+  return dy < 0.001 ? 0 : dy < 0.02 ? Math.round(dy * 500) : dy < 0.074 ? 10 + Math.round((dy - 0.02) * 250 + 0.25) : 24;
+}
+
+/**
  * Drapes the geometry of `src` on the lattice surface and appends the result to `dst` (generator: yields between
  * chunks so a cell build can be spread over frames).
  *
@@ -210,6 +219,7 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     } else { dn[k] = PA[o + 6]; dn[k + 1] = sy; dn[k + 2] = PA[o + 8]; }
     dc[k] = PA[o + 1] + 0.5; dc[k + 1] = PA[o + 2] + 0.5; dc[k + 2] = PA[o + 3] + 0.5;
     if (dst.m) { dst.m[d] = curM; dst.t[d * 2] = Math.round(PA[o + 4]); dst.t[d * 2 + 1] = Math.round(PA[o + 5]); }
+    if (dst.r) dst.r[d] = layerRank(PA[o] + yAdd);
     PD[p] = d;
     if (PS[p] >= 0) remap[PS[p]] = d;
     return d;
@@ -384,6 +394,7 @@ export function emitGround(dst, lat, ox, oz, cover, ground) {
         dst.n[k] = V[o + 3]; dst.n[k + 1] = V[o + 4]; dst.n[k + 2] = V[o + 5];
         dst.c[k] = r; dst.c[k + 1] = g; dst.c[k + 2] = b;
         if (dst.m) { dst.m[d] = mt; dst.t[d * 2] = 0; dst.t[d * 2 + 1] = 0; }
+        if (dst.r) dst.r[d] = 0;
         if (c >= 0) NODEV[c] = d;
       }
       D[q] = d;
