@@ -189,7 +189,12 @@ Correctness
   Repeated on the final code (8 travels): same, 0 rebuilds, 0 errors.
 - Boot matrix on the final code: 東京駅, 銀座, 渋谷, 神楽坂, 世田谷, 多摩センター, 高尾山口, 奥多摩 × low / mid / high ×
   iPhone emulation / desktop = 48 boots: 0 console errors, 0 page errors, 0 warnings, every cell quality 3, 0 fallback builds,
-  0 rebuilds (run twice: `out/matrix_final.log`, `out/matrix_final2.log`; baseline `out/matrix_base.log`).
+  0 rebuilds (three full runs: `out/matrix_final.log`, `matrix_final2.log`, and `matrix_final6.log` on the last code commit;
+  baseline `out/matrix_base.log`).
+- Pictures of the final code: `…/tg/shots/final_<place>_{up,down,oblique,side}.png`, montages `fm_<place>.jpg`, sheets
+  `fsheet_a.jpg` (九段坂, 神楽坂, 宮益坂), `fsheet_b.jpg` (東京駅, 世田谷). Slope ends (surface / elevation data, m): 宮益坂
+  17.1 / 17.3 → 33.6 / 33.8; 九段下 6.2 / 6.5 → 靖国神社前 26.2 / 25.8; 神楽坂 8.6 → 神楽坂上 22.3 / 22.4; 聖橋北詰 18.2 / 18.5,
+  神田川 under 聖橋 0.45 / 0.18; 目白台 28.6 / 28.5, 江戸川橋 4.9 / 4.3; 多摩センター駅南口 87.1 / 87.0; 世田谷区役所 37.6 / 37.5.
 - plateau=1 boots at 東京駅, 渋谷 and 道玄坂 with 0 errors (models not seated: see 6; pictures `out/pl1_dogen_0.png`, `_1.png`).
 
 Cost (baseline 8a3aff3 → now)
@@ -202,8 +207,9 @@ Cost (baseline 8a3aff3 → now)
   n histogram (n = 32 / smallest block of the cell): 東京駅 {1:2, 2:2, 4:1, 8:1, 32:10}; 銀座 {1:5, 2:4, 4:1, 8:2, 32:5}; 世田谷
   {2:1, 4:1, 32:14}; 渋谷 / 神楽坂 / 多摩センター / 高尾山口 / 奥多摩: all 32.
 - Cell build on the main thread, mid, per cell avg (max): 東京駅 2.1 (12.1) → 7.6 (28.2) ms; 渋谷 4.4 (34.5) → 12.5 (54.5);
-  多摩センター 1.9 (8.1) → 10.7 (49.5); 奥多摩 1.2 (5.4) → 6.3 (31.9); all places, three runs: avg 0.8–4.4 → 4.9–13.3.
-  Longest uninterrupted step 3.3–15.8 ms (undisturbed run; 27.9 ms once while other tests shared the machine). At 4× CPU throttle:
+  多摩センター 1.9 (8.1) → 10.7 (49.5); 奥多摩 1.2 (5.4) → 6.3 (31.9); all places and presets, three runs: avg 0.8–4.6 →
+  4.3–14.5 (iPhone emulation). Longest uninterrupted step 3.3–15.8 ms in the undisturbed run, up to 18.3 ms in the others
+  (27.9 and 24.3 ms once each while other tests shared the machine). At 4× CPU throttle:
   渋谷 avg 39 / max 123 ms per cell (baseline 9.8 / 44), 多摩センター 32.5 / 123 (7.2 / 41), 奥多摩 27.8 / 145 (5.2 / 27),
   spread over frames by the 8 ms budget.
 - JS heap after GC, mid: +1.0 … +2.4 MB (東京駅 10.3 → 12.4, 渋谷 11.8 → 13.8, 奥多摩 8.0 → 9.0).
@@ -249,7 +255,10 @@ so they are buried by the terrain height (渋谷 ≈ 15–35 m, 多摩 80 m and 
 
 Water (and structures): water is the fill layer draped at +0.014 (rank 7), so it follows the filled surface (voids are filled
 from the lowest shore; rivers slope with the valley floor). `G.terrain.waterAt()`, `isVoid()` are there and unused. Banks, water
-level, and bridges / decks over valleys and rivers are open (see 5). `quadtree()` ignores void pixels.
+level, and bridges / decks over valleys and rivers are open (see 5). `quadtree()` ignores void pixels. The water sheet keeps
+level normals (`drape(…, { level: true })`). Seen from the sun's mirror direction, narrow streams show the shader's glitter as a
+blue / white check pattern (高尾山口 案内川, 九段 牛ヶ淵): it is the same in the baseline before the terrain work (compared with
+`ROOT=…/tg/base0`, pictures `out/glintb_crop0.png` vs `out/glintbase_crop.png`), i.e. the ripple function, not a depth fight.
 
 Dependents (js/props.js, js/traffic.js, js/trainride.js): replace the `LIFT` hook by per-prop anchors (`world.terrainY`,
 `surfaceNormal`) and `world.drape` for flat decals; crosswalk / stop-line paint made in props; fences and walls along slopes;
