@@ -1429,10 +1429,11 @@ export class Props {
             if (prev) {
               const d = Math.hypot(px - prev.x, pz - prev.z), qy = prev.y;
               if (d < 48) {
-                const sag = 0.12 + d * 0.016;
-                for (let m = -1; m <= 1; m++) line(prev.i, px + nx * 0.8 * m, py + 8.58, pz + nz * 0.8 * m, prev.x + prev.nx * 0.8 * m, qy + 8.58, prev.z + prev.nz * 0.8 * m, sag);
-                for (let m = -1; m <= 1; m += 2) line(prev.i, px + nx * 0.55 * m, py + 7.78, pz + nz * 0.55 * m, prev.x + prev.nx * 0.55 * m, qy + 7.78, prev.z + prev.nz * 0.55 * m, sag * 1.15);
-                line(prev.i, px, py + 5.9, pz, prev.x, qy + 5.9, prev.z, sag * 1.5);
+                const sag = 0.12 + d * 0.016, ux = prev.x - px, uz = prev.z - pz, at = (t) => py + (qy - py) * t - w0.floorY(px + ux * t, pz + uz * t), g1 = at(0.25), g2 = at(0.5), g3 = at(0.75);
+                const room = (h, s) => h + Math.min(g1 - 0.75 * s, g2 - s, g3 - 0.75 * s) > 3.2;      // (over a rise in the ground or a bridge some would hang too low)
+                if (room(8.58, sag)) for (let m = -1; m <= 1; m++) line(prev.i, px + nx * 0.8 * m, py + 8.58, pz + nz * 0.8 * m, prev.x + prev.nx * 0.8 * m, qy + 8.58, prev.z + prev.nz * 0.8 * m, sag);
+                if (room(7.78, sag * 1.15)) for (let m = -1; m <= 1; m += 2) line(prev.i, px + nx * 0.55 * m, py + 7.78, pz + nz * 0.55 * m, prev.x + prev.nx * 0.55 * m, qy + 7.78, prev.z + prev.nz * 0.55 * m, sag * 1.15);
+                if (room(5.9, sag * 1.5)) line(prev.i, px, py + 5.9, pz, prev.x, qy + 5.9, prev.z, sag * 1.5);
               }
             }
             if (h < 0.62) {                             // service drop to the nearest house: under its eaves, but well above the ground there

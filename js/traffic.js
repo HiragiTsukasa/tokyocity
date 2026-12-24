@@ -295,6 +295,19 @@ function wmr(a, o, x, y, z, hx, hz, pit, rol, k) {
   a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
 }
 
+// The boxes of a walker: joint (index into the sines and cosines of _write); place of the joint sideways (× width) and up
+// (× height); the box from there down and forward, swinging with it; its size across (× width, × height), long, deep (× width,
+// × height); colour (0 shirt, 1 trousers, 2 shoes, 3 skin)
+const BODY = new Float64Array([
+  0, 0, 1.43, 0, 0, 0.38, 0, 0.62, 0.21, 0, 0,                                                                             // torso
+  2, -0.095, 0.83, 0, 0, 0.155, 0, 0.78, 0.165, 0, 1, 2, -0.095, 0.83, -0.78, 0.045, 0.15, 0, 0.075, 0, 0.27, 2,             // leg and shoe
+  6, -0.245, 1.41, 0, 0, 0.105, 0, 0.56, 0.115, 0, 0, 6, -0.245, 1.41, -0.56, 0, 0.085, 0, 0.1, 0.095, 0, 3,                 // arm and hand
+  4, 0.095, 0.83, 0, 0, 0.155, 0, 0.78, 0.165, 0, 1, 4, 0.095, 0.83, -0.78, 0.045, 0.15, 0, 0.075, 0, 0.27, 2,
+  8, 0.245, 1.41, 0, 0, 0.105, 0, 0.56, 0.115, 0, 0, 8, 0.245, 1.41, -0.56, 0, 0.085, 0, 0.1, 0.095, 0, 3,
+  10, 0, 1.5, 0, 0, 0, 0.1, 0.09, 0, 0.1, 3,                                                                               // neck
+]), J = new Float64Array([0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+
+const len2 = (x, z) => Math.sqrt(x * x + z * z);
 function pick(arr) { return arr[(Math.random() * arr.length) | 0]; }
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 // value at s of a line given by its values h at the ascending places p (level beyond its ends)
@@ -911,7 +924,7 @@ export class Traffic {
       // ---- pose: smoothed heading, lane offset to the LEFT of travel
       const tx = seg.dx[c.i] * c.dir, tz = seg.dz[c.i] * c.dir;
       const k = Math.min(1, dt * (0.6 + c.v * 0.55));
-      let hx = c.hx + (tx - c.hx) * k, hz = c.hz + (tz - c.hz) * k; const hl = Math.hypot(hx, hz);
+      let hx = c.hx + (tx - c.hx) * k, hz = c.hz + (tz - c.hz) * k; const hl = len2(hx, hz);
       if (hl > 1e-5) { c.hx = hx / hl; c.hz = hz / hl; } else { c.hx = tx; c.hz = tz; }
       c.off += (this._carLane(c, seg) - c.off) * Math.min(1, dt * 1.5);
       this._sample(seg, c.i, c.s);
@@ -1004,7 +1017,7 @@ export class Traffic {
       if (!seg || !seg.alive) { p.st = S_OFF; p.seg = null; continue; }
       if (p.st === S_IN) { p.scale += dt * 2.5; if (p.scale >= 1) { p.scale = 1; p.st = S_ON; } }
       else if (p.st === S_OUT) { p.scale -= dt * 3; if (p.scale <= 0.02) { p.st = S_OFF; p.seg = null; } continue; }
-      const rpx = px - p.x, rpz = pz - p.z; let pd = Math.hypot(rpx, rpz);
+      const rpx = px - p.x, rpz = pz - p.z; let pd = len2(rpx, rpz);
       if (pd > 180) { p.st = S_OUT; continue; }
       if (Math.abs(this._py - p.gy) > 2) pd = 99;                         // (the player is on a bridge above, or below one)
 
@@ -1012,6 +1025,13 @@ export class Traffic {
         p.kT = this._pedLayer(seg, p.x, p.z, p.fy);
         // where the pavement is narrower beside a river than the street's own width says: nearer to the street
         if (p.off && this.G.world.isWater(p.x, p.z)) p.off -= Math.sign(p.off) * Math.min(Math.abs(p.off), 0.3);
+        // the way ends at a wall or at a drop half a metre on (stairs that nobody has built yet, the mouth of a tunnel)
+        const a = p.s + p.dir * 0.5;
+        if (!(p.idle > 0) && a > 0 && a < seg.len) {
+          const i = this._pieceAt(seg, a); this._sample(seg, i, a);
+          const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off;
+          if (Math.abs(this._floor(seg, i, a, x, z, this._gy(x, z)) - p.fy) > 0.6 + len2(x - p.x, z - p.z)) this._turn(p);
+        }
       }
       if (p.idle > 0) {                                                  // standing around
         p.idle -= dt; p.amp += (0 - p.amp) * Math.min(1, dt * 6);
@@ -1032,7 +1052,7 @@ export class Traffic {
       // ---- advance the path parameter (only while the body keeps up with it)
       this._sample(seg, p.i, p.s);
       let tx = this._sx + seg.dz[p.i] * p.off, tz = this._sz - seg.dx[p.i] * p.off;
-      let lag = Math.hypot(tx - p.x, tz - p.z);
+      let lag = len2(tx - p.x, tz - p.z);
       if (lag < 1.2) {
         p.s += p.dir * p.v * sf * dt;
         let guard = 0;
@@ -1061,18 +1081,18 @@ export class Traffic {
       const ddx = seg.dx[p.i] * p.dir, ddz = seg.dz[p.i] * p.dir;
       tx += ddz * p.av; tz -= ddx * p.av;
       // ---- body chases the path target at walking pace
-      let mx = tx - p.x, mz = tz - p.z; lag = Math.hypot(mx, mz);
+      let mx = tx - p.x, mz = tz - p.z; lag = len2(mx, mz);
       let moved = 0;
       if (lag > 1e-4) {
         const step = Math.min(lag, p.v * (lag > 0.6 ? 1.25 : 1.0) * dt * (sf > 0 ? 1 : 0.6));
         const nx = p.x + mx / lag * step, nz = p.z + mz / lag * step;
-        const nd = Math.hypot(px - nx, pz - nz), ox = p.x, oz = p.z;
+        const nd = len2(px - nx, pz - nz), ox = p.x, oz = p.z;
         if (!(nd < 0.8 && nd < pd)) {
           p.x = nx; p.z = nz; moved = step;
           if (!this._stand(p, dt, moved)) { p.x = ox; p.z = oz; moved = 0; this._turn(p); }
         }
         if (moved > 1e-5) {
-          const k = Math.min(1, dt * 7); let hx = p.hx + (mx / lag - p.hx) * k, hz = p.hz + (mz / lag - p.hz) * k; const hl = Math.hypot(hx, hz);
+          const k = Math.min(1, dt * 7); let hx = p.hx + (mx / lag - p.hx) * k, hz = p.hz + (mz / lag - p.hz) * k; const hl = len2(hx, hz);
           if (hl > 1e-4) { p.hx = hx / hl; p.hz = hz / hl; }
         }
       }
@@ -1240,34 +1260,30 @@ export class Traffic {
       const p = this.peds[n]; if (p.st === S_OFF) continue;
       const S = p.H * p.scale, W = S * p.wide, s = p.hx, c = p.hz, x = p.x - bx, z = p.z - bz;
       const sw = Math.sin(p.ph) * p.amp, idleK = 1 - p.amp;
-      const legA = sw * 0.6, armA = -sw * 0.5;
       const breathe = Math.sin(time * 1.6 + p.id) * 0.012 * idleK;
       const y0 = p.gy + Math.abs(Math.cos(p.ph)) * 0.035 * p.amp * S;
-      const lean = 0.06 * p.amp + breathe;
-      const sl = Math.sin(lean), cl = Math.cos(lean);
-      // torso (leans slightly forward when walking)
-      wm(ba, nb * 16, x, y0 + 1.43 * S, z, s, c, -sl, cl, 0.38 * W, 0.62 * S, 0.21 * W); this._col(bc, nb++, p.shirt);
-      for (let side = -1; side <= 1; side += 2) {
-        // leg + shoe
-        const a = legA * side, sa = Math.sin(a), ca = Math.cos(a), jx = 0.095 * W * side;
-        wm(ba, nb * 16, x + c * jx, y0 + 0.83 * S, z - s * jx, s, c, sa, ca, 0.155 * W, 0.78 * S, 0.165 * W); this._col(bc, nb++, p.pants);
-        const fy = (-0.78 * ca - 0.045 * sa) * S, fz = (-0.78 * sa + 0.045 * ca) * S;
-        wm(ba, nb * 16, x + c * jx + s * fz, y0 + 0.83 * S + fy, z - s * jx + c * fz, s, c, sa, ca, 0.15 * W, 0.075 * S, 0.27 * S); this._col(bc, nb++, p.shoe);
-        // arm + hand (right arm raised when looking at a phone)
-        let b = armA * side + Math.sin(time * 1.1 + p.id * 2 + side) * 0.04 * idleK;
-        if (p.phone && side > 0) b = -1.15 * idleK + b * p.amp;
-        const sb = Math.sin(b), cb = Math.cos(b), ax = 0.245 * W * side;
-        wm(ba, nb * 16, x + c * ax, y0 + 1.41 * S, z - s * ax, s, c, sb, cb, 0.105 * W, 0.56 * S, 0.115 * W); this._col(bc, nb++, p.shirt);
-        const hy = -0.56 * cb * S, hz2 = -0.56 * sb * S;
-        wm(ba, nb * 16, x + c * ax + s * hz2, y0 + 1.41 * S + hy, z - s * ax + c * hz2, s, c, sb, cb, 0.085 * W, 0.1 * S, 0.095 * W); this._col(bc, nb++, p.skin);
+      // the joints: the hips lean slightly forward when walking, the right arm is raised when looking at a phone
+      const lean = 0.06 * p.amp + breathe, armL = sw * 0.5 + Math.sin(time * 1.1 + p.id * 2 - 1) * 0.04 * idleK;
+      let armR = -sw * 0.5 + Math.sin(time * 1.1 + p.id * 2 + 1) * 0.04 * idleK; if (p.phone) armR = -1.15 * idleK + armR * p.amp;
+      J[0] = -Math.sin(lean); J[1] = Math.cos(lean);
+      J[2] = Math.sin(-sw * 0.6); J[3] = Math.cos(sw * 0.6); J[4] = -J[2]; J[5] = J[3];
+      J[6] = Math.sin(armL); J[7] = Math.cos(armL); J[8] = Math.sin(armR); J[9] = Math.cos(armR);
+      for (let k = 0; k < BODY.length; k += 11) {
+        const j = BODY[k], sa = J[j], ca = J[j + 1], jx = BODY[k + 1] * W, ly = BODY[k + 3] * S, lz = BODY[k + 4] * S, fz = ly * sa + lz * ca, q = BODY[k + 10];
+        const X = BODY[k + 5] * W + BODY[k + 6] * S, Y = BODY[k + 7] * S, Z = BODY[k + 8] * W + BODY[k + 9] * S, o = nb * 16;
+        ba[o] = c * X; ba[o + 1] = 0; ba[o + 2] = -s * X; ba[o + 3] = 0;                                    // (as wm does)
+        ba[o + 4] = s * sa * Y; ba[o + 5] = ca * Y; ba[o + 6] = c * sa * Y; ba[o + 7] = 0;
+        ba[o + 8] = s * ca * Z; ba[o + 9] = -sa * Z; ba[o + 10] = c * ca * Z; ba[o + 11] = 0;
+        ba[o + 12] = x + c * jx + s * fz; ba[o + 13] = y0 + BODY[k + 2] * S + ly * ca - lz * sa; ba[o + 14] = z - s * jx + c * fz; ba[o + 15] = 1;
+        this._col(bc, nb++, q === 0 ? p.shirt : q === 1 ? p.pants : q === 2 ? p.shoe : p.skin);
       }
-      // neck
-      wm(ba, nb * 16, x, y0 + 1.5 * S, z, s, c, 0, 1, 0.1 * S, 0.09 * S, 0.1 * S); this._col(bc, nb++, p.skin);
       // head + hair cap
-      const hd = p.phone ? 0.3 * idleK : 0, shd = Math.sin(hd), chd = Math.cos(hd), fwd = 0.02 * S + sl * 0.2 * S + shd * 0.05 * S;
-      wm(ha, nh * 16, x + s * fwd, y0 + 1.6 * S, z + c * fwd, s, c, shd, chd, 0.105 * S, 0.122 * S, 0.112 * S); this._col(hc, nh++, p.skin);
-      const hb = fwd - 0.022 * S;
-      wm(ha, nh * 16, x + s * hb, y0 + 1.632 * S, z + c * hb, s, c, shd, chd, 0.113 * S, 0.108 * S, 0.118 * S); this._col(hc, nh++, p.hair);
+      const hd = p.phone ? 0.3 * idleK : 0, shd = Math.sin(hd), chd = Math.cos(hd), fwd = (0.02 - J[0] * 0.2 + shd * 0.05) * S;
+      for (let h = 0; h < 2; h++) {
+        const f = h ? fwd - 0.022 * S : fwd;
+        wm(ha, nh * 16, x + s * f, y0 + (h ? 1.632 : 1.6) * S, z + c * f, s, c, shd, chd, (h ? 0.113 : 0.105) * S, (h ? 0.108 : 0.122) * S, (h ? 0.118 : 0.112) * S);
+        this._col(hc, nh++, h ? p.hair : p.skin);
+      }
     }
     this.pedBox.count = nb; this.pedHead.count = nh;
     if (nb) { this.pedBox.instanceMatrix.needsUpdate = true; this.pedBox.instanceColor.needsUpdate = true; }
@@ -1287,7 +1303,7 @@ export class Traffic {
         if (m + cl * 0.5 + 1 < 0) break;                                   // … or not yet to be seen
         this._onRails(t, m + b); const fx = this._sx, fy = this._sy, fz = this._sz;
         this._onRails(t, m - b);
-        let hx = fx - this._sx, hz = fz - this._sz; const l = Math.hypot(hx, hz) || 1, pit = (fy - this._sy) / l, pl = 1 / Math.sqrt(1 + pit * pit);
+        let hx = fx - this._sx, hz = fz - this._sz; const l = len2(hx, hz) || 1, pit = (fy - this._sy) / l, pl = 1 / Math.sqrt(1 + pit * pit);
         hx /= l; hz /= l;
         const x = (fx + this._sx) / 2 - bx, y = (fy + this._sy) / 2, z = (fz + this._sz) / 2 - bz;
         const z0 = Math.max(-m / ls, -13), z1 = Math.min((end - m) / ls, 13);     // the ends of the track, seen from the car
