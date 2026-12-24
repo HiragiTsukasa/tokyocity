@@ -2,6 +2,9 @@
 // Fetches 3D Tiles content (b3dm 1.0 written by FME, or glb written by nusamai), decodes the Draco meshes, moves every
 // vertex from ECEF into the game's world frame and hands back tile-local geometry, resized photo textures, a roof height
 // map and the ground-level wall lines of every building. Nothing here touches the main thread.
+// Heights: every building comes with y = 0 at its own lowest vertex, together with the ellipsoidal height of that
+// vertex (bld[10]). The main thread turns it into the true elevation (js/terrain.js: ellipsoidalToY) and stands the
+// building on the terrain (js/plateau.js: _seat); the models are flat-bottomed at the lowest ground under them.
 //
 // Messages in:
 //   { type:'init', draco, ver, mx, mz, lon0, lat0, ws, hs, range, cacheMB, maxTex, fac:{ S, dim, tints, roofFlat, roofTile, soffit, plain, roofFlatP, roofTileP } }
@@ -19,9 +22,14 @@
 //       groups:[{ pos:Float32Array, nrm:Int8Array, uv:Float32Array, index, image:ImageBitmap, repeat, box:[x0,y0,z0,x1,y1,z1], lum,
 //                 gain:Uint8Array|null (per vertex, 32 = ×1: photos taken in deep shadow are lifted), bid:Uint16Array (building per vertex) }],
 //                                                                                   photo-textured (lum: mean linear luminance, 0 = unknown)
-//       plain:{ pos, nrm, col:Uint8Array, fuv:Float32Array, box, bid } | null,     no photo: facade-shader attributes, not indexed
-//       bld:Float64Array [x0,z0,x1,z1,top,px,pz,area,segOffset,segCount]×buildings   (world; px,pz = a point inside the footprint)
-//       segs:Float32Array [x0,z0,x1,z1]×n    ground-level wall lines, tile-local
+//       plain:{ pos, nrm, col:Uint8Array, fuv:Float32Array, box, bid, skirt } | null,   no photo: facade-shader attributes, not indexed.
+//                 The first skirt × 6 vertices are room for the foundation walls (js/plateau.js: _skirt), bid 65535, never part of box
+//       bld:Float64Array [x0,z0,x1,z1,top,px,pz,area,segOffset,segCount,base,0]×buildings   (world; px,pz = a point inside the
+//                 footprint; top = height above the building's own lowest vertex; base = ellipsoidal height of that vertex, m)
+//       segs:Float32Array [x0,z0,x1,z1]×n    ground-level wall lines, tile-local: one a → b per straight stretch of wall, with
+//                 the outside on the side (bz − az, ax − bx)
+//       segb:Float32Array [y]×n              height of the foot of that stretch of wall above the building's lowest vertex
+//       skc:Uint8Array [r,g,b]×buildings     colour of the foundation wall of a building (linear, as the plain mesh's col)
 //       hm:{ x0, z0, res, nx, nz, data:Uint16Array }   per cell, world-anchored: bits 0-14 highest surface in 0.1 m + 1 (0 = nothing),
 //                                                      bit 15 = a building stands on the ground here (its footprint, not its eaves)
 //       stats }
@@ -56,6 +64,9 @@ function cachePut(url, f) {
 }
 const D2R = Math.PI / 180;
 const SOLID_MIN = 2.2;   // m: lower things (kerbs, planters, fences) are not walls
+// Foundation walls (the part of a building between its floor and lower ground beside it, see js/plateau.js): room is kept
+// in the plain mesh for this share of the wall lines; FOOT_RGB is bare concrete (linear bytes), FOOT_SHADE darkens the mix.
+const SKIRT_SHARE = 0.6, FOOT_RGB = [96, 94, 88], FOOT_SHADE = 0.86;
 // Photos of faces the survey aircraft saw badly. Mean luma (0..255) of a whole wall or roof plane:
 //   below BLACK_LUMA  no usable photo: the face is drawn as a plain wall in the colour of the building's sunlit walls
 //                     (or, when the building has none, with a generated facade like a model without photos)
@@ -394,7 +405,7 @@ async function load(m, sig) {
   for (const p of prims) if (p.B) for (let i = 0; i < p.nv; i++) if (p.B[i] + 1 > nb) nb = p.B[i] + 1;
   nb = Math.max(1, nb | 0);
   const gmin = new Float64Array(nb).fill(Infinity), top = new Float64Array(nb).fill(-Infinity);
-  const ST = 10, bld = new Float64Array(nb * ST);
+  const ST = 12, bld = new Float64Array(nb * ST);
   for (let b = 0; b < nb; b++) { bld[b * ST] = bld[b * ST + 1] = Infinity; bld[b * ST + 2] = bld[b * ST + 3] = -Infinity; }
   let sl = 0, sp = 0, sn = 0, ax0 = Infinity, az0 = Infinity, ax1 = -Infinity, az1 = -Infinity;
   for (const p of prims) {
@@ -425,8 +436,9 @@ async function load(m, sig) {
     const r = b * ST;
     bld[r + 4] = Number.isFinite(top[b]) ? (top[b] - gmin[b]) * hs : 0;
     bld[r + 5] = (bld[r] + bld[r + 2]) / 2; bld[r + 6] = (bld[r + 1] + bld[r + 3]) / 2;
+    bld[r + 10] = Number.isFinite(gmin[b]) ? gmin[b] : 0;
   }
-  // every building is seated on y = 0 at its own lowest vertex (the models follow the real terrain, the game world is flat)
+  // y = 0 at the building's own lowest vertex; where that is in the world (bld[10]) is the main thread's business
   for (const p of prims) { const Y = p.Y = new Float32Array(p.nv); for (let i = 0; i < p.nv; i++) Y[i] = (p.H[i] - gmin[p.B ? p.B[i] | 0 : 0]) * hs; }
 
   // ---- pass 2 over all triangles: roof height map, ground-level wall lines, footprint area, a point inside each footprint ----
@@ -448,7 +460,8 @@ async function load(m, sig) {
   }
   const byGround = new Uint8Array(nb);
   for (let b = 0; b < nb; b++) byGround[b] = dnA[b] > upA[b] * 0.5 ? 1 : 0;
-  const segLists = new Array(nb), segKeys = new Array(nb);
+  // ground-level walls: per triangle [building, wall plane, from, to (along the wall), the two end points, foot height]
+  const WL = 9, wl = [];
   for (const p of prims) {
     const X = p.X, Z = p.Z, Y = p.Y, I = p.index, B = p.B;
     for (let k = 0; k < I.length; k += 3) {
@@ -481,30 +494,51 @@ async function load(m, sig) {
           }
         }
       } else if (Math.min(y0, y1, y2) < 1.0 && Math.max(y0, y1, y2) > 1.6) { // wall standing on the ground: its line on the map
-        const hl = Math.sqrt(nx * nx + nz * nz) || 1, tx = -nz / hl, tz = nx / hl;
-        const s0 = x0 * tx + z0 * tz, s1 = x1 * tx + z1 * tz, s2 = x2 * tx + z2 * tz;
+        // The plane of the wall on a grid of 1° × 0.1 m. Along and across are measured in the frame of the grid cell, so
+        // that all triangles of a wall share them; the end points are the triangle's own corners.
+        const ab = Math.round(Math.atan2(nz, nx) * 57.29578) % 360, an = ab / 57.29578, ca = Math.cos(an), sa = Math.sin(an);
+        const lx0 = x0 - ox, lz0 = z0 - oz, lx1 = x1 - ox, lz1 = z1 - oz, lx2 = x2 - ox, lz2 = z2 - oz;
+        const s0 = lz0 * ca - lx0 * sa, s1 = lz1 * ca - lx1 * sa, s2 = lz2 * ca - lx2 * sa;
         let lo = 0, hi = 0, sl2 = s0, sh2 = s0;
         if (s1 < sl2) { sl2 = s1; lo = 1; } if (s2 < sl2) { sl2 = s2; lo = 2; }
         if (s1 > sh2) { sh2 = s1; hi = 1; } if (s2 > sh2) { sh2 = s2; hi = 2; }
-        if (sh2 - sl2 > 0.2) {
-          const qx0 = lo === 0 ? x0 : lo === 1 ? x1 : x2, qz0 = lo === 0 ? z0 : lo === 1 ? z1 : z2, qx1 = hi === 0 ? x0 : hi === 1 ? x1 : x2, qz1 = hi === 0 ? z0 : hi === 1 ? z1 : z2;
-          let list = segLists[bi], keys = segKeys[bi];
-          if (!list) { list = segLists[bi] = []; keys = segKeys[bi] = new Set(); }
-          const ka = Math.round(qx0 * 4) + ':' + Math.round(qz0 * 4), kb = Math.round(qx1 * 4) + ':' + Math.round(qz1 * 4), key = ka < kb ? ka + '|' + kb : kb + '|' + ka;
-          if (!keys.has(key) && list.length < 12000) { keys.add(key); list.push(qx0 - ox, qz0 - oz, qx1 - ox, qz1 - oz); }
-        }
+        const off = Math.round(((lx0 + lx1 + lx2) * ca + (lz0 + lz1 + lz2) * sa) / 3 * 10);
+        wl.push(bi, ((ab + 360) % 360) * 131072 + off + 65536, sl2, sh2, lo === 0 ? lx0 : lo === 1 ? lx1 : lx2, lo === 0 ? lz0 : lo === 1 ? lz1 : lz2,
+          hi === 0 ? lx0 : hi === 1 ? lx1 : lx2, hi === 0 ? lz0 : hi === 1 ? lz1 : lz2, Math.min(y0, y1, y2));
       }
     }
   }
-  // the real wall lines of every building (never a stand-in rectangle: that would wall off open ground between wings)
-  let nseg = 0;
-  for (let b = 0; b < nb; b++) if (segLists[b]) nseg += segLists[b].length;
-  const segs = new Float32Array(nseg);
-  for (let b = 0, o = 0; b < nb; b++) {
-    const r = b * ST, l = segLists[b];
-    bld[r + 7] = area[b]; bld[r + 8] = o / 4;
-    if (!l) bld[r + 9] = 0;   // nothing stands on the ground here (canopy, roof part): nothing to walk into
-    else { segs.set(l, o); o += l.length; bld[r + 9] = l.length / 4; }
+  // The real wall lines of every building (never a stand-in rectangle: that would wall off open ground between wings):
+  // the triangles of one wall, joined where they overlap or touch, give one line per straight stretch of wall.
+  const order = new Uint32Array(wl.length / WL);
+  for (let i = 0; i < order.length; i++) order[i] = i * WL;
+  order.sort((a, b) => wl[a] - wl[b] || wl[a + 1] - wl[b + 1] || wl[a + 2] - wl[b + 2]);
+  const segA = [], segB = [], segOf = new Int32Array(nb + 1);
+  {
+    let cur = -1, keys = null, n0 = 0;
+    const flush = (q) => {   // q: [building, plane, from, to, ax, az, bx, bz, foot]
+      if (q[3] - q[2] <= 0.2 || segA.length - n0 >= 12000) return;
+      const ka = Math.round(q[4] * 4) + ':' + Math.round(q[5] * 4), kb = Math.round(q[6] * 4) + ':' + Math.round(q[7] * 4), key = ka + '|' + kb;
+      if (keys.has(key)) return;
+      keys.add(key); segA.push(q[4], q[5], q[6], q[7]); segB.push(q[8]);
+    };
+    let run = null;
+    for (let i = 0; i < order.length; i++) {
+      const o = order[i], b = wl[o];
+      if (b !== cur) { if (run) { flush(run); run = null; } for (let q = cur + 1; q <= b; q++) segOf[q] = segA.length / 4; cur = b; keys = new Set(); n0 = segA.length; }
+      if (run && run[1] === wl[o + 1] && wl[o + 2] <= run[3] + 0.05) {
+        if (wl[o + 3] > run[3]) { run[3] = wl[o + 3]; run[6] = wl[o + 6]; run[7] = wl[o + 7]; }
+        if (wl[o + 8] < run[8]) run[8] = wl[o + 8];
+      } else { if (run) flush(run); run = wl.slice(o, o + WL); }
+    }
+    if (run) flush(run);
+    for (let q = cur + 1; q <= nb; q++) segOf[q] = segA.length / 4;
+  }
+  const segs = new Float32Array(segA), segb = new Float32Array(segB);
+  for (let b = 0; b < nb; b++) {
+    const r = b * ST;
+    bld[r + 7] = area[b]; bld[r + 8] = segOf[b];
+    bld[r + 9] = segOf[b + 1] - segOf[b];   // 0: nothing stands on the ground here (canopy, roof part): nothing to walk into
   }
   const t3 = performance.now();
 
@@ -542,7 +576,7 @@ async function load(m, sig) {
     g.prims.push(p); g.nv += p.nv; g.ni += p.nf * 3;
   }
   const scale = Math.min(1, totalPx > m.texBudget ? Math.sqrt(m.texBudget / totalPx) : 1, (CFG.maxTex || 4096) / maxSide);
-  const out = [], transfer = [bld.buffer, segs.buffer, hm.buffer];
+  const out = [], transfer = [bld.buffer, segs.buffer, segb.buffer, hm.buffer];
   let tris = 0, texPx = 0, texFail = 0, darkTris = 0;
   const darkPrims = [], STAT = CFG.debug ? new Float64Array(16) : null;
   const lit = new Float64Array(nb * 4);   // per building: colour sum (linear, exposure-corrected) and weight of its sunlit walls
@@ -650,13 +684,16 @@ async function load(m, sig) {
 
   // ---- buildings without photo: the game's facade shader (bays × storeys from real wall lengths and heights) ----
   // (whole primitives without photo, plus the black-photo triangles taken out of the photo groups above)
-  let plain = null, ptris = 0;
+  // The plain mesh begins with room for the foundation walls (see js/plateau.js: _skirt): 6 vertices for SKIRT_SHARE of
+  // the wall lines (a foundation shows only where the ground falls away under a wall).
+  let plain = null, ptris = 0, tintOf = null;
+  const skirt = segb.length ? Math.ceil(segb.length * SKIRT_SHARE) + 16 : 0, sv = skirt * 6;
   const srcP = [], srcK = [];
   for (const p of plainPrims) for (let k = 0; k < p.index.length; k += 3) { srcP.push(p); srcK.push(k); }
   const nWhole = srcK.length;   // from here on: single faces of photo-textured buildings whose own photo is black
   for (const p of new Set(darkPrims)) for (let k = 0, ti = 0; k < p.index.length; k += 3, ti++) if (p.dark[ti]) { srcP.push(p); srcK.push(k); }
   ptris = srcK.length;
-  if (ptris) {
+  if (ptris || skirt) {
     const F = CFG.fac, ws2 = CFG.ws * CFG.ws;
     // built-up core (many mid/high-rise footprints): small low buildings there are shops, not detached houses
     let tot = 0, tall = 0, mid = 0;
@@ -675,7 +712,8 @@ async function load(m, sig) {
     };
     // walls: triangles of one building lying in one vertical plane form a wall; its length sets the number of bays
     const walls = new Map(), triWall = new Array(ptris), longest = new Float32Array(nb), doorWall = new Array(nb);
-    const nvp = ptris * 3, pos = new Float32Array(nvp * 3), nrm = new Int8Array(nvp * 3), col = new Uint8Array(nvp * 3), fuv = new Float32Array(nvp * 3), bid = new Uint16Array(nvp);
+    const nvp = sv + ptris * 3, pos = new Float32Array(nvp * 3), nrm = new Int8Array(nvp * 3), col = new Uint8Array(nvp * 3), fuv = new Float32Array(nvp * 3), bid = new Uint16Array(nvp);
+    bid.fill(65535, 0, sv);
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     let ti = 0;
     for (; ti < ptris; ti++) {
@@ -688,14 +726,14 @@ async function load(m, sig) {
         let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
         const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (nl < 1e-9) { nx = 0; ny = 1; nz = 0; } else { nx /= nl; ny /= nl; nz /= nl; }
-        const o = ti * 9;
+        const o = sv * 3 + ti * 9;
         pos[o] = x0 - ox; pos[o + 1] = y0; pos[o + 2] = z0 - oz; pos[o + 3] = x1 - ox; pos[o + 4] = y1; pos[o + 5] = z1 - oz; pos[o + 6] = x2 - ox; pos[o + 7] = y2; pos[o + 8] = z2 - oz;
         for (let q = 0; q < 9; q += 3) {
           nrm[o + q] = Math.round(nx * 127); nrm[o + q + 1] = Math.round(ny * 127); nrm[o + q + 2] = Math.round(nz * 127);
           const x = pos[o + q], y = pos[o + q + 1], z = pos[o + q + 2];
           if (x < box[0]) box[0] = x; if (y < box[1]) box[1] = y; if (z < box[2]) box[2] = z; if (x > box[3]) box[3] = x; if (y > box[4]) box[4] = y; if (z > box[5]) box[5] = z;
         }
-        bid[ti * 3] = bid[ti * 3 + 1] = bid[ti * 3 + 2] = bi;
+        bid[sv + ti * 3] = bid[sv + ti * 3 + 1] = bid[sv + ti * 3 + 2] = bi;
         if (style[bi] < 0) styleOf(bi);
         if (Math.abs(ny) < 0.5 && nl >= 1e-9) {
           const hl = Math.sqrt(nx * nx + nz * nz), ux = nx / hl, uz = nz / hl, tx = -uz, tz = ux;
@@ -714,7 +752,7 @@ async function load(m, sig) {
       const p = srcP[ti], k = srcK[ti];
       const X = p.X, Z = p.Z, Y = p.Y, I = p.index, B = p.B;
       {
-        const bi = B ? B[I[k]] | 0 : 0, w = triWall[ti], o = ti * 9, s = style[bi];
+        const bi = B ? B[I[k]] | 0 : 0, w = triWall[ti], o = sv * 3 + ti * 9, s = style[bi];
         for (let q = 0; q < 3; q++) {
           const vi = I[k + q], x = X[vi], z = Z[vi], y = Y[vi], oo = o + q * 3;
           if (w === 1) { // roof: sheet roofing, tiles on the pitched roofs of houses
@@ -743,14 +781,26 @@ async function load(m, sig) {
         }
       }
     }
-    plain = { pos, nrm, col, fuv, box, bid };
+    tintOf = (b) => (style[b] >= 0 ? tint : null);
+    plain = { pos, nrm, col, fuv, box, bid, skirt };
     transfer.push(pos.buffer, nrm.buffer, col.buffer, fuv.buffer, bid.buffer);
     tris += ptris;
   }
+  // foundation walls: the colour of the building's own walls (its sunlit photographed walls, else its generated facade),
+  // half way to bare concrete
+  const skc = new Uint8Array(nb * 3);
+  for (let b = 0; b < nb; b++) {
+    let r = FOOT_RGB[0], g = FOOT_RGB[1], bl = FOOT_RGB[2];
+    const lo = b * 4, tn = tintOf && tintOf(b);
+    if (lit[lo + 3] > 0) { const lw = lit[lo + 3] / 255; r = Math.min(255, lit[lo] / lw); g = Math.min(255, lit[lo + 1] / lw); bl = Math.min(255, lit[lo + 2] / lw); }
+    else if (tn) { r = tn[b * 3]; g = tn[b * 3 + 1]; bl = tn[b * 3 + 2]; }
+    skc[b * 3] = (r + FOOT_RGB[0]) * 0.5 * FOOT_SHADE; skc[b * 3 + 1] = (g + FOOT_RGB[1]) * 0.5 * FOOT_SHADE; skc[b * 3 + 2] = (bl + FOOT_RGB[2]) * 0.5 * FOOT_SHADE;
+  }
+  transfer.push(skc.buffer);
   aborted(sig);
   const t4 = performance.now();
-  self.postMessage({ type: 'tile', id: m.id, ok: true, groups: out, plain, bld, segs, hm: { x0: hx0, z0: hz0, res, nx: hnx, nz: hnz, data: hm },
-    stats: { bytes: f.bytes, tris, plainTris: ptris, darkTris, liftTris, geomOnly: !f.full || !!m.shape, wallLuma: STAT, texPx, texSrcPx: totalPx, texFail, buildings: nb, groups: out.length, range: !!f.range, whole: plainDirs.has(dirOf(m.url)),
+  self.postMessage({ type: 'tile', id: m.id, ok: true, groups: out, plain, bld, segs, segb, skc, hm: { x0: hx0, z0: hz0, res, nx: hnx, nz: hnz, data: hm },
+    stats: { bytes: f.bytes, tris, plainTris: ptris, darkTris, liftTris, geomOnly: !f.full || !!m.shape, wallLuma: STAT, texPx, texSrcPx: totalPx, texFail, buildings: nb, lines: segb.length, groups: out.length, range: !!f.range, whole: plainDirs.has(dirOf(m.url)),
       msFetch: t1 - t0, msDraco: t2 - t1, msBuild: t4 - t2 } }, transfer);
 }
 

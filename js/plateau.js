@@ -1,19 +1,23 @@
 // Real buildings: MLIT Project PLATEAU 3D city models (CC BY 4.0, 出典: 国土交通省 PLATEAU), streamed as 3D Tiles.
 // data/plateau.json lists the best building tileset of every Tokyo municipality (LOD2 with photo textures where
 // published, LOD1 otherwise). Around the player the full-detail tiles are fetched and converted in js/plateauworker.js
-// (geometry arrives in the game's world frame: true scale, every building seated on y = 0) and are dropped again
-// when far away. Where a real model is on screen, the generated building of the map layer is hidden; everything else
-// of the map layer (minimap, props) stays. Collision follows what is drawn: a hidden generated building no longer
-// blocks, the real models block with their own ground-level wall lines and footprints. Where PLATEAU has no data, is
-// still loading or fails, the generated buildings simply remain.
+// (geometry arrives in the game's world frame at true scale, every building with y = 0 at its own lowest vertex and
+// with the real height of that vertex) and are dropped again when far away. Every model stands on the terrain at its
+// true elevation (see _seat), with a foundation wall where the ground falls away under it (see _skirt). Where a real
+// model is on screen, the generated building of the map layer is hidden; everything else of the map layer (minimap,
+// props) stays. Collision follows what is drawn: a hidden generated building no longer blocks, the real models block
+// with their own ground-level wall lines and footprints. Where PLATEAU has no data, is still loading or fails, the
+// generated buildings simply remain.
 //
 //   G.plateau = new Plateau(G); await plateau.init(); plateau.update(x, z) every frame.
 //   plateau.setEnabled(bool) / setLite(bool) / setQuality(name) / applyQuality() / retry() / whenSettled(x, z, ms)
-//   plateau.heightAt(x, z) / solidAt(x, z) / wallNear(…) / mapTiles()
+//   plateau.heightAt(x, z) / baseAt(x, z) / solidAt(x, z) / wallNear(…) / mapTiles()
 //   plateau.status → { loading, tiles, failed, error };  plateau.stats → counters for diagnostics.
+// Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
+// wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
-import { LON0, LAT0, MX, MZ, lonLatToWorld } from './geo.js?v=4';
+import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=4';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=4';
 
 const VER = '?v=4';
@@ -72,6 +76,21 @@ const OPEN_FRAME_H = 77 * HS;          // m: models at least this tall can count
 const OPEN_PAD = 0.8;                  // m: reach of an opening beyond its own cells (the wall line at its mouth)
 const SOLID_IN = 1.1;                  // m: a point this far inside a footprint on all sides is inside the building
 const WALL_MIN_H = 2.2;                // real models lower than this (kerbs, planters) are no obstacle
+const BST = 12;                        // numbers per building in a tile's list (see js/plateauworker.js: bld)
+// Standing on the terrain (see _seat, _skirt). The ground along every wall line is measured every SEAT_STEP metres.
+// A model stays at its true elevation unless the drawn ground departs from the elevation data around it:
+//  - more than three quarters of its outline sunk deeper than SEAT_SINK, or standing higher than SEAT_RISE above the
+//    ground, than the elevation data say → moved by the smallest amount that ends this;
+//  - its street fronts (the outline within SEAT_FRONT_M of a street) outside those two tolerances, and a move of at
+//    most SEAT_FRONT brings them inside → moved by that.
+// (SEAT_SINK and SEAT_RISE are "a step": pavements lie 0.15 m above the surface the ground is measured on.)
+// A foundation wall is drawn under a wall whose foot is more than SKIRT_MIN above the lowest ground measured along it;
+// it reaches SKIRT_DEEP below that ground. Between two measured points the ground can dip a little further where it
+// is folded: SKIRT_FOLD of the height difference along the wall is allowed for, both in the test and in the depth.
+const SEAT_STEP = 2, SEAT_MIN = 0.004, SEAT_SINK = 0.10, SEAT_RISE = 0.25, SEAT_FRONT = 0.5, SEAT_FRONT_M = 3;
+const SKIRT_MIN = 0.02, SKIRT_DEEP = 0.4, SKIRT_FOLD = 0.3;
+const SEAT_MS = 2.5;                   // per frame for re-seating buildings after new ground has been drawn far from the player
+const SEAT_PAD = 12;                   // m: new ground this near to a building can change how it stands (the streets on it)
 // Roofs over streets and tracks. PLATEAU models shopping-street arcades, platform sheds, pedestrian decks and station
 // buildings over the tracks as solid blocks from the ground up. Where such a model stands on a street or a railway
 // line of the map instead of on a building footprint, it is opened below: its lower vertices are raised to a clearance
@@ -87,6 +106,7 @@ const WALL_MIN_H = 2.2;                // real models lower than this (kerbs, pl
 // sidewalks) and lined inside: the height of the real underside is not in the data.
 const CANOPY_ROAD_H = 8.4 * HS, CANOPY_SHED_H = 11.6 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_PART_M2 = 60;
 const CANOPY_CUT_H = 48 * HS, CANOPY_CUT_RUN = 2.25;   // (CANOPY_CUT_RUN: the end of a street reaching less than this into a model is no way through)
+const LINER_DEEP = 0.6;                // m: the lining of a way through a building begins this far under the lowest ground of the way
 const LOADING = 1, PREPARING = 2, SHOWN = 3;
 const resolveQuery = (code) => '{area(code:' + JSON.stringify(code) + '){datasets(input:{includeTypes:["bldg"]}){items{url format ... on PlateauDatasetItem{lod texture}}}}}';
 const now = () => performance.now() / 1000;
@@ -130,7 +150,8 @@ export class Plateau {
     this.group = new THREE.Group(); this.group.name = 'plateau';
     this.sets = []; this.tiles = new Map(); this.jobs = new Map(); this.seq = 0;
     this.status = { loading: 0, tiles: 0, failed: false, error: null };
-    this.stats = { bytes: 0, netBytes: 0, canopies: 0, tris: 0, texMB: 0, drawCalls: 0, loaded: 0, rebuilt: 0, cancelled: 0, failed: 0, disposed: 0, hidden: 0, walls: 0, rangeTiles: 0, msFetch: 0, msDraco: 0, msBuild: 0, msApplyMax: 0, msUpkeepMax: 0 };
+    this.stats = { bytes: 0, netBytes: 0, canopies: 0, tris: 0, texMB: 0, drawCalls: 0, loaded: 0, rebuilt: 0, cancelled: 0, failed: 0, disposed: 0, hidden: 0, walls: 0, rangeTiles: 0, msFetch: 0, msDraco: 0, msBuild: 0, msApplyMax: 0, msUpkeepMax: 0,
+      seats: 0, reseats: 0, moved: 0, skirts: 0, skirtCut: 0, msSeat: 0, msSeatMax: 0 };
     this.worker = null; this.enabled = opts.enabled !== false; this.ready = false;
     this.attribution = '国土交通省 PLATEAU'; this.resolver = null;
     this._lx = Infinity; this._lz = Infinity; this._lt = -1; this._want = []; this._dirty = true;
@@ -139,6 +160,8 @@ export class Plateau {
     this._shown = [];                 // tiles on screen
     this._cellDirty = new Set();      // map cells whose generated buildings must be re-checked against the real ones
     this._wallDirty = new Set();      // tiles whose collision walls must be re-derived
+    this._seatDirty = new Set();      // tiles with buildings standing on ground that has been drawn anew (see _seat)
+    this._gc = null; this._geoid = false;
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0;   // tiles dissolving in
     this._anyOpen = false;             // some tile has had a model opened below (see openNear)
@@ -162,9 +185,15 @@ export class Plateau {
     this._startWorker();
     if (G.world && !this._hooked) {
       this._hooked = true;
-      G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) this._wallDirty.add(t); });
+      G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) this._wallDirty.add(t); this._groundChanged(cell); });
       G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
       if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z), (x, z) => this.openNear(x, z));
+    }
+    // better elevation data under buildings that are shown: they are seated again (the ground itself is drawn anew by
+    // js/world.js where it changes, which seats them as well)
+    if (G.terrain && G.terrain.on && !this._demHooked) {
+      this._demHooked = true;
+      G.terrain.on('update', (e) => { if (!e.base) this._reseatIn(e, false); });
     }
     // back on line / back in the foreground: do not sit out a back-off that a dropped connection caused
     if (typeof window !== 'undefined' && !this._netHooked) {
@@ -291,6 +320,7 @@ export class Plateau {
     const t0 = performance.now();
     if (this._fading.length) this._fade(Math.min(0.1, (t0 - this._ft) / 1000));
     this._ft = t0;
+    this._reseat(t0);
     this._apply();
     const t1 = performance.now();
     this._housekeeping(t1);
@@ -381,7 +411,8 @@ export class Plateau {
       pending++;
       if (this.jobs.size >= q.concurrency || this.tiles.size >= q.maxTiles + 4) continue;
       const tile = { key: lf.key, leaf: lf, state: LOADING, ox: Math.round((lf.x0 + lf.x1) / 2), oz: Math.round((lf.z0 + lf.z1) / 2), d: lf.d, group: null, meshes: [], texs: [], bids: [],
-        bld: null, segs: null, hm: null, cv: null, open: null, texMB: 0, texPx: 0, bud: 0, tris: 0, sharp: false, textured: false, job: 0, walls: 0 };
+        bld: null, segs: null, segb: null, skc: null, hm: null, cv: null, open: null, texMB: 0, texPx: 0, bud: 0, tris: 0, sharp: false, textured: false, job: 0, walls: 0,
+        seat: null, how: null, runLo: null, runHi: null, sd: null, sdNow: false, skirt: null, undo: null, y0: null, yg: null };
       this.tiles.set(lf.key, tile);
       this._post(tile, lf, lf.bud);
     }
@@ -494,18 +525,20 @@ export class Plateau {
     if (!first || t.group) { this._clearMeshes(t); S.rebuilt++; }
     t.group = B.group; t.meshes = B.meshes; t.bids = B.bids; t.texs = B.texs; t.texMB = B.texMB; t.texPx = B.texPx; t.tris = m.stats.tris;
     t.bud = p.job.texBudget; t.sharp = p.job.sharp && B.texs.length > 0; t.textured = B.texs.length > 0; t.job = 0;
-    t.bld = m.bld; t.segs = m.segs; t.hm = m.hm; t.hm.x1 = m.hm.x0 + m.hm.nx * m.hm.res; t.hm.z1 = m.hm.z0 + m.hm.nz * m.hm.res;
+    t.bld = m.bld; t.segs = m.segs; t.segb = m.segb; t.skc = m.skc; t.hm = m.hm; t.hm.x1 = m.hm.x0 + m.hm.nx * m.hm.res; t.hm.z1 = m.hm.z0 + m.hm.nz * m.hm.res;
+    t.skirt = B.skirt; t.seat = null; t.undo = null; t.y0 = null; t.yg = null;
     // tall models whose roofs cover little of their outline (see _covers)
     t.tall = null;
-    for (let o = 0, B = t.bld; o < B.length; o += 10) {
+    for (let o = 0, B = t.bld; o < B.length; o += BST) {
       if (B[o + 4] >= OPEN_FRAME_H && B[o + 7] < (B[o + 2] - B[o]) * (B[o + 3] - B[o + 1]) * 0.45) (t.tall || (t.tall = [])).push(o);
     }
-    if (t.cv && (t.cv.length !== t.bld.length / 10 || (t.open && t.open.length !== t.hm.nx * t.hm.nz))) {
+    if (t.cv && (t.cv.length !== t.bld.length / BST || (t.open && t.open.length !== t.hm.nx * t.hm.nz))) {
       // the tile came back from another edition with other buildings (never seen, but nothing below may rely on it): decide again
       for (let i = 0; i < t.cv.length; i++) if (t.cv[i] >= 2) S.canopies--;
       t.cv = null; t.open = null; t.mouths = null;
       this._wallDirty.add(t);
     }
+    this._seat(t, true);   // the new meshes onto the terrain
     if (t.cv) { // roofs over streets found before the rebuild
       const d = t.hm.data, op = t.open;
       if (op) for (let q = 0; q < op.length; q++) if (op[q]) d[q] &= 32767;
@@ -527,7 +560,7 @@ export class Plateau {
     if (B.texs.length && !G.paused && !G.noRender && !this._fading.includes(t)) {
       t.fade = 0;
       for (const mesh of t.meshes) { const f = mesh.material.userData.fade; if (f) f.value = 0; else mesh.visible = false; }
-      this._fading.push(t);
+      t.fading = true; this._fading.push(t);
     } else if (!this._fading.includes(t)) this._show(t);
   }
   _fade(dt) {
@@ -542,7 +575,8 @@ export class Plateau {
   }
   // the tile is fully on screen: from now on it replaces the generated buildings under it
   _show(t) {
-    for (const mesh of t.meshes) { mesh.visible = true; const f = mesh.material.userData.fade; if (f) f.value = 1; }
+    t.fading = false;
+    for (const mesh of t.meshes) { mesh.visible = !mesh.userData.empty; const f = mesh.material.userData.fade; if (f) f.value = 1; }
     t.state = SHOWN; this._shown.push(t); this.stats.loaded++;
     this._markCells(t.hm); this._wallDirty.add(t);
   }
@@ -550,14 +584,17 @@ export class Plateau {
     const shadow = !!(CONFIG.q && CONFIG.q.shadow), an = this._aniso();
     const group = new THREE.Group(); group.position.set(t.ox, 0, t.oz); group.matrixAutoUpdate = false; group.updateMatrix();
     const meshes = [], texs = [], bids = [];
-    let texMB = 0, texPx = 0;
+    let texMB = 0, texPx = 0, skirt = null;
     const add = (geo, mat, box, bid) => {
       bids.push(bid);
+      // (a mesh that so far only has room for foundation walls: the outline of the tile; heights follow in _seat)
+      if (!(box[0] <= box[3])) { const h = m.hm; box = [h.x0 - t.ox, 0, h.z0 - t.oz, h.x0 + h.nx * h.res - t.ox, 0, h.z0 + h.nz * h.res - t.oz]; }
       geo.boundingBox = new THREE.Box3(new THREE.Vector3(box[0], box[1], box[2]), new THREE.Vector3(box[3], box[4], box[5]));
       geo.boundingSphere = new THREE.Sphere(); geo.boundingBox.getBoundingSphere(geo.boundingSphere);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.matrixAutoUpdate = false; mesh.castShadow = shadow; mesh.receiveShadow = shadow;
       group.add(mesh); meshes.push(mesh);
+      return mesh;
     };
     let lumSum = 0, lumW = 0;
     for (const g of m.groups) if (g.lum > 0) { const w = g.image.width * g.image.height; lumSum += g.lum * w; lumW += w; }
@@ -590,9 +627,13 @@ export class Plateau {
       geo.setAttribute('normal', new THREE.BufferAttribute(g.nrm, 3, true));
       geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3, true));
       geo.setAttribute('fuv', new THREE.BufferAttribute(g.fuv, 3));
-      add(geo, buildingMaterial(), g.box, g.bid);
+      // the first g.skirt × 6 vertices are room for the foundation walls, filled from the back and drawn from `used` on (see _skirt)
+      geo.setDrawRange(g.skirt * 6, Infinity);
+      const mesh = add(geo, buildingMaterial(), g.box, g.bid);
+      mesh.userData.empty = g.bid.length === g.skirt * 6; mesh.visible = !mesh.userData.empty;
+      if (g.skirt) skirt = { k: meshes.length - 1, cap: g.skirt, used: 0 };
     }
-    return { group, meshes, bids, texs, texMB, texPx };
+    return { group, meshes, bids, texs, texMB, texPx, skirt };
   }
   _discard(p) {
     if (p.built) this._freeMeshes(p.built.meshes);
@@ -616,6 +657,8 @@ export class Plateau {
     if (t.group && t.group.parent) t.group.parent.remove(t.group);
     const S = this.stats; S.tris -= t.tris; S.texMB -= t.texMB; S.drawCalls -= t.meshes.length;
     t.meshes = []; t.bids = []; t.texs = []; t.group = null; t.tris = 0; t.texMB = 0; t.texPx = 0;
+    if (t.skirt) { S.skirts -= t.skirt.used; t.skirt = null; }
+    t.undo = null;
   }
   _disposeTile(t) {
     if (t.job) this._cancel(t);
@@ -628,7 +671,9 @@ export class Plateau {
       this.stats.walls -= t.walls || 0; this.stats.disposed++;
       if (t.cv) for (let i = 0; i < t.cv.length; i++) if (t.cv[i] >= 2) this.stats.canopies--;
     }
-    t.state = 0; t.hm = null; t.bld = null; t.segs = null; t.cv = null; t.open = null; t.mouths = null;
+    t.state = 0; t.hm = null; t.bld = null; t.segs = null; t.segb = null; t.skc = null; t.cv = null; t.open = null; t.mouths = null;
+    t.seat = t.how = t.runLo = t.runHi = t.sd = t.y0 = t.yg = null;
+    this._seatDirty.delete(t);
     this.tiles.delete(t.key);
   }
   _dropAll() {
@@ -644,7 +689,7 @@ export class Plateau {
   }
 
   // ---- queries --------------------------------------------------------------------------------------------------
-  /** Roof height (m) of the real building model on screen at (x,z); −1 where no real model covers the point. */
+  /** Roof height (m) of the real building model on screen at (x,z) above that model's own floor (see baseAt); −1 where no real model covers the point. */
   heightAt(x, z) {
     let best = 0;
     const S = this._shown;
@@ -704,8 +749,55 @@ export class Plateau {
     return null;
   }
   /**
+   * How the real buildings that are shown stand: { buildings, atTrue, moved, standIn, noGround, up, down } — at their
+   * true elevation, moved with the drawn ground (up / down: the largest moves in metres), on stand-in ground (the
+   * elevation data have not arrived), or with no ground drawn under them yet.
+   */
+  seating() {
+    const r = { buildings: 0, atTrue: 0, moved: 0, standIn: 0, noGround: 0, up: 0, down: 0 };
+    for (const t of this._shown) {
+      if (!t.how) continue;
+      for (let i = 0; i < t.how.length; i++) {
+        if (t.bld[i * BST + 4] < WALL_MIN_H) continue;
+        const h = t.how[i];
+        r.buildings++;
+        if (h === 1) r.atTrue++; else if (h === 3) r.standIn++; else if (h === 0) r.noGround++;
+        else { r.moved++; const d = t.seat[i] - this._trueY(t, i); if (d > r.up) r.up = d; if (d < r.down) r.down = d; }
+      }
+    }
+    return r;
+  }
+  /**
+   * World y of the floor of the real model that stands at (x,z): its lowest vertex, where its walls begin (the model's
+   * true elevation, or the drawn ground where that would leave it in the air or in the ground, see _seat). On a slope
+   * the ground beside the model lies above it on the uphill side. NaN where no real model stands.
+   */
+  baseAt(x, z) {
+    let best = Infinity, y = NaN;
+    const S = this._shown;
+    for (let i = 0; i < S.length; i++) {
+      const t = S[i], h = t.hm;
+      if (!t.seat || x < h.x0 || x >= h.x1 || z < h.z0 || z >= h.z1) continue;
+      if (!(h.data[Math.floor((z - h.z0) / h.res) * h.nx + Math.floor((x - h.x0) / h.res)] & 32767)) continue;
+      const B = t.bld, sg = t.segs, lx = x - t.ox, lz = z - t.oz;
+      for (let o = 0; o < B.length; o += BST) {   // the model with the nearest wall among those around the point
+        if (x < B[o] || x > B[o + 2] || z < B[o + 1] || z > B[o + 3]) continue;
+        let d = B[o + 9] ? Infinity : 1e6;
+        for (let k = B[o + 8] * 4, e = k + B[o + 9] * 4; k < e; k += 4) {
+          const ax = sg[k], az = sg[k + 1], dx = sg[k + 2] - ax, dz = sg[k + 3] - az, l2 = dx * dx + dz * dz;
+          let u = l2 > 0 ? ((lx - ax) * dx + (lz - az) * dz) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+          const qx = ax + dx * u - lx, qz = az + dz * u - lz, q = qx * qx + qz * qz;
+          if (q < d) d = q;
+        }
+        if (d < best) { best = d; y = t.seat[o / BST]; }
+      }
+    }
+    return y;
+  }
+  /**
    * The ground-level wall of a real model nearest to (x,z) that faces roughly (nx,nz), within maxD: { x, z (point on the
-   * wall), nx, nz (outward), ex, ez (along the wall), t0, t1 (room to either end), top (model height just behind it) }.
+   * wall), nx, nz (outward), ex, ez (along the wall), t0, t1 (room to either end), top (model height just behind it,
+   * above the model's floor), base (world y of the model's floor: the foot of the wall) }.
    */
   wallNear(x, z, nx, nz, maxD) {
     let best = maxD * maxD, out = null;
@@ -714,8 +806,8 @@ export class Plateau {
       const t = S[i], h = t.hm;
       if (x < h.x0 - maxD || x > h.x1 + maxD || z < h.z0 - maxD || z > h.z1 + maxD) continue;
       const B = t.bld, sg = t.segs, cv = t.cv, lx = x - t.ox, lz = z - t.oz;
-      for (let o = 0; o < B.length; o += 10) {
-        if (!B[o + 9] || (cv && cv[o / 10] === 2) || x < B[o] - maxD || x > B[o + 2] + maxD || z < B[o + 1] - maxD || z > B[o + 3] + maxD) continue;
+      for (let o = 0; o < B.length; o += BST) {
+        if (!B[o + 9] || (cv && cv[o / BST] === 2) || x < B[o] - maxD || x > B[o + 2] + maxD || z < B[o + 1] - maxD || z > B[o + 3] + maxD) continue;
         for (let k = B[o + 8] * 4, e = k + B[o + 9] * 4; k < e; k += 4) {
           const ax = sg[k], az = sg[k + 1], dx = sg[k + 2] - ax, dz = sg[k + 3] - az, l2 = dx * dx + dz * dz;
           if (l2 < 0.04) continue;
@@ -727,6 +819,7 @@ export class Plateau {
           best = d;
           out = out || {};
           out.x = qx + t.ox; out.z = qz + t.oz; out.ex = ex; out.ez = ez; out.t0 = s * l; out.t1 = (1 - s) * l; out.top = B[o + 4];
+          out.base = t.seat ? t.seat[o / BST] : 0;
         }
       }
     }
@@ -767,7 +860,7 @@ export class Plateau {
         if (!tile || tile.state !== SHOWN) return false;
       }
     }
-    return this._cellDirty.size === 0;
+    return this._cellDirty.size === 0 && this._seatDirty.size === 0;
   }
 
   /**
@@ -775,6 +868,230 @@ export class Plateau {
    * does) and hm = { x0, z0, res, nx, nz, data } where bit 15 of a cell says that a building stands on the ground there.
    */
   mapTiles() { return this.enabled ? this._shown : []; }
+
+  // ---- standing on the terrain ----------------------------------------------------------------------------------
+  // A real building is a rigid model with a flat bottom; the tile gives the real height of that bottom (ellipsoidal,
+  // bld[10] → js/terrain.js: ellipsoidalToY → elevation). The city models put it at the lowest ground under the
+  // building, so on a slope the uphill side stands in the ground, and some models reach far below it (a ramp down to
+  // a basement, a river bank, or simply a wrong ground height in the data: their roofs are right, so they are left
+  // where they are and the ground hides what is below it).
+  // The model is drawn at that true elevation. The drawn ground, however, follows the elevation data only within its
+  // own tolerance, and beside streets and tracks it is levelled to them (js/world.js: road beds), which removes the
+  // retaining walls of the real city. So along the outline of every model the drawn ground g is compared with the
+  // real ground line of its walls (the elevation data d, never below the floor): x = g − max(d, floor). The model
+  // leaves its true elevation only as far as the rules at SEAT_SINK say (seatShift), i.e. where the ground it stands
+  // on has been drawn too high or too low nearly all around, or a little at its street fronts.
+  // Where the ground is a stand-in (elevation data missing or coarse: the real ground line is not known), the floor
+  // is put on the lowest ground drawn along the walls, as with the generated buildings. Where no ground is drawn
+  // under a model yet, it stands at its true elevation. Every model is seated again when ground arrives or changes
+  // (_groundChanged) and when better elevation data arrive.
+  // t.seat: world y of the floor of every building as applied to the meshes; t.how: 0 no ground drawn yet, 1 at its
+  // true elevation, 2 moved with the drawn ground, 3 on stand-in ground; t.runLo / t.runHi: lowest and highest ground
+  // per wall line; t.sd: buildings to seat again.
+  _ground(x, z) {   // height of the drawn ground, NaN where none is drawn (this._gc: the cell it lies in)
+    let c = this._gc;
+    if (!c || x < c.x0 || x >= c.x1 || z < c.z0 || z >= c.z1) c = this._gc = this.G.world.cellAt(x, z);
+    return c ? c.lat.heightAt(x, z) : NaN;
+  }
+  // true elevation (world y) of the floor of building i
+  _trueY(t, i) {
+    const tr = this.G.terrain, B = t.bld, o = i * BST;
+    if (!tr || !tr.ellipsoidalToY) return 0;
+    const ll = worldToLonLat(B[o + 5], B[o + 6]);
+    return tr.ellipsoidalToY(ll.lon, ll.lat, B[o + 10]);
+  }
+  // How far building i has to leave its true elevation `base` (see above); measures the ground along its wall lines
+  // on the way (t.runLo, t.runHi) and says how it was decided (t.how).
+  _shift(t, i, base, ways) {
+    const B = t.bld, o = i * BST, sg = t.segs, ox = t.ox, oz = t.oz, tr = this.G.terrain, dem = tr && tr.qualityAt && tr.heightAt ? tr : null;
+    let X = this._sx || (this._sx = new Float32Array(1024)), F = this._sf || (this._sf = new Float32Array(1024));
+    // the streets and footways that pass the model
+    const near = this._sn || (this._sn = []), bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
+    near.length = 0;
+    for (let k = 0; k < ways.length; k += 7) {
+      if (ways[k + 5] === 1) continue;
+      const m = ways[k + 4] + SEAT_FRONT_M;
+      if (Math.max(ways[k], ways[k + 2]) < bx0 - m || Math.min(ways[k], ways[k + 2]) > bx1 + m || Math.max(ways[k + 1], ways[k + 3]) < bz0 - m || Math.min(ways[k + 1], ways[k + 3]) > bz1 + m) continue;
+      near.push(k);
+    }
+    let n = 0, m = 0, lo = Infinity, final = true;
+    const take = (x, z, k) => {   // one point of the outline: → the ground there (NaN: none drawn)
+      const g = this._ground(x, z);
+      if (g !== g) return g;
+      if (g < lo) lo = g;
+      let d = base;
+      if (final) {
+        if (this._gc.terrainQuality === 3 && dem && dem.qualityAt(x, z) === 3) { const h = dem.heightAt(x, z); if (h > d) d = h; }
+        else final = false;
+      }
+      if (n === X.length) { const X2 = new Float32Array(n * 2); X2.set(X); X = this._sx = X2; }
+      X[n++] = g - d;
+      for (let q = 0; q < near.length; q++) {
+        const w = near[q], ax = ways[w], az = ways[w + 1], ex = ways[w + 2] - ax, ez = ways[w + 3] - az, l2 = ex * ex + ez * ez, r = ways[w + 4] + SEAT_FRONT_M;
+        let u = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const dx = x - ax - ex * u, dz = z - az - ez * u;
+        if (dx * dx + dz * dz > r * r) continue;
+        if (m === F.length) { const F2 = new Float32Array(m * 2); F2.set(F); F = this._sf = F2; }
+        F[m++] = g - d;
+        break;
+      }
+      return g;
+    };
+    for (let k = B[o + 8], e = k + B[o + 9]; k < e; k++) {
+      const ax = sg[k * 4] + ox, az = sg[k * 4 + 1] + oz, ex = sg[k * 4 + 2] + ox - ax, ez = sg[k * 4 + 3] + oz - az;
+      const c = Math.min(48, Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / SEAT_STEP)));
+      let rl = Infinity, rh = -Infinity;
+      for (let q = 0; q <= c; q++) { const y = take(ax + ex * q / c, az + ez * q / c, k); if (y === y) { if (y < rl) rl = y; if (y > rh) rh = y; } }
+      t.runLo[k] = rl; t.runHi[k] = rh;
+    }
+    if (!B[o + 9]) {   // nothing of it stands on the ground (a roof): the ground under its corners and its middle
+      for (let q = 0; q < 4; q++) take(q & 1 ? bx1 : bx0, q & 2 ? bz1 : bz0, -1);
+      take(B[o + 5], B[o + 6], -1);
+    }
+    if (!n) { t.how[i] = 0; return 0; }
+    if (!final) { t.how[i] = 3; return lo - base; }
+    const e = seatShift(X.subarray(0, n).sort(), n, F.subarray(0, m).sort(), m);
+    t.how[i] = e > SEAT_MIN || e < -SEAT_MIN ? 2 : 1;
+    return t.how[i] === 2 ? e : 0;
+  }
+  _seat(t, all) {
+    const tA = performance.now(), B = t.bld, nb = B.length / BST, sg = t.segs, S = this.stats, first = !t.seat;
+    if (first) {
+      t.seat = new Float32Array(nb); t.how = new Uint8Array(nb); t.sd = new Uint8Array(nb);
+      t.runLo = new Float32Array(sg.length / 4).fill(Infinity); t.runHi = new Float32Array(sg.length / 4).fill(-Infinity);
+      all = true; S.seats++;
+    } else S.reseats++;
+    const seat = t.seat, sd = t.sd, D = new Float32Array(nb), world = this.G.world, drawn = !!(world && world.cells && world.cells.size);
+    const did = !first && t.undo ? new Uint8Array(nb) : null;
+    let moved = 0, ways = null;
+    this._gc = null;
+    for (let i = 0; i < nb; i++) {
+      if (!all && !sd[i]) continue;
+      sd[i] = 0;
+      if (did) did[i] = 1;
+      let y = this._trueY(t, i);
+      if (drawn) y += this._shift(t, i, y, ways || (ways = this._ways(t)));
+      const d = y - seat[i];
+      if (d > SEAT_MIN || d < -SEAT_MIN) { D[i] = d; seat[i] = y; moved++; }
+    }
+    t.sdNow = false;
+    if (moved || first) {
+      const sk = t.skirt;
+      for (let k = 0; k < t.meshes.length; k++) {
+        const bid = t.bids[k], geo = t.meshes[k].geometry, pos = geo.attributes.position, P = pos.array;
+        let any = false, y0 = Infinity, y1 = -Infinity;
+        for (let v = sk && sk.k === k ? sk.cap * 6 : 0, n = bid.length; v < n; v++) {
+          const d = D[bid[v]];
+          if (d !== 0) { P[v * 3 + 1] += d; any = true; }
+          const y = P[v * 3 + 1];
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        if (any) pos.needsUpdate = true;
+        setBoxY(geo, y0, y1);
+      }
+    }
+    if (did) {   // what was opened below: again, from the ground as it is now
+      let lined = false;
+      for (const i of t.undo.keys()) if (did[i] && t.cv && t.cv[i] >= 2) { this._restore(t, i); this._raise(t, i); if (t.cv[i] === 4) lined = true; }
+      if (lined) this._line(t);
+    }
+    this._skirt(t);
+    const ms = performance.now() - tA;
+    S.moved += first ? 0 : moved; S.msSeat += ms; if (ms > S.msSeatMax) S.msSeatMax = ms;
+    return moved;
+  }
+  // Foundation walls. Under every wall line whose foot is above the ground beside it, a plain wall in the colour of the
+  // building (half way to concrete, t.skc) closes the gap between the foot and the ground: from the foot down to
+  // SKIRT_DEEP below the lowest ground measured along the line. They live at the start of the tile's plain mesh (no
+  // draw call of their own), are written anew whenever the ground or a seat has changed, and are left out where a
+  // model has been opened below. When there is no room for all (the worker leaves room for SKIRT_SHARE of the wall
+  // lines), the smallest gaps go without.
+  _skirt(t) {
+    const sk = t.skirt;
+    if (!sk || !t.seat) return;
+    const mesh = t.meshes[sk.k], geo = mesh.geometry, A = geo.attributes, P = A.position.array, N = A.normal.array, C = A.color.array, F = A.fuv.array;
+    const B = t.bld, sg = t.segs, sb = t.segb, rl = t.runLo, rh = t.runHi, seat = t.seat, cv = t.cv, skc = t.skc, nb = seat.length, S = this.stats;
+    const PP = PLAIN_P || (PLAIN_P = facadeSpec().plain), h = t.hm, open = t.open;
+    // the gap under a wall line: foot − lowest ground, with the allowance for folds (≤ 0: none)
+    const gap = (i, k) => (rl[k] < Infinity ? seat[i] + sb[k] - rl[k] + SKIRT_FOLD * (rh[k] - rl[k]) : 0);
+    let min = SKIRT_MIN, want = 0;
+    for (let i = 0; i < nb; i++) { if (cv && cv[i] === 2) continue; const o = i * BST; for (let k = B[o + 8], e = k + B[o + 9]; k < e; k++) if (gap(i, k) > min) want++; }
+    if (want > sk.cap) {   // no room for all: the largest gaps
+      const G = new Float32Array(want);
+      let n = 0;
+      for (let i = 0; i < nb; i++) { if (cv && cv[i] === 2) continue; const o = i * BST; for (let k = B[o + 8], e = k + B[o + 9]; k < e; k++) { const g = gap(i, k); if (g > min) G[n++] = g; } }
+      G.sort(); min = G[want - sk.cap];
+    }
+    let v = sk.cap * 6, low = Infinity, high = -Infinity, left = 0;
+    const put = (ax, az, bx, bz, top, bot, i, s0) => {   // one wall from a to b (the outside on the side (bz − az, ax − bx))
+      if (v < 6) { left++; return; }
+      v -= 6;
+      const dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz) || 1, nx = Math.round(dz / l * 127), nz = Math.round(-dx / l * 127);
+      const r = skc[i * 3], g = skc[i * 3 + 1], b = skc[i * 3 + 2], ua = s0 / PP, ub = (s0 + l) / PP, vt = (top - seat[i]) / PP, vb = (bot - seat[i]) / PP;
+      for (let q = 0; q < 6; q++) {   // (b, bottom) (a, bottom) (a, top) · (b, bottom) (a, top) (b, top): counter-clockwise from outside
+        const atA = q === 1 || q === 2 || q === 4, up = q === 2 || q >= 4, o = (v + q) * 3;
+        P[o] = atA ? ax : bx; P[o + 1] = up ? top : bot; P[o + 2] = atA ? az : bz;
+        N[o] = nx; N[o + 1] = 0; N[o + 2] = nz; C[o] = r; C[o + 1] = g; C[o + 2] = b;
+        F[o] = atA ? ua : ub; F[o + 1] = up ? vt : vb; F[o + 2] = -1;
+      }
+      if (bot < low) low = bot; if (top > high) high = top;
+    };
+    for (let i = 0; i < nb; i++) {
+      const c = cv ? cv[i] : 0, o = i * BST;
+      if (c === 2) continue;   // a roof: it has been lifted off the ground
+      for (let k = B[o + 8], e = k + B[o + 9]; k < e; k++) {
+        if (!(gap(i, k) > min)) continue;
+        const ax = sg[k * 4], az = sg[k * 4 + 1], bx = sg[k * 4 + 2], bz = sg[k * 4 + 3], top = seat[i] + sb[k], bot = rl[k] - SKIRT_FOLD * (rh[k] - rl[k]) - SKIRT_DEEP;
+        if (c < 3 || !open) { put(ax, az, bx, bz, top, bot, i, 0); continue; }
+        // a model that is opened below in places: only along what still stands
+        const ex = bx - ax, ez = bz - az, len = Math.sqrt(ex * ex + ez * ez), n = Math.max(1, Math.ceil(len / h.res));
+        for (let q = 0, from = -1; q <= n; q++) {
+          let on = q < n;
+          if (on) {
+            const cc = Math.floor((ax + ex * (q + 0.5) / n + t.ox - h.x0) / h.res), rr = Math.floor((az + ez * (q + 0.5) / n + t.oz - h.z0) / h.res);
+            for (let b = -1; b <= 1 && on; b++) for (let a = -1; a <= 1; a++) { const c2 = cc + a, r2 = rr + b; if (c2 >= 0 && r2 >= 0 && c2 < h.nx && r2 < h.nz && open[r2 * h.nx + c2]) { on = false; break; } }
+          }
+          if (on && from < 0) from = q;
+          else if (!on && from >= 0) { put(ax + ex * from / n, az + ez * from / n, ax + ex * q / n, az + ez * q / n, top, bot, i, len * from / n); from = -1; }
+        }
+      }
+    }
+    const used = sk.cap - v / 6;
+    S.skirts += used - sk.used; sk.used = used; S.skirtCut += left;
+    geo.setDrawRange(v, Infinity);
+    A.position.needsUpdate = true;
+    for (const a of [A.normal, A.color, A.fuv]) { a.clearUpdateRanges(); a.addUpdateRange(0, sk.cap * 6 * a.itemSize); a.needsUpdate = true; }
+    const only = t.bids[sk.k].length === sk.cap * 6, empty = only && !used, bb = geo.boundingBox;
+    if (empty !== !!mesh.userData.empty) { mesh.userData.empty = empty; mesh.visible = !empty && (!t.fading || !!mesh.material.userData.fade); }
+    if (used) { if (only) { bb.min.y = low; bb.max.y = high; } else if (low < bb.min.y) bb.min.y = low; bb.getBoundingSphere(geo.boundingSphere); }
+  }
+  // Ground has been drawn anew (a map cell arrived, or was built again on better elevation data): the buildings
+  // standing on it are seated again, in the same frame where the ground was replaced or is a stand-in.
+  _groundChanged(cell) { this._reseatIn(cell, !!cell.rebuilt || cell.terrainQuality < 3); }
+  // the buildings in (or within SEAT_PAD of) a rectangle are seated again: now = before the next frame is drawn
+  _reseatIn(r, now) {
+    const P = SEAT_PAD;
+    for (const t of this.tiles.values()) {
+      if (!t.seat || !overlap(t.hm, r, P)) continue;
+      const B = t.bld, sd = t.sd;
+      let any = false;
+      for (let o = 0, i = 0; o < B.length; o += BST, i++) if (B[o + 2] >= r.x0 - P && B[o] <= r.x1 + P && B[o + 3] >= r.z0 - P && B[o + 1] <= r.z1 + P) { sd[i] = 1; any = true; }
+      if (any) { this._seatDirty.add(t); if (now) t.sdNow = true; }
+    }
+  }
+  _reseat(t0) {
+    const tr = this.G.terrain;
+    if (!this._geoid && tr && tr.ready) {   // the geoid grid is in (until then the true elevations came from the fitted surface)
+      this._geoid = true;
+      for (const t of this.tiles.values()) if (t.seat) { t.sd.fill(1); this._seatDirty.add(t); }
+    }
+    if (!this._seatDirty.size) return;
+    for (const t of this._seatDirty) {
+      if (!t.sdNow && performance.now() - t0 > SEAT_MS) continue;
+      this._seatDirty.delete(t);
+      if (t.seat) this._seat(t, false);
+    }
+  }
 
   // ---- coexistence with the map layer ---------------------------------------------------------------------------
   _markCells(r) {
@@ -866,7 +1183,7 @@ export class Plateau {
   // Collision for one tile: the ground-level wall lines of every real building in it (never a simplified stand-in).
   // Models over streets and tracks are opened below first (see CANOPY_*).
   _refreshWalls(t) {
-    const world = this.G.world, B = t.bld, n = B.length / 10, items = [];
+    const world = this.G.world, B = t.bld, n = B.length / BST, items = [];
     if (!world.setWalls) return;
     // per building: 0 = not decided (the map around it is still loading), 1 = building, 2 = roof over a street or over
     // tracks (open below everywhere), 3 = open below where it crosses a carriageway or tracks, 4 = a building that a
@@ -875,7 +1192,7 @@ export class Plateau {
     const cv = t.cv;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, ways = null, changed = false;
     for (let i = 0; i < n; i++) {
-      const o = i * 10, cnt = B[o + 9];
+      const o = i * BST, cnt = B[o + 9];
       if (B[o + 4] < WALL_MIN_H) continue;
       if (cv[i] === 0) {
         if (!ways) ways = this._ways(t);
@@ -888,7 +1205,7 @@ export class Plateau {
       items.push(B[o], B[o + 1], B[o + 2], B[o + 3], B[o + 8], cnt);
       if (B[o] < x0) x0 = B[o]; if (B[o + 1] < z0) z0 = B[o + 1]; if (B[o + 2] > x1) x1 = B[o + 2]; if (B[o + 3] > z1) z1 = B[o + 3];
     }
-    if (changed) { this._markCells(t.hm); this._line(t); }
+    if (changed) { this._markCells(t.hm); this._line(t); this._skirt(t); }
     if (changed || !t.mapRev) t.mapRev = (t.mapRev | 0) + 1;      // the footprint raster changed (the minimap draws it)
     this.stats.walls += items.length / 6 - (t.walls || 0); t.walls = items.length / 6;
     world.setWalls('plateau:' + t.key, items.length ? { x0, z0, x1, z1, ox: t.ox, oz: t.oz, items: new Float64Array(items), segs: t.segs } : null);
@@ -920,7 +1237,7 @@ export class Plateau {
   }
   // Decide what building i of a tile is (see _refreshWalls) and mark the cells of the height map where it is open below.
   _survey(t, i, ways) {
-    const world = this.G.world, B = t.bld, o = i * 10, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3], top = B[o + 4];
+    const world = this.G.world, B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3], top = B[o + 4];
     const mapped = !!(world.cellAt(bx0, bz0) && world.cellAt(bx1, bz0) && world.cellAt(bx0, bz1) && world.cellAt(bx1, bz1));
     const near = [];   // the ways that pass this model at all
     for (let k = 0; k < ways.length; k += 7) {
@@ -995,7 +1312,7 @@ export class Plateau {
   // but not when it is only the end of the street reaching less than CANOPY_CUT_RUN into the model.
   // Opened are the cells of the model along that part of the street, sidewalks included, that hang together with it.
   _passages(t, i, ways, lim) {
-    const world = this.G.world, B = t.bld, o = i * 10, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
+    const world = this.G.world, B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
     const h = t.hm, d = h.data, nx = h.nx, nz = h.nz, res = h.res, STEP = 0.5, lowModel = B[o + 4] < CANOPY_CUT_H;
     const cell = (x, z) => {   // the cell of the model under (x,z), or -1
       if (x < bx0 || x > bx1 || z < bz0 || z > bz1) return -1;
@@ -1144,15 +1461,25 @@ export class Plateau {
     return out;
   }
   // open building i of a tile below: its vertices under the clearance height are lifted up to it (cv 2: everywhere,
-  // cv 3: where t.open says); a building that a street passes through (cv 4) gets the way through cut out of its walls
+  // cv 3: where t.open says); a building that a street passes through (cv 4) gets the way through cut out of its walls.
+  // The clearance is measured from the ground under what is opened, not from the floor of the model (t.y0: the height
+  // it was opened to, t.yg: the lowest ground there, both world y). What is changed is remembered (t.undo: per
+  // building the vertices lifted with their heights above the floor, and the triangles of a building as they were
+  // before a way was cut through it), so that it is done again when the ground changes (see _seat).
   _raise(t, i) {
-    const B = t.bld, o = i * 10, top = B[o + 4], whole = t.cv[i] === 2, y0 = clearance(top, whole);
-    if (t.cv[i] === 4) { this._cutWalls(t, i, y0); return; }
+    const B = t.bld, o = i * BST, top = B[o + 4], whole = t.cv[i] === 2, seat = t.seat ? t.seat[i] : 0;
+    const g = this._openGround(t, i, whole), y0 = clearance(seat, top, whole, g.hi);
+    if (!t.y0) { t.y0 = new Float32Array(t.cv.length); t.yg = new Float32Array(t.cv.length); }
+    t.y0[i] = y0; t.yg[i] = g.lo;
+    const U = t.undo || (t.undo = new Map());
+    let und = U.get(i);
+    if (!und) U.set(i, und = { lifts: [], tris: new Map() });
+    if (t.cv[i] === 4) { this._cutWalls(t, i, y0, und); return; }
     const h = t.hm, open = t.open, nx = h.nx, nz = h.nz;
     for (let k = 0; k < t.meshes.length; k++) {
       const bid = t.bids[k], pos = t.meshes[k].geometry.attributes.position, P = pos.array;
       if (!bid) continue;
-      let any = false;
+      let ids = null;
       for (let v = 0; v < bid.length; v++) {
         if (bid[v] !== i || P[v * 3 + 1] >= y0) continue;
         if (!whole) { // is the vertex on (or right beside) an open cell?
@@ -1161,19 +1488,54 @@ export class Plateau {
           for (let b = -1; b <= 1 && !on; b++) for (let a = -1; a <= 1; a++) { const cc = c + a, rr = r + b; if (cc >= 0 && rr >= 0 && cc < nx && rr < nz && open[rr * nx + cc]) { on = true; break; } }
           if (!on) continue;
         }
-        P[v * 3 + 1] = y0; any = true;
+        (ids || (ids = [])).push(v, P[v * 3 + 1] - seat);
+        P[v * 3 + 1] = y0;
       }
-      if (any) pos.needsUpdate = true;
+      if (ids) { pos.needsUpdate = true; und.lifts.push(k, ids); }
     }
+  }
+  // building i of a tile as it was before it was opened below, as far as its heights go (the way through a building is
+  // cut again from the triangles kept in t.undo, see _cutWalls)
+  _restore(t, i) {
+    const und = t.undo && t.undo.get(i);
+    if (!und) return;
+    const seat = t.seat[i], L = und.lifts;
+    for (let q = 0; q < L.length; q += 2) {
+      const pos = t.meshes[L[q]].geometry.attributes.position, P = pos.array, ids = L[q + 1];
+      for (let j = 0; j < ids.length; j += 2) P[ids[j] * 3 + 1] = seat + ids[j + 1];
+      pos.needsUpdate = true;
+    }
+    L.length = 0;
+    if (t.mouths) for (const [key, m] of t.mouths) if (m[9] === i) t.mouths.delete(key);
+  }
+  // lowest and highest drawn ground under what is opened below of building i (whole: under all of it) → { lo, hi }
+  _openGround(t, i, whole) {
+    const B = t.bld, o = i * BST, h = t.hm, d = h.data, open = t.open, res = h.res, out = this._og || (this._og = { lo: 0, hi: 0 });
+    const c0 = Math.max(0, Math.floor((B[o] - h.x0) / res)), c1 = Math.min(h.nx - 1, Math.floor((B[o + 2] - h.x0) / res));
+    const r0 = Math.max(0, Math.floor((B[o + 1] - h.z0) / res)), r1 = Math.min(h.nz - 1, Math.floor((B[o + 3] - h.z0) / res));
+    const lim = Math.round((B[o + 4] + 0.3) * 10) + 1, every = Math.max(1, Math.round(Math.sqrt((c1 - c0 + 1) * (r1 - r0 + 1) / 600)));
+    let lo = Infinity, hi = -Infinity, n = 0;
+    this._gc = null;
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const q = r * h.nx + c, v = d[q] & 32767;
+      if (whole ? !v || v > lim : !(open && open[q])) continue;
+      if (n++ && ((r - r0) % every || (c - c0) % every)) continue;   // (the first one always, then a grid)
+      const y = this._ground(h.x0 + (c + 0.5) * res, h.z0 + (r + 0.5) * res);
+      if (y === y) { if (y < lo) lo = y; if (y > hi) hi = y; }
+    }
+    const seat = t.seat ? t.seat[i] : 0;
+    out.lo = lo < Infinity ? lo : seat; out.hi = hi > -Infinity ? hi : seat;
+    return out;
   }
   // The way through a building that a street passes through (cv 4). Every wall triangle that reaches below the
   // clearance height y0 loses what is below y0 along the stretch where the model behind it has been opened (see
   // t.open); the new vertices on the cut carry interpolated photo coordinates and the other attributes. A wall that
   // merely runs along an opened strip, with the solid model right behind it, is left whole. Each stretch cut is
-  // remembered as a mouth (t.mouths) for the lining.
-  _cutWalls(t, i, y0) {
+  // remembered as a mouth (t.mouths) for the lining. The triangles of the building as they came are kept (und.tris,
+  // per mesh): cutting again, at another height, starts from them.
+  _cutWalls(t, i, y0, und) {
     const h = t.hm, d = h.data, open = t.open, nx = h.nx, nz = h.nz, res = h.res, step = res * 0.5, ox = t.ox - h.x0, oz = t.oz - h.z0;
-    const lim = Math.round((t.bld[i * 10 + 4] + 0.3) * 10) + 1, mouths = t.mouths || (t.mouths = new Map());
+    const lim = Math.round((t.bld[i * BST + 4] + 0.3) * 10) + 1, mouths = t.mouths || (t.mouths = new Map());
     // tile-local point → 2 = on a way through, 3 = opened below otherwise, 1 = this model (or a lower one) stands here
     // unopened, 0 = none of these
     const at = (x, z) => {
@@ -1193,22 +1555,30 @@ export class Plateau {
       }
       return out;
     };
+    const seat = t.seat ? t.seat[i] : 0;
     for (let k = 0; k < t.meshes.length; k++) {
       const bid = t.bids[k], mesh = t.meshes[k], geo = mesh.geometry;
-      if (!bid || bid.indexOf(i) < 0) continue;
+      let pri = und.tris.get(k);
+      const again = !!pri;
+      if (!bid || (!again && bid.indexOf(i) < 0)) continue;
       const pos = geo.attributes.position, P = pos.array, idx = geo.index ? geo.index.array : null, nOld = bid.length, nTri = (idx ? idx.length : nOld) / 3;
-      const gone = new Set(), fresh = [], tris = [];   // triangles taken out, new vertices [ia, ib, ic, wa, wb, wc], new triangles
-      let lifted = false;
-      for (let f = 0; f < nTri; f++) {
-        const ia = idx ? idx[f * 3] : f * 3, ib = idx ? idx[f * 3 + 1] : f * 3 + 1, ic = idx ? idx[f * 3 + 2] : f * 3 + 2;
-        if (bid[ia] !== i) continue;
+      if (!pri) {
+        const L = [];
+        for (let f = 0; f < nTri; f++) { const ia = idx ? idx[f * 3] : f * 3; if (bid[ia] === i) L.push(ia, idx ? idx[f * 3 + 1] : f * 3 + 1, idx ? idx[f * 3 + 2] : f * 3 + 2); }
+        pri = new Uint32Array(L);
+      }
+      const fresh = [], tris = [];   // new vertices [ia, ib, ic, wa, wb, wc]; the triangles of the building: those left whole and the new ones
+      let ids = null, cut = false;
+      for (let f = 0; f < pri.length; f += 3) {
+        const ia = pri[f], ib = pri[f + 1], ic = pri[f + 2];
         const ax = P[ia * 3], ay = P[ia * 3 + 1], az = P[ia * 3 + 2], bx = P[ib * 3], by = P[ib * 3 + 1], bz = P[ib * 3 + 2], cx = P[ic * 3], cy = P[ic * 3 + 1], cz = P[ic * 3 + 2];
-        if (ay >= y0 && by >= y0 && cy >= y0) continue;
+        if (ay >= y0 && by >= y0 && cy >= y0) { tris.push(ia, ib, ic); continue; }
         const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
         const nxx = uy * vz - uz * vy, nyy = uz * vx - ux * vz, nzz = ux * vy - uy * vx, nh = Math.sqrt(nxx * nxx + nzz * nzz), nl = Math.sqrt(nh * nh + nyy * nyy);
-        if (nl < 1e-9) continue;
+        if (nl < 1e-9) { tris.push(ia, ib, ic); continue; }
         if (Math.abs(nyy) > nl * 0.35) {   // flat: a low roof over the way through is lifted; the ground face stays (it is never seen from above)
-          if (nyy > 0) for (const v of [ia, ib, ic]) if (P[v * 3 + 1] < y0 && near(P[v * 3], P[v * 3 + 2])) { P[v * 3 + 1] = y0; lifted = true; }
+          if (nyy > 0) for (const v of [ia, ib, ic]) if (P[v * 3 + 1] < y0 && near(P[v * 3], P[v * 3 + 2])) { (ids || (ids = [])).push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = y0; }
+          tris.push(ia, ib, ic);
           continue;
         }
         // a wall: s runs along it (on one lattice for all triangles of a wall, so their cuts meet), (ex,ez) points into the model
@@ -1226,10 +1596,10 @@ export class Plateau {
           if (on && from === null) from = (q - 0.5) * step;
           else if (!on && from !== null) { (cuts || (cuts = [])).push(from, (q - 0.5) * step); from = null; }
         }
-        if (!cuts) continue;
+        if (!cuts) { tris.push(ia, ib, ic); continue; }
         for (let q = 0; q < cuts.length; q += 2) {   // the mouths (see _line): once per stretch of wall
           const key = Math.round(ex * 50) + ',' + Math.round(ez * 50) + ',' + Math.round(pm * 4) + ',' + Math.round(cuts[q] / step) + ',' + Math.round(cuts[q + 1] / step);
-          if (!mouths.has(key)) mouths.set(key, [ex, ez, pm, tx, tz, cuts[q], cuts[q + 1], y0]);
+          if (!mouths.has(key)) mouths.set(key, [ex, ez, pm, tx, tz, cuts[q], cuts[q + 1], y0, t.yg[i] - LINER_DEEP, i]);
         }
         let rest = [{ s: sa, y: ay, w: [1, 0, 0] }, { s: sb, y: by, w: [0, 1, 0] }, { s: sc, y: cy, w: [0, 0, 1] }];
         const parts = [];
@@ -1239,7 +1609,7 @@ export class Plateau {
           rest = clip(rest, 's', cuts[q + 1], 1);
         }
         parts.push(rest);
-        gone.add(f);
+        cut = true;
         const src = [ia, ib, ic];
         for (const poly of parts) {
           if (poly.length < 3) continue;
@@ -1250,9 +1620,10 @@ export class Plateau {
           for (let j = 1; j + 1 < id.length; j++) tris.push(id[0], id[j], id[j + 1]);
         }
       }
-      if (lifted) pos.needsUpdate = true;
-      if (!gone.size) continue;
-      // the geometry again, with the new vertices and triangles (the old buffers are released)
+      if (ids) { pos.needsUpdate = true; und.lifts.push(k, ids); }
+      if (!cut && !again) continue;
+      und.tris.set(k, pri);
+      // the geometry again, with the new vertices and the building's triangles in place of those it had (the old buffers are released)
       const n = nOld + fresh.length, g2 = new THREE.BufferGeometry();
       for (const name in geo.attributes) {
         const a = geo.attributes[name], A = a.array, m = a.itemSize, N = new A.constructor(n * m), int = !(A instanceof Float32Array);
@@ -1263,12 +1634,15 @@ export class Plateau {
         }
         g2.setAttribute(name, new THREE.BufferAttribute(N, m, a.normalized));
       }
-      const I = new (n > 65535 ? Uint32Array : Uint16Array)((nTri - gone.size) * 3 + tris.length);
+      let keep = 0;
+      for (let f = 0; f < nTri; f++) if (bid[idx ? idx[f * 3] : f * 3] !== i) keep++;
+      const I = new (n > 65535 ? Uint32Array : Uint16Array)(keep * 3 + tris.length);
       let w = 0;
-      for (let f = 0; f < nTri; f++) { if (gone.has(f)) continue; if (idx) { I[w++] = idx[f * 3]; I[w++] = idx[f * 3 + 1]; I[w++] = idx[f * 3 + 2]; } else { I[w++] = f * 3; I[w++] = f * 3 + 1; I[w++] = f * 3 + 2; } }
+      for (let f = 0; f < nTri; f++) { if (bid[idx ? idx[f * 3] : f * 3] === i) continue; if (idx) { I[w++] = idx[f * 3]; I[w++] = idx[f * 3 + 1]; I[w++] = idx[f * 3 + 2]; } else { I[w++] = f * 3; I[w++] = f * 3 + 1; I[w++] = f * 3 + 2; } }
       I.set(tris, w);
       g2.setIndex(new THREE.BufferAttribute(I, 1));
       g2.boundingBox = geo.boundingBox; g2.boundingSphere = geo.boundingSphere;
+      g2.setDrawRange(geo.drawRange.start, geo.drawRange.count);   // (room for foundation walls at the start of a plain mesh, see _skirt)
       const b2 = new Uint16Array(n); b2.set(bid); b2.fill(i, nOld);
       geo.dispose(); mesh.geometry = g2; t.bids[k] = b2;
     }
@@ -1276,11 +1650,12 @@ export class Plateau {
   // The inside of the ways cut through the buildings of a tile (cv 4; the models are hollow shells): a ceiling at the
   // clearance height over the opened cells, a wall wherever the way runs along what is left of the model, and behind
   // every mouth cut into a wall (t.mouths) a soffit and two jambs. It stays half a cell inside the outline of the
-  // model except at the mouths, where it is cut back to the wall. Unlit (it is in the shade) and seen from inside
-  // only, so a camera above the ceiling still looks down into the way.
+  // model except at the mouths, where it is cut back to the wall. Its walls begin LINER_DEEP under the lowest ground
+  // of the way. Unlit (it is in the shade) and seen from inside only, so a camera above the ceiling still looks down
+  // into the way.
   _line(t) {
     if (t.liner) { t.liner.geometry.dispose(); if (t.liner.parent) t.liner.parent.remove(t.liner); t.liner = null; }
-    if (!t.open || !t.cv || !t.group || t.cv.indexOf(4) < 0) return;
+    if (!t.open || !t.cv || !t.group || !t.y0 || t.cv.indexOf(4) < 0) return;
     const h = t.hm, d = h.data, open = t.open, nx = h.nx, nz = h.nz, res = h.res, B = t.bld, pos = [], seen = new Uint8Array(nx * nz);
     const M = t.mouths ? Array.from(t.mouths.values()) : [];
     // the cells within two cells of a mouth: what is built there is cut back to the inner side of the wall
@@ -1316,7 +1691,7 @@ export class Plateau {
     };
     for (let i = 0; i < t.cv.length; i++) {
       if (t.cv[i] !== 4) continue;
-      const o = i * 10, lim = Math.round((B[o + 4] + 0.3) * 10) + 1, y = clearance(B[o + 4], false) - 0.03;
+      const o = i * BST, lim = Math.round((B[o + 4] + 0.3) * 10) + 1, y = t.y0[i] - 0.03, yb = t.yg[i] - LINER_DEEP;
       const c0 = Math.max(0, Math.floor((B[o] - h.x0) / res)), c1 = Math.min(nx - 1, Math.floor((B[o + 2] - h.x0) / res));
       const r0 = Math.max(0, Math.floor((B[o + 1] - h.z0) / res)), r1 = Math.min(nz - 1, Math.floor((B[o + 3] - h.z0) / res));
       const own = (r, c) => { if (c < 0 || r < 0 || c >= nx || r >= nz) return false; const v = d[r * nx + c] & 32767; return v > 0 && v <= lim; };
@@ -1340,19 +1715,19 @@ export class Plateau {
           if (cut) put([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], 0, -1, 0, true);
           else if (run < 0) run = c;
           // at a mouth a wall only against the solid model (the mouth itself stays open), elsewhere against all that is not lined
-          if (cut ? solid(r, c - 1) : !lined(r, c - 1)) put([[x0, 0, z0], [x0, 0, z1], [x0, y, z1], [x0, y, z0]], 1, 0, 0, cut);
-          if (cut ? solid(r, c + 1) : !lined(r, c + 1)) put([[x1, 0, z0], [x1, 0, z1], [x1, y, z1], [x1, y, z0]], -1, 0, 0, cut);
-          if (cut ? solid(r - 1, c) : !lined(r - 1, c)) put([[x0, 0, z0], [x1, 0, z0], [x1, y, z0], [x0, y, z0]], 0, 0, 1, cut);
-          if (cut ? solid(r + 1, c) : !lined(r + 1, c)) put([[x0, 0, z1], [x1, 0, z1], [x1, y, z1], [x0, y, z1]], 0, 0, -1, cut);
+          if (cut ? solid(r, c - 1) : !lined(r, c - 1)) put([[x0, yb, z0], [x0, yb, z1], [x0, y, z1], [x0, y, z0]], 1, 0, 0, cut);
+          if (cut ? solid(r, c + 1) : !lined(r, c + 1)) put([[x1, yb, z0], [x1, yb, z1], [x1, y, z1], [x1, y, z0]], -1, 0, 0, cut);
+          if (cut ? solid(r - 1, c) : !lined(r - 1, c)) put([[x0, yb, z0], [x1, yb, z0], [x1, y, z0], [x0, y, z0]], 0, 0, 1, cut);
+          if (cut ? solid(r + 1, c) : !lined(r + 1, c)) put([[x0, yb, z1], [x1, yb, z1], [x1, y, z1], [x0, y, z1]], 0, 0, -1, cut);
         }
       }
     }
     const D = res * 1.5 + 0.3;   // the reveals reach this far in: past the ragged edge of the cells behind the wall
     for (const m of M) {
-      const [ex, ez, pm, tx, tz, s0, s1, y0] = m, y = y0 - 0.03, P = (s, p, v) => [tx * s + ex * p, v, tz * s + ez * p];
+      const [ex, ez, pm, tx, tz, s0, s1, y0, yb] = m, y = y0 - 0.03, P = (s, p, v) => [tx * s + ex * p, v, tz * s + ez * p];
       put([P(s0, pm, y), P(s1, pm, y), P(s1, pm + D, y), P(s0, pm + D, y)], 0, -1, 0, false);
-      put([P(s0, pm, 0), P(s0, pm + D, 0), P(s0, pm + D, y), P(s0, pm, y)], tx, 0, tz, false);
-      put([P(s1, pm, 0), P(s1, pm + D, 0), P(s1, pm + D, y), P(s1, pm, y)], -tx, 0, -tz, false);
+      put([P(s0, pm, yb), P(s0, pm + D, yb), P(s0, pm + D, y), P(s0, pm, y)], tx, 0, tz, false);
+      put([P(s1, pm, yb), P(s1, pm + D, yb), P(s1, pm + D, y), P(s1, pm, y)], -tx, 0, -tz, false);
     }
     if (!pos.length) return;
     const geo = new THREE.BufferGeometry();
@@ -1363,8 +1738,35 @@ export class Plateau {
     t.group.add(mesh); t.liner = mesh;
   }
 }
-// clearance under a model that is opened below: a roof (whole) keeps its own height less its slab
-function clearance(top, whole) { return Math.max(2.4, whole && top < CANOPY_SHED_H ? top - CANOPY_SLAB : Math.min(top - CANOPY_SLAB, CANOPY_CLEAR)); }
+// World height up to which a model is opened below: seat = its floor, top = its height above that, gHi = the highest
+// ground under what is opened. A roof (whole) keeps its own height less its slab; anything else is opened CANOPY_CLEAR
+// above the ground, and never less than 2.4 m.
+function clearance(seat, top, whole, gHi) {
+  const roof = seat + top - CANOPY_SLAB;
+  return Math.max(gHi + 2.4, whole && top < CANOPY_SHED_H ? roof : Math.min(roof, gHi + CANOPY_CLEAR));
+}
+// How far a model leaves its true elevation. X: drawn ground − real ground line of the wall at the n points measured
+// along its outline, F: the m of them at its street fronts (both sorted). See SEAT_SINK.
+function seatShift(X, n, F, m) {
+  let e = Math.min(Math.max(0, quantile(X, n, 0.25) - SEAT_SINK), quantile(X, n, 0.75) + SEAT_RISE);
+  if (m >= 2) {
+    let lo = quantile(F, m, 0.75) - SEAT_SINK, hi = quantile(F, m, 0.25) + SEAT_RISE;
+    if (lo > hi) lo = hi = (lo + hi) / 2;
+    const f = e < lo ? lo : e > hi ? hi : e;
+    if (Math.abs(f - e) <= SEAT_FRONT) e = f;
+  }
+  return e;
+}
+function quantile(S, n, q) {   // of the first n values of a sorted array
+  const p = (n - 1) * q, i = Math.floor(p), j = i + 1 < n ? i + 1 : i;
+  return S[i] + (S[j] - S[i]) * (p - i);
+}
+function setBoxY(geo, y0, y1) {
+  const b = geo.boundingBox;
+  if (!b || !(y0 <= y1)) return;
+  b.min.y = y0; b.max.y = y1; b.getBoundingSphere(geo.boundingSphere);
+}
+let PLAIN_P = 0;   // repeat of the plain wall texture (js/meshers.js)
 // the unlit inside of a way cut through a building (see _line)
 let _liner = null;
 function linerMaterial() { return _liner || (_liner = new THREE.MeshBasicMaterial({ color: 0x5a5d62 })); }
