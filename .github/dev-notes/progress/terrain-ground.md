@@ -142,6 +142,9 @@ Correctness
   1.7 / 15.1 / 20.6 %; 高尾山口 7.8 / 32.2 / 49.4 % → 0.9 / 7.0 / 8.2 %; 多摩センター 2.1 / 17.6 / 22.9 % → 0.8 / 6.0 / 7.8 %;
   道玄坂 1.7 / 9.1 / 12 % → 1.0 / 4.4 / 3.1 %; 神楽坂 1.5 / 9.4 → 0.9 / 4.2 (3.3 %); 九段 1.1 / 6.2 → 0.8 / 3.0 (0.9 %);
   東京駅 0.2 / 0.9 → 0.2 / 0.8.
+- Camera (`t_cam.js`): 29,160 poses (25 spots × 2 zooms × 5 pitches × 36 yaws at 奥多摩, 高尾山口, 道玄坂, 御茶ノ水; slopes up to
+  170 %): camera ≥ 0.35 m above the ground in all, line of sight to the player ≥ 0.21 m above the ground in all (with 6 samples
+  along the boom, 3 poses at 御茶ノ水 had the line 12 cm under a crest → `_over` now samples every 0.33 m).
 - Walking: 道玄坂 keyboard 627.5 m, +20.12 m (15.67 → 35.80), player off the surface ≤ 1.2 cm (eased kerb), camera clearance
   ≥ 2.74 m; 神楽坂 CDP touch joystick 443.8 m, +6.48 m, off ≤ 0.7 cm, clearance ≥ 2.55 m. 0 errors.
 - Elevation host (final policy): HTTP 500 at 神楽坂 → walkable after 9.4 s on the level fallback, `world.status.failed` false;
@@ -222,6 +225,7 @@ Run with `NODE_USE_ENV_PROXY=1 NODE_PATH=$(npm root -g) node <tool>`; harness `/
 - `t_misc.js heights|buildings`, `t_cross.js <places>` (cross-fall, surface vs data), `t_kerb.js`, `t_bridge.js`, `t_seat.js`.
 - `t_walk.js <from> <to> <seconds> [--mobile]` — walks along major roads (keyboard or CDP touch joystick).
 - `t_matrix.js --dev mobile,desktop --q low,mid,high --places … --plateau 0` — boot matrix, one JSON line per boot.
+- `t_cam.js <places>` (camera and line of sight against the terrain at every yaw / pitch / zoom).
 - `t_foot.js <place> <gx,gy>` (footings around one cell from five sides), `t_swap.js <place> abort|500` (player / camera in every
   frame while cells are rebuilt), `t_storm.js <place> <mode> <ms>` (log of every rebuild and tile arrival).
 - `t_travel.js [--mobile] [--laps n] [--demdown n]`, `t_dem.js <place> abort|500|hang [recoverMs]`, `t_demkm.js <places>`.

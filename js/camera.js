@@ -93,7 +93,8 @@ export class FollowCamera {
     if (!w || typeof w.terrainY !== 'function') return this._py - PIVOT_H + CAM_MIN_Y;
     let need = -Infinity;
     try {
-      const n = d > 6 ? 6 : d > 2.5 ? 4 : 2;
+      // (a sample every third of a metre: with TERRAIN_CLEAR, no crest between two samples reaches the line on slopes up to 180 %)
+      const n = Math.max(2, Math.min(48, Math.ceil(d * 3)));
       for (let i = 1; i <= n; i++) {
         const f = i / n, g = w.terrainY(this._px - dx * d * f, this._pz - dz * d * f) + (i === n ? CAM_MIN_Y : TERRAIN_CLEAR);
         // the line pivot → camera passes at pivot + f · (camera − pivot) over this sample
