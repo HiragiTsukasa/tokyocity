@@ -879,7 +879,7 @@ function fillOutline(g, ring, ys, ox, oz, put) {
     sum += Math.abs((TS[b] - TS[a]) * (TS[c + 1] - TS[a + 1]) - (TS[c] - TS[a]) * (TS[b + 1] - TS[a + 1]));
   }
   area = Math.abs(area);
-  if (Math.abs(sum - area) <= 0.5 + 0.002 * area) {
+  if (Math.abs(sum - area) <= 0.01 + 1e-6 * area) {
     const base = g.nv;
     for (let i = 0; i < n; i++) put(TS[i * 2], TS[i * 2 + 1], ys ? ys[i] : 0);
     for (let i = 0; i < tris.length; i += 3) {
@@ -907,6 +907,32 @@ function fillOutline(g, ring, ys, ox, oz, put) {
       const a = X[k], b = X[k + 1], v0 = put(a[1], z0 - pad, a[3]), v1 = put(a[2], z1 + pad, a[4]), v2 = put(b[2], z1 + pad, b[4]), v3 = put(b[1], z0 - pad, b[3]);
       g.quad(v0, v1, v2, v3);
     }
+  }
+}
+// A narrow strip all around a sheet of water, under the banks. The outlines of two bodies, and those of one body in two map
+// tiles, meet only to about half a metre, and at a corner the opening in the ground can be a little wider than the water.
+const HEM = 0.45;
+function waterHem(g, ring, ys, ox, oz, put) {
+  const n = ring.length >> 1, E = [], V = [];
+  let area = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2], az = ring[j * 2 + 1], dx = ring[i * 2] - ax, dz = ring[i * 2 + 1] - az, l = Math.sqrt(dx * dx + dz * dz);
+    area += ax * ring[i * 2 + 1] - ring[i * 2] * az;
+    if (l > 1e-4) E.push([j, dz / l, -dx / l]);
+  }
+  if (E.length < 3) return;
+  const s = area > 0 ? HEM : -HEM;
+  for (let k = 0, m = E.length; k < m; k++) {
+    const [i, bx, bz] = E[k], [, ax, az] = E[(k + m - 1) % m];
+    let mx = ax + bx, mz = az + bz;
+    const l = Math.sqrt(mx * mx + mz * mz);
+    if (l > 0.02) { const f = 1 / l / Math.max(0.5, l / 2); mx *= f; mz *= f; } else { mx = bx; mz = bz; }
+    const x = ring[i * 2] - ox, z = ring[i * 2 + 1] - oz, y = ys[i];
+    V.push(put(x, z, y), put(x + mx * s, z + mz * s, y));
+  }
+  for (let k = 0, m = E.length; k < m; k++) {
+    const q = (k + 1) % m, a = V[k * 2], a1 = V[k * 2 + 1], b = V[q * 2], b1 = V[q * 2 + 1];
+    if (s > 0) { g.tri(a, b, b1); g.tri(a, b1, a1); } else { g.tri(b, a, a1); g.tri(b, a1, b1); }
   }
 }
 // convex outline [x, z, …] with a height at every corner, kept to a rectangle
@@ -1424,7 +1450,7 @@ function buildWater(g, cell) {
   // (kept in lr: 50 × the tangent of the angle at which the far bank is seen from the middle of the water)
   const put = (k) => (x, z, y) => { g.rk = Math.max(0, Math.min(255, Math.round(50 * (lat.heightAt(x + ox, z + oz) - y) / Math.max(4, k.width * 0.6)))); const i = g.v(x, y, z, 0, 1, 0, k.c[0], k.c[1], k.c[2]); g.rk = 0; return i; };
   g.use(C.ground); g.av = null;
-  for (const s of O.surf) fillOutline(g, s.ring, s.y, ox, oz, put(look(s.b)));
+  for (const s of O.surf) { const f = put(look(s.b)); fillOutline(g, s.ring, s.y, ox, oz, f); waterHem(g, s.ring, s.y, ox, oz, f); }
   for (const q of O.quads) {
     const P = clipRect(q.p, q.y, cell.x0, cell.z0, cell.x1, cell.z1), f = put(look(q.b));
     if (!P) continue;
@@ -1583,6 +1609,27 @@ function buildStep(g, S, cell) {
     s += l;
   }
 }
+// The rim of a pool or a fountain basin (profile from shoreLine): a low kerb all around, higher where the ground lies below the water
+const KERB_W = 0.3;
+function poolRim(g, cell) {
+  const ox = cell.ox, oz = cell.oz, c = C.poolWall, k = C.coping, top = (i) => Math.max(BY[i] + 0.1, BW[i] + 0.12);
+  for (let i = 1; i < BN; i++) {
+    if (BK[i]) continue;
+    const a = i - 1, ex = BX[i] - BX[a], ez = BZ[i] - BZ[a], l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 1e-5) continue;
+    const nx = -ez / l, nz = ex / l, ya = top(a), yb = top(i);
+    const quad = (col, f, o0, h0, h1, o1, h2, h3, mx, my, mz) => {
+      const b = g.nv;
+      g.use(col);
+      for (const [q, o, y] of [[a, o0, h0], [i, o0, h1], [i, o1, h2], [a, o1, h3]]) g.v(BX[q] + BMX[q] * o - ox, y, BZ[q] + BMZ[q] * o - oz, mx, my, mz, col[0] * f, col[1] * f, col[2] * f);
+      g.tri(b, b + 1, b + 2); g.tri(b, b + 2, b + 3);
+    };
+    quad(c, 1, 0, BW[a] - 0.6, BW[i] - 0.6, 0, yb, ya, nx, 0, nz);                        // towards the water
+    quad(k, 1, 0, ya, yb, KERB_W, yb, ya, 0, 1, 0);                                        // its top
+    quad(k, 0.85, KERB_W, ya, yb, KERB_W, BY[i] - 0.5, BY[a] - 0.5, -nx, 0, -nz);          // towards the land
+  }
+}
+const TURN = 0.4;
 function buildShore(g, S, cell) {
   if (S.face === FACE.WEIR) { buildStep(g, S, cell); return; }
   shoreLine(S, cell);
@@ -1592,6 +1639,7 @@ function buildShore(g, S, cell) {
     const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : F === FACE.ROCK ? C.bankRock : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
     const rim = F === FACE.STONE, out = rim ? FRONT : 0;
     if (rim) rimLine(S, cell);
+    if (F === FACE.POOL) { poolRim(g, cell); return; }
     bankTop(g, cell, c, laid, rim);
     g.use(c);
     for (let i = 1; i < BN; i++) {
@@ -1608,6 +1656,21 @@ function buildShore(g, S, cell) {
         }
       }
       for (let q = 0; q < 3; q++) { const t0 = base + q, b0 = t0 + 1, t1 = t0 + 4, b1 = t0 + 5; g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
+    }
+    // At its ends it turns into the land: the same shore in the next map tile, or the wall of another body of water, begins
+    // up to a hand's breadth to the side of it.
+    if (BN > 1 && Math.abs(BX[0] - BX[BN - 1]) + Math.abs(BZ[0] - BZ[BN - 1]) > 0.02) for (let k = 0; k < BN; k++) {
+      const first = !k || BK[k] === 1, last = k + 1 === BN || BK[k + 1] === 1;
+      if (first === last) continue;
+      const w = BW[k], top = Math.max(rim ? BT[k] : BY[k], w + 0.05) - 0.02, ax = BX[k] - BMX[k] * out - ox, az = BZ[k] - BMZ[k] * out - oz, bx = BX[k] + BMX[k] * TURN - ox, bz = BZ[k] + BMZ[k] * TURN - oz;
+      for (let e = 0; e < 2; e++) {
+        const s = e ? 1 : -1, nx = BMZ[k] * s, nz = -BMX[k] * s, base = g.nv, u = Math.floor(BS[k] / WALLP), v0 = Math.ceil(top / WALLP);
+        for (const [x, z, y, f, a] of [[ax, az, top, 0, 0], [bx, bz, top, 0, TURN], [bx, bz, w - 0.6, 3, TURN], [ax, az, w - 0.6, 3, 0]]) {
+          const v = g.v(x, y, z, nx, 0, nz, c[0] * ROWF[f][0], c[1] * ROWF[f][1], c[2] * ROWF[f][2]);
+          if (laid) g.uv(v, (BS[k] + a) / WALLP - u, v0 - y / WALLP);
+        }
+        if (e) { g.tri(base, base + 2, base + 1); g.tri(base, base + 3, base + 2); } else { g.tri(base, base + 1, base + 2); g.tri(base, base + 2, base + 3); }
+      }
     }
     return;
   }

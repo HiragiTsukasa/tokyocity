@@ -522,7 +522,15 @@ function processTile(buf, tx, ty) {
   // Joins the islands of a body to its outer ring by seams (out and back along the same line), so that one ring says it
   // all: it can be cut at cell borders and triangulated like any other.
   function seamRing(outer, holes) {
-    var ring = outer.slice(), hs = [], q, k;
+    var ring = outer.slice(), hs = [], q, k, sg = 0;
+    for (q = 0, k = ring.length - 2; q < ring.length; k = q, q += 2) sg += ring[k] * ring[q + 1] - ring[q] * ring[k + 1];
+    // does the line from corner i of the ring to (x, z) start out into its inside?
+    var inward = function (i, x, z) {
+      var n = ring.length >> 1, a = (i + n - 1) % n, b = (i + 1) % n, cx = ring[i * 2], cz = ring[i * 2 + 1], s = sg > 0 ? 1 : -1;
+      var ax = cx - ring[a * 2], az = cz - ring[a * 2 + 1], bx = ring[b * 2] - cx, bz = ring[b * 2 + 1] - cz, dx = x - cx, dz = z - cz;
+      var u = s * (ax * dz - az * dx) > 0, v = s * (bx * dz - bz * dx) > 0;
+      return s * (ax * bz - az * bx) > 0 ? u && v : u || v;
+    };
     for (q = 0; q < holes.length; q++) {
       var h = holes[q], best = 0;
       for (k = 1; k < h.length >> 1; k++) if (h[k * 2] > h[best * 2]) best = k;
@@ -547,6 +555,8 @@ function processTile(buf, tx, ty) {
         var tn = Math.abs(z - mz) / (x - mx + 1e-9);
         if (tn < tan || (tn === tan && x < ring[pick * 2])) { tan = tn; pick = i; }
       }
+      // (a corner at which a seam ends already comes more than once: the one between whose edges the new seam lies)
+      for (i = 0; i < n; i++) if (ring[i * 2] === ring[pick * 2] && ring[i * 2 + 1] === ring[pick * 2 + 1] && inward(i, mx, mz)) { pick = i; break; }
       var out = ring.slice(0, pick * 2 + 2);
       for (k = 0; k <= hn; k++) { var o = ((hs[q].m + k) % hn) * 2; out.push(H[o], H[o + 1]); }
       for (k = pick * 2; k < ring.length; k++) out.push(ring[k]);
@@ -685,6 +695,19 @@ function processTile(buf, tx, ty) {
     }
     for (k = 0; k < meet.length; k += 4) bodies[meet[k]].keys.push(meet[k + 2], meet[k + 3], meet[k + 1]);
     for (b = 0; b < bodies.length; b++) bodies[b].grp = find(b);
+    // where two bodies meet, the corners at which their shores end can lie half a metre apart: they end in one point then
+    var ends = [], SNAP = 0.8;
+    for (k = 0; k < shore.length; k++) if (!shore[k].closed && bodies[shore[k].b].cls !== 3 && shore[k].p.length >= 4) ends.push({ r: shore[k], o: 0, d: SNAP, e: null }, { r: shore[k], o: shore[k].p.length - 2, d: SNAP, e: null });
+    for (k = 0; k < ends.length; k++) for (i = k + 1; i < ends.length; i++) {
+      var ea = ends[k], eb = ends[i], el = Math.sqrt(Math.pow(ea.r.p[ea.o] - eb.r.p[eb.o], 2) + Math.pow(ea.r.p[ea.o + 1] - eb.r.p[eb.o + 1], 2));
+      if (el >= SNAP || (ea.r === eb.r && ea.r.p.length < 8)) continue;
+      if (el < ea.d) { ea.d = el; ea.e = eb; }
+      if (el < eb.d) { eb.d = el; eb.e = ea; }
+    }
+    for (k = 0; k < ends.length; k++) if (ends[k].e && ends[k].e.e === ends[k] && ends[k].d > 1e-3) {
+      var e0 = ends[k], e1 = e0.e, sx = (e0.r.p[e0.o] + e1.r.p[e1.o]) / 2, sz = (e0.r.p[e0.o + 1] + e1.r.p[e1.o + 1]) / 2;
+      e0.r.p[e0.o] = e1.r.p[e1.o] = sx; e0.r.p[e0.o + 1] = e1.r.p[e1.o + 1] = sz; e0.e = e1.e = null;
+    }
     for (k = 0; k < shore.length; k++) {
       if (bodies[shore[k].b].cls === 3) continue;
       for (i = 0; i + 3 < shore[k].p.length; i += 2) shoreGrid.add(shore[k].p[i], shore[k].p[i + 1], shore[k].p[i + 2], shore[k].p[i + 3], k);

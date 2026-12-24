@@ -59,7 +59,7 @@ const DEM_WAIT = 7000;     // a cell waits this long (ms) for elevation tiles th
 const BED_FLAT = 8, BED_BLEND = 8, BED_STEP = 4;   // road beds (m): level this far beyond the road's edge, blended back to the terrain over the next stretch; spacing of the profile samples
 const TRACK_FLAT = 11, TRACK_BLEND = 6;      // the ground beside a track goes on at its level this far beyond the bed, and returns to the terrain over the next stretch (m) …
 const RAIL_HW = 1.9;                         // half the width of a track bed (js/tileworker.js: W_RAIL)
-const TRACK_REACH = 8;                       // tracks this far beyond a cell matter to the beds in it (m)
+const TRACK_REACH = 14;                      // tracks this far beyond a cell matter to the beds in it (m; js/beds.js: REACH)
 const TRACK_NEAR = 0.35, TRACK_FAR = 1.1;    // … where it lies nearly at that level anyway; from this difference on it is left as it is (js/tracks.js: beds)
 const SHOULDER = 4.5;       // … beside water it is level only this far (just enough for a level road on a surface whose nodes are 7.8 m apart)
 const CAP = 11.2;           // … before a bridge it goes on this far beyond the end of the road on the ground (the diagonal of a square), so that the two meet level

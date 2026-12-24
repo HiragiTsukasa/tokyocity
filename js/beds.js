@@ -38,6 +38,7 @@ const BESIDE = 7.2;           // tracks this close to each other share the groun
 const SAME = 0.5;             // … as one bed if their levels differ by no more than this
 const HIGH = 1.2;             // beside a side that rises higher than this the fence stands on top of it (m)
 const SHORE = 0.6;            // ground left between an opening and a shore (m)
+const HEM = 0.35;             // how far a side goes on under the ground around it (m)
 const OFFEDGE = 0.12;         // the fence stands this far from the edge (m)
 const PLAT = 0.156;           // js/world.js: Y_PLATFORM
 const G = 16;                 // squares of the look-up grids (m)
@@ -120,7 +121,7 @@ export function* trackBeds(cell, o) {
   const X0 = cell.x0, X1 = cell.x1, Z0 = cell.z0, Z1 = cell.z1, inside = (x, z) => x >= X0 - 1e-6 && x <= X1 + 1e-6 && z >= Z0 - 1e-6 && z <= Z1 + 1e-6;
   const quads = [], walls = [], lines = new Map(), plates = new Map();
   let count = 0;
-  for (const r of rails) { R.push(sections(r)); if ((++count & 7) === 0) yield; }
+  for (const r of rails) { const S = sections(r); S.i = R.length; R.push(S); if ((++count & 7) === 0) yield; }
   R.forEach((S, i) => { const P = S.P, p = P.p; for (let q = 0; q + 1 < P.n; q++) { const ax = p[q * 2], az = p[q * 2 + 1], bx = p[q * 2 + 2], bz = p[q * 2 + 3]; tg.add(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), { i, q, ax, az, ex: bx - ax, ez: bz - az }); } });
   for (const w of ways) { const p = w.pts, h = w.half; for (let q = 0; q + 3 < p.length; q += 2) wg.add(Math.min(p[q], p[q + 2]) - h, Math.min(p[q + 1], p[q + 3]) - h, Math.max(p[q], p[q + 2]) + h, Math.max(p[q + 1], p[q + 3]) + h, { ax: p[q], az: p[q + 1], ex: p[q + 2] - p[q], ez: p[q + 3] - p[q + 1], h, x: w.x, c: w.road || 0 }); }
   plats.forEach((r, i) => pg.ring(r, { r, i }));
@@ -276,6 +277,22 @@ export function* trackBeds(cell, o) {
     return !(onWay(x, z) || platAt(x, z) >= 0 || watery(x, z) || (!end && house(x, z)));
   };
   // … at the most: half way to the track beside it, not over the border of the cell
+  // (a track further away: the ground between the two belongs to the nearer one)
+  const shared = (S, j, e, to) => {
+    const g = e ? -1 : 1, rx = S.vx[j] * g, rz = S.vz[j] * g, x = S.x[j], z = S.z[j], i = S.i, qx = x + rx * to, qz = z + rz * to;
+    let max = to;
+    tg.near(Math.min(x, qx - to), Math.min(z, qz - to), Math.max(x, qx + to), Math.max(z, qz + to), (s) => {
+      if (s.i === i) return;
+      const near = (t) => toSeg(s, x + rx * t, z + rz * t) < t - Math.max(0.4, t * 0.06);
+      if (!near(max)) return;
+      const Q = R[s.i];
+      if (Q.P.y[s.q] > S.y[j] + 2 && Q.r.up((Q.P.s[s.q] + Q.P.s[s.q + 1]) / 2)) return;       // (on a bridge above)
+      let a = S.wi[e][j], b = max;
+      for (let q = 0; q < 6; q++) { const m = (a + b) / 2; if (near(m)) b = m; else a = m; }
+      max = a;
+    });
+    return max;
+  };
   const most = (S, j, e) => {
     const g = e ? -1 : 1, rx = S.vx[j] * g, rz = S.vz[j] * g;
     let max = S.other[e][j] >= 0 ? Math.max(S.wi[e][j], S.gap[e][j] / 2) : S.wi[e][j] + REACH;
@@ -294,6 +311,7 @@ export function* trackBeds(cell, o) {
         if (!inside(ix, iz)) continue;
         here[j] = 1; lim[j] = most(S, j, e);
         if (ty[j] === 2) { wo[j] = Math.max(wi[j], lim[j]); continue; }
+        if (S.other[e][j] < 0 && lim[j] > wi[j]) lim[j] = Math.max(wi[j], shared(S, j, e, lim[j]));
         const end = (j === 0 || j === n - 1) && S.cut[j ? 1 : 0] === 1;
         let t = wi[j];
         for (;;) {
@@ -358,7 +376,7 @@ export function* trackBeds(cell, o) {
       if (!S.on[j]) continue;
       for (let e = 0; e < 2; e++) {
         const i0 = at(S, j, e, S.wi[e][j]), i1 = at(S, j + 1, e, S.wi[e][j + 1]), mid = mix(i0, i1, 0.5);
-        if (!inside(mid[0], mid[1])) continue;
+        if (!inside(mid[0], mid[1]) && !(S.wo[e][j] > S.wi[e][j] + 0.01) && !(S.wo[e][j + 1] > S.wi[e][j + 1] + 0.01)) continue;   // (the cell beside draws it)
         const o0 = at(S, j, e, S.wo[e][j]), o1 = at(S, j + 1, e, S.wo[e][j + 1]), y0 = S.ye[e][j], y1 = S.ye[e][j + 1], t0 = S.ty[e][j], t1 = S.ty[e][j + 1];
         let nx = i1[1] - i0[1], nz = i0[0] - i1[0]; const nl = Math.sqrt(nx * nx + nz * nz) || 1; nx /= nl; nz /= nl; if (e) { nx = -nx; nz = -nz; }     // away from the track
         const both = (t0 === 1 || t0 === 2) && (t1 === 1 || t1 === 2) && S.other[e][j] === S.other[e][j + 1], B = both ? R[S.other[e][j]] : null, sure = !!B && S.r.own && B.r.own && onAt(B, (S.so[e][j] + S.so[e][j + 1]) / 2);
@@ -375,7 +393,7 @@ export function* trackBeds(cell, o) {
           if (up && yo < yi) yo = yi;                 // (a bridge: nothing goes down from its side)
           const d = yo - yi, rest = wallOf(Math.abs(d), w, d > 0 ? S.rest[e][j] + (S.rest[e][j + 1] - S.rest[e][j]) * t : S.none[e][j] && S.none[e][j + 1] ? 0 : -d - S.fall[e][j] - (S.fall[e][j + 1] - S.fall[e][j]) * t, !t0 && !t1);
           // the profile here: edge of the bed, bend, outer end (a step between two beds is drawn once, from the lower one)
-          const f = { t, I, O, yi, yo, w, yb: d > 0 ? yi + rest : yo + rest, cut: d > 0, skip: !!b && d <= 0 };
+          const f = { t, I, O, yi, yo, w, yb: d > 0 ? yi + rest : yo + rest, cut: d > 0, skip: !!b && d <= 0 && w < 0.3, out: !b && !D };
           rise = Math.max(rise, b || D ? 0 : d);
           if (pf && !(pf.skip && f.skip)) {
             const a = pf, sa = s0 + sl * a.t, sb = s0 + sl * f.t;
@@ -384,6 +402,12 @@ export function* trackBeds(cell, o) {
             wall(a.I, a.yi, wa, f.I, f.yi, wb, -nx, -nz, sa, sb, WALL);
             if (a.w > 0.02 || f.w > 0.02) quad(a.I, wa, f.I, wb, f.O, eb, a.O, ea, Math.max(a.w, f.w) > 1.1 ? GRASS : LEDGE);
             wall(a.O, a.yo, ea, f.O, f.yo, eb, nx, nz, sa, sb, WALL);
+            // (a narrow strip goes on under the ground: where that ends in a point between two openings its edge is not sharp)
+            if (a.out && f.out) {
+              const A = [a.O[0] + nx * HEM, a.O[1] + nz * HEM], F = [f.O[0] + nx * HEM, f.O[1] + nz * HEM];
+              quad(a.O, a.yo - 0.03, f.O, f.yo - 0.03, F, outer(F[0], F[1]) - 0.03, A, outer(A[0], A[1]) - 0.03, Math.max(a.w, f.w) > 1.1 ? GRASS : LEDGE);
+              quads[quads.length - 1].hem = true;
+            }
           }
           pf = f;
         }
@@ -626,7 +650,7 @@ export function bedAt(B, x, z) {
   let g = B.grid;
   if (!g) {
     g = B.grid = new Grid();
-    for (const q of B.quads) g.ring(q.p, q);
+    for (const q of B.quads) if (!q.hem) g.ring(q.p, q);
     for (const D of B.plates.values()) g.ring(D.ring, D);
   }
   const l = g.at(x, z);
