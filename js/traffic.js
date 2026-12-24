@@ -689,7 +689,7 @@ export class Traffic {
     if (dt > 0.1) dt = 0.1;
     this._time += dt; this._tick = (this._tick + 1) & 1023;
     const G = this.G, pl = G.player, cam = G.camera;
-    if (pl && pl.pos) { this._px = pl.pos.x; this._py = pl.pos.y; this._pz = pl.pos.z; }
+    if (pl && pl.pos) { this._px = pl.pos.x; this._py = pl.groundY || 0; this._pz = pl.pos.z; }
     else if (cam) { this._px = cam.position.x; this._py = cam.position.y - 1.6; this._pz = cam.position.z; }
     if (cam && cam.matrixWorld) {
       const e = cam.matrixWorld.elements, fx = -e[8], fz = -e[10], l = Math.hypot(fx, fz);
