@@ -903,7 +903,8 @@ export class World {
     cell.demY = cell.deckY = cell.beyond = cell.tw = null;      // (they answer from the scratch window of this build)
     // a rebuilt cell replaces the standing one in the same step: nobody sees a hole or a cell without its surface
     const old = this.cells.get(cell.key);
-    if (old) { this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
+    // (next: what stands or moves on it can tell from that that its cell goes on: js/props.js, js/traffic.js)
+    if (old) { old.next = cell; this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
     this._buildCollision(cell);
     this.cells.set(cell.key, cell);
     this._nDecks += cell.decks.length;
@@ -1539,6 +1540,7 @@ export class World {
     for (let i = 0; i < list.length; i++) {
       const L = B.lines.get(list[i]), rd = cell.roads[i];
       if (!L) continue;
+      rd.line = L;                              // (the whole track at the level at which it is drawn, bridges included: js/traffic.js)
       const put = (a, b, kind, k0, k1) => { if (b - a > 0.05) cell.tracks.push(Object.assign({ rd, kind, k0, k1 }, between(L, a, b))); };
       for (let q = 0; q < L.air.length; q += 2) put(L.air[q], L.air[q + 1], 'air', NaN, NaN);
       // in its ballast (k0, k1: the edge of a carriageway at that end, NaN: none), or let into a carriageway
@@ -1965,7 +1967,7 @@ export class World {
         cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
         bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: a[i + 8] ? S[a[i + 8]] : null, len: a[i + 9],
         swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, elev: yo >= 0 ? d.elevY.subarray(yo, yo + n) : null,
-        di: a[i + 12], s0: a[i + 13], parts: null, ey: null, on: null,   // (parts, ey, on: see _decks)
+        di: a[i + 12], s0: a[i + 13], parts: null, ey: null, on: null, line: null, deckLine: null,   // (parts, ey, on: see _decks; line: see _tracks; deckLine: js/meshers.js)
       });
     }
     a = list(2); i = 0;
@@ -2159,6 +2161,8 @@ export class World {
     S.d = Math.sqrt(best);
     return hit ? S : null;
   }
+  /** Distance to the nearest real shore; Infinity when it is further away than `reach`. */
+  shoreDist(x, z, reach) { const s = this._shoreNear(x, z, reach); return s ? s.d : Infinity; }
   /** Open water at (x, z), with no bridge over it. */
   isWater(x, z) { return this._wetAt(x, z) && !(this._nDecks && this._decksAt(x, z, undefined, 0).top > -Infinity); }
   // on a street, its pavement or a path that lies on the ground there?

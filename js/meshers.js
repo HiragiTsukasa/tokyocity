@@ -1961,6 +1961,7 @@ function deckLine(rd, n, cell) {
 function buildDeck(g, rd, n0, hw, cell) {
   const ox = cell.ox, oz = cell.oz, lat = cell.lat;
   const n = deckLine(rd, n0, cell), ys = DY;
+  rd.deckLine = { pts: DP.slice(0, n * 2), y: DY.slice(0, n) };       // (the road surface as it is drawn, for what drives on it)
   prep(DP, n, ox, oz);
   const TH = 1.1, PW = 0.28, PH = 0.95, ow = hw + PW;
   ribbon(g, n, -hw, hw, 0, C.deckRoad, ys, 0);
