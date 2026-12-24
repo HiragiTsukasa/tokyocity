@@ -1411,7 +1411,7 @@ export class World {
   // (rd.parts, wk.parts), the carried parts seated on the surface where they meet it. The record of a way stays one line,
   // with the height of the deck at each of its points and a flag for each of its pieces.
   * _decks(cell, tile) {
-    const tw = this.hydro.of(tile), lat = cell.lat, seen = new Set();
+    const tw = this.hydro.of(tile), lat = cell.lat, seen = new Set(), W = cell.water, wetAt = (x, z) => { for (let i = 0; i < W.length; i++) if (pointInRing(W[i], x, z)) return true; return false; };
     let n = 0;
     const cut = (rec) => {
       const P = tw.deck(rec.di), parts = tw.cut(rec);
@@ -1425,7 +1425,7 @@ export class World {
       for (const p of rd.parts) {
         if (!p.ey) continue;
         const hw = p.width / 2, out = hw + rd.sidewalk;
-        if (!isTrack(rd)) seatDeck(p, lat, out);        // (a track has its own level on either side of the bridge)
+        if (!isTrack(rd)) seatDeck(p, lat, out, wetAt);  // (a track has its own level on either side of the bridge)
         if (p.of) {                                     // (a footway of a street bridge: level with its pavement, or that very pavement)
           const n = p.ey.length, c = new Float64Array(n);
           for (let i = 1; i < n; i++) c[i] = c[i - 1] + Math.hypot(p.pts[i * 2] - p.pts[i * 2 - 2], p.pts[i * 2 + 1] - p.pts[i * 2 - 1]);
@@ -1459,7 +1459,7 @@ export class World {
     }
     for (const wk of cell.walks) {
       if (wk.di < 0 || !(wk.parts = cut(wk))) continue;
-      for (const p of wk.parts) if (p.ey) seatDeck(p, lat, wk.hw + wk.sw);
+      for (const p of wk.parts) if (p.ey) seatDeck(p, lat, wk.hw + wk.sw, wetAt);
       if ((++n & 7) === 0) yield;
     }
     // (the outline of a bridge whose deck has left the ground: the deck is drawn from its line and width)

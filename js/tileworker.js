@@ -1401,9 +1401,10 @@ function processTile(buf, tx, ty) {
     for (a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i = 0, j = n - 1; i < n; j = i++) walls.add(r[j * 2], r[j * 2 + 1], r[i * 2], r[i * 2 + 1], a);
     for (a = 0; a < shore.length; a++) {
       if (bodies[shore[a].b].cls !== 0 || bodies[shore[a].b].moat) continue;
-      var p = shore[a].p, m = p.length >> 1, cum = cumLen(p, m), L = cum[m - 1], cnt = Math.max(1, Math.round(L / STEP)), from = -1, last = -1, seg = 0;
-      for (k = 0; k <= cnt; k++) {
-        var s = L * k / cnt, ok = false, block = false;
+      var p = shore[a].p, m = p.length >> 1, cum = cumLen(p, m), L = cum[m - 1], cnt = Math.max(1, Math.round(L / STEP)), from = -1, last = -1, start = false, was = 0;
+      // 0 nobody walks there, 1 a railing, 2 a bridge
+      var probe = function (s) {
+        var seg = 0, ok = false, block = false;
         while (seg < m - 2 && cum[seg + 1] < s) seg++;
         var ax = p[seg * 2], az = p[seg * 2 + 1], ex = p[seg * 2 + 2] - ax, ez = p[seg * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez) || 1, f = (s - cum[seg]) / l;
         var x = ax + ex * f, z = az + ez * f, nx = ez / l, nz = -ex / l, best = SIDE + 8, qx = 0, qz = 0;
@@ -1421,11 +1422,20 @@ function processTile(buf, tx, ty) {
           var S = walls.s;
           if (ok && segHit(x + nx * 0.05, z + nz * 0.05, qx, qz, S[o], S[o + 1], S[o + 2], S[o + 3]) >= 0) ok = false;
         });
-        if (ok && !block) { if (from < 0) from = s; last = s; }
-        if (from >= 0 && (block || k === cnt || (!ok && s - last > 5))) {
-          if (last - from > 4) { var run = sliceLine(p, cum, m, from, last); run.run = a; rails.push(run); }
+        return block ? 2 : ok ? 1 : 0;
+      };
+      // where the bridge begins between u (off it) and v (on it)
+      var edge = function (u, v) { for (var i = 0; i < 4; i++) { var c = (u + v) / 2; if (probe(c) === 2) v = c; else u = c; } return u; };
+      for (k = 0; k <= cnt; k++) {
+        var s = L * k / cnt, on = probe(s), end = on === 2;
+        if (on === 1) { if (from < 0) { start = was === 2; from = start ? edge(s, s - L / cnt) : s; } last = s; }
+        if (end && was === 1) last = edge(last, s);
+        if (from >= 0 && (end || k === cnt || (!on && s - last > 5))) {
+          end = end && was === 1;                          // (between two bridges side by side there is none)
+          if (last - from > (start && end ? 6 : start || end ? 1.5 : 4)) { var run = sliceLine(p, cum, m, from, last); run.run = a; rails.push(run); }
           from = -1;
         }
+        was = on;
       }
     }
   })();

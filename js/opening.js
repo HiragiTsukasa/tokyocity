@@ -26,7 +26,8 @@ let D2 = null, ROW = null, XS = new Float64Array(4096), XN = null, HIT = new Int
  * The mask of one cell. o: { rings: [[x, z, …]…], quads: [{ p: 4 corners }…], edges: [{ p, n }…] } in world coordinates,
  * rect: { x0, z0, x1, z1 } of the cell. Returns { data, open, land, loose }: data = one byte per point, row by row from the
  * north-west corner: 128 + 127 · distance / CUT_RANGE; open = Q × Q squares, 1 where no land is left; land: is there any;
- * loose: how many points lay at an edge of the outlines that `edges` does not know (0 as a rule).
+ * loose: how many points lay at an edge of the outlines that `edges` does not know (0 as a rule). o.also(put): marks further
+ * points (column, row) as open, where the edge need not be true because something covers it.
  */
 export function cutMask(o, rect) {
   if (!D2) { D2 = new Float32Array(S * S).fill(R * R); ROW = new Int32Array(S + 1); XN = new Int32Array(S); }
@@ -69,6 +70,7 @@ export function cutMask(o, rect) {
     if (i < N && (u > 127) !== (data[q + 1] > 127)) pair(q, q + 1);
     if (j < N && (u > 127) !== (data[q + S] > 127)) pair(q, q + S);
   }
+  if (o.also) o.also((i, j) => { data[j * S + i] = 0; });
   const open = new Uint8Array(Q * Q), step = N / Q;
   let land = false;
   for (let b = 0; b < Q; b++) for (let a = 0; a < Q; a++) {

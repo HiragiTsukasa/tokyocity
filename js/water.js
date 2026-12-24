@@ -1020,8 +1020,10 @@ class TileWater {
     }
     if (T) T.open = had;
     if (!rail) for (let e = 0; e < 2; e++) {
-      if (B && B.e[e ? m : 0] >= 0) continue;
-      const q = this.w.node[D[o + 2 + e] * NODE + 2] === 0 ? this.abut(D[o + 2 + e]) : null, i = e ? m : 0;
+      const N = this.w.node, k = D[o + 2 + e] * NODE, i = e ? m : 0;
+      if (N[k + 2] === 0 && (N[k + 3] & 1)) wet[i] = 0;     // (a way goes on there on the ground: this end stands on the bank)
+      if (B && B.e[i] >= 0) continue;
+      const q = N[k + 2] === 0 ? this.abut(D[o + 2 + e]) : null;
       if (!q) continue;
       if (!q.final) { fin[i] = 0; final = false; }
       if (q.y > h[i]) h[i] = g[i] = q.y;
@@ -1180,8 +1182,9 @@ class TileWater {
       return false;
     };
     up0 = fix(0, n0, true); up1 = fix(n - 1, n1, false);
-    if (tie[0] && (wet[0] || h[0] - g[0] > RAISED)) up0 = true;                    // (it ends in the middle of the bridge)
-    if (tie[n - 1] && (wet[n - 1] || h[n - 1] - g[n - 1] > RAISED)) up1 = true;
+    const bank = (node) => N[node * NODE + 2] === 0 && !!(N[node * NODE + 3] & 1);      // (a way goes on there on the ground)
+    if (tie[0] && !bank(n0) && (wet[0] || h[0] - g[0] > RAISED)) up0 = true;       // (it ends in the middle of the bridge)
+    if (tie[n - 1] && !bank(n1) && (wet[n - 1] || h[n - 1] - g[n - 1] > RAISED)) up1 = true;
     const pull = (a, b) => {
       for (let i = a; i <= b; i++) y[i] = sup[i] ? h[i] : -Infinity;
       for (let i = a; i < b; i++) {
@@ -1321,7 +1324,8 @@ class TileWater {
         // on dry ground close enough that the deck can stay above the drawn surface (the same places for a street and its
         // pavements), closer where it meets the ground
         const A = P.spans[span], Z = P.spans[span + 1];
-        for (let v = Math.floor(a / 2) * 2 + 2; v < b - 0.01; v += 2) if ((v % 6 === 0 || v - A < 8 || Z - v < 8) && !isWet(v)) at.push(v);
+        for (const v of [A + 0.6, A + 1.2, Z - 1.2, Z - 0.6]) if (v > a + 0.05 && v < b - 0.05) at.push(v);
+        for (let v = Math.floor(a / 2) * 2 + 2; v < b - 0.01; v += 2) if (v - A < 8 || Z - v < 8 || (v % 6 === 0 && !isWet(v)) || W.some((w) => Math.abs(v - w) < 6)) at.push(v);
       }
       at.push(b); at.sort((x, y) => x - y);
       let k = 0, last = a;
@@ -1364,9 +1368,10 @@ class TileWater {
 /**
  * Seats a deck part (see cut) on the drawn surface `lat` of its cell: where it meets the ground it starts at that very
  * height (the highest across its width, but for a bank beside it), and over land it never sinks into it. half: reach of the
- * deck to either side of its reference line.
+ * deck to either side of its reference line; wetAt(x, z): is that open water? (An edge of the water that runs askew leaves
+ * land under one side of the deck where its line is over the water already.)
  */
-export function seatDeck(rd, lat, half) {
+export function seatDeck(rd, lat, half, wetAt) {
   const p = rd.pts, n = p.length >> 1, y = rd.ey, c = new Float64Array(n);
   for (let i = 1; i < n; i++) { const dx = p[i * 2] - p[i * 2 - 2], dz = p[i * 2 + 1] - p[i * 2 - 1]; c[i] = c[i - 1] + Math.sqrt(dx * dx + dz * dz); }
   const L = c[n - 1], B = Math.min(12 * WS, L) || 1, inside = (x, z) => x >= lat.x0 && x <= lat.x1 && z >= lat.z0 && z <= lat.z1;
@@ -1380,12 +1385,17 @@ export function seatDeck(rd, lat, half) {
   for (let i = 0; i < n; i++) {
     if (d0 && c[i] < B) y[i] += d0 * (1 - c[i] / B);
     if (d1 && L - c[i] < B) y[i] += d1 * (1 - (L - c[i]) / B);
-    if (rd.wet[i]) continue;
-    const x = p[i * 2], z = p[i * 2 + 1];
-    let g = lat.heightAt(x, z);
+    const x = p[i * 2], z = p[i * 2 + 1], wet = rd.wet[i], top = wet ? y[i] + 0.6 : Infinity;
+    if (wet && !wetAt) continue;
+    let g = wet ? -Infinity : lat.heightAt(x, z);
     if (i > 0 && i < n - 1) {                       // (the ends are shared with the next part: the line itself decides there)
       const dx = p[i * 2 + 2] - p[i * 2 - 2], dz = p[i * 2 + 3] - p[i * 2 - 1], l = Math.sqrt(dx * dx + dz * dz) || 1, nx = dz / l * half, nz = -dx / l * half;
-      for (let s = -1; s <= 1; s += 0.5) if (s && inside(x + nx * s, z + nz * s)) g = Math.max(g, lat.heightAt(x + nx * s, z + nz * s));
+      for (let s = -1; s <= 1; s += 0.25) {
+        const a = x + nx * s, b = z + nz * s;
+        if (!s || !inside(a, b) || (wetAt && wetAt(a, b))) continue;
+        const v = lat.heightAt(a, b);
+        if (v > g && v < top) g = v;
+      }
       g += 0.02;
     }
     if (y[i] < g) y[i] = g;

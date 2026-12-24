@@ -620,9 +620,41 @@ function patchCut(mat, soft) {
 }
 // The mask of a cell as { mat, skip }: the material for its ground and roads, and the blocks that are open altogether.
 // Materials of cells that are gone are used again, so the shader is compiled once.
+// The ground under a bridge deck where it comes up to the surface of the deck: near its ends, for a deck is level across and
+// the ground is not. put(i, j): called for such points of the mask (without it: is there one?)
+const UNDER = 0.3;               // … this far inside the outline of the deck (m)
+function underDecks(cell, put) {
+  const n = CUT_SIZE - 1, hx = (cell.x1 - cell.x0) / n, hz = (cell.z1 - cell.z0) / n, lat = cell.lat;
+  for (const d of cell.decks) {
+    if (d.ring || d.rail) continue;
+    const p = d.pts, m = p.length >> 1, w = Math.max(d.l, d.r);
+    let tot = 0, at = 0;
+    for (let i = 0; i + 1 < m; i++) tot += Math.sqrt((p[i * 2 + 2] - p[i * 2]) ** 2 + (p[i * 2 + 3] - p[i * 2 + 1]) ** 2);
+    for (let i = 0; i + 1 < m; i++) {
+      const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez), y0 = d.ey[i], y1 = d.ey[i + 1];
+      if (l < 1e-3) continue;
+      const ux = ex / l, uz = ez / l, sx = Math.abs(uz) * w, sz = Math.abs(ux) * w;
+      const i0 = Math.max(0, Math.ceil((Math.min(ax, ax + ex) - sx - cell.x0) / hx)), i1 = Math.min(n, Math.floor((Math.max(ax, ax + ex) + sx - cell.x0) / hx));
+      const j0 = Math.max(0, Math.ceil((Math.min(az, az + ez) - sz - cell.z0) / hz)), j1 = Math.min(n, Math.floor((Math.max(az, az + ez) + sz - cell.z0) / hz));
+      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+        const x = cell.x0 + k * hx, z = cell.z0 + j * hz, t = (x - ax) * ux + (z - az) * uz, o = (x - ax) * uz - (z - az) * ux;
+        if (t < 0 || t > l || at + t < UNDER || at + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
+        const y = y0 + (y1 - y0) * t / l, g = lat.heightAt(x, z);
+        if (g < y - 0.06 || g > y + 0.5) continue;
+        if (!put) return true;
+        put(k, j);
+      }
+      at += l;
+    }
+  }
+  return false;
+}
+const NOCUT = { rings: [], quads: [], edges: [] };
 function groundCut(cell) {
   const O = cell.opening, B = cell.beds && cell.beds.cut;       // (open water, and what lies along tracks)
-  const m = cutMask(!B ? O : !O ? B : { rings: O.rings.concat(B.rings), quads: O.quads.concat(B.quads), edges: outsideBeds(cell.beds, O.edges).concat(B.edges) }, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
+  const o = Object.assign({}, !B ? O || NOCUT : !O ? B : { rings: O.rings.concat(B.rings), quads: O.quads.concat(B.quads), edges: outsideBeds(cell.beds, O.edges).concat(B.edges) });
+  if (cell.decks.length) o.also = (put) => underDecks(cell, put);
+  const m = cutMask(o, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
   let mat = M.spare.pop();
   if (!mat) {
     mat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -1236,6 +1268,57 @@ function buildBeds(g, cell) {
     face(w, ma, a[3], mb, b[3], C.revet, true);
   }
 }
+// Where a bridge ends and the way goes on in a slightly other direction a wedge stays open between the two on the outer side
+// of the bend: it is filled here, on the ground. p: the deck part, e: which of its ends.
+function buildBend(g, p, e, cell) {
+  const n = p.pts.length >> 1, i = e ? n - 1 : 0, k = e ? n - 2 : 1, x = p.pts[i * 2], z = p.pts[i * 2 + 1], path = p.cls === 'path';
+  let next = null, f = 1, vx = 0, vz = 0;
+  for (const rd of cell.roads) for (const q of rd.parts || [rd]) {
+    if (q === p || q.ey || q.tunnel || q.elev || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
+    const m = q.pts.length >> 1;
+    for (let s = 1; s >= -1; s -= 2) {
+      const a = s > 0 ? 0 : m - 1, b = s > 0 ? 1 : m - 2;
+      if (m < 2 || Math.abs(q.pts[a * 2] - x) > 0.12 || Math.abs(q.pts[a * 2 + 1] - z) > 0.12) continue;
+      if (next) return;                                    // (a junction)
+      next = q; f = s; vx = q.pts[b * 2] - x; vz = q.pts[b * 2 + 1] - z;
+    }
+  }
+  if (!next) return;
+  let ux = x - p.pts[k * 2], uz = z - p.pts[k * 2 + 1];
+  const lu = Math.sqrt(ux * ux + uz * uz), lv = Math.sqrt(vx * vx + vz * vz);
+  if (lu < 1e-3 || lv < 1e-3) return;
+  ux /= lu; uz /= lu; vx /= lv; vz /= lv;
+  const turn = vx * uz - vz * ux;                          // > 0: to the left
+  if (Math.abs(turn) < 0.01 || ux * vx + uz * vz < 0.5) return;
+  const s = turn > 0 ? -1 : 1, own = e ? s : -s, side = s * f, hu = p.width / 2, hv = next.width / 2;
+  const su = p.sidewalk && (p.swSide !== 1 || own > 0) ? p.sidewalk : 0, sv = next.sidewalk && (next.swSide !== 1 || side > 0) ? next.sidewalk : 0;
+  const at = (dx, dz, w) => [x + dz * s * w - cell.ox, z - dx * s * w - cell.oz];
+  const fill = (c, y, P) => {
+    const base = g.nv;
+    g.use(c);
+    for (const q of P) g.v(q[0], y, q[1], 0, 1, 0, c[0], c[1], c[2]);
+    for (let q = 1; q + 1 < P.length; q++) {
+      const a = (P[q][0] - P[0][0]) * (P[q + 1][1] - P[0][1]) - (P[q + 1][0] - P[0][0]) * (P[q][1] - P[0][1]);
+      if (Math.abs(a) < 1e-4) continue;
+      if (a < 0) g.tri(base, base + q, base + q + 1); else g.tri(base, base + q + 1, base + q);
+    }
+  };
+  const a0 = at(ux, uz, hu), a1 = at(vx, vz, hv);
+  fill(path ? pathColour(next, cell) : roadColour(next), path ? Y_PATH : ROAD_Y[next.cls] || 0.03, [[x - cell.ox, z - cell.oz], a0, a1]);
+  if (su || sv) fill(C.sidewalk, Y_SW, [a0, at(ux, uz, hu + su), at(vx, vz, hv + sv), a1]);
+}
+// real surface tag first; untagged hiking paths are earth, untagged footways through woods and parks fine gravel
+function pathColour(rd, cell) {
+  const n = rd.pts.length >> 1, sub = rd.sub;
+  if (cell.areas.length && inArea(cell, rd.pts, n)) return C.pedestrian;    // crossing a paved square: same stone as the square
+  if (rd.surface === 'unpaved') return C.pathSoil;
+  if (rd.surface !== 'paved') {
+    if (sub === 'path' || sub === 'bridleway') return C.pathSoil;
+    if (sub === 'cycleway') return C.cycle;
+    return cell.green.length && inGreen(cell, rd.pts, n) ? C.pathGravel : C.path;
+  }
+  return sub === 'cycleway' ? C.cycle : C.path;
+}
 function buildRoad(g, ge, rd, cell) {
   if (rd.tunnel) return;
   if (rd.parts) {                                          // partly a bridge: each part where it lies
@@ -1247,6 +1330,7 @@ function buildRoad(g, ge, rd, cell) {
       buildRoad(ge, null, whole, cell);
       DECK = null;
       buildSpan(ge, p, cell);
+      if (rd.cls !== 'rail' && rd.cls !== 'transit') for (let e = 0; e < 2; e++) if (p.touch[e]) buildBend(g, p, e, cell);
     }
     return;
   }
@@ -1262,18 +1346,7 @@ function buildRoad(g, ge, rd, cell) {
     if (sub === 'steps') ribbon(g, n, -hw, hw, Y_PATH, C.steps, null, 0, SP, BAND.STEPS * 0.25 + 0.04, BAND.STEPS * 0.25 + 0.21);
     else if (sub === 'pier') ribbon(g, n, -hw, hw, Y_PATH, C.pier, null, 0, SP, BAND.PLANKS * 0.25 + 0.04, BAND.PLANKS * 0.25 + 0.21);
     else if (sub === 'pedestrian') ribbon(g, n, -hw, hw, Y_PATH + 0.004, rd.surface === 'unpaved' ? C.pathGravel : C.pedestrian);
-    else {
-      // real surface tag first; untagged hiking paths are earth, untagged footways through woods and parks fine gravel
-      let c = C.path;
-      if (cell.areas.length && inArea(cell, rd.pts, n)) c = C.pedestrian; // crossing a paved square: same stone as the square
-      else if (rd.surface === 'unpaved') c = C.pathSoil;
-      else if (rd.surface !== 'paved') {
-        if (sub === 'path' || sub === 'bridleway') c = C.pathSoil;
-        else if (sub === 'cycleway') c = C.cycle;
-        else if (cell.green.length && inGreen(cell, rd.pts, n)) c = C.pathGravel;
-      } else if (sub === 'cycleway') c = C.cycle;
-      ribbon(g, n, -hw, hw, Y_PATH, c);
-    }
+    else ribbon(g, n, -hw, hw, Y_PATH, pathColour(rd, cell));
     return;
   }
   const y = ROAD_Y[cls] || 0.03;
@@ -2038,7 +2111,7 @@ export function* buildCellMeshes(cell) {
     return mesh;
   };
   cell.meshes = meshes;   // (set at once so an abandoned build can be disposed of)
-  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = cell.opening || beds ? groundCut(cell) : null, skip = cut && cut.skip;
+  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = cell.opening || beds || (cell.decks.length && underDecks(cell)) ? groundCut(cell) : null, skip = cut && cut.skip;
   if (cut) yield;
 
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
