@@ -282,6 +282,58 @@ export class Player {
     o.rotation.y = Math.PI - this.heading;
   }
 
+  // One short step of the walk from (x, z), feet at height y: where it ends, null when it leads nowhere.
+  _hop(x, z, sx, sz, y) {
+    const w = this.G.world, r = this.radius, nx = x + sx, nz = z + sz;
+    if (!this._worldReady(nx, nz)) return null;
+    let res = null;
+    try {
+      res = w.collide(nx, nz, r, y);
+      // no room that way (under a bridge that comes too low): slide along it
+      if (res && res.stop) {
+        const q = res;
+        res = w.collide(nx, z, r, y); if (res && res.stop) res = w.collide(x, nz, r, y);
+        if (res && res.stop) res = w.isAstray && w.isAstray(x, z, y) ? q : null;       // (where he should not be he can always leave)
+      }
+    } catch (e) { res = null; }
+    if (!res || !isFinite(res.x) || !isFinite(res.z)) return null;
+    // never let a push-out throw the player further than the step itself plus a small margin
+    const jx = res.x - x, jz = res.z - z, jl = Math.hypot(jx, jz), lim = Math.hypot(sx, sz) * 1.5 + 0.02;
+    return jl > lim && jl < 3 ? { x: x + jx / jl * lim, z: z + jz / jl * lim } : res;
+  }
+  // Does any walk from (x, z), feet at height y, get `far` metres away? (tried in 16 directions, the one of angle a first; the
+  // steps are as short as those of a real walk, or they would leap over the edge that holds him)
+  _canLeave(x, z, y, far, a) {
+    const w = this.G.world;
+    for (let d = 0; d < 16; d++) {
+      const t = a + (d & 1 ? -(d + 1) : d) * Math.PI / 16, sx = Math.sin(t) * 0.03, sz = -Math.cos(t) * 0.03;
+      let px = x, pz = z, fy = y;
+      for (let i = Math.ceil(far / 0.03) + 9; i > 0; i--) {
+        const q = this._hop(px, pz, sx, sz, fy);
+        if (!q) break;
+        px = q.x; pz = q.z; fy = +w.floorY(px, pz, fy) || 0;
+        if ((px - x) * (px - x) + (pz - z) * (pz - z) > far * far) return true;
+      }
+    }
+    return false;
+  }
+  // Wedged in, between two buildings or under a bridge that comes too low, with no way out in any direction: on to the
+  // nearest open place. (a: the direction he pushes in; the way he came from is tried first)
+  _free(a) {
+    const w = this.G.world, p = this.pos, y = this.terrainY;
+    if (!w || typeof w.floorY !== 'function' || this._canLeave(p.x, p.z, y, 0.8, a + Math.PI)) return;
+    for (let r = 0.6; r < 40; r += r < 4 ? 0.6 : 2) for (let d = 0; d < 24; d++) {
+      const t = d * Math.PI / 12, x = p.x + Math.sin(t) * r, z = p.z - Math.cos(t) * r;
+      if (!this._worldReady(x, z)) continue;
+      const fy = +w.floorY(x, z, y) || 0;
+      if (Math.abs(fy - y) > 3) continue;
+      const c = w.collide(x, z, this.radius, fy);
+      if (c.stop || Math.hypot(c.x - x, c.z - z) > 0.01 || !this._canLeave(x, z, fy, 3, t)) continue;
+      p.x = x; p.z = z; this._vx = this._vz = 0; this.terrainY = fy;
+      return;
+    }
+  }
+
   update(dt) {
     const G = this.G;
     dt = Math.min(dt || 0, 0.1);
@@ -316,29 +368,13 @@ export class Player {
     const ox = this.pos.x, oz = this.pos.z;
     const stepLen = Math.hypot(this._vx, this._vz) * dt;
     if (stepLen > 1e-6 && this._worldReady(ox, oz)) {
-      const w = G.world, r = this.radius;
       const n = Math.min(8, Math.max(1, Math.ceil(stepLen / 0.22)));
       const sx = this._vx * dt / n, sz = this._vz * dt / n;
       let x = ox, z = oz;
       for (let i = 0; i < n; i++) {
-        const nx = x + sx, nz = z + sz;
-        if (!this._worldReady(nx, nz)) break;
-        let res = null;
-        const fy = this.terrainY;
-        try {
-          res = w.collide(nx, nz, r, fy);
-          // no room that way (under a bridge that comes too low): slide along it
-          if (res && res.stop) {
-            const q = res;
-            res = w.collide(nx, z, r, fy); if (res && res.stop) res = w.collide(x, nz, r, fy);
-            if (res && res.stop) res = w.isAstray && w.isAstray(x, z, fy) ? q : null;       // (where he should not be he can always leave)
-          }
-        } catch (e) { res = null; }
-        if (!res || !isFinite(res.x) || !isFinite(res.z)) break;
-        // never let a push-out throw the player further than the step itself plus a small margin
-        const jx = res.x - x, jz = res.z - z, jl = Math.hypot(jx, jz), lim = Math.hypot(sx, sz) * 1.5 + 0.02;
-        if (jl > lim && jl < 3) { x += jx / jl * lim; z += jz / jl * lim; }
-        else { x = res.x; z = res.z; }
+        const q = this._hop(x, z, sx, sz, this.terrainY);
+        if (!q) break;
+        x = q.x; z = q.z;
       }
       this.pos.x = x; this.pos.z = z;
     }
@@ -353,6 +389,10 @@ export class Player {
       this._vx += (ax * f - this._vx) * b; this._vz += (az * f - this._vz) * b;
     }
     this.speed = actual;
+    // he pushes on and gets nowhere: a wall in front of him, or is he wedged in?
+    // (measured from where he was a moment ago: between two walls he trembles without moving on)
+    if (!hasDir || !this._jam || Math.hypot(this.pos.x - this._jam.x, this.pos.z - this._jam.z) > 0.15) this._jam = { x: this.pos.x, z: this.pos.z, t: 0 };
+    else if (this._worldReady(ox, oz) && (this._jam.t += dt) > 0.8) { this._jam = null; this._free(Math.atan2(dirX, -dirZ)); }
     this._animSpeed += (actual - this._animSpeed) * (1 - Math.exp(-(actual > this._animSpeed ? 9 : 12) * dt));
     if (this._animSpeed < 0.004) this._animSpeed = 0;
 

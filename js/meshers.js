@@ -1533,11 +1533,12 @@ function shoreLine(S, cell) {
 // towards the land, or it would come through the ground between two of its points.
 // (rim: the wall stands up to BT there, with a flat coping)
 const TOPW = 0.5;
-function bankTop(g, cell, c, laid, rim) {
+function bankTop(g, cell, c, laid, rim, tone) {
   const ox = cell.ox, oz = cell.oz, lat = cell.lat;
   g.use(c);
   for (let i = 1; i < BN; i++) {
     if (BK[i]) continue;
+    if (tone) g.use(c = tone[i]);
     const base = g.nv, u0 = Math.floor(BS[i - 1] / WALLP);
     for (let k = i - 1; k <= i; k++) for (let e = 0; e < 2; e++) {
       const o = e ? TOPW : rim ? -FRONT : 0, x = BX[k] + BMX[k] * o, z = BZ[k] + BMZ[k] * o, h = e ? lat.heightAt(x, z) : 0, y = rim && BT[k] - BY[k] > 0.02 ? BT[k] : e ? Math.min(h, BY[k]) - 0.04 - Math.min(0.4, 0.7 * Math.abs(h - BY[k])) : BY[k] - 0.01;
@@ -1592,7 +1593,7 @@ const ROWY = new Float64Array(4), ROWF = [[1, 1, 1], [0.93, 0.93, 0.92], [0.56, 
 const WALLP = 6;   // metres per repeat of the wall textures
 // the step between two waters (S.top, S.lv: the level of the higher and of the lower one)
 function buildStep(g, S, cell) {
-  const p = S.p, c = cell.tw.rural ? C.bankRock : C.revet;
+  const p = S.p, c = cell.tw.rural ? C.bankGravel : C.revet;
   g.use(c);
   let s = 0;
   for (let k = 0; k + 1 < S.n; k++) {
@@ -1637,8 +1638,8 @@ function buildShore(g, S, cell) {
   shoreLine(S, cell);
   const ox = cell.ox, oz = cell.oz, F = S.face;
   if (S.rail) { bankRailing(g, cell); return; }
-  if (F === FACE.CONCRETE || F === FACE.STONE || F === FACE.POOL || F === FACE.ROCK) {
-    const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : F === FACE.ROCK ? C.bankRock : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
+  if (F === FACE.CONCRETE || F === FACE.STONE || F === FACE.POOL) {
+    const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
     const rim = F === FACE.STONE, out = rim ? FRONT : 0;
     if (rim) rimLine(S, cell);
     if (F === FACE.POOL) { poolRim(g, cell); return; }
@@ -1676,11 +1677,19 @@ function buildShore(g, S, cell) {
     }
     return;
   }
-  // a natural shore: the ground goes on down into the water (a brook in the hills has cut into the rock)
-  const wide = cell.tw.width(S.b), c = F === FACE.SAND ? C.bankSand : F === FACE.GRAVEL ? (wide < 12 && cell.tw.rural ? C.bankRock : C.bankGravel) : C.bankEarth, room = Math.max(0.5, wide * 0.22);
+  // a natural shore: the ground goes on down into the water
+  const wide = cell.tw.width(S.b), c = F === FACE.SAND ? C.bankSand : F === FACE.GRAVEL || F === FACE.ROCK ? C.bankGravel : C.bankEarth, room = Math.max(0.5, wide * 0.22);
   // (where a wall takes over it draws in to a vertical face, so that nothing gapes between the two)
   const end = (s) => Math.max(0, Math.min(1, (s - S.t0) / TAPER, (S.t1 - s) / TAPER));
   const reach = (h) => Math.min(room, F === FACE.SAND ? Math.min(9, 7 * h + 1) : F === FACE.GRAVEL ? Math.min(4, 2.2 * h + 0.8) : Math.min(2.5, 1.4 * h + 0.6));
+  if (cell.tw.rural && F !== FACE.SAND) {
+    // (where another water cuts it off, the foot of the slope runs back to the corner)
+    hillBank(g, S, cell, c, (k, h) => {
+      const d = S.room ? Math.min(S.room(BX[k], BZ[k]), h + 0.3) : F === FACE.ROCK ? Math.min(room, 0.6 * h + 0.3) : Math.max(reach(h), Math.min(room, h + 0.3)), s = BS[k], l = Math.max(TAPER, d);
+      return d * Math.max(0, Math.min(1, (s - S.t0) / l, (S.t1 - s) / l));
+    });
+    return;
+  }
   bankTop(g, cell, c, false);
   g.use(c);
   for (let i = 1; i < BN; i++) {
@@ -1695,6 +1704,37 @@ function buildShore(g, S, cell) {
       g.v(x - BMX[k] * d * 1.25, w - 0.35, z - BMZ[k] * d * 1.25, wx * nh, ny, wz * nh, c[0] * 0.5, c[1] * 0.52, c[2] * 0.46);
     }
     for (let q = 0; q < 2; q++) { const t0 = base + q, b0 = t0 + 1, t1 = t0 + 3, b1 = t0 + 4; g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
+  }
+}
+// what grows on the ground at a place in the hills: the colour of the topmost green there
+function groundTone(cell, x, z) {
+  let c = C.meadow;
+  for (const gr of cell.green) { if (gr.kind !== 'wood' && c !== C.meadow) continue; if (pointInRingAbs(gr.ring, x, z)) { c = GREEN_COL[gr.tone] || C.grass; if (gr.kind === 'wood') break; } }
+  return c;
+}
+// A bank in the hills: a slope, overgrown above, stones at the water. reach(k, h): how far it comes forward at point k, h its height.
+function hillBank(g, S, cell, c, reach) {
+  const ox = cell.ox, oz = cell.oz, tone = [];
+  for (let k = 0, s = -Infinity; k < BN; k++) {        // (looked up every few metres)
+    if (BK[k] || BS[k] - s > 6) { s = BS[k]; tone[k] = groundTone(cell, BX[k] + BMX[k], BZ[k] + BMZ[k]); } else tone[k] = tone[k - 1];
+  }
+  bankTop(g, cell, C.meadow, false, false, tone);
+  for (let i = 1; i < BN; i++) {
+    if (BK[i]) continue;
+    const a = i - 1, ex = BX[i] - BX[a], ez = BZ[i] - BZ[a], l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 1e-5) continue;
+    const wx = -ez / l, wz = ex / l;
+    for (let part = 0; part < 2; part++) {
+      const m = part ? c : tone[i], base = g.nv;
+      g.use(m);
+      for (let e = 0; e < 2; e++) {
+        const k = e ? i : a, w = BW[k], h = Math.max(0.1, BY[k] - w), d = reach(k, h), q = Math.sqrt(d * d + h * h), ny = d / q, nh = h / q, x = BX[k] - ox, z = BZ[k] - oz;
+        const row = (f, y, s) => g.v(x - BMX[k] * d * f, y, z - BMZ[k] * d * f, wx * nh, ny, wz * nh, m[0] * s, m[1] * s, m[2] * s);
+        if (part) { row(0.5, w + h * 0.52, 0.9); row(0.85, w + h * 0.15, 0.78); row(1.25, w - 0.35, 0.55); } else { row(0, w + h, 1); row(0.5, w + h * 0.52, 0.86); }
+      }
+      const n = part ? 3 : 2;
+      for (let q = 0; q + 1 < n; q++) { const t0 = base + q, b0 = t0 + 1, t1 = t0 + n, b1 = t1 + 1; g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
+    }
   }
 }
 // A straight piece of steel railing between two foot points (local x / z, absolute y); sa, sb: its place along the whole
