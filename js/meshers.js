@@ -355,7 +355,7 @@ function setupSurfaces(avg, bandAvg) {
     deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
     park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x5b9450), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
     revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
-    bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a), bankRock: W(G.SOIL, 0x7d796d),
+    bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
     luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183),
   });

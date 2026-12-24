@@ -568,8 +568,9 @@ export class Terrain {
    * The same for a rectangle of global pixel indices (i0 ≤ i < i0 + w, j0 ≤ j < j0 + h) of the detail zoom. A cell of the
    * world grid is a whole number of pixels (see pixelsPerCell), which is what js/lattice.js builds the ground from.
    * `out` may be an earlier result whose arrays are large enough: they are then reused instead of allocated.
+   * `bare`: leave out the coarse heights of pixels that are not loaded (voids 2 tells them), which cost far more than all the rest.
    */
-  windowPx(i0, j0, w, h, out) {
+  windowPx(i0, j0, w, h, out, bare) {
     const n = w * h;
     const data = out && out.data && out.data.length >= n ? out.data : new Float32Array(n), voids = out && out.voids && out.voids.length >= n ? out.voids : new Uint8Array(n);
     const fb = this.opts.fallbackHeight / (this.vs || 1), S = this._s;
@@ -582,6 +583,9 @@ export class Terrain {
           const th = t.h, tf = t.flags, p = (j & 255) * PX - i + (i & 255);
           if (t.quality < q) q = t.quality;
           for (; i < end; i++, k++) { data[k] = th[p + i]; voids[k] = tf[p + i] & 128 ? 1 : 0; }
+        } else if (bare) {
+          q = QUALITY.NONE;
+          for (; i < end; i++, k++) { data[k] = fb; voids[k] = 2; }
         } else {
           for (; i < end; i++, k++) {
             const c = this._coarse(tileXToLon((i + 0.5) / S), tileYToLat((j + 0.5) / S));
@@ -639,7 +643,8 @@ export class Terrain {
    */
   waterAt(x, z, opts = {}) {
     const px = this.pixelSize(x, z), radius = opts.radius || 100 * CONFIG.WORLD_SCALE, snap = opts.snap || 12 * CONFIG.WORLD_SCALE;
-    const m = (radius + snap) + 3 * px, win = this.window(x - m, z - m, x + m, z + m, 0);
+    const m = (radius + snap) + 3 * px, r = this._range(x - m, z - m, x + m, z + m);
+    const win = this._wwin = this.windowPx(r.i0, r.j0, r.i1 - r.i0 + 1, r.j1 - r.j0 + 1, this._wwin, true);
     return windowWater(win, this._u(x, z), this._v(x, z), { radiusPx: radius / px, snapPx: snap / px, percentile: opts.percentile });
   }
 

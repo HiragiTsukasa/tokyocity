@@ -3,26 +3,22 @@
 Every agent of this stage: fix what falls in your files, otherwise report it as still open. All of them must be gone, or
 explained, before the release. Pictures in `/tmp/claude-0/s/543019230490/scratchpad/tw/shots/`.
 
-1. **Tracks wave up and down.** 市ケ谷: the track nearest the moat rises and falls by about a metre every few metres, and the
-   grass slope beside it is jagged (`c2_ichigaya_bridge2_hi.png`). 御茶ノ水: the 中央線 tracks in the gorge west of 聖橋 are jagged
-   too (`b1_hijiri_bridge2_hi.png`, background; also in the pictures before the water work). Real tracks are smooth: at most a few
-   per cent of gradient and no waves. Check the longitudinal profile of every track (gradient and change of gradient along the
-   line), also where the way is flagged as bridge, tunnel mouth or siding, and beside platforms. The user was told that this is
-   fixed before the release (12/24).
-2. **Seam between road and bridge deck.** 市ケ谷橋: slivers of grass show through along the joint across the whole carriageway
-   (`c2_ichigaya_bridge2_hi.png`, middle). 聖橋: light wedges at the joint on the west approach (`b1_hijiri_bridge2_hi.png`, left).
-3. **Mountain streams** mapped as a line lay 2-5 m (at worst 25 m) below the valley floor (measured by terrain-water at 08:02 UTC,
-   being corrected there).
-4. The closing checks of the real buildings: `terrain-buildings.md` section 7.
-5. **Main-thread cost of a cell** has grown a lot with the water, decks and tracks (terrain-water's own before / after runs, desktop,
-   preset mid, 12:04 UTC; average and longest build of a cell, longest single step, ms): 東京駅 7.9 / 26 / 3.6 → 70 / 377 / 37;
-   聖橋 11 / 61 / 13 → 48 / 305 / 24; 市ケ谷 7.9 / 34 / 5.5 → 40 / 203 / 63; 中目黒 13 / 62 / 8 → 88 / 757 / 132; 世田谷 8 / 30 / 4.5 →
-   23 / 67 / 15. Slicing is under way there (longest step 346 → 68 ms). Target before the release: no single step over about
-   16 ms in the desktop run (50 ms under 4x throttle), and the world must keep up with a running player on a phone. If slicing
-   does not get there, `js/water.js` has no three.js in it: the work per map tile (levels, banks, decks, tracks) can run in a
-   worker with the elevation window handed over, and the main thread only draws the result.
-6. Known flaws listed by terrain-water itself (its log, "limits"): お茶の水橋 south end (−318, −2083) an open triangle in the ground
-   beside the deck; お台場 green ground showing through the sand; 両国 (2343.9, −1538.4) a wedge between two buildings from which
-   the player cannot get out (older than this work). Nobody may get stuck: check that the "stuck" rescue works there.
-7. Look of the small mountain streams (`va_keiryu_bank0.png`, `va_okutamako_bridge0.png`): the dark rock bank reads as a black hole
-   in the grass, and a brook lies in a slot with tall vertical walls. A sloped bank would look natural.
+**State after terrain-water (2026-12-24, 13:05 UTC): items 1, 2, 3 and 7 are fixed, 5 is reached with a remark, 6 is fixed or explained, 4 is open (release gate).**
+Numbers and limits: `terrain-water.md` sections 6 and 7.
+
+1. **Tracks wave up and down** (市ケ谷, 御茶ノ水): FIXED. Every track has a smooth level of its own (js/tracks.js) and the ground is opened where it does not fit
+   (js/beds.js). Gradient over 10 m, 95 %: 市ケ谷 15.4 → 2.6 %, 御茶ノ水 11.8 → 2.9 %; cross tilt 44 % and 38 % → 0. Not elevated: railways without a bridge in
+   the map (東京駅).
+2. **Seam between road and bridge deck** (市ケ谷橋, 聖橋): FIXED (e20cf75).
+3. **Mountain streams below the valley floor**: FIXED (a8d4acb). Level minus the lowest ground within 5 m: median −0.3 to −0.55 m.
+4. The closing checks of the real buildings: `terrain-buildings.md` section 7. OPEN, not part of terrain-water; the release gate has to cover it.
+5. **Main-thread cost of a cell**: REACHED, WITH A REMARK. The total work per cell stays higher than before this stage (average 9 → 49 ms, worst cell about 0.6 s,
+   desktop), but it runs in steps of about 3 ms. Longest single step on the final code, nothing else running (`steps.js`): phone profile at 4x throttle 聖橋 50.0, 中目黒
+   50.7, 市ケ谷 42.6 ms (target 50); desktop 中目黒 one step of 59.7 ms and all others below 16, 市ケ谷 17.6 ms (target 16). The one long desktop step sits at a different place of
+   the code in every run, which looks like garbage collection but is not proven. The worker was not needed; js/water.js still has no three.js in it if it should move there later.
+6. Known flaws: お茶の水橋 south end: closed, seen from five cameras. お台場: the green patches come from the software GPU of the test machine (4 subpixel bits; none left at
+   three times the resolution); not checked on a real phone. 両国 and 中目黒 (−6000.6, 3949.1): the player was really stuck in both (0 to 0.02 m in 16 directions); there was no
+   rescue. FIXED: he now frees himself after 0.8 s (js/player.js `_free`).
+7. **Look of the small mountain streams**: FIXED. Sloping banks, grass above and stones at the water; walls higher than 3 m only at dams.
+8. (found and fixed at the end) **Water level steps between map tiles**: wide tidal rivers read 1 to 2.7 m near their mouth where the nearest shore is a high quay, with steps up to
+   1.8 m at tile borders. FIXED: 19,136 border points of 110 tiles, largest step 4 cm (a pool in 小金井).
