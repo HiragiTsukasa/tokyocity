@@ -178,7 +178,7 @@ export class World {
     this._demNews = 0;                 // when elevation data last arrived
     this._check = null;                // the cell being looked at (see _recheck)
     this._nDecks = 0;                  // decks in all standing cells
-    this._dk = { top: 0, deck: null, roof: 0, over: null };   // answer of _decksAt
+    this._dk = { top: 0, deck: null, roof: 0, slab: 0, over: null };   // answer of _decksAt
     this._do = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };   // scratch of deckAt
     this.terrainStats = { fallbackBuilds: 0, rebuilds: 0, latticeMs: 0, lattices: 0 };
   }
@@ -290,8 +290,10 @@ export class World {
       if (e) { px = e.x; pz = e.z; const w2 = this._walls.size ? this._wallPush(px, pz, r) : null; if (w2) { px = w2.x; pz = w2.z; } }
     }
     const w = this._keep(px, pz, y);
-    if (w) return { x: w.x, z: w.z, stop: w.stop };
-    return { x: px, z: pz };
+    if (!w) return { x: px, z: pz };
+    // (between two waters, at the tip of a pier: no dry place where it leads)
+    const lost = !w.stop && y !== undefined && this._wetAt(w.x, w.z) && !(this._nDecks && this._decksAt(w.x, w.z, y, 0).top >= y - DROP);
+    return { x: w.x, z: w.z, stop: w.stop || lost };
   }
 
   /** True if a circle overlaps a building (pass water=true to also treat open water as blocked). */
@@ -1402,7 +1404,7 @@ export class World {
         if (ar.lx === ar.lx) { y = this.hydro.groundAt(ar.lx, ar.lz); if (tw._final(ar.lx, ar.lz) === false) cell.settled = false; }
         else { const q = cell.water.findIndex((r) => pointInRing(r, ar.ring[0], ar.ring[1])); y = (q >= 0 ? tw.level(cell.waterBody[q], ar.ring[0], ar.ring[1]) : cell.lat.heightAt(ar.ring[0], ar.ring[1])) + PIER_H; }
         ar.y = y;
-        cell.decks.push({ ring: ar.ring, y, th: DECK_T_PATH, rail: false, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1 });
+        cell.decks.push({ ring: ar.ring, ar, y, th: DECK_T_PATH, rail: false, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1 });
       } else if (wet > all * 0.05) { ar.over = true; cell.covered.push(ar.ring); }
     }
     yield;
@@ -1432,8 +1434,8 @@ export class World {
           for (let i = 0; i < n; i++) p.ey[i] += p.of.lift * Math.min(1, p.touch[0] ? c[i] / 3 : 1, p.touch[1] ? (c[n - 1] - c[i]) / 3 : 1);
           if (p.of.in) { p.skip = true; continue; }
         }
-        // the slab is as thick as the room above the water allows
-        let th = rail ? DECK_T_RAIL : path ? DECK_T_PATH : DECK_T;
+        // the slab is as thick as the room above the ways that pass below and above the water allows
+        let th = Math.min(rail ? DECK_T_RAIL : path ? DECK_T_PATH : DECK_T, tw.clearance(rd.di) - HEAD - 0.1);
         for (let i = 0; i < p.over.length; i++) {
           if (!p.over[i]) continue;
           const x = (p.pts[i * 2] + p.pts[i * 2 + 2]) / 2, z = (p.pts[i * 2 + 1] + p.pts[i * 2 + 3]) / 2;
@@ -1461,6 +1463,18 @@ export class World {
       if (wk.di < 0 || !(wk.parts = cut(wk))) continue;
       for (const p of wk.parts) if (p.ey) seatDeck(p, lat, wk.hw + wk.sw, wetAt);
       if ((++n & 7) === 0) yield;
+    }
+    // a plate over the water that a way crosses lies at the height of that way
+    for (const d of cell.decks) if (d.ring) {
+      let best = 1, y = d.y;
+      for (const q of cell.decks) {
+        if (q.ring || q.rail || q.x1 < d.x0 || q.x0 > d.x1 || q.z1 < d.z0 || q.z0 > d.z1) continue;
+        for (let i = 0; i < q.ey.length; i++) if (Math.abs(q.ey[i] - d.y) < best && pointInRing(d.ring, q.pts[i * 2], q.pts[i * 2 + 1])) {
+          const P = tw.deck(q.rd.di), m = (P.y[0] + P.y[P.y.length - 1]) / 2;           // (the same in every cell that has a part of it)
+          best = Math.abs(q.ey[i] - d.y); y = Math.abs(m - d.y) < 1 ? m : q.ey[i];
+        }
+      }
+      d.y = d.ar.y = y;
     }
     // (the outline of a bridge whose deck has left the ground: the deck is drawn from its line and width)
     for (const ar of cell.areas) if (ar.flag >= 2) { const P = tw.deck(ar.flag - 2); ar.skip = P.spans.length > 0; }
@@ -2043,7 +2057,7 @@ export class World {
           const Y = fs[i].y;
           if (Y) { if (y !== undefined && Math.abs(Y[k] + (Y[k + 1] - Y[k]) * t - y) > 2) continue; }
           else if (y !== undefined && this._nDecks) {
-            const t = fs[i].di >= 0 ? this._decksAt(cx, cz, undefined, 0).top : -Infinity;
+            const t = fs[i].di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : -Infinity;
             if (Math.abs((t > -Infinity ? t : this.terrainY(cx, cz)) - y) > 2) continue;
           }
           if (d < 1e-5) { const l = Math.sqrt(l2) || 1; ox = ez / l; oz = -ex / l; d = 1; }
@@ -2072,10 +2086,11 @@ export class World {
     return true;
   }
   // The decks at a place, for somebody whose feet are at height y (undefined: the highest one counts): top = the surface
-  // that carries him (−Infinity: none; `inset` m inside its edges), roof = the lowest underside above him.
-  _decksAt(x, z, y, inset) {
+  // that carries him (−Infinity: none; `inset` m inside its edges), roof = the lowest underside above him, slab = the bed of
+  // a railway bridge at the height of his feet or below (rails: such a one carries, too).
+  _decksAt(x, z, y, inset, rails) {
     const R = this._dk, O = this._do, g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
-    R.top = -Infinity; R.roof = Infinity; R.deck = R.over = null;
+    R.top = R.slab = -Infinity; R.roof = Infinity; R.deck = R.over = null;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell) continue;
@@ -2091,7 +2106,7 @@ export class World {
           if (O.e > (O.d >= 0 ? d.l : d.r)) continue;
         }
         if (y === undefined || h <= y + STEP_UP) {
-          if (d.rail && y !== undefined) continue;                                   // (nobody walks on the tracks of a bridge)
+          if (d.rail && !rails) { if (y !== undefined && h > R.slab) R.slab = h; continue; }     // (nobody walks on the tracks of a bridge)
           if (inset && !d.ring && O.e > (O.d >= 0 ? d.l : d.r) - inset) continue;
           if (h > R.top) { R.top = h; R.deck = d; }
         } else if (h - d.th < R.roof) { R.roof = h - d.th; R.over = d; }
@@ -2128,6 +2143,32 @@ export class World {
   }
   /** Open water at (x, z), with no bridge over it. */
   isWater(x, z) { return this._wetAt(x, z) && !(this._nDecks && this._decksAt(x, z, undefined, 0).top > -Infinity); }
+  // on a street, its pavement or a path that lies on the ground there?
+  _onWay(cell, x, z) {
+    if (cell) for (const rd of cell.roads) {
+      if (rd.tunnel || rd.elev || rd.cls === 'rail' || rd.cls === 'transit') continue;
+      const p = rd.pts, r = rd.width / 2 + rd.sidewalk + 0.3;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        if (rd.on && rd.on[i >> 1]) continue;
+        const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l2 = ex * ex + ez * ez;
+        let t = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const dx = ax + ex * t - x, dz = az + ez * t - z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+    }
+    return false;
+  }
+  /**
+   * Does somebody with his feet at height y stand where nobody can come (in the water, under something too low)? He got
+   * there because the ground, a bridge or his place changed, and may leave in any direction.
+   */
+  isAstray(x, z, y) {
+    if (this._nDecks && this._decksAt(x, z, y, 0).top >= y - DROP) return false;
+    if (this._wetAt(x, z)) return true;
+    if (!this._nDecks) return false;
+    const D = this._decksAt(x, z, y, 0), g = this.terrainY(x, z);
+    return (D.roof - g < HEAD && D.roof > g - 0.5) || D.slab > g + 0.35;
+  }
   // Keeps somebody on what carries him (feet at height y, or unknown): null when (x, z) is fine, else the nearest spot that
   // is, on the bank or on the deck he walks on; stop = true where the way under a deck becomes too low.
   _keep(x, z, y) {
@@ -2143,9 +2184,10 @@ export class World {
       const g = this.terrainY(x, z), cell = this._cellAt(x, z);
       near = this._shoreNear(x, z, EDGE);
       if (near && cell) for (const r of cell.covered) if (pointInRing(r, x, z)) { near = null; break; }
-      bad = !!near;
+      bad = !!near && !(this._nDecks && this._deckNear(x, z, y, 0.6));          // (right before a bridge the way is open)
       if (!bad && this._nDecks && y !== undefined) {
-        if (D.roof - g < HEAD && D.roof > g - 0.5) { out.x = x; out.z = z; out.stop = true; return out; }
+        // too little room below a bridge, or the bed of a railway bridge in the way: only the ways that the map leads there pass
+        if (((D.roof - g < HEAD && D.roof > g - 0.5) || D.slab > g + 0.35) && !this._onWay(cell, x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
         if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
         else if (g < y - DROP) bad = true;
       }

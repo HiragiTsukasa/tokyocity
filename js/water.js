@@ -63,7 +63,7 @@ const PATH = 7;               // class of a footway in the deck table (js/tilewo
 const MATE = 7 * WS;          // how far the deck of a footway may be moved to join that of the street beside it
 const APPROACH = 12;          // the last metres of a street before a bridge: the data may show the edge of a quay or a cutting there as a ramp …
 const MINFALL = 0.8;          // … if they fall this much below the line on which the street comes (m)
-const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; a street under a deck needs this much room
+const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; from a street to the top of a deck above it, of a street and of a railway
 
 /** All the water of the world: one TileWater per decoded map tile. */
 export class Hydro {
@@ -906,11 +906,13 @@ class TileWater {
     gaps.sort((p, q) => p - q); M.gap = gaps[gaps.length >> 1];
     const mid = M.e.reduce((v, e, i) => e >= 0 && (v < 0 || Math.abs(i * 2 - m) < Math.abs(v * 2 - m)) ? i : v, -1), q = M.e[mid] * DECK;      // (which street, on which side of it)
     M.of = M.e[mid]; M.side = ux[mid] * (C[D[q] + 3] - C[D[q] + 1]) - uz[mid] * (C[D[q] + 2] - C[D[q]]) > 0 ? 1 : -1;
-    M.in = reach < 0.9 * WS;
+    const on = reach < 0.9 * WS;
+    M.in = on && hit > m;
     M.lift = paved * 2 > hit ? 0.12 : 0.025;               // (js/meshers.js: Y_SW, ROAD_Y above Y_PATH)
+    if (on && !M.in) M.lift -= 0.03;                       // (it goes on where the street's deck ends: a deck of its own, just below that pavement)
     const lap = 0.25;                                      // (its deck reaches this far under the edge of the street's)
-    if (!M.in) M.half = (reach + lap) / 2;
-    if (!M.in) for (let i = 0; i <= m; i++) {
+    if (!on) M.half = (reach + lap) / 2;
+    if (!on) for (let i = 0; i <= m; i++) {
       let j = i;                                           // (where no street runs beside it: moved like the nearest place where one does)
       for (let q = 1; M.e[j] < 0; q++) j = i + q <= m && M.e[i + q] >= 0 ? i + q : i - q >= 0 && M.e[i - q] >= 0 ? i - q : j;
       const t = Math.max(-MATE, Math.min(MATE, edge[j] - lap + M.half - off[j]));
@@ -1014,7 +1016,7 @@ class TileWater {
         let q = 0;
         while (q < l - 2 && S[q + 1] < B.at[i]) q++;
         const v = S[q + 1] > S[q] ? Math.max(0, Math.min(1, (B.at[i] - S[q]) / (S[q + 1] - S[q]))) : 0;
-        h[i] = u.h[q] + (u.h[q + 1] - u.h[q]) * v; g[i] = u.g[q] + (u.g[q + 1] - u.g[q]) * v; wet[i] = u.wet[v < 0.5 ? q : q + 1];
+        h[i] = u.h[q] + (u.h[q + 1] - u.h[q]) * v; g[i] = u.g[q] + (u.g[q + 1] - u.g[q]) * v; wet[i] = wet[i] || u.wet[v < 0.5 ? q : q + 1];
         ok = !!(u.fin[q] && u.fin[q + 1]);
         if (P && (P.final || P.serial === this.h.serial)) { h[i] = Math.max(TileWater.yAt(P, B.at[i]), g[i]); tie[i] = 1; ok = P.final; } else if (own) ok = false;
       }
@@ -1272,6 +1274,21 @@ class TileWater {
     this._graph();
     this._solve(this.w.node[this.w.deck[d * DECK + 2] * NODE + 4]);
     return this.prof[d];
+  }
+  /** From the ways that pass below deck d to its top, where that is least (Infinity: nothing passes there). */
+  clearance(d) {
+    const D = this.w.deck, o = d * DECK;
+    if (!D[o + 12]) return Infinity;
+    const P = this.deck(d), u = this._under(d), n = u.s.length;
+    let r = Infinity;
+    for (let q = 0; q < D[o + 12]; q++) {
+      const v = this.w.over[D[o + 11] + q];
+      let k = 0;
+      while (k < n - 2 && u.s[k + 1] < v) k++;
+      const f = u.s[k + 1] > u.s[k] ? Math.max(0, Math.min(1, (v - u.s[k]) / (u.s[k + 1] - u.s[k]))) : 0, e = TileWater.yAt(P, v) - u.g[k] - (u.g[k + 1] - u.g[k]) * f;
+      if (e > 1 && e < r) r = e;
+    }
+    return r;
   }
   static yAt(P, s) {
     const S = P.s, Y = P.y, n = S.length;

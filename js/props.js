@@ -227,7 +227,8 @@ function cone(mb, y0, r, h, sides, cBot, cTop, rot) {
 let TREES = null;
 function treeTemplates() {
   if (TREES) return TREES;
-  const mb = new MB(); TREES = [];
+  const mb = new MB(), lift = LIFT; TREES = [];
+  LIFT = null;                                       // (they are needed first in the middle of a cell: laid out on level ground all the same)
   // ginkgo: slender cone of stacked tiers
   mb.reset(0, 0); mb.c(0x6b5a48); mb.cyl(0, 0, 0, 0.17, 0.1, 3.4, 5);
   blob(mb, 0, 3.7, 0, 1.75, 1.5, 0x4f8a2c, 0x8fbc44, 7); blob(mb, 0.1, 5.6, -0.1, 1.5, 2.0, 0x5a9430, 0xa3cb4e, 8); blob(mb, 0, 7.6, 0.1, 0.95, 1.5, 0x6aa236, 0xb6d85c, 9);
@@ -241,6 +242,7 @@ function treeTemplates() {
   mb.reset(0, 0); mb.c(0x54483c); mb.cyl(0, 0, 0, 0.15, 0.1, 2.6, 5);
   blob(mb, 0, 4.0, 0, 1.9, 1.7, 0x265a32, 0x4f9450, 5); blob(mb, 0.8, 3.3, 0.6, 1.2, 1.0, 0x235430, 0x478a4a, 6);
   TREES.push(mb.snapshot());
+  LIFT = lift;
   return TREES;
 }
 

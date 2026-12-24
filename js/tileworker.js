@@ -1038,15 +1038,18 @@ function processTile(buf, tx, ty) {
       }
       return c.sort(num);
     }
+    // the ends of the bridges as they are mapped: some lie a hand's breadth before the bank
+    var ends = new Set(), R;
+    for (a = 0; a < roads.length; a++) if ((R = roads[a]).bridge && !R.tunnel && !R.elevated) { ends.add(key(R.pts[0], R.pts[1])); ends.add(key(R.pts[R.n * 2 - 2], R.pts[R.n * 2 - 1])); }
     for (a = 0; a < roads.length; a++) {
-      var R = roads[a], L = R.cum[R.n - 1];
+      R = roads[a]; var L = R.cum[R.n - 1];
       R.deck = 0; R.di = -1; R.wet = null; R.ends = null;
       if (R.tunnel || R.elevated || R.sub === 'platform' || L < 0.05) { out.push(R); continue; }
       var wet = wetRuns(R), iv = [];
       if (R.bridge) iv.push(0, L);
       else {
         for (q = 0; q < wet.length; q += 2) {
-          if (wet[q + 1] - wet[q] < WETMIN) continue;
+          if (wet[q + 1] - wet[q] < WETMIN && !((wet[q] < 0.02 && ends.has(key(R.pts[0], R.pts[1]))) || (wet[q + 1] > L - 0.02 && ends.has(key(R.pts[R.n * 2 - 2], R.pts[R.n * 2 - 1]))))) continue;
           var s0 = Math.max(0, wet[q] - BANK), s1 = Math.min(L, wet[q + 1] + BANK);
           if (s0 < 1.5) s0 = 0;
           if (s1 > L - 1.5) s1 = L;
@@ -1517,13 +1520,22 @@ function processTile(buf, tx, ty) {
             var S = walls.s, t = segHit(x, z, fx, fz, S[o], S[o + 1], S[o + 2], S[o + 3]);
             if (t >= 0 && t * REACH - 0.2 < best) { best = t * REACH - 0.2; kind = 2; }
           });
-          ways.each(Math.min(x, fx) - 1, Math.min(z, fz) - 1, Math.max(x, fx) + 1, Math.max(z, fz) + 1, function (o) {
+          ways.each(Math.min(x, fx) - 6, Math.min(z, fz) - 6, Math.max(x, fx) + 6, Math.max(z, fz) + 6, function (o) {
             var S = ways.s, R = roads[S[o + 4]], w = R.hw + (R.ci <= 6 ? R.sw : 0);
             if (kind !== 3 && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < w + 0.6) { if (R.deck === 1) kind = 3; else { best = 0; if (!kind) kind = 1; } return; }   // it crosses here
             if (R.deck) return;
             var t = segHit(x, z, fx, fz, S[o], S[o + 1], S[o + 2], S[o + 3]);
-            if (t < 0) return;
-            var sx = S[o + 2] - S[o], sz = S[o + 3] - S[o + 1], sin = Math.abs(nx * sz - nz * sx) / (Math.sqrt(sx * sx + sz * sz) || 1), d2 = t * REACH - w / Math.max(0.3, sin) - 0.3;
+            var sx = S[o + 2] - S[o], sz = S[o + 3] - S[o + 1], sl = Math.sqrt(sx * sx + sz * sz) || 1, sin = Math.abs(nx * sz - nz * sx) / sl, d2 = REACH;
+            if (t >= 0) d2 = t * REACH - w / Math.max(0.3, sin) - 0.3;
+            else {
+              // a way that leads away from the water, beyond the end of a bridge: the end of its strip
+              var u0 = (S[o] - x) * nx + (S[o + 1] - z) * nz, v0 = (S[o] - x) * dx + (S[o + 1] - z) * dz, du = sx * nx + sz * nz, dv = sx * dx + sz * dz, band = 3.3 + w * Math.abs(du) / sl, ta = 0, tb = 1;
+              if (Math.abs(dv) < 1e-9) { if (Math.abs(v0) > band) return; }
+              else { var c0 = (-band - v0) / dv, c1 = (band - v0) / dv; ta = Math.max(0, Math.min(c0, c1)); tb = Math.min(1, Math.max(c0, c1)); if (ta >= tb) return; }
+              var um = Math.min(u0 + du * ta, u0 + du * tb);
+              if (um <= 0) return;
+              d2 = um - w * sin - 0.3;
+            }
             if (d2 < best) { best = d2; if (kind !== 3) kind = 1; }
           });
           lim.push(Math.max(B.hw, best), kind);

@@ -328,7 +328,11 @@ export class Player {
         try {
           res = w.collide(nx, nz, r, fy);
           // no room that way (under a bridge that comes too low): slide along it
-          if (res && res.stop) { res = w.collide(nx, z, r, fy); if (res && res.stop) res = w.collide(x, nz, r, fy); if (res && res.stop) res = null; }
+          if (res && res.stop) {
+            const q = res;
+            res = w.collide(nx, z, r, fy); if (res && res.stop) res = w.collide(x, nz, r, fy);
+            if (res && res.stop) res = w.isAstray && w.isAstray(x, z, fy) ? q : null;       // (where he should not be he can always leave)
+          }
         } catch (e) { res = null; }
         if (!res || !isFinite(res.x) || !isFinite(res.z)) break;
         // never let a push-out throw the player further than the step itself plus a small margin

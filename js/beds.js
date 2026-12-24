@@ -426,7 +426,7 @@ export function* trackBeds(cell, o) {
     const l = at(S, j, 0, S.wo[0][j]), q = at(S, j, 1, S.wo[1][j]);
     const border = (j === 0 || j === n - 1) && S.cut[j ? 1 : 0] === 1;
     if (!border) cand.push([q, l, 0, hx, hz]);
-    if (!S.r.own || (border && S.need[j])) continue;
+    if (border && S.need[j]) continue;
     // the face between the profile and the ground surface beyond it
     const full = S.wo[0][j] + S.wo[1][j], pts = new Set(footLine(lat, q[0], q[1], l[0], l[1]) || []);
     if (full < 0.1) continue;
@@ -443,7 +443,8 @@ export function* trackBeds(cell, o) {
     const deep = (j === 0 || j === n - 1) && tunnel(S.r.rd, j ? 1 : 0);
     for (let u = 0; u + 1 < P.length; u++) {
       if (P[u + 1] - P[u] < 1e-6) continue;
-      const A = mix(q, l, P[u]), B = mix(q, l, P[u + 1]), M = mix(A, B, 0.5);
+      const A = mix(q, l, P[u]), B = mix(q, l, P[u + 1]), M = mix(A, B, 0.5), side = (P[u] + P[u + 1]) / 2 * full - S.wo[1][j];
+      if (!S.r.own && Math.abs(side) < S.wi[side < 0 ? 1 : 0][j]) continue;               // (the bed belongs to the next cell, only the slope beside it is ours)
       if (open(M[0] + hx * 0.15, M[1] + hz * 0.15)) continue;                            // (another track goes on there)
       const D = P[u + 1] - P[u], in1 = Math.min(D / 4, 0.002 / full), ga = lat.heightAt(A[0], A[1]), gb = lat.heightAt(B[0], B[1]), pa = prof(P[u] + in1), pb = prof(P[u + 1] - in1), da = ga - pa, db = gb - pb;
       const dark = (deep || S.shut[j]) && prof((P[u] + P[u + 1]) / 2) < y[j] + 0.3 && Math.abs((P[u] + P[u + 1]) / 2 * full - S.wo[1][j]) < 2.6;
