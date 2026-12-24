@@ -6,8 +6,8 @@ terrain. Files: `js/plateau.js`, `js/plateauworker.js`, README, this log. `data/
 `terrain.heightAt` / `qualityAt` / `on('update')`, `world.cellAt` → `cell.lat.heightAt`, `world.kerbAt`,
 `world.onCellBuilt`).
 
-Status: see "4. Remaining" (verification rounds in progress). Everything committed boots with zero console / page
-errors.
+Status: code complete and committed. Part of the closing checks is still OPEN and has been handed to the review round
+and the release gate of roadmap items 3-4: see section 7.
 
 ## 1. What is built
 
@@ -200,3 +200,27 @@ per place), `views.js` (free camera); `t_slope.js` / `slope_all.sh` (ramming bui
 (main-thread cost of seating by kind), `stream.js`, `heap.js` (streaming load, collected heap; `ROOT=<checkout>` runs
 them on another checkout, e.g. the baseline in `…/tb/base`). Outputs in `…/tb/out`, pictures in `…/tb/shots`.
 Harness: `…/gate/tools/g.js` (real responses replayed from disk).
+
+## 7. State of the closing checks (2026-12-24, second run; no code was changed in it)
+
+Done:
+- Pictures: contact sheets of the 13 places looked at twice (coordinator and agent); no floating building, no gap under a
+  wall, foundation strips right at 神楽坂. Not looked at closely: 世田谷, most of the second ground views (g1).
+- Ramming on slopes (68 of 70 rammings clean): 道玄坂 22 / 0, 目白台 16 / 0, 神楽坂 19 / 1, 御茶ノ水 19 / 1. 九段: none of
+  53 candidates qualified as a test building. 神楽坂 #2 of round a was a test artefact (clean in the last round); 神楽坂 #5
+  is a 1.0 m high model, and models under 2.2 m are not obstacles by design.
+
+OPEN — the release of items 3-4 must not happen before these are checked on the final code:
+- 御茶ノ水 #3 (a 19.3 m building opened where tracks cross it): the player gets 0.75 m into it. Walls do not block within
+  0.8 m of such an opening (`OPEN_PAD`), so this looks like the tolerance of the opening; not confirmed.
+- Street passability bot at the seven baseline areas (0, 0, 0, 0, 3, 0, 0).
+- Boots at six places (iPhone emulation with the saver on and off, desktop) with 0 errors, and the load numbers.
+- Elevation host down / slow / recovering with real buildings on; PLATEAU host failing; memory over several travels.
+
+Wall photos (question of the owner, 12/24). Photo pixels per metre of wall, source → shown, phone defaults (preset mid,
+saver on): 東京駅 station building 6.0 → 4.2; 銀座四丁目, building across the street 7.3 → 2.6; other photographed walls near the
+player 6–7 → 1–1.4. With the saver off at 丸の内: 0–40 m 6.5 → 4.6, 40–100 m 6.4 → 2.9, 100–250 m 6.4 → 1.8. At 東京駅 the
+source at full size looks hardly better from close by; at 銀座 it is much better (lettering and patterns readable). Showing
+everything at source size costs 343 MB instead of 27 MB of textures at 銀座 and 109 instead of 15 MB at 東京駅, so only the
+nearest faces can have it. It needs no more traffic: the full photo is downloaded anyway and reduced on the device.
+Budgets: `js/plateau.js` lines 40–47 (the comment above them names only the source resolution as the cause).
