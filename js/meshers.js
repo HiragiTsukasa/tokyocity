@@ -2,7 +2,7 @@
 //   ground (the cell's height surface + land-use surfaces, green areas)   1 draw call
 //   roads / markings / sidewalks / rails / paving                         1 draw call
 //   buildings (walls + roofs)                                             1 draw call
-//   water surface, and the opening of the ground above it                 0–2 draw calls
+//   water surface                                                         0–1 draw call
 //   bank walls and slopes, railings, bridges, elevated expressway decks   0–1 draw call
 // Surfaces are textured from two procedural layer stacks (js/textures.js): every ground vertex carries a surface code
 // (`mt`) and every building vertex a facade code; the vertex colour is a tint on top of the texture.
@@ -10,17 +10,16 @@
 // surface by js/drape.js; buildings and viaducts are rigid and stand on it.
 // All vertex data is local to the cell centre in x / z (cell.group sits at the centre, at y = 0) and absolute in y.
 //
-// Openings. Water lies below the ground, so the ground has to be open above it. Nothing is cut out of the ground's
-// triangles for that. The order of drawing does it: first everything that is not a flat ground layer (what lies inside
-// the opening — bank walls, the water — and all that stands around), then the outline of the opening as an unseen lid on
-// the ground's surface (ORDER_LID: no colour, only depth), and last the ground and the layers on it, which stay hidden
-// wherever the lid is in front of them. cell.opening = { lid: outlines, surf, quads } says what is open and what water
-// lies in it; faces that belong inside go into the 'elevated' mesh, in absolute heights. Any other opening of the ground
-// (stairs, an underpass, a cutting) works the same way: its outline into the lid, its walls and floor into that mesh.
+// Openings. Water lies below the ground, so the ground is open above it. cell.opening (js/water.js: fill) lists the
+// outlines; js/opening.js makes a mask of them, and the ground and all flat layers on it are drawn with a material that
+// leaves out what lies inside (patchCut). Bank walls go into the 'elevated' mesh, in absolute heights. Any other opening
+// of the ground (stairs, an underpass, a cutting) works the same way: its outline into cell.opening, its walls and floor
+// into that mesh.
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=4';
-import { FACE, deckAt, RIVER, STILL, SEA, POOL, LINEW } from './water.js?v=4';
+import { cutMask, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=4';
+import { FACE, TAPER, deckAt, STILL, SEA, POOL } from './water.js?v=4';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures, buildRipples } from './textures.js?v=4';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
@@ -319,12 +318,13 @@ class GB {
 // Surfaces and colours. Colours are linear-space bytes for normalised Uint8 vertex colours.
 // A ground surface is an [r, g, b] tint with two extra fields: .mt = surface code for the shader, .av = layer average
 // (only without textures). The tint is wanted colour ÷ texture average, so the textured result averages to the wanted
-// colour; codes < 32 are world-anchored layers, 64 + layer are laid along the way, 40 = pavers with a tactile strip.
+// colour; codes < 32 are world-anchored layers, 64 + layer are laid along the way, 40 = pavers with a tactile strip,
+// 41 = the ground the map says nothing about: paved where it is level, grass where it is steep.
 // ---------------------------------------------------------------------------------------------
 const _c = new THREE.Color();
 function col(hex) { _c.set(hex); return [Math.round(_c.r * 255), Math.round(_c.g * 255), Math.round(_c.b * 255)]; }
 let TEXTURED = false;
-const ALIGNED = 64, MT_TACTILE = 40;
+const ALIGNED = 64, MT_TACTILE = 40, MT_BASE = 41;
 const C = {};
 let LU_COL = [], GREEN_COL = {}, RAIL_COL = [];
 function setupSurfaces(avg, bandAvg) {
@@ -339,7 +339,7 @@ function setupSurfaces(avg, bandAvg) {
   const B = (band, hex) => S(ALIGNED + GROUND.STRIP, hex, bandAvg[band]);    // band of the strip layer
   const G = GROUND;
   Object.assign(C, {
-    ground: W(G.CONCRETE, 0xb0aca2),
+    ground: W(G.CONCRETE, 0xb0aca2), base: S(MT_BASE, 0xb0aca2, avg[G.CONCRETE]), meadow: W(G.GRASS, 0x8fac68), lawn: W(G.GRASS, 0x8db764),
     asphalt: W(G.ASPHALT, 0x54565a), asphaltMinor: W(G.ASPHALT, 0x5d5f62), service: W(G.ASPHALT, 0x696a6c), cycle: W(G.ASPHALT, 0x74685f),
     white: W(G.PAINT, 0xe9e9e4), yellow: W(G.PAINT, 0xe3b72a),
     path: W(G.PAVER, 0xb9b4a9), pathSoil: W(G.SOIL, 0xb9a98b), pathGravel: W(G.SOIL, 0xc2b79f), pedestrian: W(G.STONE, 0xcbc4b5),
@@ -352,7 +352,7 @@ function setupSurfaces(avg, bandAvg) {
     deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
     park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x5b9450), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
     revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
-    bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
+    bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a), bankRock: W(G.SOIL, 0x7d796d),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
     luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183),
   });
@@ -421,6 +421,8 @@ function patchGround(mat, tex) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.twGround = { value: tex };
     sh.uniforms.twScale = { value: GROUND_PERIOD.map((p) => 1 / p) };
+    // (steep ground: the grass layer in its own colour instead of the tinted concrete)
+    sh.uniforms.twSteep = { value: new THREE.Vector3(...[0, 1, 2].map((i) => C.lawn[i] / Math.max(1, C.base[i]))) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float mt;
@@ -429,28 +431,37 @@ function patchGround(mat, tex) {
         uniform float twScale[${GROUND.COUNT}];
         varying vec2 vTuv;
         varying vec2 vTwp;
-        varying float vMt;`)
+        varying float vMt;
+        varying float vNy;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vNy = normal.y;
         vec2 twp = position.xz + mod(vec2(modelMatrix[3].x, modelMatrix[3].z), 64.0);
         vMt = mt;
         vTwp = twp * 0.015625;
-        if (mt > 31.5) vTuv = tuv * 0.00390625;
-        else vTuv = (abs(normal.y) < 0.5 ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[int(mt + 0.5)];`)
+        if (mt > 31.5 && abs(mt - ${MT_BASE}.0) > 0.5) vTuv = tuv * 0.00390625;
+        else vTuv = (abs(normal.y) < 0.5 ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[mt > 31.5 ? ${GROUND.CONCRETE} : int(mt + 0.5)];`)
       .replace('#include <project_vertex>', LAYER_BIAS);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform highp sampler2DArray twGround;
         varying vec2 vTuv;
         varying vec2 vTwp;
-        varying float vMt;`)
+        varying float vMt;
+        varying float vNy;
+        uniform vec3 twSteep;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float tm = floor(vMt + 0.5);
-          float tl = tm < 31.5 ? tm : (tm < 63.5 ? ${GROUND.PAVER}.0 : tm - ${ALIGNED}.0);
+          bool tb = abs(tm - ${MT_BASE}.0) < 0.5;
+          float tl = tm < 31.5 ? tm : (tb ? ${GROUND.CONCRETE}.0 : (tm < 63.5 ? ${GROUND.PAVER}.0 : tm - ${ALIGNED}.0));
           vec2 tdx = dFdx(vTuv), tdy = dFdy(vTuv);
           // the strip layer holds four bands: keep its mip level low enough that they do not bleed into each other
           float tlim = abs(tl - ${GROUND.STRIP}.0) < 0.5 ? 0.012 : 1000.0;
           vec4 tx = textureGrad(twGround, vec3(vTuv, tl), clamp(tdx, -tlim, tlim), clamp(tdy, -tlim, tlim));
+          if (tb) {                                 // (21° … 27°)
+            float ts = 1.0 - smoothstep(0.891, 0.934, vNy);
+            if (ts > 0.0) tx.rgb = mix(tx.rgb, textureGrad(twGround, vec3(vTuv, ${GROUND.GRASS}.0), tdx, tdy).rgb * twSteep, ts);
+          }
           if (tm > 39.5 && tm < 40.5) {
             // tactile paving strip (30 cm) along the pavement; vTuv.y = distance from the strip centre in paver repeats
             float td = vTuv.y * ${GROUND_PERIOD[GROUND.PAVER].toFixed(2)};
@@ -583,21 +594,47 @@ function patchWater(mat) {
   };
   mat.customProgramCacheKey = () => 'tw-water';
 }
-// The lid of an opening lies on the ground, but the depth it writes is that of the point where the same view ray is still
-// 7 cm above the ground: in front of every layer that could reach over the opening's edge there (paint at most 62 mm), behind
-// what stands higher, from every distance and angle. On the screen it stays where it is.
-const LID_UP = 0.07;
-function patchLid(mat) {
-  mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-        {
-          float up = cameraPosition.y - (modelMatrix * vec4(transformed, 1.0)).y;
-          float k = clamp(${LID_UP} / max(up, 0.02), 0.0, 0.5);
-          vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1.0 - k), 1.0);
-          gl_Position.z = q.z / q.w * gl_Position.w - 30.0 * 2.4e-7 * gl_Position.w;
-        }`);
+// The ground of a cell that is open somewhere: the same material with the cell's mask (js/opening.js). What lies inside an
+// opening is left out; on an antialiased screen its edge is as smooth as any other (the share of the pixel that belongs to
+// the ground decides how many of its samples are drawn).
+function patchCut(mat, soft) {
+  const cut = mat.cut = { tex: { value: null }, map: { value: new THREE.Vector4() } }, base = mat.onBeforeCompile, key = mat.customProgramCacheKey() + '-cut';
+  mat.onBeforeCompile = (sh, r) => {
+    base(sh, r);
+    sh.uniforms.twCut = cut.tex; sh.uniforms.twCutMap = cut.map;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec4 twCutMap;\nvarying vec2 vCut;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCut = position.xz * twCutMap.xy + twCutMap.zw;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D twCut;\nvarying vec2 vCut;')
+      .replace('#include <color_fragment>', `{                                       // (2 cm over the edge)
+          float cd = (texture2D(twCut, vCut).r * 255.0 - 128.0) * ${(CUT_RANGE / 127).toFixed(7)} + 0.02;
+          ${soft ? 'diffuseColor.a = clamp(cd / max(fwidth(cd), 0.0005) + 0.5, 0.0, 1.0);\n          if (diffuseColor.a < 0.02) discard;' : 'if (cd < 0.0) discard;'}
+        }
+        #include <color_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'tw-lid';
+  mat.customProgramCacheKey = () => key;
+  mat.alphaToCoverage = soft;
+}
+// The mask of a cell as { mat, skip }: the material for its ground and roads, and the blocks that are open altogether.
+// Materials of cells that are gone are used again, so the shader is compiled once.
+function groundCut(cell) {
+  const m = cutMask(cell.opening, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
+  let mat = M.spare.pop();
+  if (!mat) {
+    mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    if (TEXTURED) patchGround(mat, M.groundTex); else patchLayers(mat, 'tw-layers');
+    patchCut(mat, M.soft);
+    if (M.low) mat.defines = { TW_LOW: '' };
+    M.cuts.push(mat);
+  }
+  const tex = new THREE.DataTexture(m.data, CUT_SIZE, CUT_SIZE, TEXTURED ? THREE.RedFormat : THREE.LuminanceFormat, THREE.UnsignedByteType);
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = TEXTURED ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; tex.generateMipmaps = TEXTURED;
+  tex.anisotropy = M.groundTex ? M.groundTex.anisotropy : 1; tex.needsUpdate = true;
+  mat.cut.tex.value = tex;
+  mat.cut.map.value.set(sx, sz, (cell.ox - cell.x0) * sx + 0.5 / CUT_SIZE, (cell.oz - cell.z0) * sz + 0.5 / CUT_SIZE);
+  cell.cutMat = mat;
+  return { mat, skip: openBlocks(cell.lat, m.open) };
 }
 
 /** Create the shared textures and materials once. `renderer` is used to detect WebGL2 support. */
@@ -622,10 +659,11 @@ export function initMeshers(renderer) {
   } else { patchBuildingBasic(building); patchLayers(flat, 'tw-layers'); patchLayers(ground, 'tw-layers'); patchLayers(elevated, 'tw-layers'); }
   const water = new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x30363c, shininess: 120 });
   patchWater(water);
-  const lid = new THREE.MeshBasicMaterial({ colorWrite: false, fog: false });
-  patchLid(lid);
+  let soft = false;
+  try { soft = TEXTURED && !!renderer.getContext().getContextAttributes().antialias; } catch (e) { /* hard edges */ }
 
-  M = { flat, elevated, ground, water, lid, building, groundTex, facadeTex, low: null, textured: TEXTURED };
+  // (cuts: the materials of cells with an opening, spare: those of them that no cell uses at the moment)
+  M = { flat, elevated, ground, water, building, groundTex, facadeTex, low: null, textured: TEXTURED, soft, cuts: [], spare: [] };
   applyQuality();
   return M;
 }
@@ -634,7 +672,7 @@ function applyQuality() {
   const low = CONFIG.quality === 'low';
   if (!M || M.low === low) return;
   M.low = low;
-  for (const mat of [M.flat, M.elevated, M.ground, M.building]) {
+  for (const mat of [M.flat, M.elevated, M.ground, M.building, ...M.cuts]) {
     mat.defines = mat.defines || {};
     if (low) mat.defines.TW_LOW = ''; else delete mat.defines.TW_LOW;
     mat.needsUpdate = true;
@@ -790,7 +828,7 @@ function fillPoly(g, ring, holes, ox, oz, y, c, down) {
   return tris.length;
 }
 
-// Outline of an opening or of the water in it: ear clipping, and where the result does not cover the outline's area
+// Outline of a sheet of water or of a pier: ear clipping, and where the result does not cover the outline's area
 // (islands joined to it by seams can leave it touching itself) trapezoids between its corners' levels instead. Water must
 // have no holes: there is nothing underneath. put(x, z, y) writes a vertex; ys = height at every corner (null: 0).
 function fillOutline(g, ring, ys, ox, oz, put) {
@@ -1210,12 +1248,21 @@ function buildWater(g, cell) {
     for (let i = 1; i + 1 < v.length; i++) if (a2 < 0) g.tri(v[0], v[i], v[i + 1]); else g.tri(v[0], v[i + 1], v[i]);
   }
 }
-function buildLid(g, cell) {
-  const O = cell.opening, ox = cell.ox, oz = cell.oz, put = (x, z) => g.v(x, 0, z, 0, 1, 0, 0, 0, 0);
-  g.use(C.ground);
-  for (const r of O.lid) fillOutline(g, r, null, ox, oz, put);
-  for (const q of O.quads) { const p = q.p; g.flatQuad(p[0] - ox, p[1] - oz, p[2] - ox, p[3] - oz, p[4] - ox, p[5] - oz, p[6] - ox, p[7] - oz, 0, 0, 0, 0); }
+// grass on the banks that the map leaves blank (js/water.js: lawns)
+function fillLawns(g, cell) {
+  const L = cell.lawns, c = C.lawn, ox = cell.ox, oz = cell.oz;
+  g.use(c);
+  for (let o = 0; o < L.length; o += 8) for (const T of [[0, 2, 4], [0, 4, 6]]) {
+    const P = clipRect([L[o + T[0]], L[o + T[0] + 1], L[o + T[1]], L[o + T[1] + 1], L[o + T[2]], L[o + T[2] + 1]], LAWN_Y, cell.x0, cell.z0, cell.x1, cell.z1);
+    if (!P) continue;
+    let a2 = 0;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) a2 += P[j][0] * P[i][1] - P[i][0] * P[j][1];
+    if (Math.abs(a2) < 0.02) continue;
+    const v = P.map((p) => g.v(p[0] - ox, 0.002, p[1] - oz, 0, 1, 0, c[0], c[1], c[2]));
+    for (let i = 1; i + 1 < v.length; i++) if (a2 < 0) g.tri(v[0], v[i], v[i + 1]); else g.tri(v[0], v[i + 1], v[i]);
+  }
 }
+const LAWN_Y = [0, 0, 0];
 
 // Profile of a shore piece: its points and every place where the ground beside it bends — position (absolute), height of the
 // ground, water level, length along the shore, and the offset vector towards the land (mitred at corners); BK 1 = a new
@@ -1267,14 +1314,55 @@ function shoreLine(S, cell) {
     s += l;
   }
 }
+// The flat top of a bank, a little below the ground that lies on it: it shows where the edge of the ground is rounded at a corner
+// (js/opening.js), and where two waters come so close together that no ground is left between them. On a slope it falls off
+// towards the land, or it would come through the ground between two of its points.
+const TOPW = 0.5;
+function bankTop(g, cell, c, laid) {
+  const ox = cell.ox, oz = cell.oz, lat = cell.lat;
+  g.use(c);
+  for (let i = 1; i < BN; i++) {
+    if (BK[i]) continue;
+    const base = g.nv, u0 = Math.floor(BS[i - 1] / WALLP);
+    for (let k = i - 1; k <= i; k++) for (let e = 0; e < 2; e++) {
+      const x = BX[k] + BMX[k] * TOPW * e, z = BZ[k] + BMZ[k] * TOPW * e, h = e ? lat.heightAt(x, z) : 0, y = e ? Math.min(h, BY[k]) - 0.04 - Math.min(0.4, 0.7 * Math.abs(h - BY[k])) : BY[k] - 0.01;
+      const v = g.v(x - ox, y, z - oz, 0, 1, 0, c[0], c[1], c[2]);
+      if (laid) g.uv(v, BS[k] / WALLP - u0, TOPW * e / WALLP);
+    }
+    g.tri(base, base + 2, base + 3); g.tri(base, base + 3, base + 1);
+  }
+}
 const ROWY = new Float64Array(4), ROWF = [[1, 1, 1], [0.93, 0.93, 0.92], [0.56, 0.61, 0.47], [0.5, 0.56, 0.42]];
 const WALLP = 6;   // metres per repeat of the wall textures
+// the step between two waters (S.top, S.lv: the level of the higher and of the lower one)
+function buildStep(g, S, cell) {
+  const p = S.p, c = cell.tw.rural ? C.bankRock : C.revet;
+  g.use(c);
+  let s = 0;
+  for (let k = 0; k + 1 < S.n; k++) {
+    const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez), T = l > 1e-5 ? footLine(cell.lat, ax, az, ax + ex, az + ez) : null;
+    if (T) {
+      const base = g.nv, u0 = Math.floor(s / WALLP), v0 = Math.ceil(S.top[k] / WALLP);
+      for (const t of [T[0], T[T.length - 1]]) {
+        const w = S.lv[k] + (S.lv[k + 1] - S.lv[k]) * t, top = Math.max(S.top[k] + (S.top[k + 1] - S.top[k]) * t, w - 0.5);
+        for (let q = 0; q < 2; q++) {
+          const y = q ? Math.min(w, top) - 0.6 : top, f = ROWF[q ? 2 : 1], v = g.v(ax + ex * t - cell.ox, y, az + ez * t - cell.oz, -ez / l, 0, ex / l, c[0] * f[0], c[1] * f[1], c[2] * f[2]);
+          g.uv(v, (s + l * t) / WALLP - u0, v0 - y / WALLP);
+        }
+      }
+      g.tri(base + 1, base + 3, base + 2); g.tri(base + 1, base + 2, base);
+    }
+    s += l;
+  }
+}
 function buildShore(g, S, cell) {
+  if (S.face === FACE.WEIR) { buildStep(g, S, cell); return; }
   shoreLine(S, cell);
   const ox = cell.ox, oz = cell.oz, F = S.face;
   if (S.rail) { bankRailing(g, cell); return; }
-  if (F === FACE.CONCRETE || F === FACE.STONE || F === FACE.POOL || F === FACE.WEIR) {
-    const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
+  if (F === FACE.CONCRETE || F === FACE.STONE || F === FACE.POOL || F === FACE.ROCK) {
+    const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : F === FACE.ROCK ? C.bankRock : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
+    bankTop(g, cell, c, laid);
     g.use(c);
     for (let i = 1; i < BN; i++) {
       if (BK[i]) continue;
@@ -1282,7 +1370,7 @@ function buildShore(g, S, cell) {
       if (l < 1e-5) continue;
       const nx = -ez / l, nz = ex / l, base = g.nv, u0 = Math.floor(BS[a] / WALLP), v0 = Math.ceil(BY[a] / WALLP);
       for (let e = 0; e < 2; e++) {
-        const k = e ? i : a, w = BW[k], top = Math.max(F === FACE.WEIR ? S.top : BY[k], w + 0.05), h = top - w;
+        const k = e ? i : a, w = BW[k], top = Math.max(BY[k], w + 0.05), h = top - w;
         ROWY[0] = top; ROWY[1] = w + Math.min(1, h * 0.5); ROWY[2] = w + Math.min(0.3, h * 0.25); ROWY[3] = w - 0.6;
         for (let q = 0; q < 4; q++) {
           const f = ROWF[q], v = g.v(BX[k] - ox, ROWY[q], BZ[k] - oz, nx, 0, nz, c[0] * f[0], c[1] * f[1], c[2] * f[2]);
@@ -1293,9 +1381,12 @@ function buildShore(g, S, cell) {
     }
     return;
   }
-  // a natural shore: the ground goes on down into the water
-  const c = F === FACE.SAND ? C.bankSand : F === FACE.GRAVEL ? C.bankGravel : C.bankEarth, room = Math.max(0.5, cell.tw.width(S.b) * 0.22);
+  // a natural shore: the ground goes on down into the water (a brook in the hills has cut into the rock)
+  const wide = cell.tw.width(S.b), c = F === FACE.SAND ? C.bankSand : F === FACE.GRAVEL ? (wide < 12 && cell.tw.rural ? C.bankRock : C.bankGravel) : C.bankEarth, room = Math.max(0.5, wide * 0.22);
+  // (where a wall takes over it draws in to a vertical face, so that nothing gapes between the two)
+  const end = (s) => Math.max(0, Math.min(1, (s - S.t0) / TAPER, (S.t1 - s) / TAPER));
   const reach = (h) => Math.min(room, F === FACE.SAND ? Math.min(9, 7 * h + 1) : F === FACE.GRAVEL ? Math.min(4, 2.2 * h + 0.8) : Math.min(2.5, 1.4 * h + 0.6));
+  bankTop(g, cell, c, false);
   g.use(c);
   for (let i = 1; i < BN; i++) {
     if (BK[i]) continue;
@@ -1303,7 +1394,7 @@ function buildShore(g, S, cell) {
     if (l < 1e-5) continue;
     const base = g.nv, wx = -ez / l, wz = ex / l;
     for (let e = 0; e < 2; e++) {
-      const k = e ? i : a, w = BW[k], h = Math.max(0.1, BY[k] - w), d = reach(h), q = Math.sqrt(d * d + h * h), ny = d / q, nh = h / q, x = BX[k] - ox, z = BZ[k] - oz;
+      const k = e ? i : a, w = BW[k], h = Math.max(0.1, BY[k] - w), d = reach(h) * end(BS[k]), q = Math.sqrt(d * d + h * h), ny = d / q, nh = h / q, x = BX[k] - ox, z = BZ[k] - oz;
       g.v(x, w + h, z, wx * nh, ny, wz * nh, c[0], c[1], c[2]);
       g.v(x - BMX[k] * d * 0.85, w + h * 0.15, z - BMZ[k] * d * 0.85, wx * nh, ny, wz * nh, c[0] * 0.72, c[1] * 0.72, c[2] * 0.7);
       g.v(x - BMX[k] * d * 1.25, w - 0.35, z - BMZ[k] * d * 1.25, wx * nh, ny, wz * nh, c[0] * 0.5, c[1] * 0.52, c[2] * 0.46);
@@ -1780,7 +1871,7 @@ function stopLine(g, st, i, ox, oz) {
  *                  [{ ctx, src, roads, walks, patches, crossings, stops }] (see World._overhang)
  *   cell.opening, cell.shores, cell.decks, cell.tw   open water, its banks, bridges (js/water.js, World._openWater, _decks)
  */
-const ORDER_LID = 10, ORDER_GROUND = 20, ORDER_ROADS = 21;   // everything else: 0 (see "Openings" above); decals on roads: 22
+const ORDER_ROADS = 20, ORDER_GROUND = 21;   // after everything that may hide them (0), the ground after the roads on it; decals on roads: 22
 export function* buildCellMeshes(cell) {
   const ox = cell.ox, oz = cell.oz, group = cell.group, lat = cell.lat;
   const meshes = [];
@@ -1796,31 +1887,34 @@ export function* buildCellMeshes(cell) {
     return mesh;
   };
   cell.meshes = meshes;   // (set at once so an abandoned build can be disposed of)
+  const cut = cell.opening ? groundCut(cell) : null, skip = cut && cut.skip;
+  if (cut) yield;
 
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
   // Where a fill covers a whole lattice triangle that triangle is drawn once, in the fill's surface.
   {
     const sf = new GB(false, 512), gg = new GB(false, 1024);
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.01, C.sand, false); }        // (a beach is a part of the park around it)
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
     for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
+    if (cell.lawns && cell.lawns.length) fillLawns(sf, cell);
     yield;
     const cover = makeCover(lat);
-    if (sf.ni) yield* drape(sf, gg, lat, ox, oz, { cover });
-    emitGround(gg, lat, ox, oz, cover, C.ground);
-    add(gg.geometry(), M.ground, { receive: true, order: ORDER_GROUND, name: 'ground' });
+    if (sf.ni) yield* drape(sf, gg, lat, ox, oz, { cover, skip });
+    emitGround(gg, lat, ox, oz, cover, cell.tw && cell.tw.rural ? C.meadow : C.base, skip);
+    add(gg.geometry(), cut ? cut.mat : M.ground, { receive: true, order: ORDER_GROUND, name: 'ground' });
   }
   yield;
 
-  // ---- open water: the lid of its opening, the water in it, its banks
+  // ---- open water: its surface, its banks
   const sf = new GB(false, 4096), ge = new GB(false, 1024);
   if (cell.opening) {
-    const sl = new GB(false, 512), gl = new GB(false, 1024), gw = new GB(false, 512), drop = (geo, names) => { if (geo) for (const a of names) geo.deleteAttribute(a); return geo; };
-    buildLid(sl, cell);
-    yield* drape(sl, gl, lat, ox, oz, { level: true });
-    add(drop(gl.geometry(), ['normal', 'color', 'mt', 'tuv', 'lr']), M.lid, { order: ORDER_LID, name: 'lid' });
+    const gw = new GB(false, 512);
     buildWater(gw, cell);
-    add(drop(gw.geometry(), ['mt', 'tuv']), M.water, { receive: true, name: 'water' });
+    const geo = gw.geometry();
+    if (geo) for (const a of ['mt', 'tuv']) geo.deleteAttribute(a);
+    add(geo, M.water, { receive: true, name: 'water' });
     yield;
     for (let i = 0; i < cell.shores.length; i++) { buildShore(ge, cell.shores[i], cell); if ((i & 7) === 7) yield; }
     yield;
@@ -1871,8 +1965,8 @@ export function* buildCellMeshes(cell) {
   // … and laid on the surface
   {
     const gf = new GB(false, 8192);
-    yield* drape(sf, gf, lat, ox, oz);
-    add(gf.geometry(), M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
+    yield* drape(sf, gf, lat, ox, oz, { skip });
+    add(gf.geometry(), cut ? cut.mat : M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
   }
   add(ge.geometry(), M.elevated, { receive: true, cast: true, name: 'elevated' });
   yield;
@@ -1929,4 +2023,5 @@ export function disposeCellMeshes(cell) {
     m.geometry.dispose();
   }
   cell.meshes = null; cell.bldMesh = null; cell._bIdx = null;
+  if (cell.cutMat) { const t = cell.cutMat.cut.tex; if (t.value) t.value.dispose(); t.value = null; M.spare.push(cell.cutMat); cell.cutMat = null; }
 }

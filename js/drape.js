@@ -173,6 +173,7 @@ export function layerRank(dy) {
  * opt.cover   makeCover() record. For layers handed in from the top-most down: a piece that fills a whole block
  *             triangle is not emitted but recorded (emitGround() then draws that triangle once, in the fill's surface,
  *             in place of the bare ground), and pieces under a recorded triangle are dropped.
+ * opt.skip    1 at the north-west square of every block where nothing of the ground is left (js/opening.js: openBlocks)
  * opt.every   primitives per chunk (default 192)
  */
 export function* drape(src, dst, lat, ox, oz, opt = {}) {
@@ -180,7 +181,7 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   const ax = lat.ix, bx = (ox - lat.x0) * lat.ix, az = lat.iz, bz = (oz - lat.z0) * lat.iz;   // u = x · ax + bx
   const sp = src.p, sn = src.n, sc = src.c, sm = src.m, st = src.t, si = src.i, ni = src.ni;
   const remap = new Int32Array(src.nv).fill(-1);
-  const cover = opt.cover || null, level = !!opt.level, yAdd = opt.y || 0, every = opt.every || 192;
+  const cover = opt.cover || null, skip = opt.skip || null, level = !!opt.level, yAdd = opt.y || 0, every = opt.every || 192;
   let curM = 0;
 
   const load = (s) => {
@@ -226,6 +227,7 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   };
   // one convex piece on triangle `up` of block (i, j, z)
   const piece = (L, m, i, j, z, up) => {
+    if (skip && skip[j * n + i]) return;
     const u0 = PU[L[0]], v0 = PV[L[0]];
     let a2 = 0;
     for (let q = 1; q < m - 1; q++) a2 += (PU[L[q]] - u0) * (PV[L[q + 1]] - v0) - (PU[L[q + 1]] - u0) * (PV[L[q]] - v0);
@@ -403,9 +405,9 @@ const SLOTS = 24;
 /**
  * Appends the surface itself to `dst`: every lattice triangle once, in the surface recorded in `cover` where a fill
  * covers it completely and in `ground` ([r, g, b] with .mt, see js/meshers.js) elsewhere. Nodes are shared between the
- * triangles of one surface kind.
+ * triangles of one surface kind. skip: blocks to leave out (see drape()).
  */
-export function emitGround(dst, lat, ox, oz, cover, ground) {
+export function emitGround(dst, lat, ox, oz, cover, ground, skip) {
   const n = lat.n, N1 = n + 1, nn = N1 * N1;
   if (NODEV.length < SLOTS * nn) NODEV = new Int32Array(SLOTS * nn);
   NODEV.fill(-1, 0, SLOTS * nn);
@@ -415,6 +417,7 @@ export function emitGround(dst, lat, ox, oz, cover, ground) {
   const g0 = av ? gr * av[0] : gr, g1 = av ? gg * av[1] : gg, g2 = av ? gb * av[2] : gb;
   const D = new Int32Array(3);
   forEachTriangle(lat, (V, quad, half, K) => {
+    if (skip && skip[quad]) return;
     const t = quad * 2 + half;
     let r = g0, g = g1, b = g2, mt = gm;
     if (cover && cover.has[t]) { r = cover.col[t * 3]; g = cover.col[t * 3 + 1]; b = cover.col[t * 3 + 2]; mt = cover.mt[t]; }

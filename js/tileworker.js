@@ -479,7 +479,9 @@ function processTile(buf, tx, ty) {
   // a waterway that is only mapped as a line, given the usual width of its class. SHORE RUNS are the parts of the outlines
   // with land on the other side: not the cuts at the tile buffer, nor the lines where one mapped piece of a river meets the
   // next. cls: 0 river or canal, 1 still water, 2 sea, 3 swimming pool, 4 line.
-  var bodies = [], shore = [], waterGrid = new SegGrid(32), shoreGrid = new SegGrid(16), WBB = [Infinity, Infinity, -Infinity, -Infinity];
+  // MOUTHS are the stretches between two runs where a waterway mapped as a line comes in: js/water.js closes what its channel
+  // leaves of them. CONTACTS are the lines along which two waters touch that need not lie at one level.
+  var bodies = [], shore = [], mouths = [], contacts = [], waterGrid = new SegGrid(32), shoreGrid = new SegGrid(16), WBB = [Infinity, Infinity, -Infinity, -Infinity];
   var LINEW = { river: 6 * WF, canal: 5 * WF, stream: Math.max(1.6, 2.4 * WF) };
   // even-odd test against a set of rings, with the edges sorted into rows (a river has thousands of them)
   function RowIndex(rings) {
@@ -641,7 +643,7 @@ function processTile(buf, tx, ty) {
     for (b = 0; b < bodies.length; b++) {
       B = bodies[b];
       for (q = -1; q < B.holes.length; q++) {
-        var r = q < 0 ? B.o : B.holes[q], n = r.length >> 1, run = null, first = null, s = 0;
+        var r = q < 0 ? B.o : B.holes[q], n = r.length >> 1, run = null, first = null, gap = null, touch = null, s = 0;
         for (i = 0; i < n; i++) {
           var j = (i + 1) % n, ax = r[i * 2], az = r[i * 2 + 1], ex = r[j * 2] - ax, ez = r[j * 2 + 1] - az, L = Math.sqrt(ex * ex + ez * ez);
           s += L;
@@ -655,14 +657,23 @@ function processTile(buf, tx, ty) {
               if (flows(bodies[other].cls)) up[find(b)] = find(other);
               else meet.push(b, other, ax + ex * (k + 0.5) / m, az + ez * (k + 0.5) / m);
             }
-            if (!land) { run = null; continue; }
+            if (!land) {
+              if (cut || B.cls === 3 || B.cls === 4 || other < b || bodies[other].cls === 4 || (flows(B.cls) && flows(bodies[other].cls))) touch = null;
+              else { if (!touch || touch.o !== other) contacts.push(touch = { b: b, o: other, p: [ax + ex * k / m, az + ez * k / m] }); touch.p.push(ax + ex * (k + 1) / m, az + ez * (k + 1) / m); }
+              if (cut || B.cls === 3 || B.cls === 4 || bodies[other].cls !== 4) gap = null;
+              else { if (!gap) gap = { run: run, p: [ax + ex * k / m, az + ez * k / m] }; gap.p.push(ax + ex * (k + 1) / m, az + ez * (k + 1) / m); }
+              run = null; continue;
+            }
+            touch = null;
             if (!run) { shore.push(run = { b: b, p: [ax + ex * k / m, az + ez * k / m], closed: false }); if (i === 0 && k === 0) first = run; }
+            if (gap) { if (!gap.run) gap.run = run; mouths.push(gap); gap = null; }
             if (k === m - 1 || waterAt(ax + ex * (k + 1.5) / m + ox, az + ez * (k + 1.5) / m + oz) >= 0) run.p.push(ax + ex * (k + 1) / m, az + ez * (k + 1) / m);
           }
         }
+        if (gap && gap.run) mouths.push(gap);
         if (first && run) {                                   // the ring starts in the middle of a run: join its two halves
           if (first === run) run.closed = true;
-          else { for (k = 2; k < first.p.length; k++) run.p.push(first.p[k]); shore.splice(shore.indexOf(first), 1); }
+          else { for (k = 2; k < first.p.length; k++) run.p.push(first.p[k]); shore.splice(shore.indexOf(first), 1); for (k = 0; k < mouths.length; k++) if (mouths[k].run === first) mouths[k].run = run; }
         }
         B.len += s;
       }
@@ -1407,8 +1418,16 @@ function processTile(buf, tx, ty) {
       var pts = [src[0], src[1]];
       for (i = 2; i < src.length; i += 2) {
         var ax = src[i - 2], az = src[i - 1], ex = src[i] - ax, ez = src[i + 1] - az, e = Math.abs(ex) >= Math.abs(ez) ? ex : ez, o = Math.abs(ex) >= Math.abs(ez) ? ax : az;
-        var d = e > 0 ? 1 : -1, g = d > 0 ? Math.floor(o / 6) + 1 : Math.ceil(o / 6) - 1;
-        for (; d > 0 ? g * 6 < o + e : g * 6 > o + e; g += d) { var t = (g * 6 - o) / e, L = Math.sqrt(ex * ex + ez * ez); if (t * L > 1 && (1 - t) * L > 1) pts.push(ax + ex * t, az + ez * t); }
+        var d = e > 0 ? 1 : -1, g = d > 0 ? Math.floor(o / 6) + 1 : Math.ceil(o / 6) - 1, L = Math.sqrt(ex * ex + ez * ez), at = [], t;
+        for (; d > 0 ? g * 6 < o + e : g * 6 > o + e; g += d) { t = (g * 6 - o) / e; if (t * L > 1 && (1 - t) * L > 1) at.push(t); }
+        // (and one right on the border of the tile, where the two halves meet)
+        if (ex) for (k = 0; k < 2; k++) { t = ((k ? TX1 : TX0) - ax) / ex; if (t > 0 && t < 1) at.push(t); }
+        if (ez) for (k = 0; k < 2; k++) { t = ((k ? TZ1 : TZ0) - az) / ez; if (t > 0 && t < 1) at.push(t); }
+        at.sort(function (p, q) { return p - q; });
+        for (k = 0; k < at.length; k++) {
+          var bx = ax + ex * at[k], bz = az + ez * at[k];
+          pts.push(Math.abs(bx - TX0) < 1e-6 ? TX0 : Math.abs(bx - TX1) < 1e-6 ? TX1 : bx, Math.abs(bz - TZ0) < 1e-6 ? TZ0 : Math.abs(bz - TZ1) < 1e-6 ? TZ1 : bz);
+        }
         pts.push(src[i], src[i + 1]);
       }
       var m = pts.length >> 1, lim = [];
@@ -2212,8 +2231,12 @@ function processTile(buf, tx, ty) {
   // open water: one ring per body and cell, islands joined to it by a seam; the shore runs, cut the same way
   // (waterways mapped as a line go out as that line, see below)
   for (i = 0; i < bodies.length; i++) if (bodies[i].cls !== 4) bucketPoly(seamRing(bodies[i].o, bodies[i].holes), 'w', i);
-  // (a railing is a stretch of a shore run with 0.5 m of land behind it: kind 1)
-  for (i = 0; i < shore.length + rails.length; i++) {
+  // (kind 1: a railing, i.e. a stretch of a shore run with 0.5 m of land behind it; kind 2: a mouth, with the run beside it;
+  // kind 3: a contact, with 4096 · the body on its right + the one on its left instead of a run)
+  for (i = 0; i < mouths.length; i++) { mouths[i].kind = 2; mouths[i].id = shore.indexOf(mouths[i].run); }
+  for (i = 0; i < contacts.length; i++) mouths.push({ p: contacts[i].p, id: contacts[i].b * 4096 + contacts[i].o, kind: 3 });
+  for (i = 0; i < rails.length; i++) mouths.push({ p: rails[i], id: rails[i].run, kind: 1 });
+  for (i = 0; i < shore.length + mouths.length; i++) {
     if (i < shore.length && bodies[shore[i].b].cls === 4) continue;
     (function (p, id, kind) {
       var n = p.length >> 1;
@@ -2223,10 +2246,11 @@ function processTile(buf, tx, ty) {
         clipLine(p, n, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
         for (var q = 0; q < pieces.length; q++) cells[r * K + c].sh.push(pushCoords(pieces[q].p, pieces[q].p.length), pieces[q].p.length >> 1, id, pieces[q].s, kind);
       });
-    })(i < shore.length ? shore[i].p : rails[i - shore.length], i < shore.length ? i : rails[i - shore.length].run, i < shore.length ? 0 : 1);
+    })(i < shore.length ? shore[i].p : mouths[i - shore.length].p, i < shore.length ? i : mouths[i - shore.length].id, i < shore.length ? 0 : mouths[i - shore.length].kind);
   }
   // what js/water.js needs to find the levels, the bank tops and the heights of the decks
-  var wt = { body: [], key: [], run: [], deck: [], wet: [], over: [], node: [], line: [], lim: [], cross: cross, cond: cond, rural: rural };
+  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], line: [], lim: [], cross: cross, cond: cond, rural: rural };
+  for (i = 0; i < contacts.length; i++) wt.touch.push(contacts[i].b, contacts[i].o);
   for (i = 0; i < bodies.length; i++) {
     var wb = bodies[i], wr = wb.idx.bb;
     wt.body.push(wb.cls, wb.moat ? 1 : 0, wb.len > 0 ? 2 * wb.area / wb.len : 0, wt.key.length / 3, wb.keys.length / 3, wr[0], wr[1], wr[2], wr[3], wb.grp, wb.area, +wb.id || 0);

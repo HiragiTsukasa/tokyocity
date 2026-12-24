@@ -1333,9 +1333,9 @@ export class Props {
     // ================= park / woodland trees
     const maxPark = Math.round(90 * dens);
     if (greens.length && maxPark > 0) {
-      const pc = [];
+      const pc = [], beach = greens.filter((gr) => gr && gr.tone === 'sand');
       for (const gr of greens) {
-        const ring = gr && gr.ring; if (!ring || ring.length < 6) continue;
+        const ring = gr && gr.ring; if (!ring || ring.length < 6 || gr.tone === 'sand') continue;
         let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
         for (let i = 0; i < ring.length; i += 2) { if (ring[i] < x0) x0 = ring[i]; if (ring[i] > x1) x1 = ring[i]; if (ring[i + 1] < z0) z0 = ring[i + 1]; if (ring[i + 1] > z1) z1 = ring[i + 1]; }
         x0 = Math.max(x0, cell.x0); x1 = Math.min(x1, cell.x1); z0 = Math.max(z0, cell.z0); z1 = Math.min(z1, cell.z1);
@@ -1346,6 +1346,7 @@ export class Props {
           const x = gx + (hash(gx, gz, 61) - 0.5) * step * 0.8, z = gz + (hash(gx, gz, 62) - 0.5) * step * 0.8;
           if (x < cell.x0 || x >= cell.x1 || z < cell.z0 || z >= cell.z1) continue;
           if (!pointInRing(ring, x, z) || !clear(x, z, 1.3) || buildingAt(x, z) || inWater(x, z)) continue;
+          if (beach.some((b) => pointInRing(b.ring, x, z))) continue;
           pc.push({ x, z, h: hash(x, z, 63), wood: gr.kind === 'wood' });
         }
         yield;

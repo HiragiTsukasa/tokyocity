@@ -1,6 +1,6 @@
 # terrain-water — progress log (roadmap item 4: rivers, canals, moats, ponds, lakes, the sea lie below the ground)
 
-Status: IN PROGRESS. Everything of section 4 is in the code and the game boots without errors; section 6 lists what remains.
+Status: IN PROGRESS. Everything of sections 2–5 is in the code and the game boots without errors; section 6 lists what remains.
 
 ## 0. Go-ahead (CLAUDE.md asks for one before any work)
 
@@ -10,16 +10,18 @@ Given for the whole roadmap: `.github/dev-notes/decisions.md`, checked in the co
 
 Its closing checks are partly open: `terrain-buildings.md` section 7. Not part of this task; the release gate has to cover it.
 
-## 2. Decision: how the ground opens (depth lid, as recommended)
+## 2. Decision: how the ground opens (mask per cell; the recommended depth lid was tried and left)
 
-Prototyped at 御茶ノ水 and 千鳥ヶ淵 (scratch `…/tw/proto`, pictures `…/tw/shots/pro_*`, before: `base_ocha_*`), looked at from 1.7 m
-and obliquely. Everything that is not a flat ground layer is drawn first (render order 0: bank faces, water, buildings, props,
-vehicles, player), then the LID (water polygons laid on the surface, colour off, depth on, order 10), then the ground (20), the roads (21).
-The lid is moved towards the camera only in depth: to the point where the same view ray is 0.07 m above the surface, plus 30 ranks
-of the layer bias. No visible flaw at low or high angles; the ground is cut exactly at the polygon edge. Cost at 御茶ノ水: 97 → 106
-draw calls, 230.1 k → 230.6 k triangles. So no polygon clipping library.
-Consequence: a layer that rises more than 0.07 m above the surface (pavement 0.15, ballast 0.07, rail 0.17) is not hidden where it
-reaches over the water → such ways are narrowed at the shore in the tile worker, and ways that cross water become decks.
+First version (commit 4fd6d66): the recommended lid, prototyped at 御茶ノ水 and 千鳥ヶ淵. It has a flaw that cannot be repaired: a view ray
+that enters the lid over a higher near bank and leaves it over a LOWER far bank finds the far ground hidden by the depth of the lid.
+At 二重橋 16,248 of 11 M pixels were holes (pictures `…/tw/shots/h2_niju_h0.png`, `h2_niju_h1.png`).
+Now: **opening mask** (`js/opening.js`). Per water cell one 513 × 513 R8 texture (0.48 m grid) holds the signed distance to the real
+shores (±1 m, + = land); the material of the ground and of the roads (`patchCut` in js/meshers.js) looks it up at the fragment's OWN x, z
+and discards what lies in the opening (alpha to coverage: smooth edge). Exact from every viewpoint, no lid draw call, and lattice
+blocks that lie wholly in water are not built (`skip` of js/drape.js). At 二重橋 11 pixels are left (single ones along edges).
+General: `cell.opening = { rings, quads, edges, surf }`: any item that opens the ground (stairs, underpasses, cuttings) adds its
+polygons to `rings` / `quads` and draws its own faces.
+Consequence as before: ways that reach over the water are narrowed at the shore in the tile worker, ways across water are decks.
 
 ## 3. Design
 
@@ -29,7 +31,8 @@ reaches over the water → such ways are narrowed at the shore in the tile worke
   cut there and marked as DECK pieces, as are all bridges; carriageways and pavements keep clear of shore edges like of house fronts.
 - `js/water.js` (new, main thread, needs the elevation data): water levels, bank-top ("cooked") elevation, deck profiles.
 - `js/world.js`: feeds the cooked elevation to the height surface, holds the deck heights for the player, cars, trains.
-- `js/meshers.js`: lid, water surface, bank faces, railings, decks.
+- `js/opening.js` (new): polygons of a cell → signed-distance mask and the lattice blocks that need no ground.
+- `js/meshers.js`: cut material, water surface, bank faces, railings, decks.
 
 ## 4. What is in the code
 
@@ -46,7 +49,8 @@ reaches over the water → such ways are narrowed at the shore in the tile worke
 - **World**: `terrainY` (ground only), `floorY(x, z, y)` (deck or ground under somebody at height y), `roofY`, `groundY`, `kerbAt`,
   `collide(x, z, r, y)`, `isBlocked(x, z, r, water, y)`, `isWater`, `bridgeOver`. Build steps `_heights → _surface → _openWater → _decks →
   _levels → _overhang → buildCellMeshes`.
-- **Meshers**: `buildWater`, `buildLid` (order 10), `buildShore` (faces: concrete, stone masonry, earth, gravel, sand, pool, weir),
+- **Meshers**: `groundCut` / `patchCut` (mask material), `buildWater`, `buildShore` (faces: concrete, stone masonry, earth, gravel, sand,
+  pool, weir, rock; `bankTop` = flat top under the edge of the ground; `buildStep` = face between two waters of different level),
   `bankRailing`, `buildSpan` (deck with slab sides, underside, railings: THE HOOK for real bridge structures), `buildPlate` (paved areas
   that are bridges or piers), `buildFenceUp`, `place` (small flat things on a deck).
 - **Textures**: ground layers REVET 9 (concrete revetment) and MASONRY 10 (石垣), `buildRipples` (seamless slope map of the water).
@@ -62,14 +66,30 @@ reaches over the water → such ways are narrowed at the shore in the tile worke
 - Worker 227.5 → 252.6 ms per tile (+11 %), 2,008 → 2,085 KB.
 - 御茶ノ水 97 → 106 draw calls, 230.1 k → 230.6 k triangles (prototype).
 
+- **Levels of streams** (commit after 4fd6d66). Mapped lines above 45–60 m T.P. follow the lowest raw elevation within ±5 m along the line
+  (median of 3, humps removed by an opening of ±5 points, regression over 24 m, minus 0.35 m); below 45 m the reading at the shore
+  stays; blend between. Level minus lowest ground within 5 m: median −0.32 … −0.55 (before: to −3.2, worst −27 m), 5 % −0.9 … −3.5.
+  Rivers mapped as areas slope only along their main axis: bank to bank ≤ 0.4 m (95 %) on 多摩川, 秋川, 浅川; upper 多摩川 1.1–1.3 m; worst 8.7 m
+  in one bend at the head of 奥多摩湖.
+- **Where two waters meet** the tile worker reports stretches (`mouths`: a line enters an area; `contacts`: two areas touch); water.js closes
+  every difference of level (> 2 cm) with a face; touching still waters within 0.3 m take one level.
+- **Width of a mapped line**: its class width; wider only over missing survey pixels or between banks ≥ 1.2 m (median 神田川 上流 7.5 m,
+  渋谷川 7.2 m, 古川 13.5 m).
+- Mask: 1.4 ms per water cell on average, worst 11–13 ms (Node); holes seen by the hole finder (11 M pixels per place): 奥多摩湖 5, 二重橋 11,
+  奥多摩 stream 0 after leaving out the rim of the loaded area.
+
 ## 6. Remaining
 
-1. Look at every place of the task's list on foot and from above, with and without the real buildings; correct what looks wrong.
-2. Slice the steps of 30–40 ms at the first water cell of a map tile.
-3. The checks of the task: ditch test, riverside bot, 20 bridges, 100 tiles, boot matrix, the previous agent's ground checks.
-4. README (water paragraph, ロードマップ item 4).
+1. `open-issues.md` 1 and 2 (tracks that wave, slivers at bridge joints): in work.
+2. Look at every place of the task's list on foot and from above, with and without the real buildings; correct what looks wrong.
+3. Slice the steps of 30–40 ms at the first water cell of a map tile.
+4. The checks of the task: ditch test, riverside bot, 20 bridges, 100 tiles, boot matrix, the previous agent's ground checks.
+5. README (water paragraph, ロードマップ item 4).
 
 ## 7. Scratch tools (`/tmp/claude-0/s/543019230490/scratchpad/tw/tools/`, run with NODE_USE_ENV_PROXY=1 NODE_PATH=$(npm root -g))
 
 `fill.mjs` (all water cells of the test tiles), `decks.mjs`, `cuts.mjs` (tile borders), `levels.mjs`, `ditch.mjs`, `xing.mjs` (level crossings),
-`time.js` (worker), `view.js` (free camera), `walk.js` (from bridge and bank, in the game), `near.js` (ways and decks near a point).
+`time.js` (worker), `view.js` (free camera; `--wcam` world metres), `walk.js` (from bridge and bank, in the game), `near.js` (ways and decks near
+a point), `holes.js` (looks for holes from random viewpoints), `borders.js` (surfaces along cell borders), `lines.mjs` / `riv.mjs` / `widths.mjs`
+(streams and rivers against the raw elevation), `touch.mjs` (waters that touch), `plan.mjs` + `plan.py` (plan picture of the water of a
+place), `cut.mjs` (mask against geometry), `shores.mjs` (worker records near a point), `sheet.py` (contact sheet).

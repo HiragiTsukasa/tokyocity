@@ -53,6 +53,7 @@ const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const DEM_WAIT = 7000;     // a cell waits this long (ms) for elevation tiles that are still loading, then it is built on the fallback surface
 const BED_FLAT = 8, BED_BLEND = 8, BED_STEP = 4;   // road beds (m): level this far beyond the road's edge, blended back to the terrain over the next stretch; spacing of the profile samples
+const SHOULDER = 4.5;       // … beside water it is level only this far (just enough for a level road on a surface whose nodes are 7.8 m apart)
 const REDO_HOLD = 6000;     // ms a cell with elevation tiles still failing waits after the last improvement before it is rebuilt
 const REDO_SETTLE = 1500;   // ms without further news before any rebuild starts (tiles arrive in bursts: one rebuild, not one per tile)
 const Q_FULL = 3;          // terrain QUALITY.FULL
@@ -900,8 +901,8 @@ export class World {
     this._builder = null;
     if (!b) return;
     try { b.gen.return(); } catch (e) { /* generator already finished */ }
-    for (const m of b.cell.group.children.slice()) { b.cell.group.remove(m); if (m.geometry) m.geometry.dispose(); }
-    b.cell.meshes = null; b.cell.over = null;
+    disposeCellMeshes(b.cell);
+    b.cell.group.clear(); b.cell.over = null;
   }
 
   _disposeCell(cell) {
@@ -1081,11 +1082,13 @@ export class World {
   // tilt the carriageway sideways with the slope. So the surface nodes near a road or a track at ground level take the
   // height of the road itself — the elevation along its centre line, averaged over ±8 m — out to BED_FLAT beyond its
   // edge, and return to the terrain over the next BED_BLEND (the cut or the embankment). Only independent nodes move
-  // (lat.free), so large flat blocks stay as they are. Returns the adjustment for buildLattice, or null.
+  // (lat.free), so large flat blocks stay as they are. Beside water the bed ends a step beyond the road: the terrace below
+  // a street, the edge of a revetment are where the data has them; and it ends where the road goes over into a bridge.
+  // Returns the adjustment for buildLattice, or null.
   // A node's new height depends only on its position, the ways near it (the same records whichever cell asks: the
   // cell itself and its eight neighbours cover everything within reach of a border node) and the elevation data, so
   // both cells that share a node move it alike.
-  _bedOf(cell, demY) {
+  _bedOf(cell, demY, shore) {
     const ways = [], reach = BED_FLAT + BED_BLEND;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
@@ -1102,13 +1105,17 @@ export class World {
     return (lat) => {
       const n = lat.n, N1 = n + 1, nn = N1 * N1, h = lat.h, free = lat.free;
       // per node: the nearest way (by distance beyond its edge), the point on its centre line and the direction there
-      const E = new Float64Array(nn).fill(Infinity), QX = new Float64Array(nn), QZ = new Float64Array(nn), TX = new Float64Array(nn), TZ = new Float64Array(nn);
+      // (LO, HI: how far the way goes on from there, back and ahead, before it becomes a bridge)
+      const E = new Float64Array(nn).fill(Infinity), QX = new Float64Array(nn), QZ = new Float64Array(nn), TX = new Float64Array(nn), TZ = new Float64Array(nn), LO = new Float64Array(nn), HI = new Float64Array(nn);
       for (let a = 0; a < ways.length; a++) {
-        const rd = ways[a], p = rd.pts, hw = rd.width / 2, R = hw + reach;
+        const rd = ways[a], p = rd.pts, hw = rd.width / 2, R = hw + reach, cap = rd.cap | 0;
+        let arc = 0, len = 0;
+        if (cap) for (let s = 0; s + 3 < p.length; s += 2) len += Math.hypot(p[s + 2] - p[s], p[s + 3] - p[s + 1]);
         for (let s = 0; s + 3 < p.length; s += 2) {
           const ax = p[s], az = p[s + 1], bx = p[s + 2], bz = p[s + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
           if (L2 < 1e-6) continue;
-          const L = Math.sqrt(L2), tx = dx / L, tz = dz / L;
+          const L = Math.sqrt(L2), tx = dx / L, tz = dz / L, s0 = arc, end0 = s === 0 && (cap & 1), end1 = s + 5 >= p.length && (cap & 2);
+          arc += L;
           const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - R - lat.x0) * lat.ix)), i1 = Math.min(n, Math.floor((Math.max(ax, bx) + R - lat.x0) * lat.ix));
           const j0 = Math.max(0, Math.ceil((Math.min(az, bz) - R - lat.z0) * lat.iz)), j1 = Math.min(n, Math.floor((Math.max(az, bz) + R - lat.z0) * lat.iz));
           for (let j = j0; j <= j1; j++) {
@@ -1118,11 +1125,12 @@ export class World {
               if (!free[k]) continue;
               const x = lat.nodeX(i);
               let t = ((x - ax) * dx + (z - az) * dz) / L2;
+              if ((end0 && t * L < -SHOULDER) || (end1 && (t - 1) * L > SHOULDER)) continue;
               t = t < 0 ? 0 : t > 1 ? 1 : t;
               const qx = ax + dx * t, qz = az + dz * t, e = Math.hypot(x - qx, z - qz) - hw, o = E[k];
               if (e >= reach || e > o) continue;
               // (ties — a node as near to two pieces of a road — are settled the same way in every cell)
-              if (e < o || qx < QX[k] || (qx === QX[k] && (qz < QZ[k] || (qz === QZ[k] && (tx < TX[k] || (tx === TX[k] && tz < TZ[k])))))) { E[k] = e; QX[k] = qx; QZ[k] = qz; TX[k] = tx; TZ[k] = tz; }
+              if (e < o || qx < QX[k] || (qx === QX[k] && (qz < QZ[k] || (qz === QZ[k] && (tx < TX[k] || (tx === TX[k] && tz < TZ[k])))))) { E[k] = e; QX[k] = qx; QZ[k] = qz; TX[k] = tx; TZ[k] = tz; LO[k] = cap & 1 ? s0 + L * t : Infinity; HI[k] = cap & 2 ? len - s0 - L * t : Infinity; }
             }
           }
         }
@@ -1130,9 +1138,12 @@ export class World {
       for (let k = 0; k < nn; k++) {
         const e = E[k];
         if (!(e < reach)) continue;
+        const b = shore ? Math.max(0, Math.min(1, (shore(lat.nodeX(k % N1), lat.nodeZ((k / N1) | 0)) - 8) / 9)) : 1;
+        const flat = SHOULDER + (BED_FLAT - SHOULDER) * b, blend = 2.5 + (BED_BLEND - 2.5) * b;
+        if (e >= flat + blend) continue;
         let sum = 0;
-        for (let m = -2; m <= 2; m++) sum += demY(QX[k] + TX[k] * m * BED_STEP, QZ[k] + TZ[k] * m * BED_STEP);
-        let w = e <= BED_FLAT ? 1 : 1 - (e - BED_FLAT) / BED_BLEND;
+        for (let m = -2; m <= 2; m++) { const d = Math.max(-LO[k], Math.min(HI[k], m * BED_STEP)); sum += demY(QX[k] + TX[k] * d, QZ[k] + TZ[k] * d); }
+        let w = e <= flat ? 1 : 1 - (e - flat) / blend;
         w = w * w * (3 - 2 * w);
         h[k] += w * (sum / 5 - h[k]);
       }
@@ -1205,7 +1216,14 @@ export class World {
       // elevation at any place, banks included: from the window within the nine cells, beyond them by asking
       const u0 = (gx - 1) * P, u1 = (gx + 2) * P - 1, v0 = (gy - 1) * P, v1 = (gy + 2) * P - 1;
       cell.demY = (x, z) => { const u = t._u(x, z), v = t._v(x, z); return u >= u0 && u <= u1 && v >= v0 && v <= v1 ? windowHeight(win, u, v) : h.groundAt(x, z); };
-      cell.lat = buildLattice(win, gx, gy, P, at, rect, this._bedOf(cell, cell.demY));
+      // distance (m) of a place from the nearest shore, up to 18
+      let any = false;
+      for (const c of cooks.values()) if (c.ck) any = true;
+      const shore = !any ? null : (x, z) => {
+        const i = Math.floor(t._u(x, z) + 0.51), j = Math.floor(t._v(x, z) + 0.51), ax = Math.floor(i / P), ay = Math.floor(j / P), c = cooks.get(ax * KEYM + ay), e = c && c.ck ? c.ck.e[(j - ay * P + CM) * N + i - ax * P + CM] : 255;
+        return e === 255 ? Infinity : e / 10;
+      };
+      cell.lat = buildLattice(win, gx, gy, P, at, rect, this._bedOf(cell, cell.demY, shore));
       cell.terrainQuality = cell.lat.quality = win.quality;
     } else {
       const lat = cell.lat = flatLattice(rect);
@@ -1419,16 +1437,23 @@ export class World {
     const tw = h.of(tile);
     if (!h.terrain) { R.ground = R.roads; R.walksGround = R.walks; R.flat = this._flat(null, R); return R; }
     let final = true;
+    const ups = [];
     const ground = (list) => {
       const out = [];
       for (const r of list) {
         if (r.di < 0) { out.push(r); continue; }
         if (!tw.deck(r.di).final) final = false;
-        for (const p of tw.cut(r)) if (!p.ey) out.push(p === r ? r : bounds(p, p.pts));
+        for (const p of tw.cut(r)) if (!p.ey) out.push(p === r ? r : bounds(p, p.pts)); else if (r.cls !== 'path') ups.push(p.pts);
       }
       return out;
     };
     R.ground = ground(R.roads); R.walksGround = ground(R.walks);
+    // where a street on the ground goes over into a bridge (cap: 1 at its first point, 2 at its last)
+    if (ups.length) {
+      const at = new Set(), key = (x, z) => Math.round(x * 4) * 1e8 + Math.round(z * 4);
+      for (const p of ups) for (const o of [0, p.length - 2]) for (let q = 0; q < 9; q++) at.add(key(p[o] + (q % 3 - 1) * 0.25, p[o + 1] + (((q / 3) | 0) - 1) * 0.25));
+      for (const r of R.ground) { const p = r.pts, e = p.length - 2; r.cap = (at.has(key(p[0], p[1])) ? 1 : 0) | (at.has(key(p[e], p[e + 1])) ? 2 : 0); }
+    }
     const had = tw.open;
     tw.open = false; R.flat = this._flat(tw, R);
     if (tw.open) final = false; else tw.open = had;
@@ -1854,7 +1879,7 @@ export class World {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell || !cell.shores.length || ((dx || dy) && rectDist(cell, x, z) > reach)) continue;
       for (const s of cell.shores) {
-        if (s.face < 0 || x < s.x0 - reach || x > s.x1 + reach || z < s.z0 - reach || z > s.z1 + reach) continue;
+        if (s.face < 0 || s.top || x < s.x0 - reach || x > s.x1 + reach || z < s.z0 - reach || z > s.z1 + reach) continue;
         const p = s.p;
         for (let k = 0; k + 1 < s.n; k++) {
           const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, l2 = ex * ex + ez * ez;

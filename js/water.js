@@ -7,8 +7,9 @@
 //
 //   level    height of the water surface. Rivers and canals slope: their level is read off the shore every 40 m of the
 //            outline and laid as a smooth surface through those points. Still water has one level per basin. Tidal water
-//            lies at mean sea level (T.P. 0). At the border of a map tile the level is a pure function of the place, so
-//            the two halves of a river meet.
+//            lies at mean sea level (T.P. 0). A mountain stream follows the lowest ground across its line. At the border of
+//            a map tile the level is a pure function of the place, so the two halves of a river meet; where two waters of
+//            different height touch, the step between them gets a face.
 //   banks    for every point of a shore the height of the bank and whether it is a wall. Along an urban river the ground
 //            is level right up to the revetment, so the ramp in the data is lifted to the height it leads up to; a
 //            natural shore, the grass slope of a moat or a lake's edge keeps its slope.
@@ -28,6 +29,7 @@
 //        water, 2 sea, 3 swimming pool, 4 waterway mapped as a line
 //   key  [x, z, ref]  points on the outlines for the level; ref ≥ 0: the level of that body
 //   run  [offset, n, body, closed, x0, z0, x1, z1]   real shores, water on the right-hand side
+//   touch [body, body]   mapped waters that touch and need not lie at one level
 //   line [offset, n, body, half width, offset in lim, x0, z0, x1, z1];  lim [room, kind] left and right of every point
 //   deck [offset, n, node a, node b, half width, sidewalk, side, kind, class, wet offset, count, crossing offset, count]
 //   wet  arc lengths [from, to] of a deck over water;  over: arc lengths where ways on the ground cross it
@@ -47,7 +49,10 @@ const BAND = 18 * WS;         // the ground is looked after this far from a shor
 const WETPX = 7 * WS;         // water pixels nearer to the shore than this count as ground when the cell is divided into blocks
 const FREEBOARD = 0.3;        // the lowest a bank stands above the water (m)
 const STEP = 3 * WS;          // spacing of the bank profiles along a shore
+const EASE = 9 * WS;          // on a slope the edge of the bank is evened out; the ground follows over this distance, as far as it lies near the height of the edge
 const WIDE = 60 * WS;         // rivers wider than this have a flood plain rather than walls
+const FALL = 24 * WS;         // the level of a mountain stream is evened out over this distance along it, either way
+const DUG = 1.2;              // banks this high (m) make a channel of it
 const REACHW = 15 * WS;       // widest half of a channel fitted to a waterway mapped as a line
 const SPAN = 400 * WS;        // a deck is stretched over this length at most
 const DS = 4 * WS;            // spacing of the ground samples under a deck
@@ -70,7 +75,7 @@ export class Hydro {
     return tile.hydro || (tile.hydro = new TileWater(this, tile));
   }
   at(tx, ty) { return this.of(this.w._tiles.get(tx * KEYM + ty)); }
-  /** Elevation pixels of a cell with the banks put in, or null where the plain data holds: { d, v, full } (P + 2M)² */
+  /** Elevation pixels of a cell with the banks put in, or null where the plain data holds: { d, v, e, full } (P + 2M)² */
   cook(gx, gy) {
     const tx = Math.floor(gx / K), ty = Math.floor(gy / K), tw = this.at(tx, ty);
     return tw ? tw.cook(gx - tx * K, gy - ty * K) : null;
@@ -93,7 +98,7 @@ export class Hydro {
   }
 }
 
-const PR = { T: 0, D: 0, wall: false, ok: true };
+const PR = { T: 0, D: 0, wall: false, ok: true, E: 0, G: 0, dam: false };
 const HP = new Float64Array(40), HV = new Uint8Array(40);
 
 class TileWater {
@@ -186,6 +191,9 @@ class TileWater {
         y = v.length ? v[Math.floor(0.1 * (v.length - 1) + 0.5)] : t.heightAt(W[k0 * 3], W[k0 * 3 + 1]) - 0.5;
         // docks and harbour basins are open to the sea
         if (B[o + 1] !== 1 && B[o + 10] > 30000 * WS * WS && y >= -1 && y <= 0.6) y = 0;
+        // one basin mapped as two areas
+        const U = this.w.touch;
+        for (let q = 0; q < U.length; q += 2) { const e = U[q] === b ? U[q + 1] : U[q + 1] === b ? U[q] : -1; if (e >= 0 && B[e * BODY] === STILL && L.bst[e] === FIN && Math.abs(L.body[e] - y) < 0.3) { y = L.body[e]; break; } }
       }
     }
     L.body[b] = y;
@@ -249,7 +257,8 @@ class TileWater {
     }
     return NaN;
   }
-  // level of flowing water: a plane fitted to the level points around the place (weights fall off to 0 at R)
+  // level of flowing water: a plane fitted to the level points around the place (weights fall off to 0 at R). It may slope
+  // along the river, i.e. the way the points are spread; what they say about a slope across it is noise.
   _flow(b, x, z) {
     const B = this.w.body, g = B[b * BODY + 9], W = this.w.key;
     if (!this.groups) {
@@ -275,9 +284,10 @@ class TileWater {
         if (y < lo) lo = y; if (y > hi) hi = y;
       }
       if (n < 2) continue;
-      const mx = sx / sw, mz = sz / sw, my = sy / sw, r = 100 * WS * WS;          // (ridge: slopes across a narrow river mean nothing)
-      const a = xx / sw - mx * mx + r, c = zz / sw - mz * mz + r, e = xz / sw - mx * mz, f = xy / sw - mx * my, h = zy / sw - mz * my, det = a * c - e * e;
-      const y = my - (f * c - h * e) / det * mx - (h * a - f * e) / det * mz;
+      const mx = sx / sw, mz = sz / sw, my = sy / sw, a = xx / sw - mx * mx, c = zz / sw - mz * mz, e = xz / sw - mx * mz, f = xy / sw - mx * my, h = zy / sw - mz * my;
+      const th = 0.5 * Math.atan2(2 * e, a - c), ux = Math.cos(th), uz = Math.sin(th);
+      const vu = a * ux * ux + 2 * e * ux * uz + c * uz * uz, vv = a * uz * uz - 2 * e * ux * uz + c * ux * ux;
+      const y = my - (f * ux + h * uz) / (vu + 100 * WS * WS) * (mx * ux + mz * uz) - (h * ux - f * uz) / (vv + 6000 * WS * WS) * (mz * ux - mx * uz);
       return y < lo ? lo : y > hi ? hi : y;
     }
     const y = this._read(x, z, B[b * BODY], RFLOW);
@@ -324,11 +334,13 @@ class TileWater {
     return w > 0.35 ? s / w * t.vs : NaN;
   }
   // The bank at a point of a shore, landward normal (nx, nz), water level W:
-  // PR.T height of its top at the water's edge, PR.D how far out the ground is lifted to it, PR.wall: a wall stands there.
+  // PR.T height of its top at the water's edge, PR.D how far out the ground is lifted to it, PR.wall: a wall stands there,
+  // PR.E the ground right at the edge as the data has it, PR.G how wide the bank is (m), PR.dam: the ground falls off behind it.
   _profile(b, x, z, nx, nz, W) {
-    const c = this.cls(b), N = 20, low = W + 0.4;
-    PR.ok = true; PR.T = W + FREEBOARD; PR.D = 0; PR.wall = false;
+    const c = this.cls(b), N = 20, low = W + 0.4, still = c === STILL, moat = this.moat(b);
+    PR.ok = true; PR.T = W + FREEBOARD; PR.D = 0; PR.wall = false; PR.E = NaN; PR.G = N; PR.dam = false;
     for (let d = 0; d <= N; d++) { const h = this._raw(x + nx * d * WS, z + nz * d * WS); HV[d] = h === h ? 1 : 0; HP[d] = h === h ? h : W; }
+    if (HV[0]) PR.E = HP[0];
     // the foot of the bank: past the pixels without data and the low strip where the mapped edge and the real one differ
     let a = 0;
     while (a <= 9 && (!HV[a] || HP[a] < low)) a++;
@@ -336,52 +348,176 @@ class TileWater {
     // from there up to where it levels off
     let top = -1;
     for (let d = Math.max(a, 1); d <= a + 8; d++) if (HV[d] && HP[d + 2] - HP[d] < 0.5 && HP[d] - HP[d - 1] < 0.45) { top = d; break; }
-    const edge = Math.max(W + FREEBOARD, HV[0] ? HP[0] : HP[a] < low + 0.6 ? HP[a] : W + FREEBOARD);
-    PR.T = edge;
-    if (top < 0) return PR;                                                   // a slope that goes on
-    const T = Math.max(HP[top], HP[top + 1], HP[top + 2]), rise = T - W, steep = (T - HP[a]) / Math.max(1, top - a);
-    let wall;
-    if (c === SEA || c === RIVER || c === LINEW) {
-      const wide = this.width(b) > WIDE && c !== SEA;
-      wall = this.rural || wide ? rise < 1.8 || steep > 0.8 : c === SEA ? rise < 1.2 || steep > 0.3 : true;
-    } else wall = this.moat(b) ? rise < 1.6 || steep > 0.7 : rise < 1.4 || steep > 0.8;
+    // the steepest 4 m of it: earth and grass lie at 0.85 or less, the walls of the castle and the revetments show 1.0 and more
+    let st = 0, sd = 0;
+    for (let d = Math.max(0, a - 1); d <= Math.min(N - 4, a + 5); d++) { const v = (HP[d + 4] - HP[d]) / 4; if (v > st) { st = v; sd = d; } }
+    PR.T = Math.max(W + FREEBOARD, HV[0] ? HP[0] : HP[a] < low + 0.6 ? HP[a] : W + FREEBOARD);
+    if (top >= 0) PR.G = Math.min(N, top + 2);
+    let T = 0, wall = false;
+    if (top >= 0) {
+      T = Math.max(HP[top], HP[top + 1], HP[top + 2]);
+      const rise = T - W, steep = (T - HP[a]) / Math.max(1, top - a);
+      if (still) wall = rise < (moat ? 1.6 : 1.4);
+      else if (c === SEA) wall = rise < 1.2 || steep > 0.3;
+      else wall = this.rural || this.width(b) > WIDE ? rise < 1.8 || steep > 0.8 : true;
+    }
+    if (!wall && st > 0.95) {                                                 // up to where the steep part ends; what lies above it stays
+      let d = sd + 1;
+      while (d < N - 2 && HP[d + 2] - HP[d] > 1.4) d++;
+      if (top < d || HP[top] - HP[d] > 1.2) { top = d; T = Math.max(HP[d], HP[d + 1]); }
+      wall = true;
+    }
     if (!wall) return PR;
-    PR.T = Math.max(T, W + FREEBOARD); PR.D = top + 0.5; PR.wall = rise > 0.6;
+    PR.T = Math.max(T, W + FREEBOARD); PR.D = top + 0.5; PR.wall = T - W > 0.6; PR.G = 4;
+    PR.dam = HP[N] < T - 1 && HP[N] < HP[N - 3] - 0.5;
     return PR;
   }
-  // A shore run resampled every STEP m: { p, n, s, b, T, D, W, wall (0 / 1, 255 not known yet) }
+  // A shore run resampled every STEP m: p the points, s the length along the run, v 1 at a corner of the outline itself;
+  // readings of the elevation data at every point (T0, D0, E0, G0, f0, w0: 0 / 1, 255 not known yet), and the bank made of
+  // them: W water level, T, D (see _profile), E what is added to the ground at the edge, G, F dam, wall (0 / 1, 255 not known yet)
   _shore(r) {
     let S = this.shores[r];
     if (S) return S;
-    const R = this.w.run, o = r * RUN, p = this.C, a = R[o], n = R[o + 1], q = [p[a], p[a + 1]], s = [0];
+    const R = this.w.run, o = r * RUN, p = this.C, a = R[o], n = R[o + 1], q = [p[a], p[a + 1]], s = [0], v = [1];
     for (let i = 1; i < n; i++) {
       const ax = p[a + i * 2 - 2], az = p[a + i * 2 - 1], ex = p[a + i * 2] - ax, ez = p[a + i * 2 + 1] - az, l = Math.sqrt(ex * ex + ez * ez), m = Math.max(1, Math.round(l / STEP)), s0 = s[s.length - 1];
-      for (let k = 1; k <= m; k++) { q.push(ax + ex * k / m, az + ez * k / m); s.push(s0 + l * k / m); }
+      for (let k = 1; k <= m; k++) { q.push(ax + ex * k / m, az + ez * k / m); s.push(s0 + l * k / m); v.push(k === m ? 1 : 0); }
     }
-    const N = s.length;
-    return (this.shores[r] = { p: Float64Array.from(q), n: N, s: Float32Array.from(s), b: R[o + 2], T: new Float32Array(N), D: new Float32Array(N), W: new Float32Array(N), wall: new Uint8Array(N).fill(255), closed: R[o + 3] === 1 });
+    const N = s.length, F = () => new Float32Array(N), U = () => new Uint8Array(N).fill(255);
+    return (this.shores[r] = { p: Float64Array.from(q), n: N, s: Float64Array.from(s), v: Uint8Array.from(v), b: R[o + 2], closed: R[o + 3] === 1, T0: F(), D0: F(), E0: F(), G0: F(), r0: U(), w0: U(), f0: new Uint8Array(N), F: new Uint8Array(N), T: F(), D: F(), E: F(), G: F(), W: F(), wall: U(), st: null, sb: null, tw: null });
   }
-  // the bank at point k of a resampled run; its values are smoothed over the neighbouring points
+  // index of a point of a run (round the end of a closed one), −1 beyond its ends
+  static ix(S, k) { if (k >= 0 && k < S.n) return k; if (!S.closed || S.n < 3) return -1; const m = S.n - 1; return ((k % m) + m) % m; }
+  // reads the bank at point k off the elevation data; false: some of that is missing yet (the reading holds until more arrives)
+  _probe(S, k) {
+    if (S.w0[k] !== 255) return true;
+    if (S.st && S.st[k] === this.h.serial) return false;
+    const p = S.p, i = TileWater.ix(S, k - 1), j = TileWater.ix(S, k + 1), a = i < 0 ? k : i, c = j < 0 ? k : j, dx = p[c * 2] - p[a * 2], dz = p[c * 2 + 1] - p[a * 2 + 1], l = Math.sqrt(dx * dx + dz * dz) || 1;
+    const had = this.open;
+    this.open = false;
+    const W = this.level(S.b, p[k * 2], p[k * 2 + 1]), o = this._profile(S.b, p[k * 2], p[k * 2 + 1], dz / l, -dx / l, W), ok = o.ok && !this.open;
+    this.open = had;
+    S.W[k] = W; S.T0[k] = o.T; S.D0[k] = o.D; S.E0[k] = o.E; S.G0[k] = o.G; S.r0[k] = o.wall ? 1 : 0; S.f0[k] = o.dam ? 1 : 0;
+    if (ok) { S.w0[k] = S.r0[k]; return true; }
+    if (!S.st) S.st = new Int32Array(S.n).fill(-1);
+    S.st[k] = this.h.serial;
+    return false;
+  }
+  // The bank at point k of a run: what the readings up to 12 m to either side agree on. The data has one value every 4 m and the
+  // mapped edge lies a metre or two beside the real one, so a single reading jumps up and down along a steep bank.
   _bank(S, k) {
-    if (S.wall[k] === 255) {
-      const p = S.p, n = S.n, a = Math.max(0, k - 1), c = Math.min(n - 1, k + 1), dx = p[c * 2] - p[a * 2], dz = p[c * 2 + 1] - p[a * 2 + 1], l = Math.sqrt(dx * dx + dz * dz) || 1;
-      if (S.st && S.st[k] === this.h.serial) { this.open = true; return S.tw[k]; }
-      const had = this.open;
-      this.open = false;
-      const W = this.level(S.b, p[k * 2], p[k * 2 + 1]), o = this._profile(S.b, p[k * 2], p[k * 2 + 1], dz / l, -dx / l, W);
-      S.T[k] = o.T; S.D[k] = o.D; S.W[k] = W;
-      if (!o.ok || this.open) {                     // (good until more data arrives)
-        if (!S.st) { S.st = new Int32Array(n).fill(-1); S.tw = new Uint8Array(n); }
-        S.st[k] = this.h.serial; S.tw[k] = o.wall ? 1 : 0; this.open = true;
-        return S.tw[k];
-      }
-      this.open = had;
-      S.wall[k] = o.wall ? 1 : 0;
+    if (S.wall[k] !== 255) return S.wall[k];
+    if (S.sb && S.sb[k] === this.h.serial) { this.open = true; return S.tw[k]; }
+    const R = 4, J = [], had = this.open;
+    let ok = this._probe(S, k), nw = 0, nf = 0;
+    for (let i = -R; i <= R; i++) {
+      const j = TileWater.ix(S, k + i);
+      if (j < 0 || (S.closed && S.n - 1 <= 2 * R && Math.abs(i) * 2 > S.n - 1)) continue;
+      if (!this._probe(S, j)) ok = false;
+      if (Math.abs(S.W[j] - S.W[k]) > 1.5 && i) continue;               // (beyond a weir)
+      J.push(j, R + 1 - Math.abs(i)); nw += S.r0[j]; nf += S.f0[j];
     }
-    return S.wall[k];
+    S.F[k] = nf * 4 > J.length ? 1 : 0;
+    const wall = nw * 4 > J.length ? 1 : 0, v = [];                      // (more than half of them)
+    for (let q = 0; q < J.length; q += 2) if (S.r0[J[q]] === wall) v.push(S.T0[J[q]]);
+    v.sort((x, y) => x - y);
+    const med = v[v.length >> 1], m = wall ? 0.5 : 1;
+    let sw = 0, t = 0, g = 0, d = 0;
+    for (let q = 0; q < J.length; q += 2) {
+      const j = J[q], w = J[q + 1];
+      if (S.r0[j] !== wall) continue;
+      sw += w; t += w * Math.max(med - m, Math.min(med + m, S.T0[j])); g += w * S.G0[j]; d = Math.max(d, S.D0[j]);
+    }
+    S.T[k] = Math.max(t / sw, S.W[k] + FREEBOARD); S.G[k] = g / sw;
+    S.D[k] = wall ? (S.r0[k] ? S.D0[k] : Math.min(d, 6)) : 0;
+    // on a slope the ground beside the edge is moved with it, as far as the data has any there
+    const e = S.E0[k];
+    S.E[k] = wall || e !== e ? 0 : Math.max(-2, Math.min(2, S.T[k] - Math.max(e, S.W[k] + FREEBOARD)));
+    this.open = had;
+    if (ok) return (S.wall[k] = wall);
+    if (!S.sb) { S.sb = new Int32Array(S.n).fill(-1); S.tw = new Uint8Array(S.n); }
+    S.sb[k] = this.h.serial; S.tw[k] = wall; this.open = true;
+    return wall;
   }
 
   // ------------------------------------------------------------------------------------------------ waterways mapped as a line
+  // the lowest ground across line l at its point q (NaN: only water there)
+  _bed(l, q) {
+    const G = this.beds || (this.beds = new Array(this.nl)), L = this.w.line, o = l * LINE, a = L[o], n = L[o + 1], p = this.C;
+    let g = G[l];
+    if (!g) {
+      g = G[l] = { y: new Float32Array(n), st: new Int32Array(n).fill(-1), s: new Float64Array(n) };
+      for (let i = 1; i < n; i++) g.s[i] = g.s[i - 1] + Math.sqrt((p[a + i * 2] - p[a + i * 2 - 2]) ** 2 + (p[a + i * 2 + 1] - p[a + i * 2 - 1]) ** 2);
+    }
+    if (g.st[q] === FIN || g.st[q] === this.h.serial) { if (g.st[q] !== FIN) this.open = true; return g.y[q]; }
+    const i = Math.max(0, q - 1), j = Math.min(n - 1, q + 1), dx = p[a + j * 2] - p[a + i * 2], dz = p[a + j * 2 + 1] - p[a + i * 2 + 1], dl = Math.sqrt(dx * dx + dz * dz) || 1, had = PR.ok;
+    let lo = Infinity;
+    PR.ok = true;
+    for (let e = -5; e <= 5; e++) { const h = this._raw(p[a + q * 2] - dz / dl * e * WS, p[a + q * 2 + 1] + dx / dl * e * WS); if (h < lo) lo = h; }
+    g.st[q] = PR.ok ? FIN : this.h.serial; if (!PR.ok) this.open = true;
+    PR.ok = had;
+    return (g.y[q] = lo < Infinity ? lo : NaN);
+  }
+  // Water level at point q of line l. In the low town it comes from the shore readings around (level): the canals there lie
+  // deeper than the elevation data can show. On higher ground streams fall too fast for those: there the water lies just
+  // below the lowest ground across the line, evened out over FALL m either way.
+  _fall(l, q) {
+    const L = this.w.line, o = l * LINE, a = L[o], n = L[o + 1], x = this.C[a + q * 2], z = this.C[a + q * 2 + 1], s = this._long(l).s;
+    let i0 = q, i1 = q;
+    while (i0 > 0 && s[q] - s[i0 - 1] < FALL) i0--;
+    while (i1 < n - 1 && s[i1 + 1] - s[q] < FALL) i1++;
+    // the middle one of three readings; then what stands up between two lower places (a road bank, a bridge) goes: the highest
+    // of the lowest ones, which leaves a steady fall as it is
+    const H = 5, j0 = Math.max(0, i0 - 2 * H), m = Math.min(n - 1, i1 + 2 * H) - j0 + 1, e = new Float64Array(m), f = new Float64Array(m + 2 * H);
+    for (let i = 0; i < m; i++) {
+      const v = [];
+      for (let k = Math.max(0, j0 + i - 1); k <= Math.min(n - 1, j0 + i + 1); k++) { const y = this._bed(l, k); if (y === y) v.push(y); }
+      v.sort((p, q) => p - q);
+      e[i] = v.length ? v[v.length >> 1] : NaN;
+    }
+    for (let i = -H; i < m + H; i++) { let y = Infinity; for (let k = Math.max(0, i - H); k <= Math.min(m - 1, i + H); k++) if (e[k] < y) y = e[k]; f[i + H] = y; }   // (beyond the ends of the line, too)
+    let sw = 0, sx = 0, sy = 0, xx = 0, xy = 0, c = 0;
+    for (let i = i0; i <= i1; i++) {
+      let y = -Infinity;
+      for (let k = i - j0; k <= i - j0 + 2 * H; k++) if (f[k] < Infinity && f[k] > y) y = f[k];
+      if (y === -Infinity) continue;
+      const d = (s[i] - s[q]) / FALL, w = (1 - d * d) * (1 - d * d);
+      sw += w; sx += w * d; sy += w * y; xx += w * d * d; xy += w * d * y; c++;
+    }
+    if (c >= 4) {
+      const det = xx * sw - sx * sx, g = det > 1e-6 ? (xy * sw - sx * sy) / det : 0, y = (sy - g * sx) / sw;
+      const t = Math.max(0, Math.min(1, (y - 45) / 15));
+      if (t >= 1) return y - 0.35;
+      if (t > 0) return (y - 0.35) * t + this.level(L[o + 2], x, z) * (1 - t);
+    }
+    return this.level(L[o + 2], x, z);
+  }
+  // … and where the line ends in another water, or meets another line, the level there
+  _lineAt(l, q) {
+    const L = this.w.line, o = l * LINE, a = L[o], n = L[o + 1], p = this.C, x = p[a + q * 2], z = p[a + q * 2 + 1];
+    if (q > 0 && q < n - 1) return this._fall(l, q);
+    const m = this.bodyAt(x, z);
+    if (m >= 0) return this.level(m, x, z);
+    let sum = this._fall(l, q), c = 1;
+    const E = 1.2 * WS;
+    for (let k = 0; k < this.nl; k++) {
+      const e = k * LINE, b = L[e], N = L[e + 1];
+      if (k === l || x < L[e + 5] - E || z < L[e + 6] - E || x > L[e + 7] + E || z > L[e + 8] + E) continue;
+      let best = E * E, bi = -1, bt = 0;
+      for (let i = 0; i + 1 < N; i++) {
+        const ax = p[b + i * 2], az = p[b + i * 2 + 1], ex = p[b + i * 2 + 2] - ax, ez = p[b + i * 2 + 3] - az, l2 = ex * ex + ez * ez;
+        if (l2 < 1e-9) continue;
+        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2)), d = (ax + ex * t - x) ** 2 + (az + ez * t - z) ** 2;
+        if (d < best) { best = d; bi = i; bt = t; }
+      }
+      if (bi < 0) continue;
+      const len = this._long(k), s = len.s[bi] + (len.s[bi + 1] - len.s[bi]) * bt;
+      if (s > E && s < len.s[N - 1] - E) return this._fall(k, bi) * (1 - bt) + this._fall(k, bi + 1) * bt;     // (it joins that one)
+      sum += this._fall(k, s > E ? N - 1 : 0); c++;                                                          // (end to end)
+    }
+    return sum / c;
+  }
+  _long(l) { this._bed(l, 0); return this.beds[l]; }
   // Channel of line l at its point q, side k (0 left, 1 right): { w half width, T, wall, W, h the ground beside it, ok }
   _channel(l, q, k) {
     const F = this.fits[l] || (this.fits[l] = new Array(this.w.line[l * LINE + 1] * 2));
@@ -389,16 +525,18 @@ class TileWater {
     if (old && (old.ok || old.serial === this.h.serial)) return old;
     const had = this.open;
     this.open = false;
-    const L = this.w.line, o = l * LINE, p = this.C, a = L[o], n = L[o + 1], b = L[o + 2], hw = L[o + 3], lim = this.w.lim[L[o + 4] + q * 4 + k * 2], kind = this.w.lim[L[o + 4] + q * 4 + k * 2 + 1];
+    const L = this.w.line, o = l * LINE, p = this.C, a = L[o], n = L[o + 1], hw = L[o + 3], lim = this.w.lim[L[o + 4] + q * 4 + k * 2], kind = this.w.lim[L[o + 4] + q * 4 + k * 2 + 1];
     const x = p[a + q * 2], z = p[a + q * 2 + 1], i = Math.max(0, q - 1), j = Math.min(n - 1, q + 1), dx = p[a + j * 2] - p[a + i * 2], dz = p[a + j * 2 + 1] - p[a + i * 2 + 1], dl = Math.sqrt(dx * dx + dz * dz) || 1;
-    const nx = (k ? -dz : dz) / dl, nz = (k ? dx : -dx) / dl, W = this.level(b, x, z), N = 30, r = { w: hw, T: W + FREEBOARD, wall: false, ok: true, W, kind, h: new Float32Array(N + 1), serial: this.h.serial };
+    const nx = (k ? -dz : dz) / dl, nz = (k ? dx : -dx) / dl, W = this._lineAt(l, q), N = 30, r = { w: hw, T: W + FREEBOARD, wall: false, ok: true, W, kind, h: new Float32Array(N + 1), serial: this.h.serial };
     F[q * 2 + k] = r;
     PR.ok = !this.open;
     this.open = this.open || had;
     for (let d = 0; d <= N; d++) { const h = this._raw(x + nx * d * WS, z + nz * d * WS); HV[d] = h === h ? 1 : 0; HP[d] = h === h ? h : W; r.h[d] = h; }
     r.ok = PR.ok;
-    // the water: as far as there is no data, or as the ground lies hardly above its level
-    let wet = 0;
+    // the water: as far as there is no data; between banks also as far as the ground lies hardly above its level
+    let gap = 0;
+    while (gap < 16 && !HV[gap]) gap++;
+    let wet = gap;
     while (wet < 16 && (!HV[wet] || HP[wet] < W + (this.rural ? 0.35 : 0.6))) wet++;
     // the bank: up to where it levels off
     let top = -1;
@@ -406,7 +544,7 @@ class TileWater {
     const room = Math.max(hw, Math.min(lim, REACHW));
     if (top >= 0) {
       const T = Math.max(HP[top], HP[top + 1], HP[top + 2]), steep = (T - W) / Math.max(1, top - wet + 2);
-      if (this.rural ? T - W < 1 || steep > 1.2 : true) {
+      if (T - W >= DUG && (!this.rural || steep > 1.2)) {
         // the wall stands where the ramp in the data is half way up
         let m = wet;
         while (m < top && HP[m] < (W + T) / 2) m++;
@@ -415,7 +553,7 @@ class TileWater {
         return r;
       }
     }
-    r.w = Math.max(hw, Math.min(room, wet * WS));
+    r.w = Math.max(hw, Math.min(room, gap * WS));                              // (a brook in a park, a stream among gravel: the usual width of its class)
     const e = Math.min(N, Math.ceil(r.w / WS));
     r.T = Math.max(W + FREEBOARD, HV[e] ? HP[e] : W + FREEBOARD);
     return r;
@@ -509,7 +647,7 @@ class TileWater {
   }
 
   // ------------------------------------------------------------------------------------------------ ground
-  /** Elevation pixels of cell (cx, cy) of the tile with the banks put in: { d, v, full }, null where there is no shore near. */
+  /** Elevation pixels of cell (cx, cy) of the tile with the banks put in: { d, v, e, full }, null where there is no shore near. */
   cook(cx, cy) {
     const ci = cy * K + cx, had = this.cooks[ci];
     if (had !== undefined && (had === null || had.full || had.serial === this.h.serial)) return had;
@@ -530,7 +668,7 @@ class TileWater {
     const I0 = (this.tx * K + cx) * P - M, J0 = (this.ty * K + cy) * P - M, win = t.windowPx(I0, J0, N, N), D = win.data, V = win.voids, vs = t.vs || 1;
     let full = win.quality >= Q_FULL;
     // nearest shore of every pixel within BAND: distance², side (> 0 land), bank height, reach of the lift, water level
-    const n2 = N * N, E = CK.e, SD = CK.s, TT = CK.t, TD = CK.d, TW = CK.w;
+    const n2 = N * N, E = CK.e, SD = CK.s, TT = CK.t, TD = CK.d, TW = CK.w, TE = CK.m;
     if (E.length < n2) throw new Error('cell size');
     E.fill(BAND * BAND, 0, n2); SD.fill(0, 0, n2);
     for (const S of banks) {
@@ -562,7 +700,7 @@ class TileWater {
           }
           E[q] = e2; SD[q] = qx * sx + qz * sz >= 0 ? 1 : -1;
           TT[q] = S.T[k] + (S.T[k + 1] - S.T[k]) * f; TW[q] = S.W[k] + (S.W[k + 1] - S.W[k]) * f;
-          TD[q] = S.D[k] + (S.D[k + 1] - S.D[k]) * f;
+          TD[q] = S.D[k] + (S.D[k + 1] - S.D[k]) * f; TE[q] = lazy ? S.E[k] + (S.E[k + 1] - S.E[k]) * f : 0;
         }
       }
     }
@@ -575,8 +713,10 @@ class TileWater {
         if (V[q] === 2) continue;
         const e = Math.sqrt(E[q]), T = TT[q] / vs, lo = (TW[q] + FREEBOARD) / vs;
         if (SD[q] > 0) {
-          if (TD[q] > 0) { if (e <= TD[q] * WS || V[q] === 1) D[q] = V[q] === 1 ? T : Math.max(D[q], T); }
-          else if (V[q] === 1 || D[q] < lo) D[q] = lo;
+          if (V[q] === 1) D[q] = T;
+          else if (TD[q] > 0) { if (e <= TD[q] * WS) D[q] = Math.max(D[q], T); }
+          else if (TE[q] && e < EASE) D[q] += TE[q] / vs * (1 - e / EASE) * Math.max(0, 1 - Math.abs(D[q] * vs - TT[q] + TE[q]) / 2);
+          if (D[q] < lo) D[q] = lo;
           V[q] = e < WETPX ? BANK : 0;
         } else { D[q] = T; V[q] = e < WETPX ? BANK : 1; }
       }
@@ -586,7 +726,10 @@ class TileWater {
         if (SD[q]) last = SD[q]; else if (V[q] === 3) V[q] = last > 0 ? 0 : 1;
       }
     }
-    const ck = this.cooks[ci] = { d: D, v: V, full, serial: this.h.serial };
+    // (e: distance to the nearest shore in 0.1 m, 255 beyond BAND)
+    const near = new Uint8Array(n2);
+    for (let q = 0; q < n2; q++) near[q] = SD[q] ? Math.min(254, Math.round(Math.sqrt(E[q]) * 10 / WS)) : 255;
+    const ck = this.cooks[ci] = { d: D, v: V, e: near, full, serial: this.h.serial };
     this.h.stats.cooks++; this.h.stats.cookMs += performance.now() - t0;
     return ck;
   }
@@ -598,13 +741,18 @@ class TileWater {
       const nt = this.h.at(this.tx + (x < this.x0 ? -1 : x > this.x1 ? 1 : 0), this.ty + (z < this.z0 ? -1 : z > this.z1 ? 1 : 0));
       return nt && x >= nt.x0 && x <= nt.x1 && z >= nt.z0 && z <= nt.z1 ? nt.inWater(x, z) : false;
     }
+    return this.bodyAt(x, z) >= 0;
+  }
+  // the mapped water area at a place in this map tile, −1 for none
+  bodyAt(x, z) {
+    if (x < this.x0 || x > this.x1 || z < this.z0 || z > this.z1) return -1;
     const d = this.data;
     let cx = 0, cy = 0;
     while (cx < K - 1 && x > d.xb[cx + 1]) cx++;
     while (cy < K - 1 && z > d.zb[cy + 1]) cy++;
     const ib = ((cy * K + cx) * d.kinds + 3) * 2;
-    for (let i = d.idx[ib], e = i + d.idx[ib + 1]; i < e; i += 3) if (inRing(this.C.subarray(d.nums[i], d.nums[i] + d.nums[i + 1] * 2), x, z)) return true;
-    return false;
+    for (let i = d.idx[ib], e = i + d.idx[ib + 1]; i < e; i += 3) if (inRing(this.C.subarray(d.nums[i], d.nums[i] + d.nums[i + 1] * 2), x, z)) return d.nums[i + 2];
+    return -1;
   }
   /** What colours the water of a body: { cls, moat, width (mean, m), area, rural }. */
   look(b) { const B = this.w.body, o = b * BODY; return { cls: B[o], moat: this.moat(b), width: this.width(b), area: B[o + 10], rural: this.rural }; }
@@ -1057,20 +1205,24 @@ export function deckAt(p, y, x, z, out) {
   return r;
 }
 
-// the stretches of a shore piece { p, n, lv, … } whose land side no ring covers, as pieces of the same kind
-function uncovered(S, rings) {
-  const x0 = Math.min(S.p[0], S.p[S.n * 2 - 2]), out = [], p = S.p;
-  let bx0 = x0, bx1 = x0, bz0 = p[1], bz1 = p[1];
+// The stretches of a shore piece { p, n, lv, … } whose land side no other water covers, as pieces of the same kind. waters:
+// [{ r: outline, y: (x, z) → level }]. Where one covers it and lies lower, a step between the two is put into `steps`.
+function uncovered(S, waters, steps) {
+  const p = S.p, out = [];
+  let bx0 = p[0], bx1 = p[0], bz0 = p[1], bz1 = p[1];
   for (let i = 0; i < S.n; i++) { bx0 = Math.min(bx0, p[i * 2]); bx1 = Math.max(bx1, p[i * 2]); bz0 = Math.min(bz0, p[i * 2 + 1]); bz1 = Math.max(bz1, p[i * 2 + 1]); }
-  const near = rings.filter((r) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); d = Math.max(d, r[i + 1]); } return a < bx1 + 0.2 && c > bx0 - 0.2 && b < bz1 + 0.2 && d > bz0 - 0.2; });
+  const near = waters.filter(({ r }) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); d = Math.max(d, r[i + 1]); } return a < bx1 + 0.2 && c > bx0 - 0.2 && b < bz1 + 0.2 && d > bz0 - 0.2; });
   if (!near.length) return [S];
-  let q = [], y = [], cut = false;
-  const put = (x, z, v) => { q.push(x, z); y.push(v); }, flush = () => { if (y.length > 1) { const p = Float64Array.from(q); out.push(Object.assign({}, S, { p, n: y.length, lv: Float32Array.from(y), P: p, i0: 0 })); } q = []; y = []; };
+  let q = [], y = [], cut = false, s = S.s0, a0 = 0, a1 = 0, open = false;
+  for (let k = 0; k < S.i0; k++) s += Math.sqrt((S.P[k * 2 + 2] - S.P[k * 2]) ** 2 + (S.P[k * 2 + 3] - S.P[k * 2 + 1]) ** 2);
+  const put = (x, z, v) => { q.push(x, z); y.push(v); };
+  // (a natural bank closes up where another water cuts it off, see buildShore)
+  const flush = (end) => { if (y.length > 1) { const p = Float64Array.from(q); out.push(Object.assign({}, S, { p, n: y.length, lv: Float32Array.from(y), P: p, i0: 0, s0: a0, t0: open ? Math.max(a0, S.t0) : S.t0, t1: end ? Math.min(a1, S.t1) : S.t1 })); } q = []; y = []; };
   for (let i = 0; i + 1 < S.n; i++) {
     const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez);
     if (l < 1e-6) continue;
     const ox = ax + ez / l * 0.08, oz = az - ex / l * 0.08, T = [0, 1];
-    for (const r of near) for (let a = 0, n = r.length >> 1, b = n - 1; a < n; b = a++) {
+    for (const { r } of near) for (let a = 0, n = r.length >> 1, b = n - 1; a < n; b = a++) {
       const hx = r[a * 2] - r[b * 2], hz = r[a * 2 + 1] - r[b * 2 + 1], dn = ex * hz - ez * hx;
       if (Math.abs(dn) < 1e-9) continue;
       const wx = r[b * 2] - ox, wz = r[b * 2 + 1] - oz, t = (wx * hz - wz * hx) / dn, u = (wx * ez - wz * ex) / dn;
@@ -1079,20 +1231,58 @@ function uncovered(S, rings) {
     T.sort((a, b) => a - b);
     for (let k = 0; k + 1 < T.length; k++) {
       if ((T[k + 1] - T[k]) * l < 0.02 && T.length > 2) continue;
-      const m = (T[k] + T[k + 1]) / 2, mx = ox + ex * m, mz = oz + ez * m;
-      if (near.some((r) => inRing(r, mx, mz))) { cut = true; flush(); continue; }
-      const v = (t) => S.lv[i] + (S.lv[i + 1] - S.lv[i]) * t;
-      if (!y.length) put(ax + ex * T[k], az + ez * T[k], v(T[k]));
-      put(ax + ex * T[k + 1], az + ez * T[k + 1], v(T[k + 1]));
+      const m = (T[k] + T[k + 1]) / 2, mx = ox + ex * m, mz = oz + ez * m, v = (t) => S.lv[i] + (S.lv[i + 1] - S.lv[i]) * t;
+      const by = near.filter((o) => inRing(o.r, mx, mz));
+      if (by.length) {
+        cut = true; flush(true); open = true;
+        if (steps && !S.rail) {
+          const p0x = ax + ex * T[k], p0z = az + ez * T[k], p1x = ax + ex * T[k + 1], p1z = az + ez * T[k + 1];
+          let y0 = -Infinity, y1 = -Infinity;
+          for (const o of by) { y0 = Math.max(y0, o.y(p0x, p0z)); y1 = Math.max(y1, o.y(p1x, p1z)); }
+          stepFace(steps, S.b, Float64Array.of(p1x, p1z, p0x, p0z), [y1, y0], [v(T[k + 1]), v(T[k])]);
+        }
+        continue;
+      }
+      if (!y.length) { put(ax + ex * T[k], az + ez * T[k], v(T[k])); a0 = s + l * T[k]; }
+      put(ax + ex * T[k + 1], az + ez * T[k + 1], v(T[k + 1])); a1 = s + l * T[k + 1];
     }
+    s += l;
   }
   if (!cut) return [S];
+  flush(false);
+  return out;
+}
+// the face between two waters along a line, the lower one (level lv at each point) on its right, the higher one (top) on its left
+const LEAST = 0.02;
+function stepFace(out, b, p, lv, top) {
+  if (!lv.some((y, i) => top[i] - y > LEAST)) return;
+  out.push({ p, n: lv.length, lv: Float32Array.from(lv), top: Float32Array.from(top), face: FACE.WEIR, rail: false, b, P: p, i0: 0, s0: 0, t0: -Infinity, t1: Infinity });
+}
+// a shore line { p, y: water level at each point, s0 } cut where it passes the weir st between two basins (TileWater.step)
+function atWeir(L, st) {
+  const p = L.p, n = p.length >> 1, out = [];
+  let q = [], y = [], s = L.s0, s0 = s;
+  const side = (x, z) => (x - st.x) * st.nx + (z - st.z) * st.nz;
+  const flush = () => { if (y.length > 1) out.push({ p: Float64Array.from(q), y: Float32Array.from(y), s0 }); q = []; y = []; };
+  for (let i = 0; i < n; i++) {
+    const x = p[i * 2], z = p[i * 2 + 1];
+    if (i) {
+      const ax = p[i * 2 - 2], az = p[i * 2 - 1], a = side(ax, az), b = side(x, z), l = Math.sqrt((x - ax) ** 2 + (z - az) ** 2);
+      if ((a > 0) !== (b > 0)) {
+        const f = a / (a - b), cx = ax + (x - ax) * f, cz = az + (z - az) * f;
+        q.push(cx, cz); y.push(L.y[i - 1]); flush();
+        s0 = s + l * f; q.push(cx, cz); y.push(L.y[i]);
+      }
+      s += l;
+    }
+    q.push(x, z); y.push(L.y[i]);
+  }
   flush();
   return out;
 }
 
 // kinds of bank faces
-export const FACE = { CONCRETE: 0, STONE: 1, EARTH: 2, GRAVEL: 3, SAND: 4, POOL: 5, WEIR: 6 };
+export const FACE = { CONCRETE: 0, STONE: 1, EARTH: 2, GRAVEL: 3, SAND: 4, POOL: 5, WEIR: 6, ROCK: 7 };
 const inRing = (r, x, z) => {
   let c = false;
   for (let i = 0, n = r.length >> 1, j = n - 1; i < n; j = i++) { const a = r[i * 2 + 1], b = r[j * 2 + 1]; if ((a > z) !== (b > z) && x < (r[j * 2] - r[i * 2]) * (z - a) / (b - a) + r[i * 2]) c = !c; }
@@ -1119,22 +1309,26 @@ function chord(r, x, z, nx, nz) {
 }
 /**
  * The open water of a cell. water: records [offset, n, body]…, shore: records [offset, n, run, arc, kind]… of the tile
- * worker. Sets on the cell
+ * worker (kind 0 a shore, 1 a railing, 2 the mouth of a waterway mapped as a line: whatever its channel does not take up
+ * is closed by a wall; 3 the contact of two water areas, 4096 · one + the other instead of a run). Sets on the cell
  *   water    outlines of the water, flat [x, z, …] (collision, props, minimap);  waterBody  the body of each
  *   shores   real shores [{ p, n, lv: water level at each point, face: FACE kind, rail, b, P: the line p is a part of (from
- *            its point i0 on), s0: length along the shore where P starts }], water on the right-hand side
- *   opening  what the ground opens for: { lid: rings to open, surf: [{ ring, y: level at each vertex, b }],
- *            quads: [{ p: 4 corners, y, b }] } (js/meshers.js)
+ *            its point i0 on), s0: length along the shore where P starts, t0, t1: lengths at which a natural bank ends at a
+ *            wall (±Infinity: it goes on) }], water on the right-hand side; with face WEIR a step between two waters, top: the
+ *            level of the higher one at each point
+ *   lawns    banks the map leaves blank, for grass: quads [ax, az, bx, bz, cx, cz, dx, dz]…, not cut at the cell
+ *   opening  what the ground opens for (js/opening.js) and the water in it: { rings, quads: [{ p: 4 corners, y, b }],
+ *            edges: the shores without the weirs, surf: [{ ring, y: level at each vertex, b }] }
  *   probes   [body, x, z, level]… and levelsFinal: to see later whether better data changes anything
  */
 TileWater.prototype.fill = function* (cell, water, shore) {
-  const B = this.w.body, C = this.C, R = this.w.run, own = [], open = { lid: [], surf: [], quads: [] }, probes = [];
+  const B = this.w.body, C = this.C, R = this.w.run, own = [], open = { rings: [], quads: [], edges: null, surf: [] }, probes = [];
   let n = 0, final = true;
   const lv = (b, x, z) => { this.open = false; const y = this.level(b, x, z); if (this.open) final = false; return y; };
-  cell.water = []; cell.waterBody = []; cell.shores = []; cell.opening = null;
+  cell.water = []; cell.waterBody = []; cell.shores = []; cell.lawns = []; cell.opening = null;
   for (let i = 0; i < water.length; i += 3) {
     const ring = C.subarray(water[i], water[i] + water[i + 1] * 2), b = water[i + 2], cls = B[b * BODY];
-    cell.water.push(ring); cell.waterBody.push(b); open.lid.push(ring); own.push(ring);
+    cell.water.push(ring); cell.waterBody.push(b); open.rings.push(ring); own.push({ r: ring, y: (x, z) => lv(b, x, z) });
     this.open = false;
     const st = cls === STILL ? this.step(b) : null, k = ring.length >> 1;
     if (this.open) final = false;
@@ -1144,7 +1338,7 @@ TileWater.prototype.fill = function* (cell, water, shore) {
       // the weir between the two basins, seen from the lower one
       for (let q = 0; q + 1 < T.length; q += 2) if (T[q + 1] - T[q] > 0.05) {
         const p = Float64Array.of(st.x - st.nz * T[q], st.z + st.nx * T[q], st.x - st.nz * T[q + 1], st.z + st.nx * T[q + 1]);
-        cell.shores.push({ p, n: 2, lv: Float32Array.of(st.lo, st.lo), top: st.hi, face: FACE.WEIR, rail: false, b, P: p, i0: 0, s0: 0 });
+        stepFace(cell.shores, b, p, [st.lo, st.lo], [st.hi, st.hi]);
       }
     } else {
       const y = new Float32Array(k);
@@ -1155,34 +1349,40 @@ TileWater.prototype.fill = function* (cell, water, shore) {
     }
     yield;
   }
-  // real shores: cut where the kind of bank changes
+  // real shores: cut where the kind of bank changes, and at a weir
   for (let i = 0; i < shore.length; i += 5) {
-    const p = C.subarray(shore[i], shore[i] + shore[i + 1] * 2), m = p.length >> 1, r = shore[i + 2], b = R[r * RUN + 2], c = B[b * BODY], rail = shore[i + 4] === 1, moat = this.moat(b);
+    const p = C.subarray(shore[i], shore[i] + shore[i + 1] * 2), m = p.length >> 1, r = shore[i + 2];
+    if (shore[i + 4] === 3) {
+      const b = Math.floor(r / 4096), e = r % 4096, y0 = [], y1 = [], q = [];
+      for (let k = 0; k < m; k++) { y0.push(lv(b, p[k * 2], p[k * 2 + 1])); y1.push(lv(e, p[k * 2], p[k * 2 + 1])); }
+      for (let k = m - 1; k >= 0; k--) q.push(p[k * 2], p[k * 2 + 1]);
+      stepFace(cell.shores, b, p, y0, y1); stepFace(cell.shores, e, Float64Array.from(q), y1.slice().reverse(), y0.slice().reverse());
+      continue;
+    }
+    const b = R[r * RUN + 2], c = B[b * BODY], rail = shore[i + 4] === 1, mouth = shore[i + 4] === 2, moat = this.moat(b), st = c === STILL ? this.step(b) : null;
     const y = new Float32Array(m);
     for (let q = 0; q < m; q++) y[q] = lv(b, p[q * 2], p[q * 2 + 1]);
-    if (c === POOL) { cell.shores.push({ p, n: m, lv: y, face: FACE.POOL, rail: false, b, P: p, i0: 0, s0: shore[i + 3] }); continue; }
-    if (rail) { cell.shores.push({ p, n: m, lv: y, face: -1, rail: true, b, P: p, i0: 0, s0: shore[i + 3] }); continue; }
-    const S = this._shore(r), kind = [];
-    let s = shore[i + 3];
-    for (let q = 0; q + 1 < m; q++) {
-      const l = Math.sqrt((p[q * 2 + 2] - p[q * 2]) ** 2 + (p[q * 2 + 3] - p[q * 2 + 1]) ** 2), mid = s + l / 2;
-      let a = 0, z = S.n - 1; while (z - a > 1) { const h = (a + z) >> 1; if (S.s[h] > mid) z = h; else a = h; }
-      let w = 0, k = 0;
-      for (let h = Math.max(0, a - 1); h <= Math.min(S.n - 1, a + 2); h++) { w += this._bank(S, h); k++; }
-      kind.push(this._faceOf(b, c, moat, w * 2 >= k));
-      s += l;
-      if ((++n & 15) === 0) yield;
+    for (const L of st ? atWeir({ p, y, s0: shore[i + 3] }, st) : [{ p, y, s0: shore[i + 3] }]) {
+      if (c === POOL || rail) { cell.shores.push({ p: L.p, n: L.y.length, lv: L.y, face: rail ? -1 : FACE.POOL, rail, b, P: L.p, i0: 0, s0: L.s0, t0: -Infinity, t1: Infinity }); continue; }
+      if (mouth) { cell.shores.push({ p: L.p, n: L.y.length, lv: L.y, face: this._faceOf(b, c, moat, true), rail: false, b, P: L.p, i0: 0, s0: L.s0, t0: -Infinity, t1: Infinity }); continue; }
+      yield* this._faces(cell.shores, this._shore(r), L, b, c, moat);
     }
-    for (let q = 0; q + 1 < m;) { let e = q + 1; while (e + 1 < m && kind[e] === kind[q]) e++; cell.shores.push({ p: p.subarray(q * 2, e * 2 + 2), n: e - q + 1, lv: y.subarray(q, e + 1), face: kind[q], rail: false, b, P: p, i0: q, s0: shore[i + 3] }); q = e; }
+    if ((++n & 7) === 0) yield;
   }
+  yield* this._lawns(cell);
   // waterways mapped as a line, with the channel the elevation data shows
   if (this.nl) {
     const ch = this.channels(cell.x0, cell.z0, cell.x1, cell.z1);
     yield;
     // no bank where the water of another part lies behind it (a confluence, the mouth of a stream)
-    if (ch.length) { const rings = ch.map((c) => c.ring); cell.shores = [].concat(...cell.shores.map((S) => S.face === FACE.WEIR ? [S] : uncovered(S, rings))); yield; }
+    const steps = [], wat = ch.map((c) => {
+      const [A, D] = c.sides, m = c.n, mid = new Float64Array(m * 2);
+      for (let q = 0; q < m; q++) for (let e = 0; e < 2; e++) mid[q * 2 + e] = (A.p[q * 2 + e] + D.p[(m - 1 - q) * 2 + e]) / 2;
+      return { r: c.ring, y: (x, z) => deckAt(mid, A.W, x, z) };
+    });
+    if (ch.length) { cell.shores = [].concat(...cell.shores.map((S) => S.face === FACE.WEIR ? [S] : uncovered(S, wat, steps))); yield; }
     for (const c of ch) {
-      const rest = own.concat(ch.filter((q) => q !== c).map((q) => q.ring));
+      const rest = own.concat(wat.filter((q) => q.r !== c.ring));
       const [A, D] = c.sides, m = c.n, y = A.W, cls = LINEW;
       if (!D.ok || !A.ok) final = false;
       cell.water.push(c.ring); cell.waterBody.push(c.b);
@@ -1191,33 +1391,130 @@ TileWater.prototype.fill = function* (cell, water, shore) {
         open.quads.push({ p: Float64Array.of(A.p[q * 2], A.p[q * 2 + 1], A.p[q * 2 + 2], A.p[q * 2 + 3], D.p[u], D.p[u + 1], D.p[v], D.p[v + 1]), y: Float32Array.of(y[q], y[q + 1], y[q + 1], y[q]), b: c.b });
       }
       for (const S of c.sides) {
+        const s = new Float64Array(m), first = S === A ? c.open0 : c.open1, last = S === A ? c.open1 : c.open0;
+        for (let q = 1; q < m; q++) s[q] = s[q - 1] + Math.sqrt((S.p[q * 2] - S.p[q * 2 - 2]) ** 2 + (S.p[q * 2 + 1] - S.p[q * 2 - 1]) ** 2);
         for (let q = 0; q + 1 < m;) {
           let e = q + 1; const w = S.wall[q] || S.wall[q + 1];
           while (e + 1 < m && (S.wall[e] || S.wall[e + 1]) === w) e++;
-          cell.shores.push(...uncovered({ p: S.p.subarray(q * 2, e * 2 + 2), n: e - q + 1, lv: S.W.subarray(q, e + 1), face: this._faceOf(c.b, cls, false, !!w), rail: false, b: c.b, P: S.p, i0: q, s0: 0 }, rest));
+          cell.shores.push(...uncovered({ p: S.p.subarray(q * 2, e * 2 + 2), n: e - q + 1, lv: S.W.subarray(q, e + 1), face: this._faceOf(c.b, cls, false, !!w), rail: false, b: c.b, P: S.p, i0: q, s0: 0, t0: q > 0 || first ? s[q] : -Infinity, t1: e < m - 1 || last ? s[e] : Infinity }, rest, steps));
           q = e;
         }
-        for (let g = 0; g + 1 < m;) { if (!S.rail[g] || !S.rail[g + 1]) { g++; continue; } let f = g + 1; while (f + 1 < m && S.rail[f + 1]) f++; cell.shores.push(...uncovered({ p: S.p.subarray(g * 2, f * 2 + 2), n: f - g + 1, lv: S.W.subarray(g, f + 1), face: -1, rail: true, b: c.b, P: S.p, i0: g, s0: 0 }, rest)); g = f; }
+        for (let g = 0; g + 1 < m;) { if (!S.rail[g] || !S.rail[g + 1]) { g++; continue; } let f = g + 1; while (f + 1 < m && S.rail[f + 1]) f++; cell.shores.push(...uncovered({ p: S.p.subarray(g * 2, f * 2 + 2), n: f - g + 1, lv: S.W.subarray(g, f + 1), face: -1, rail: true, b: c.b, P: S.p, i0: g, s0: 0, t0: -Infinity, t1: Infinity }, rest)); g = f; }
         if ((++n & 3) === 0) yield;
       }
       // the end of the waterway itself (it goes underground, or rises there): a wall across
       for (const e of [0, 1]) {
         if (!(e ? c.open1 : c.open0)) continue;
         const q = e ? m - 1 : 0, lx = A.p[q * 2], lz = A.p[q * 2 + 1], rx = D.p[(m - 1 - q) * 2], rz = D.p[(m - 1 - q) * 2 + 1], p = e ? Float64Array.of(lx, lz, rx, rz) : Float64Array.of(rx, rz, lx, lz);
-        cell.shores.push(...uncovered({ p, n: 2, lv: Float32Array.of(y[q], y[q]), face: this._faceOf(c.b, cls, false, !this.rural), rail: false, b: c.b, P: p, i0: 0, s0: 0 }, rest));
+        cell.shores.push(...uncovered({ p, n: 2, lv: Float32Array.of(y[q], y[q]), face: this._faceOf(c.b, cls, false, !this.rural), rail: false, b: c.b, P: p, i0: 0, s0: 0, t0: -Infinity, t1: Infinity }, rest, steps));
       }
     }
+    cell.shores.push(...steps);
   }
-  if (open.lid.length || open.quads.length) cell.opening = open;
+  if (open.rings.length || open.quads.length) { open.edges = cell.shores.filter((S) => !S.rail && S.face !== FACE.WEIR); cell.opening = open; }
   cell.probes = probes; cell.levelsFinal = final;
 };
+export const TAPER = 4 * WS;            // a natural bank draws in to a vertical face over this length before a wall
+const NATURAL = (f) => f === FACE.EARTH || f === FACE.GRAVEL || f === FACE.SAND;
+// The faces of one shore line L { p, y, s0 } of run S: pieces of one kind each. Where they meet is a matter of the run alone,
+// so the cells on both sides of a border agree.
+TileWater.prototype._faces = function* (out, S, L, b, c, moat) {
+  const p = L.p, m = L.y.length, arc = new Float64Array(m);
+  arc[0] = L.s0;
+  for (let q = 1; q < m; q++) arc[q] = arc[q - 1] + Math.sqrt((p[q * 2] - p[q * 2 - 2]) ** 2 + (p[q * 2 + 1] - p[q * 2 - 1]) ** 2);
+  const end = arc[m - 1], N = S.n;
+  if (end - arc[0] < 1e-3) return;
+  let h0 = 0, z = N - 1, n = 0;
+  while (z - h0 > 1) { const h = (h0 + z) >> 1; if (S.s[h] > arc[0] + 0.01) z = h; else h0 = h; }
+  const kindAt = (h) => { const w = this._bank(S, h) + this._bank(S, h + 1) > 0; return this._faceOf(b, c, moat, w, w && S.F[h] + S.F[h + 1] > 0); };
+  const G = [];                          // [arc length, kind] where a kind begins
+  let h1 = h0;
+  for (let h = h0; h < N - 1 && (h === h0 || S.s[h] < end - 0.01); h++) {
+    const k = kindAt(h);
+    if (!G.length || G[G.length - 1][1] !== k) G.push([h === h0 ? arc[0] : S.s[h], k]);
+    h1 = h;
+    if ((++n & 15) === 0) yield;
+  }
+  // where the first and the last kind end beyond this piece
+  let t0 = -Infinity, t1 = Infinity;
+  if (NATURAL(G[0][1])) for (let h = h0, a = S.s[h0]; arc[0] - a < TAPER;) {
+    let q = h - 1;
+    if (q < 0) { if (!S.closed) { t0 = a; break; } q = N - 2; }
+    if (kindAt(q) !== G[0][1]) { t0 = a; break; }
+    a -= S.s[q + 1] - S.s[q]; h = q;
+    if (q === h0) break;
+  }
+  if (NATURAL(G[G.length - 1][1])) for (let h = h1, a = S.s[h1 + 1]; a - end < TAPER;) {
+    let q = h + 1;
+    if (q > N - 2) { if (!S.closed) { t1 = a; break; } q = 0; }
+    if (kindAt(q) !== G[G.length - 1][1]) { t1 = a; break; }
+    a += S.s[q + 1] - S.s[q]; h = q;
+    if (q === h1) break;
+  }
+  // the line with the points put in where a kind begins and where a natural bank starts to draw in
+  const cut = [];
+  G.forEach((g, i) => {
+    const a = i ? g[0] : t0, e = i + 1 < G.length ? G[i + 1][0] : t1;
+    if (i) cut.push(g[0]);
+    if (NATURAL(g[1])) { if (e - a > 2 * TAPER) cut.push(a + TAPER, e - TAPER); else if (e - a > 1) cut.push((a + e) / 2); }
+  });
+  cut.sort((x, y) => x - y);
+  const P = [], Y = [], A = [];
+  let q = 0;
+  while (q < cut.length && !(cut[q] > arc[0] + 0.02)) q++;
+  for (let i = 0; i < m; i++) {
+    if (i) for (; q < cut.length && cut[q] < arc[i] + 0.02; q++) {
+      const f = (cut[q] - arc[i - 1]) / (arc[i] - arc[i - 1]);
+      if (cut[q] > arc[i] - 0.02 || cut[q] - A[A.length - 1] < 0.02) continue;
+      P.push(p[i * 2 - 2] + (p[i * 2] - p[i * 2 - 2]) * f, p[i * 2 - 1] + (p[i * 2 + 1] - p[i * 2 - 1]) * f); Y.push(L.y[i - 1] + (L.y[i] - L.y[i - 1]) * f); A.push(cut[q]);
+    }
+    P.push(p[i * 2], p[i * 2 + 1]); Y.push(L.y[i]); A.push(arc[i]);
+  }
+  const line = Float64Array.from(P), lev = Float32Array.from(Y);
+  const at = (a) => { let k = 0; while (k < A.length - 1 && A[k + 1] - a < a - A[k]) k++; return k; };
+  for (let i = 0; i < G.length; i++) {
+    const k0 = i ? at(G[i][0]) : 0, k1 = i + 1 < G.length ? at(G[i + 1][0]) : A.length - 1;
+    if (k1 <= k0) continue;
+    out.push({ p: line.subarray(k0 * 2, k1 * 2 + 2), n: k1 - k0 + 1, lv: lev.subarray(k0, k1 + 1), face: G[i][1], rail: false, b, P: line, i0: k0, s0: L.s0, t0: i ? G[i][0] : t0, t1: i + 1 < G.length ? G[i + 1][0] : t1 });
+  }
+};
+// The banks of the palace moats and of the wide rivers that the map says nothing about: grass, as wide as the slope is.
+TileWater.prototype._lawns = function* (cell) {
+  const R = this.w.run, W = 21 * WS;
+  if (this.rural) return;                                                    // (there the ground is green anyway)
+  for (let r = 0, c = 0; r < this.nr; r++) {
+    const o = r * RUN, b = R[o + 2], k = this.cls(b);
+    if (!R[o + 1] || !(k === STILL ? this.moat(b) : k === RIVER && this.width(b) > WIDE) || R[o + 4] - W > cell.x1 || R[o + 6] + W < cell.x0 || R[o + 5] - W > cell.z1 || R[o + 7] + W < cell.z0) continue;
+    const S = this._shore(r), p = S.p, moat = this.moat(b);
+    const near = (k) => p[k * 2] > cell.x0 - W && p[k * 2] < cell.x1 + W && p[k * 2 + 1] > cell.z0 - W && p[k * 2 + 1] < cell.z1 + W;
+    const spot = (k) => {
+      this._bank(S, k);
+      const i = TileWater.ix(S, k - 1), j = TileWater.ix(S, k + 1), N = [];
+      for (const [a, e] of [[i, k], [k, j]]) { if (a < 0 || e < 0) continue; const x = p[e * 2] - p[a * 2], z = p[e * 2 + 1] - p[a * 2 + 1], l = Math.sqrt(x * x + z * z); if (l > 1e-6) N.push(z / l, -x / l); }
+      let x = N.length > 2 ? N[0] + N[2] : N[0], z = N.length > 2 ? N[1] + N[3] : N[1];
+      const l = Math.sqrt(x * x + z * z) || 1, g = S.G[k] * WS / Math.max(0.5, (x * N[0] + z * N[1]) / l);
+      x = p[k * 2] + x / l * g; z = p[k * 2 + 1] + z / l * g;
+      return [x, z];
+    };
+    for (let k = 0; k + 1 < S.n;) {
+      if (!near(k) && !near(k + 1)) { k++; continue; }
+      let e = k + 1;
+      while (e < S.n - 1 && e % 3 && !S.v[e]) e++;                           // (the same quads in every cell)
+      const w = this._bank(S, k) + this._bank(S, e);
+      if (!w || moat) { const a = spot(k), d = spot(e); cell.lawns.push(p[k * 2], p[k * 2 + 1], p[e * 2], p[e * 2 + 1], d[0], d[1], a[0], a[1]); }   // (a river wall has a street or a terrace behind it)
+      k = e;
+      if ((++c & 7) === 0) yield;
+    }
+  }
+};
 // what the bank of a body looks like
-TileWater.prototype._faceOf = function (b, c, moat, wall) {
+TileWater.prototype._faceOf = function (b, c, moat, wall, dam) {
   if (moat) return FACE.STONE;                                               // 石垣, on grass banks the low stone foot at the waterline
+  if (wall && this.rural && !dam && c !== SEA) return FACE.ROCK;             // a gorge, the steep shore of a reservoir; its dam is of concrete
   if (c === STILL) return this.rural || this.w.body[b * BODY + 10] > 60000 * WS * WS ? (wall ? FACE.CONCRETE : FACE.EARTH) : FACE.STONE;
   if (wall || (!this.rural && c !== SEA && this.width(b) <= WIDE)) return FACE.CONCRETE;   // (a town river has its revetment where the bank above it is a green slope, too)
   if (c === SEA) return FACE.SAND;
   return this.width(b) > WIDE || this.rural ? FACE.GRAVEL : FACE.EARTH;
 };
 // scratch of cook()
-const CKN = 80 * 80, CK = { e: new Float32Array(CKN), s: new Int8Array(CKN), t: new Float32Array(CKN), d: new Float32Array(CKN), w: new Float32Array(CKN) };
+const CKN = 80 * 80, CK = { e: new Float32Array(CKN), s: new Int8Array(CKN), t: new Float32Array(CKN), d: new Float32Array(CKN), w: new Float32Array(CKN), m: new Float32Array(CKN) };
