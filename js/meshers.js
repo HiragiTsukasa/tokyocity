@@ -1120,7 +1120,11 @@ function inArea(cell, pts, n) {
 const roadColour = (rd) => (rd.surface === 'unpaved' || (rd.cls === 'service' && rd.sub === 'track' && rd.surface !== 'paved') ? C.track : rd.cls === 'service' ? C.service : rd.cls === 'minor' ? C.asphaltMinor : C.asphalt);
 // ballast with sleepers and rails along the prepared line
 function layTrack(g, n, hw) {
-  ribbon(g, n, -hw, hw, Y_BALLAST, C.ballast, null, 0, GROUND_PERIOD[GROUND.TRACK], 0.5 - hw / TRACK_ACROSS, 0.5 + hw / TRACK_ACROSS);
+  layBallast(g, n, hw);
+  layRails(g, n);
+}
+function layBallast(g, n, hw) { ribbon(g, n, -hw, hw, Y_BALLAST, C.ballast, null, 0, GROUND_PERIOD[GROUND.TRACK], 0.5 - hw / TRACK_ACROSS, 0.5 + hw / TRACK_ACROSS); }
+function layRails(g, n) {
   for (let s = -1; s <= 1; s += 2) {
     const o = s * 0.72;
     ribbon(g, n, o - 0.05, o + 0.05, Y_RAIL, C.railTop);
@@ -1128,19 +1132,65 @@ function layTrack(g, n, hw) {
     wallStrip(g, n, o - 0.05, Y_BALLAST, Y_RAIL, -1, C.rail);
   }
 }
+// the line of a piece of track whose ends follow the edge of a carriageway (k0, k1: how much further along the track that
+// comes per metre to the left; NaN: a plain end), prepared for the ribbons. Returns its heights
+function prepTrack(L, cell, hw, dip) {
+  let p = L.pts, y = L.y;
+  const m = y.length, s = [0];
+  for (let i = 1; i < m; i++) s.push(s[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]));
+  const len = s[m - 1], a = L.k0 === L.k0, b = L.k1 === L.k1, ra = a ? Math.abs(L.k0) * hw + 0.6 : 0, rb = b ? Math.abs(L.k1) * hw + 0.6 : 0;
+  if (a || b) {                                            // (a point where the slanting end begins, none within it)
+    const P = [], Y = [], put = (t) => { let k = 0; while (k < m - 2 && s[k + 1] < t) k++; const f = s[k + 1] > s[k] ? (t - s[k]) / (s[k + 1] - s[k]) : 0; P.push(p[k * 2] + (p[k * 2 + 2] - p[k * 2]) * f, p[k * 2 + 1] + (p[k * 2 + 3] - p[k * 2 + 1]) * f); Y.push(y[k] + (y[k + 1] - y[k]) * f); };
+    put(0);
+    if (ra + rb < len - 0.2) {
+      if (a) put(ra);
+      for (let i = 1; i < m - 1; i++) if (s[i] > ra + 0.1 && s[i] < len - rb - 0.1) { P.push(p[i * 2], p[i * 2 + 1]); Y.push(y[i]); }
+      if (b) put(len - rb);
+    } else if (dip) put(len / 2);
+    put(len);
+    p = P; y = Y;
+  }
+  const n = y.length;
+  prep(p, n, cell.ox, cell.oz);
+  for (const [i, j, k] of [[0, 1, L.k0], [n - 1, n - 2, L.k1]]) {
+    if (!k) continue;                                      // (0 or none)
+    const g = i ? 1 : -1, dx = (p[i * 2] - p[j * 2]) * g, dz = (p[i * 2 + 1] - p[j * 2 + 1]) * g, l = Math.sqrt(dx * dx + dz * dz) || 1;
+    MXS[i] += dx / l * k; MZS[i] += dz / l * k;
+  }
+  if (dip) { y = Array.from(y); if (a) y[0] -= dip; if (b) y[n - 1] -= dip; }
+  return y;
+}
+// Rails let into a carriageway (a level crossing, a tram in its street): panels, grooves and rail heads, level with the road
+const Y_PANEL = 0.066, Y_FLUSH = 0.0725;
+function buildPaved(g, L, cell) {
+  const n = prepTrack(L, cell, L.rd.width / 2, 0).length;
+  if (n < 2) return;
+  ribbon(g, n, -1.15, 1.15, Y_PANEL, C.crossing);
+  for (let s = -1; s <= 1; s += 2) {
+    const o = s * 0.72, i = s * 0.635;
+    ribbon(g, n, o - 0.05, o + 0.05, Y_FLUSH, C.railTop);
+    ribbon(g, n, i - 0.035, i + 0.035, Y_FLUSH, C.rail);
+  }
+}
 // One track on the ground at its own level (cell.tracks: js/beds.js), a body of ballast whose shoulders reach down into the ground
 const SHOULDER = 0.55, SLAB_T = 0.7;
 function buildTrack(g, L, cell) {
-  const n = L.y.length, hw = L.rd.width / 2, ys = L.y;
-  if (n < 2) return;
-  prep(L.pts, n, cell.ox, cell.oz);
-  if (L.air) {                                             // a street passes below: a plain slab under the ballast
+  const hw = L.rd.width / 2;
+  if (L.y.length < 2) return;
+  let ys = L.y;
+  if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast
+    const n = ys.length;
+    prep(L.pts, n, cell.ox, cell.oz);
     ribbonDown(g, n, -hw, hw, C.deckUnder, ys, -SLAB_T);
     for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * hw, 0, 0, s, C.deckSide, ys, -SLAB_T, Y_BALLAST);
     return;
   }
+  if (L.k0 === L.k0 || L.k1 === L.k1) { DECK = prepTrack(L, cell, hw, Y_RAIL - Y_FLUSH); layRails(g, DECK.length); }      // (the rails go down to the road)
+  else { prep(L.pts, ys.length, cell.ox, cell.oz); DECK = ys; layRails(g, ys.length); }
+  if (L.k0 === L.k0 || L.k1 === L.k1) ys = prepTrack(L, cell, hw, 0);
+  const n = ys.length;
   DECK = ys;
-  layTrack(g, n, hw);
+  layBallast(g, n, hw);
   DECK = null;
   const c = C.luRail, b0 = g.nv, w = SHOULDER * 1.1, nl = 1 / Math.sqrt(1 + 1.21), nu = 1.1 * nl;
   g.use(c);
@@ -2005,7 +2055,10 @@ export function* buildCellMeshes(cell) {
   const pt = cell.patches, xr = cell.railCrossings, sl = cell.stopLines, pu = cell.patchesUp, xu = cell.railCrossingsUp, su = cell.stopLinesUp;
   for (let i = 0; i < pt.length; i += 12) buildPatch(sf, pt, i, cell);
   for (let i = 0; i < pu.length; i += 12) place(ge, cell, pu[i], pu[i + 1], false, (g) => buildPatch(g, pu, i, cell));
-  for (let i = 0; i < xr.length; i += 8) buildCrossing(sf, xr, i, cell);
+  // (with tracks at a level of their own the carriageway goes through at a crossing, and the rails are let into it)
+  const plates = (g, F, i, ctx) => { if (!cell.tw || F[i + 6] === 1) buildCrossing(g, F, i, ctx); };
+  for (let i = 0; i < xr.length; i += 8) plates(sf, xr, i, cell);
+  if (cell.tracks) for (const L of cell.tracks) if (L.kind === 'paved') buildPaved(sf, L, cell);
   for (let i = 0; i < xu.length; i += 8) place(ge, cell, xu[i], xu[i + 1], true, (g) => buildCrossing(g, xu, i, cell));
   for (const f of cell.fences) if (!f.y) buildFence(sf, f.pts, cell);
   for (let i = 0; i + 3 < sl.length; i += 4) stopLine(sf, sl, i, ox, oz);
@@ -2018,7 +2071,7 @@ export function* buildCellMeshes(cell) {
       for (let i = 0; i < o.roads.length; i++) { buildRoad(sf, null, o.roads[i], ctx); if ((++t & 31) === 0) yield; }
       for (let i = 0; i < o.walks.length; i++) buildWalk(sf, null, o.walks[i], ctx);
       for (let i = 0; i < o.patches.length; i++) buildPatch(sf, F.patches, o.patches[i], ctx);
-      for (let i = 0; i < o.crossings.length; i++) buildCrossing(sf, F.plates, o.crossings[i], ctx);
+      for (let i = 0; i < o.crossings.length; i++) plates(sf, F.plates, o.crossings[i], ctx);
       for (let i = 0; i < o.stops.length; i++) stopLine(sf, F.stops, o.stops[i], ox, oz);
     }
   }
@@ -2029,7 +2082,7 @@ export function* buildCellMeshes(cell) {
     yield* drape(sf, gf, lat, ox, oz, { skip });
     // tracks and their fences have heights of their own: with the roads, or outside of the mask where the ground is open for them
     const g = beds ? ge : gf;
-    if (cell.tracks) for (const L of cell.tracks) { buildTrack(L.air ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
+    if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
     add(gf.geometry(), cut ? cut.mat : M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
   }

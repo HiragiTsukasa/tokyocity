@@ -34,6 +34,7 @@
 //   deck [offset, n, node a, node b, half width, sidewalk, side, kind, class, wet offset, count, crossing offset, count]
 //   wet  arc lengths [from, to] of a deck over water;  over: arc lengths where ways on the ground cross it
 //   node [x, z, type, land, component]  type 0 a single deck ends there, 1 decks join, 2 on the border of the map tile
+//   lead [offset, count] of every node: points [x, z] (way) every 4 m along the street that leads up to a deck's end
 //   cross [x, z, deck, arc length, deck, arc length]  where a railway track (first) and a way meet and one of them is a
 //        bridge (deck −1: that one is not);  cond: numbers of such places, listed by the fences that depend on them
 import { CONFIG } from './config.js?v=4';
@@ -58,6 +59,8 @@ const SPAN = 400 * WS;        // a deck is stretched over this length at most
 const DS = 4 * WS;            // spacing of the ground samples under a deck
 const RAISED = 0.15;          // a deck this far above the ground has left it
 const RISE = 0.12;            // steepest a deck climbs to a point that the ground lifts
+const APPROACH = 12;          // the last metres of a street before a bridge: the data may show the edge of a quay or a cutting there as a ramp …
+const MINFALL = 0.8;          // … if they fall this much below the line on which the street comes (m)
 const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; a street under a deck needs this much room
 
 /** All the water of the world: one TileWater per decoded map tile. */
@@ -342,8 +345,14 @@ class TileWater {
   }
   // The bank at a point of a shore, landward normal (nx, nz), water level W:
   // PR.T height of its top at the water's edge, PR.D how far out the ground is lifted to it, PR.wall: a wall stands there,
-  // PR.E the ground right at the edge as the data has it, PR.G how wide the bank is (m), PR.dam: the ground falls off behind it.
+  // PR.E the ground right at the edge as the data has it, PR.G how wide the bank is (m), PR.dam: the ground falls off behind it,
+  // PR.L how steeply the ground goes on rising behind the edge.
   _profile(b, x, z, nx, nz, W) {
+    const r = this._ramp(b, x, z, nx, nz, W);
+    PR.L = Math.max(0, Math.min(0.9, (HP[6] - PR.T) / (6 * WS)));
+    return r;
+  }
+  _ramp(b, x, z, nx, nz, W) {
     const c = this.cls(b), N = 20, low = W + 0.4, still = c === STILL, moat = this.moat(b);
     PR.ok = true; PR.T = W + FREEBOARD; PR.D = 0; PR.wall = false; PR.E = NaN; PR.G = N; PR.dam = false;
     for (let d = 0; d <= N; d++) { const h = this._raw(x + nx * d * WS, z + nz * d * WS); HV[d] = h === h ? 1 : 0; HP[d] = h === h ? h : W; }
@@ -380,8 +389,8 @@ class TileWater {
     return PR;
   }
   // A shore run resampled every STEP m: p the points, s the length along the run, v 1 at a corner of the outline itself;
-  // readings of the elevation data at every point (T0, D0, E0, G0, f0, w0: 0 / 1, 255 not known yet), and the bank made of
-  // them: W water level, T, D (see _profile), E what is added to the ground at the edge, G, F dam, wall (0 / 1, 255 not known yet)
+  // readings of the elevation data at every point (T0, D0, E0, G0, L0, f0, w0: 0 / 1, 255 not known yet), and the bank made of
+  // them: W water level, T, D (see _profile), E what is added to the ground at the edge, G, L, F dam, wall (0 / 1, 255 not known yet)
   _shore(r) {
     let S = this.shores[r];
     if (S) return S;
@@ -391,7 +400,7 @@ class TileWater {
       for (let k = 1; k <= m; k++) { q.push(ax + ex * k / m, az + ez * k / m); s.push(s0 + l * k / m); v.push(k === m ? 1 : 0); }
     }
     const N = s.length, F = () => new Float32Array(N), U = () => new Uint8Array(N).fill(255);
-    return (this.shores[r] = { p: Float64Array.from(q), n: N, s: Float64Array.from(s), v: Uint8Array.from(v), b: R[o + 2], closed: R[o + 3] === 1, T0: F(), D0: F(), E0: F(), G0: F(), r0: U(), w0: U(), f0: new Uint8Array(N), F: new Uint8Array(N), T: F(), D: F(), E: F(), G: F(), W: F(), wall: U(), st: null, sb: null, tw: null });
+    return (this.shores[r] = { p: Float64Array.from(q), n: N, s: Float64Array.from(s), v: Uint8Array.from(v), b: R[o + 2], closed: R[o + 3] === 1, T0: F(), D0: F(), E0: F(), G0: F(), L0: F(), r0: U(), w0: U(), f0: new Uint8Array(N), F: new Uint8Array(N), T: F(), D: F(), E: F(), G: F(), L: F(), W: F(), wall: U(), st: null, sb: null, tw: null });
   }
   // index of a point of a run (round the end of a closed one), −1 beyond its ends
   static ix(S, k) { if (k >= 0 && k < S.n) return k; if (!S.closed || S.n < 3) return -1; const m = S.n - 1; return ((k % m) + m) % m; }
@@ -404,7 +413,7 @@ class TileWater {
     this.open = false;
     const W = this.level(S.b, p[k * 2], p[k * 2 + 1]), o = this._profile(S.b, p[k * 2], p[k * 2 + 1], dz / l, -dx / l, W), ok = o.ok && !this.open;
     this.open = had;
-    S.W[k] = W; S.T0[k] = o.T; S.D0[k] = o.D; S.E0[k] = o.E; S.G0[k] = o.G; S.r0[k] = o.wall ? 1 : 0; S.f0[k] = o.dam ? 1 : 0;
+    S.W[k] = W; S.T0[k] = o.T; S.L0[k] = o.L; S.D0[k] = o.D; S.E0[k] = o.E; S.G0[k] = o.G; S.r0[k] = o.wall ? 1 : 0; S.f0[k] = o.dam ? 1 : 0;
     if (ok) { S.w0[k] = S.r0[k]; return true; }
     if (!S.st) S.st = new Int32Array(S.n).fill(-1);
     S.st[k] = this.h.serial;
@@ -429,13 +438,13 @@ class TileWater {
     for (let q = 0; q < J.length; q += 2) if (S.r0[J[q]] === wall) v.push(S.T0[J[q]]);
     v.sort((x, y) => x - y);
     const med = v[v.length >> 1], m = wall ? 0.5 : 1;
-    let sw = 0, t = 0, g = 0, d = 0;
+    let sw = 0, t = 0, g = 0, d = 0, up = 0;
     for (let q = 0; q < J.length; q += 2) {
       const j = J[q], w = J[q + 1];
       if (S.r0[j] !== wall) continue;
-      sw += w; t += w * Math.max(med - m, Math.min(med + m, S.T0[j])); g += w * S.G0[j]; d = Math.max(d, S.D0[j]);
+      sw += w; t += w * Math.max(med - m, Math.min(med + m, S.T0[j])); g += w * S.G0[j]; up += w * S.L0[j]; d = Math.max(d, S.D0[j]);
     }
-    S.T[k] = Math.max(t / sw, S.W[k] + FREEBOARD); S.G[k] = g / sw;
+    S.T[k] = Math.max(t / sw, S.W[k] + FREEBOARD); S.G[k] = g / sw; S.L[k] = up / sw;
     S.D[k] = wall ? (S.r0[k] ? S.D0[k] : Math.min(d, 6)) : 0;
     // on a slope the ground beside the edge is moved with it, as far as the data has any there
     const e = S.E0[k];
@@ -675,7 +684,7 @@ class TileWater {
     const I0 = (this.tx * K + cx) * P - M, J0 = (this.ty * K + cy) * P - M, win = t.windowPx(I0, J0, N, N), D = win.data, V = win.voids, vs = t.vs || 1;
     let full = win.quality >= Q_FULL;
     // nearest shore of every pixel within BAND: distance², side (> 0 land), bank height, reach of the lift, water level
-    const n2 = N * N, E = CK.e, SD = CK.s, TT = CK.t, TD = CK.d, TW = CK.w, TE = CK.m;
+    const n2 = N * N, E = CK.e, SD = CK.s, TT = CK.t, TD = CK.d, TW = CK.w, TE = CK.m, TL = CK.l;
     if (E.length < n2) throw new Error('cell size');
     E.fill(BAND * BAND, 0, n2); SD.fill(0, 0, n2);
     for (const S of banks) {
@@ -707,7 +716,7 @@ class TileWater {
           }
           E[q] = e2; SD[q] = qx * sx + qz * sz >= 0 ? 1 : -1;
           TT[q] = S.T[k] + (S.T[k + 1] - S.T[k]) * f; TW[q] = S.W[k] + (S.W[k + 1] - S.W[k]) * f;
-          TD[q] = S.D[k] + (S.D[k + 1] - S.D[k]) * f; TE[q] = lazy ? S.E[k] + (S.E[k + 1] - S.E[k]) * f : 0;
+          TD[q] = S.D[k] + (S.D[k + 1] - S.D[k]) * f; TE[q] = lazy ? S.E[k] + (S.E[k + 1] - S.E[k]) * f : 0; TL[q] = lazy ? S.L[k] + (S.L[k + 1] - S.L[k]) * f : 0;
         }
       }
     }
@@ -725,7 +734,7 @@ class TileWater {
           else if (TE[q] && e < EASE) D[q] += TE[q] / vs * (1 - e / EASE) * Math.max(0, 1 - Math.abs(D[q] * vs - TT[q] + TE[q]) / 2);
           if (D[q] < lo) D[q] = lo;
           V[q] = e < WETPX ? BANK : 0;
-        } else { D[q] = T; V[q] = e < WETPX ? BANK : 1; }
+        } else { D[q] = T - TL[q] / vs * Math.min(e, 11 * WS); V[q] = e < WETPX ? BANK : 1; }       // (a slope goes on below the water: its edge stays even on the squares of the surface)
       }
       last = 0;
       for (let i = N - 1; i >= 0; i--) {
@@ -860,6 +869,33 @@ class TileWater {
     U[d] = { w, final, serial: this.h.serial };
     return w;
   }
+  // The end of a bridge at the edge of a cutting or on a quay. The elevation data shows that edge as a ramp of several metres; the
+  // street would run down it and the bridge start at its foot. The street further back tells the true height: over its last
+  // APPROACH metres it stays on the line on which it came. { y: height at the end (NaN: nothing to correct), m: rise per metre
+  // away from it, x, z, p: the points of the street up to there }
+  abut(i) {
+    const U = this.abuts || (this.abuts = new Array(this.nn)), had = U[i];
+    if (had && (had.final || had.serial === this.h.serial)) return had;
+    const N = this.w.node, o = this.w.lead[i * 2], n = this.w.lead[i * 2 + 1], P = this.w.way, x = N[i * NODE], z = N[i * NODE + 1], k = APPROACH / 4;
+    const r = U[i] = { y: NaN, m: 0, x, z, p: null, final: true, serial: this.h.serial };
+    if (n < k) return r;
+    const at = (q) => this.h.groundAt(P[o + q * 2 - 2], P[o + q * 2 - 1]), a = at(k), b = n > k ? at(n) : a, m = n > k ? Math.max(-0.12, Math.min(0.12, (b - a) / ((n - k) * 4))) : 0;
+    r.final = this._final(x, z) && this._final(P[o + n * 2 - 2], P[o + n * 2 - 1]);
+    if (a - m * APPROACH - this.h.groundAt(x, z) > MINFALL) { r.y = a - m * APPROACH; r.m = m; r.p = [x, z, ...P.subarray(o, o + k * 2)]; }
+    return r;
+  }
+  /** Those of them within a rectangle that need it (see abut); … .open is set when one is not final. */
+  abutments(x0, z0, x1, z1) {
+    const N = this.w.node, out = [];
+    for (let i = 0; i < this.nn; i++) {
+      const o = i * NODE;
+      if (N[o + 2] !== 0 || !this.w.lead[i * 2 + 1] || N[o] < x0 || N[o] > x1 || N[o + 1] < z0 || N[o + 1] > z1) continue;
+      const q = this.abut(i);
+      if (!q.final) this.open = true;
+      if (q.p) out.push(q);
+    }
+    return out;
+  }
   // Samples along deck d: { s, g, h, wet } with s from its first point, g the ground, h what the deck is stretched over there.
   // For a railway that is its own level (js/tracks.js; NaN: unknown); a street below a railway bridge gets room to pass. Where
   // a track runs below a street the ground is the track's: the elevation data may still contain the bridge itself.
@@ -891,6 +927,12 @@ class TileWater {
       for (let q = 0; q < W.length; q += 2) if (at > W[q] - 0.3 && at < W[q + 1] + 0.3) wet[i] = 1;
     }
     if (T) T.open = had;
+    if (!rail) for (let e = 0; e < 2; e++) {
+      const q = this.w.node[D[o + 2 + e] * NODE + 2] === 0 ? this.abut(D[o + 2 + e]) : null, i = e ? m : 0;
+      if (!q) continue;
+      if (!q.final) { fin[i] = 0; final = false; }
+      if (q.y > h[i]) h[i] = g[i] = q.y;
+    }
     if (rail) for (let q = 0; q < D[o + 12]; q++) {
       const v = this.w.over[D[o + 11] + q];
       for (let i = 0; i <= m; i++) if (Math.abs(s[i] - v) < 6 && h[i] - g[i] > 1.5 && h[i] - g[i] < ROOM) h[i] = g[i] + ROOM;
@@ -1563,4 +1605,4 @@ TileWater.prototype._faceOf = function (b, c, moat, wall, dam) {
   return this.width(b) > WIDE || this.rural ? FACE.GRAVEL : FACE.EARTH;
 };
 // scratch of cook()
-const CKN = 80 * 80, CK = { e: new Float32Array(CKN), s: new Int8Array(CKN), t: new Float32Array(CKN), d: new Float32Array(CKN), w: new Float32Array(CKN), m: new Float32Array(CKN) };
+const CKN = 80 * 80, CK = { e: new Float32Array(CKN), s: new Int8Array(CKN), t: new Float32Array(CKN), d: new Float32Array(CKN), w: new Float32Array(CKN), m: new Float32Array(CKN), l: new Float32Array(CKN) };

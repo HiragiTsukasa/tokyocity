@@ -1086,12 +1086,43 @@ function processTile(buf, tx, ty) {
           var id = ids.get((kx + ox) * 1e8 + kz + oz);
           if (id === undefined) continue;
           if (R.sub !== 'steps') dnodes[id].land |= 1; else dnodes[id].land |= 2;
+          if (R.sub !== 'steps' && (q === 0 || q === R.n - 1)) (dnodes[id].ways || (dnodes[id].ways = [])).push(R, q ? 1 : 0);
           if (q === 0) R.deckAt0 = true;
           if (q === R.n - 1) R.deckAt1 = true;
         }
       }
     }
     for (a = 0; a < dnodes.length; a++) dnodes[a].comp = find(a);
+    // the way that leads up to the end of a bridge: points on it every 4 m, up to 24 m back
+    var tips = null, AS = 4, AN = 6;
+    function leave(R, e) { var i = e ? R.n - 1 : 0, j = e ? R.n - 2 : 1, x = R.pts[j * 2] - R.pts[i * 2], z = R.pts[j * 2 + 1] - R.pts[i * 2 + 1], l = Math.sqrt(x * x + z * z) || 1; return [x / l, z / l]; }
+    function onward(l, dx, dz, not) {              // the way out of l that goes most nearly in direction (dx, dz)
+      var best = 0.5, out = null;
+      for (var i = 0; l && i < l.length; i += 2) { if (l[i] === not) continue; var v = leave(l[i], l[i + 1]), s = v[0] * dx + v[1] * dz; if (s > best) { best = s; out = [l[i], l[i + 1]]; } }
+      return out;
+    }
+    for (a = 0; a < decks.length; a++) for (k = 0; k < 2; k++) {
+      var D0 = decks[a], nd = dnodes[k ? D0.nb : D0.na];
+      if (nd.deg !== 1 || nd.border || !nd.ways || D0.ci > 7) continue;
+      var v0 = leave(D0, k), w0 = onward(nd.ways, -v0[0], -v0[1], null), ap = [], base = 0;
+      for (var guard = 0; w0 && ap.length < AN * 2 && guard < 8; guard++) {
+        var W = w0[0], WL = W.cum[W.n - 1];
+        while (ap.length < AN * 2 && (ap.length / 2 + 1) * AS - base <= WL) { var s1 = (ap.length / 2 + 1) * AS - base, pt = pointAt(W.pts, W.cum, W.n, w0[1] ? WL - s1 : s1); ap.push(pt[0], pt[1]); }
+        if (ap.length >= AN * 2) break;
+        base += WL;
+        if (!tips) {
+          tips = new Map();
+          for (q = 0; q < roads.length; q++) {
+            R = roads[q];
+            if (R.deck || R.tunnel || R.elevated || R.sub === 'steps' || R.ci > 7) continue;
+            for (e = 0; e < 2; e++) { var tk = key(R.pts[e ? R.n * 2 - 2 : 0], R.pts[e ? R.n * 2 - 1 : 1]), tl = tips.get(tk); if (tl) tl.push(R, e); else tips.set(tk, [R, e]); }
+          }
+        }
+        var ei = w0[1] ? 0 : W.n - 1, ve = leave(W, w0[1] ? 0 : 1);
+        w0 = onward(tips.get(key(W.pts[ei * 2], W.pts[ei * 2 + 1])), -ve[0], -ve[1], W);
+      }
+      nd.lead = ap;
+    }
     // where ways on the ground pass under (or, today, across) a deck: arc lengths along the deck
     var dg = new SegGrid(24);
     for (a = 0; a < decks.length; a++) dg.addRoad(decks[a], a);
@@ -2249,7 +2280,7 @@ function processTile(buf, tx, ty) {
     })(i < shore.length ? shore[i].p : mouths[i - shore.length].p, i < shore.length ? i : mouths[i - shore.length].id, i < shore.length ? 0 : mouths[i - shore.length].kind);
   }
   // what js/water.js needs to find the levels, the bank tops and the heights of the decks
-  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], line: [], lim: [], cross: cross, cond: cond, rural: rural };
+  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], lead: [], way: [], line: [], lim: [], cross: cross, cond: cond, rural: rural };
   for (i = 0; i < contacts.length; i++) wt.touch.push(contacts[i].b, contacts[i].o);
   for (i = 0; i < bodies.length; i++) {
     var wb = bodies[i], wr = wb.idx.bb;
@@ -2271,7 +2302,12 @@ function processTile(buf, tx, ty) {
     for (j = 0; j < dk.wet.length; j++) wt.wet.push(dk.wet[j]);
     if (dk.over) for (j = 0; j < dk.over.length; j++) wt.over.push(dk.over[j]);
   }
-  for (i = 0; i < dnodes.length; i++) wt.node.push(dnodes[i].x, dnodes[i].z, dnodes[i].border ? 2 : dnodes[i].deg > 1 ? 1 : 0, dnodes[i].land, dnodes[i].comp);
+  for (i = 0; i < dnodes.length; i++) {
+    var ld = dnodes[i].lead || [];
+    wt.node.push(dnodes[i].x, dnodes[i].z, dnodes[i].border ? 2 : dnodes[i].deg > 1 ? 1 : 0, dnodes[i].land, dnodes[i].comp);
+    wt.lead.push(wt.way.length, ld.length >> 1);
+    for (j = 0; j < ld.length; j++) wt.way.push(ld[j]);
+  }
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
@@ -2389,7 +2425,7 @@ function fetchTile(tx, ty) {
 
 function transferList(d) {
   var w = d.water;
-  return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer];
+  return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer];
 }
 
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling

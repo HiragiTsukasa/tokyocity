@@ -31,6 +31,7 @@ const FIT = 0.05, LOW = 0.3;  // the ground fits a track when it is nowhere on t
 const STEEP = 0.7, MAXST = 1.5;   // slope beside a bed (rise / run), and where the height of the wall below or above it is evened out
 const REACH = 14;             // widest slope (m)
 const EVEN = 4;               // … over this many sections to either side
+const EASE = 24;              // where a track crosses a street that lies a little off its level, it comes to that level over this distance (m)
 const SKEW = 12;              // over this length the sections turn into the direction of the cell border that cuts the track (m)
 const BESIDE = 7.2;           // tracks this close to each other share the ground between them (m)
 const SAME = 0.5;             // … as one bed if their levels differ by no more than this
@@ -95,7 +96,9 @@ function bare(g, a, b, nx, nz, f) {
  * The tracks of a cell at their level, and what the ground opens for (generator: yields between small steps). o:
  *   rails   [{ rd, P, own, rect, up(s) }] the tracks in and around the cell: record, profile (js/tracks.js), whether it is a piece
  *           of this cell, rectangle of its cell, and whether it is on a bridge at arc length s
- *   ways    streets and paths on the ground around: [{ pts, half (outer edge from the centre line) }]
+ *   ways    streets and paths on the ground around: [{ pts, half (outer edge from the centre line), road (half width of the
+ *           carriageway, 0: none), x }]; x: how a track gets
+ *           across: 2 a street, 1 a path, 0 never (stairs, a platform)
  *   plats   outlines of platforms around, own: how many of them (the first ones) belong to this cell
  *   solids  outlines of buildings, water: outlines of the open water of the cell
  *   wet(x, z) level of the water at a place of the cell or NaN;  shore(x, z) is there water at any place in or beside the cell
@@ -103,8 +106,9 @@ function bare(g, a, b, nx, nz, f) {
  * Returns { quads, walls, lines, plates, cut }:
  *   quads   { p: 4 corners [x, z, …], y: 4 heights, k: BED | GRASS | LEDGE, own: 0 = drawn by the cell beside }  surface pieces
  *   walls   { a: [x, z, bottom, top], b: [same], nx, nz, s0, s1, k: WALL | PORTAL }        upright faces, seen from (nx, nz)
- *   lines   Map: track record → { pts: [x, z, …], y, s: arc lengths, air: [from, to, …] }  its line at the height it is drawn;
- *           air: where a street passes below it that the map knows no bridge for
+ *   lines   Map: track record → { pts: [x, z, …], y, s: arc lengths, air: [from, to, …], paved: [from, to, kFrom, kTo, …] }
+ *           its line at the height it is drawn; air: where a street passes below it that the map knows no bridge for; paved: where
+ *           it lies in a carriageway, k: how much further along the track the edge of that comes per metre to the left
  *   plates  Map: index of a platform → { ring, lat: its own height surface }
  *   cut     { rings, quads: [{ p }], edges: [{ p, n }] } for the mask (js/opening.js); null: nothing is open
  *   onWay(x, z) is there a street or path on the ground?
@@ -117,11 +121,12 @@ export function* trackBeds(cell, o) {
   let count = 0;
   for (const r of rails) { R.push(sections(r)); if ((++count & 7) === 0) yield; }
   R.forEach((S, i) => { const P = S.P, p = P.p; for (let q = 0; q + 1 < P.n; q++) { const ax = p[q * 2], az = p[q * 2 + 1], bx = p[q * 2 + 2], bz = p[q * 2 + 3]; tg.add(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), { i, q, ax, az, ex: bx - ax, ez: bz - az }); } });
-  for (const w of ways) { const p = w.pts, h = w.half; for (let q = 0; q + 3 < p.length; q += 2) wg.add(Math.min(p[q], p[q + 2]) - h, Math.min(p[q + 1], p[q + 3]) - h, Math.max(p[q], p[q + 2]) + h, Math.max(p[q + 1], p[q + 3]) + h, { ax: p[q], az: p[q + 1], ex: p[q + 2] - p[q], ez: p[q + 3] - p[q + 1], h }); }
+  for (const w of ways) { const p = w.pts, h = w.half; for (let q = 0; q + 3 < p.length; q += 2) wg.add(Math.min(p[q], p[q + 2]) - h, Math.min(p[q + 1], p[q + 3]) - h, Math.max(p[q], p[q + 2]) + h, Math.max(p[q + 1], p[q + 3]) + h, { ax: p[q], az: p[q + 1], ex: p[q + 2] - p[q], ez: p[q + 3] - p[q + 1], h, x: w.x, c: w.road || 0 }); }
   plats.forEach((r, i) => pg.ring(r, { r, i }));
   for (const r of solids) bg.ring(r, r);
   yield;
   const onWay = (x, z) => { const l = wg.at(x, z); if (l) for (const s of l) if (toSeg(s, x, z) < s.h) return true; return false; };
+  const across = (x, z) => { const l = wg.at(x, z); let v = 0; if (l) for (const s of l) if (s.x > v && toSeg(s, x, z) < s.h) v = s.x; return v; };
   const platAt = (x, z) => { const l = pg.at(x, z); if (l) for (const s of l) if (inRing(s.r, x, z)) return s.i; return -1; };
   const house = (x, z) => { const l = bg.at(x, z); if (l) for (const r of l) if (inRing(r, x, z)) return true; return false; };
   const watery = (x, z) => shore(x, z) || shore(x - SHORE, z) || shore(x + SHORE, z) || shore(x, z - SHORE) || shore(x, z + SHORE);
@@ -165,12 +170,29 @@ export function* trackBeds(cell, o) {
       }
       S.need[j] = bad || (out && !up) ? 1 : 0; S.up[j] = up ? 1 : 0;
       // a street or a path at the level of the track crosses it on the ground; a higher one covers it, a lower one passes below
-      if (r.own && !up && !out && onWay(x[j], z[j])) {
-        const d = lat.heightAt(x[j], z[j]) - y[j];
-        S.need[j] = 0;
-        if (Math.abs(d) < 1) S.way[j] = 1; else if (d > 0) S.shut[j] = 1; else S.air[j] = 1;
+      // (a path steps down to the bed or up to it; a tram in a street always lies on it)
+      // (a bed that reaches over the border of its cell: both cells measure the ground there)
+      S.out[j] = out ? 1 : 0;
+      const kind = (r.own || out) && !up ? across(x[j], z[j]) : 0;
+      if (kind) {
+        const p = out ? leaves(S, j) : [x[j], z[j]], d = inside(p[0], p[1]) ? lat.heightAt(p[0], p[1]) - y[j] : 0, a = Math.abs(d);
+        if (kind === 2 || a < 0.25 || a > 0.6) {
+          S.need[j] = 0;
+          if (a < 1 || (kind === 2 && r.rd.sub === 'tram')) { S.way[j] = kind; if (a > 0.04) (S.ease || (S.ease = [])).push(j, d); } else if (d > 0) S.shut[j] = 1; else S.air[j] = 1;
+        }
       }
       if ((++count & 31) === 0) yield;
+    }
+    if (S.ease) for (let j = 0; j < n; j++) {
+      if (S.way[j]) continue;
+      let w = 0, d = 0, b = Infinity, o = Infinity;
+      for (let k = 0; k < n; k++) { const v = Math.abs(S.s[k] - S.s[j]); if (S.up[k] && v < b) b = v; if (S.out[k] && v < o) o = v; }
+      o = Math.min(1, o / SKEW);
+      for (let q = 0; q < S.ease.length; q += 2) { const k = S.ease[q], v = (1 - Math.abs(S.s[k] - S.s[j]) / EASE) * (S.out[k] ? 1 : o); if (v > w) { w = v; d = S.ease[q + 1]; } }
+      if (!(w > 0) || S.up[j]) continue;
+      w *= Math.min(1, b / SKEW, S.s[j] / SKEW, (S.s[n - 1] - S.s[j]) / SKEW);          // (the next cell, or the bridge, knows nothing of it)
+      y[j] += w * w * (3 - 2 * w) * d;
+      if (Math.abs(w * d) > 0.03 && !S.shut[j] && !S.air[j]) S.need[j] = 1;
     }
     // stretches between two sections; short gaps are closed
     const on = S.on;
@@ -186,12 +208,13 @@ export function* trackBeds(cell, o) {
   yield;
   // the line of every track of this cell, at the height at which it is drawn (in a street and at a crossing: on the street)
   for (const S of R) if (S.r.own) {
-    const L = { pts: [], y: [], s: [], air: [] }, { n, x, z, y } = S;
+    const L = { pts: [], y: [], s: [], air: [], paved: null }, { n, x, z, y } = S;
     for (let j = 0; j < n; j++) {
       add(L, x[j], z[j], S.way[j] ? lat.heightAt(x[j], z[j]) : y[j], S.s[j], 0.005, 0.003);
       if (j + 1 < n && S.way[j] && S.way[j + 1]) { const T = footLine(lat, x[j], z[j], x[j + 1], z[j + 1]); if (T) for (const t of T) if (t > 0.03 && t < 0.97) { const a = x[j] + (x[j + 1] - x[j]) * t, b = z[j] + (z[j + 1] - z[j]) * t; add(L, a, b, lat.heightAt(a, b), S.s[j] + (S.s[j + 1] - S.s[j]) * t, 0.005, 0.003); } }
       if (S.air[j]) { const a = S.s[Math.max(0, j - 1)], b = S.s[Math.min(n - 1, j + 1)], m = L.air.length; if (m && L.air[m - 1] >= a) L.air[m - 1] = b; else L.air.push(a, b); }
     }
+    L.paved = paved(S, wg);
     lines.set(S.r.rd, L);
   }
 
@@ -395,9 +418,14 @@ export function* trackBeds(cell, o) {
       if (P[u + 1] - P[u] < 1e-6) continue;
       const A = mix(q, l, P[u]), B = mix(q, l, P[u + 1]), M = mix(A, B, 0.5);
       if (open(M[0] + hx * 0.15, M[1] + hz * 0.15)) continue;                            // (another track goes on there)
-      const ga = lat.heightAt(A[0], A[1]), gb = lat.heightAt(B[0], B[1]), pa = prof(P[u] + 1e-9), pb = prof(P[u + 1] - 1e-9), hi = ga + gb > pa + pb;
-      if (hi && S.up[j]) continue;                                                       // (the way onto a bridge stays open)
-      wall(A, pa, ga, B, pb, gb, hi ? -hx : hx, hi ? -hz : hz, P[u] * full, P[u + 1] * full, hi && (deep || S.shut[j]) && prof((P[u] + P[u + 1]) / 2) < y[j] + 0.3 && Math.abs((P[u] + P[u + 1]) / 2 * full - S.wo[1][j]) < 2.6 ? PORTAL : WALL);
+      const D = P[u + 1] - P[u], in1 = Math.min(D / 4, 0.002 / full), ga = lat.heightAt(A[0], A[1]), gb = lat.heightAt(B[0], B[1]), pa = prof(P[u] + in1), pb = prof(P[u + 1] - in1), da = ga - pa, db = gb - pb;
+      const dark = (deep || S.shut[j]) && prof((P[u] + P[u + 1]) / 2) < y[j] + 0.3 && Math.abs((P[u] + P[u + 1]) / 2 * full - S.wo[1][j]) < 2.6;
+      const c = da * db < 0 ? da / (da - db) : 1;                                        // (the ground passes through the profile there)
+      for (let v = 0; v < 1; v = v || c >= 1 ? 1 : c) {
+        const w = v || c >= 1 ? 1 : c, hi = c >= 1 ? da + db > 0 : v ? db > 0 : da > 0, at = (a, b, t) => a + (b - a) * t;
+        if (hi && S.up[j]) continue;                                                     // (the way onto a bridge stays open)
+        wall(mix(A, B, v), at(pa, pb, v), at(ga, gb, v), mix(A, B, w), at(pa, pb, w), at(ga, gb, w), hi ? -hx : hx, hi ? -hz : hz, (P[u] + D * v) * full, (P[u] + D * w) * full, hi && dark ? PORTAL : WALL);
+      }
     }
   }
   // ---- the outline of the platforms
@@ -436,6 +464,16 @@ export function* trackBeds(cell, o) {
 }
 // height of the wall in a side of height d and width w: the evened one, as far as the slope does not get too steep or turns over
 const wallOf = (d, w, even, plain) => (w < 0.02 ? d : plain ? Math.min(d, Math.max(even, d - MAXST * w)) : Math.max(0, d - STEEP * w));
+// where section j of a track leaves the cell the track belongs to: the nearer one of its two sides
+function leaves(S, j) {
+  const c = S.r.rect, x = S.x[j], z = S.z[j], dx = S.vx[j], dz = S.vz[j];
+  let t = Infinity;
+  for (const g of [1, -1]) {
+    const u = dx * g, v = dz * g, m = Math.min(u > 0 ? (c.x1 - x) / u : u < 0 ? (c.x0 - x) / u : Infinity, v > 0 ? (c.z1 - z) / v : v < 0 ? (c.z0 - z) / v : Infinity);
+    if (m < Math.abs(t)) t = m * g;
+  }
+  return Math.abs(t) < 50 ? [x + dx * t, z + dz * t] : [x, z];
+}
 // does the line a → b run along the border of the cell?
 function edgeOf(c, a, b) {
   const E = 1e-3;
@@ -485,6 +523,41 @@ export function outsideBeds(B, edges) {
   return out;
 }
 
+// Where a track lies in a carriageway (grid wg of the ways around): [from, to, kFrom, kTo, …], see trackBeds
+function paved(S, wg) {
+  const { n, x, z, s, way } = S, out = [];
+  const seg = (a, b) => { const l = wg.at(a, b); let m = Infinity, r = null; if (l) for (const v of l) if (v.c) { const d = toSeg(v, a, b) - v.c; if (d < m) { m = d; r = v; } } return { m, r }; };
+  const at = (j, t) => [x[j] + (x[j + 1] - x[j]) * t, z[j] + (z[j + 1] - z[j]) * t];
+  const road = (j, t) => { const p = at(j, t); return seg(p[0], p[1]).m < 0; };
+  // the edge of the carriageway between two places of section j: its arc length, and its direction against that of the track
+  const edge = (j, t0, t1, into) => {
+    for (let q = 0; q < 9; q++) { const m = (t0 + t1) / 2; if (road(j, m) === into) t1 = m; else t0 = m; }
+    const p = at(j, (t0 + t1) / 2), v = seg(p[0], p[1]).r, l = s[j + 1] - s[j] || 1, tx = (x[j + 1] - x[j]) / l, tz = (z[j + 1] - z[j]) / l;
+    let k = 0;
+    if (v) { const a = tx * v.ez - tz * v.ex; k = Math.abs(a) > 1e-6 ? -(tz * v.ez + tx * v.ex) / a : 0; }
+    return [s[j] + l * (t0 + t1) / 2, Math.max(-2, Math.min(2, k))];
+  };
+  let on = null;
+  const close = (e) => {
+    const m = out.length;
+    if (m && on[0] - out[m - 3] < 1.5) { out[m - 3] = e[0]; out[m - 1] = e[1]; } else if (e[0] - on[0] > 0.4) out.push(on[0], e[0], on[1], e[1]);
+    on = null;
+  };
+  for (let j = 0; j + 1 < n; j++) {
+    if (way[j] !== 2 && way[j + 1] !== 2) { if (on) close([s[j], 0]); continue; }
+    const m = Math.max(1, Math.ceil((s[j + 1] - s[j]) / 0.5));
+    if (!on && road(j, 0)) on = [s[j], 0];
+    for (let q = 1; q <= m; q++) {
+      const is = road(j, q / m);
+      if (is === !!on) continue;
+      const e = edge(j, (q - 1) / m, q / m, is);
+      if (is) on = e; else close(e);
+    }
+  }
+  if (on) close([s[n - 1], 0]);
+  return out;
+}
+
 // sections of one piece of track, DS apart: place, direction, level; v: from the track to its left, per metre of width
 function sections(r) {
   const P = r.P, p = P.p, X = [], Z = [], Y = [], S = [], TX = [], TZ = [], VX = [], VZ = [], cut = [0, 0];
@@ -509,7 +582,7 @@ function sections(r) {
   }
   const two = (T) => [new T(n), new T(n)];
   return { r, P, n, x: X, z: Z, y: Y, s: S, tx: TX, tz: TZ, vx: VX, vz: VZ, cut, wi: two(Float64Array), wo: two(Float64Array), ye: two(Float64Array), rest: two(Float64Array), ty: two(Uint8Array), other: two(Int32Array), gap: two(Float64Array), yo: two(Float64Array), so: two(Float64Array), hi: two(Uint8Array),
-    need: new Uint8Array(n), up: new Uint8Array(n), way: new Uint8Array(n), shut: new Uint8Array(n), air: new Uint8Array(n), on: new Uint8Array(n) };
+    need: new Uint8Array(n), up: new Uint8Array(n), out: new Uint8Array(n), way: new Uint8Array(n), shut: new Uint8Array(n), air: new Uint8Array(n), on: new Uint8Array(n) };
 }
 
 // A platform at the level of the tracks beside it: a height surface of its own over the squares of the cell's, or null where
@@ -575,14 +648,15 @@ export function bedAt(B, x, z) {
 /**
  * A fence beside a track (flat [x, z, …]) as it stands: pieces { pts, y } with a point every few metres at the height of its foot.
  * In a cutting it stands at the upper edge of the side instead; it is interrupted where it changes over, and where that edge
- * lies in a street (way). deck(x, z): height of a bridge there that carries it, or NaN.
+ * lies in a street (way). deck(x, z): height of a bridge there that carries it, or NaN.  over: the bridges of streets,
+ * { near(x0, z0, x1, z1), hits(x, z, y): is one in the way of a fence with its foot at height y? }
  */
-export function fenceOn(cell, p, deck, way) {
+export function fenceOn(cell, p, deck, way, over) {
   const B = cell.beds, lat = cell.lat, out = [];
   let L = null, s = 0, lx = NaN, lz = NaN, was = -1;
   const cut = () => { if (L && L.y.length > 1) out.push({ pts: Float64Array.from(L.pts), y: Float32Array.from(L.y) }); L = null; lx = NaN; s = 0; };
   for (let i = 0; i + 3 < p.length; i += 2) {
-    const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, m = Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / DS));
+    const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, tight = !!over && over.near(Math.min(ax, ax + ex), Math.min(az, az + ez), Math.max(ax, ax + ex), Math.max(az, az + ez)), m = Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / (tight ? 0.6 : DS)));
     for (let q = i ? 1 : 0; q <= m; q++) {
       let x = ax + ex * q / m, z = az + ez * q / m, y = deck ? deck(x, z) : NaN, top = 0;
       if (y !== y && B && B.cut) {
@@ -598,9 +672,10 @@ export function fenceOn(cell, p, deck, way) {
         }
       }
       if (y !== y) y = lat.heightAt(x, z);
-      if (top !== was || (top && way(x, z))) cut();
+      const off = (top && way(x, z)) || (tight && over.hits(x, z, y));
+      if (top !== was || off) cut();
       was = top;
-      if (top && way(x, z)) continue;
+      if (off) continue;
       if (lx === lx) { const d = Math.hypot(x - lx, z - lz); if (d < 0.05) continue; s += d; }
       if (!L) L = { pts: [], y: [], s: [] };
       add(L, x, z, y, s, 0.02, 0.02); lx = x; lz = z;

@@ -1121,10 +1121,15 @@ export class World {
   // cell itself and its eight neighbours cover everything within reach of a border node) and the elevation data, so
   // both cells that share a node move it alike.
   _bedOf(cell, demY, shore) {
-    const ways = [], reach = BED_FLAT + BED_BLEND;
+    const ways = [], reach = BED_FLAT + BED_BLEND, seen = new Set(), ends = [], far = reach + CAP + 2 * BED_STEP + 14;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
       if (!tile || tile.state !== 'ready') { this._missing(cell, Math.floor(gx / K) * KEYM + Math.floor(gy / K)); continue; }   // (built again when that tile arrives)
+      if (!seen.has(tile)) {
+        const tw = this.hydro.of(tile);
+        seen.add(tile);
+        if (tw) { const had = tw.open; tw.open = false; ends.push(...tw.abutments(cell.x0 - far, cell.z0 - far, cell.x1 + far, cell.z1 + far)); if (tw.open) cell.settled = false; tw.open = had; }
+      }
       const R = this._split(tile, this._records(tile, gx, gy)).ground;
       for (let i = 0; i < R.length; i++) {
         const rd = R[i];
@@ -1135,8 +1140,22 @@ export class World {
     }
     const rails = this._railsBy(cell, TRACK_FLAT + TRACK_BLEND);
     if (!ways.length && !rails.length) return null;
+    // the elevation along a street; before a bridge the line on which it comes (js/water.js: abut)
+    const along = !ends.length ? demY : (x, z) => {
+      let y = demY(x, z);
+      for (const q of ends) {
+        if (Math.abs(x - q.x) > 14 || Math.abs(z - q.z) > 14) continue;
+        for (let i = 0, s = 0; i + 3 < q.p.length; i += 2) {
+          const ex = q.p[i + 2] - q.p[i], ez = q.p[i + 3] - q.p[i + 1], l = Math.sqrt(ex * ex + ez * ez) || 1;
+          let t = ((x - q.p[i]) * ex + (z - q.p[i + 1]) * ez) / l; t = t < 0 ? 0 : t > l ? l : t;
+          if (Math.hypot(x - q.p[i] - ex / l * t, z - q.p[i + 1] - ez / l * t) < 1.5) y = Math.max(y, q.y + q.m * (s + t));
+          s += l;
+        }
+      }
+      return y;
+    };
     return (lat) => {
-      this._streetBeds(lat, ways, demY, shore, reach);
+      this._streetBeds(lat, ways, along, shore, reach);
       if (rails.length) this._trackBeds(lat, rails, cell);
     };
   }
@@ -1452,7 +1471,7 @@ export class World {
       if (!t || t.state !== 'ready') continue;
       const R = this._split(t, this._records(t, gx, gy));
       recs.push(R);
-      for (const r of R.ground) if (!r.tunnel && !r.elev && !(r.cls === 'rail' || r.cls === 'transit') && near(r, r.width / 2 + r.sidewalk)) ways.push({ pts: r.pts, half: r.width / 2 + r.sidewalk });
+      for (const r of R.ground) if (!r.tunnel && !r.elev && !(r.cls === 'rail' || r.cls === 'transit') && near(r, r.width / 2 + r.sidewalk)) ways.push({ pts: r.pts, half: r.width / 2 + r.sidewalk, road: r.cls !== 'path' ? r.width / 2 : 0, x: r.cls !== 'path' ? 2 : r.sub === 'steps' || r.sub === 'platform' || r.sub === 'corridor' ? 0 : 1 });
       if (dx || dy) for (const a of R.areas) if (a.kind === 'platform' && near(bounds({}, a.ring), 0)) plats.push(a.ring);
     }
     yield;
@@ -1481,16 +1500,40 @@ export class World {
     for (let i = 0; i < list.length; i++) {
       const L = B.lines.get(list[i]), rd = cell.roads[i];
       if (!L) continue;
-      for (let q = 0; q < L.air.length; q += 2) cell.tracks.push(Object.assign({ rd, air: true }, between(L, L.air[q], L.air[q + 1])));
-      if (!rd.parts) { cell.tracks.push({ rd, air: false, pts: L.pts, y: L.y }); continue; }
-      for (const p of rd.parts) if (!p.ey) cell.tracks.push(Object.assign({ rd, air: false }, between(L, p.s0 - rd.s0, p.s0 - rd.s0 + p.len)));
+      const put = (a, b, kind, k0, k1) => { if (b - a > 0.05) cell.tracks.push(Object.assign({ rd, kind, k0, k1 }, between(L, a, b))); };
+      for (let q = 0; q < L.air.length; q += 2) put(L.air[q], L.air[q + 1], 'air', NaN, NaN);
+      // in its ballast (k0, k1: the edge of a carriageway at that end, NaN: none), or let into a carriageway
+      const lay = (a, b) => {
+        let k = NaN;
+        for (let q = 0, P = L.paved; q < P.length; q += 4) {
+          const u = Math.max(a, P[q]), v = Math.min(b, P[q + 1]);
+          if (v - u < 0.05) continue;
+          const ku = u > a ? P[q + 2] : 0, kv = v < b ? P[q + 3] : 0;
+          put(a, u, 'ballast', k, ku); put(u, v, 'paved', ku, kv);
+          a = v; k = kv;
+        }
+        put(a, b, 'ballast', k, NaN);
+      };
+      if (!rd.parts) lay(0, L.s[L.s.length - 1]);
+      else for (const p of rd.parts) if (!p.ey) lay(p.s0 - rd.s0, p.s0 - rd.s0 + p.len);
     }
     yield;
-    const DO = this._do, add = [];
+    const DO = this._do, add = [], up = cell.decks.filter((d) => !d.rail && !d.ring);
+    const over = up.length ? {
+      near: (x0, z0, x1, z1) => up.some((d) => x1 > d.x0 && x0 < d.x1 && z1 > d.z0 && z0 < d.z1),
+      hits: (x, z, y) => {
+        for (const d of up) {
+          if (x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
+          const h = deckAt(d.pts, d.ey, x, z, DO);
+          if (!(DO.over > 0.3 && DO.end) && DO.e < (DO.d >= 0 ? d.l : d.r) + 0.2 && h > y - 0.6 && h - d.th < y + 1.4) return true;
+        }
+        return false;
+      },
+    } : null;
     let n = 0;
     for (const f of cell.fences) {
       const D = f.di >= 0 ? cell.decks.filter((d) => d.rail && d.rd.di === f.di) : NONE;
-      const q = fenceOn(cell, f.pts, D.length ? (x, z) => { let y = NaN; for (const d of D) { const h = deckAt(d.pts, d.ey, x, z, DO); if (!(DO.over > 0.5 && DO.end) && !(h <= y)) y = h; } return y; } : null, B.onWay);
+      const q = fenceOn(cell, f.pts, D.length ? (x, z) => { let y = NaN; for (const d of D) { const h = deckAt(d.pts, d.ey, x, z, DO); if (!(DO.over > 0.5 && DO.end) && !(h <= y)) y = h; } return y; } : null, B.onWay, over);
       if (q.length) Object.assign(f, q[0]); else f.pts = NONE;
       for (let i = 1; i < q.length; i++) add.push(Object.assign({}, f, q[i]));
       if ((++n & 7) === 0) yield;
@@ -2049,6 +2092,11 @@ export class World {
     }
     return R;
   }
+  // is the ground opened for a railway at a place, or right beside it?
+  _walled(x, z) {
+    for (let i = 0; i < 4; i++) { const c = this._cellAt(x + (i & 1 ? 0.5 : -0.5), z + (i & 2 ? 0.5 : -0.5)); if (c && c.beds && c.beds.cut) return true; }
+    return false;
+  }
   // the nearest real shore: { d, qx, qz, nx, nz (towards the land) }; null when none is within `reach`
   _shoreNear(x, z, reach) {
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, S = this._sh || (this._sh = { d: 0, qx: 0, qz: 0, nx: 0, nz: 0 });
@@ -2094,6 +2142,8 @@ export class World {
         if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
         else if (g < y - DROP) bad = true;
       }
+      // the wall beside a railway: nobody climbs it or falls down it
+      if (!bad && y !== undefined && (g > y + STEP_UP || g < y - DROP) && this._walled(x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
     }
     if (!bad) return null;
     let best = Infinity;
