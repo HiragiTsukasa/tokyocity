@@ -435,10 +435,12 @@ export class Traffic {
     let n = 0; const px = new Float64Array(m), pz = new Float64Array(m);
     const el = (kind & K_VEH) && road.elev && road.elev.length >= m ? road.elev : null, ey = el ? new Float32Array(m) : null;
     const rl = el && road.elevRel && road.elevRel.length >= m ? road.elevRel : el, er = el ? new Float32Array(m) : null;   // height above the ground
+    const bridge = road.ey && road.on && road.ey.length >= m, by = bridge ? new Float32Array(m) : null, on = bridge ? new Uint8Array(m) : null;   // deck of a bridge: height per point, 1 for a piece on it
     for (let i = 0; i < m; i++) {
       const x = src[i * 2], z = src[i * 2 + 1];
       if (!(x === x && z === z) || !isFinite(x) || !isFinite(z)) continue;
-      if (n && Math.abs(x - px[n - 1]) < 1e-3 && Math.abs(z - pz[n - 1]) < 1e-3) continue;
+      if (n && Math.abs(x - px[n - 1]) < 1e-3 && Math.abs(z - pz[n - 1]) < 1e-3) { if (on && road.on[i]) { on[n - 1] = 1; by[n - 1] = road.ey[i]; } continue; }
+      if (on) { on[n] = road.on[i]; by[n] = road.ey[i]; }
       if (ey) { ey[n] = +el[i] || 0; er[n] = +rl[i] || 0; }
       px[n] = x; pz[n] = z; n++;
     }
@@ -451,7 +453,7 @@ export class Traffic {
     const len = cum[n - 1]; if (!(len > 0.05)) return null;
     const ow = road.oneway === -1 || road.oneway === '-1' ? -1 : (road.oneway ? 1 : 0);
     return {
-      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, y, ey, er, n, px, pz, cum, dx, dz, len, alive: true, stops: null,
+      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, y, ey, er, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null,
       swSide: sidewalk > 0 && (road.swSide | 0) === 1 ? 1 : 0,   // 1: divided-road half, sidewalk on the left of the polyline only
       major: cls !== 'minor' && (kind & K_VEH) !== 0, speed: VEH_SPEED[cls] || 5.6,
     };
@@ -478,6 +480,12 @@ export class Traffic {
     const w = this.G.world;
     if (w && typeof w.terrainY === 'function') { const g = w.terrainY(x, z); if (g === g) return g; }
     return 0;
+  }
+  // what a way lies on at parameter s of its piece i: the deck of a bridge, else the ground under (x, z)
+  _floorAt(seg, i, s, x, z) {
+    if (!seg.on || !seg.on[i]) return this._gy(x, z);
+    const l = seg.cum[i + 1] - seg.cum[i], t = l > 1e-6 ? (s - seg.cum[i]) / l : 0;
+    return seg.by[i] + (seg.by[i + 1] - seg.by[i]) * (t < 0 ? 0 : t > 1 ? 1 : t);
   }
   // road surface height at parameter s of piece i (elevated expressways follow the deck profile of the world mesh)
   _segY(seg, i, s) {
@@ -618,7 +626,7 @@ export class Traffic {
     if (type === T_BUS) { c.lane = 0; c.laneSign = 1; }     // buses keep to the kerb lane
     c.off = this._carLane(c, seg);
     c.hx = seg.dx[i] * c.dir; c.hz = seg.dz[i] * c.dir;
-    c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.ry = seg.ey ? 0 : seg.y; c.y = seg.ey ? this._segY(seg, i, s) : c.ry + this._gy(c.x, c.z); c.pit = 0;
+    c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.ry = seg.ey ? 0 : seg.y; c.y = seg.ey ? this._segY(seg, i, s) : c.ry + this._floorAt(seg, i, s, c.x, c.z); c.pit = 0;
     c.vf = (type === T_BUS ? 0.8 : type === T_TRUCK ? 0.88 : 0.9 + Math.random() * 0.2);
     c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.nPicked = false; c.nSeg = null;
     c.st = burst ? S_ON : S_IN; c.scale = burst ? 1 : 0.02;
@@ -734,8 +742,9 @@ export class Traffic {
         c.y += (this._segY(seg, c.i, c.s) - c.y) * Math.min(1, dt * 8); c.ry = NaN;
         const l = seg.cum[c.i + 1] - seg.cum[c.i], sl = l > 1e-3 ? (seg.ey[c.i + 1] - seg.ey[c.i]) / l * c.dir : 0;
         c.pit += (sl - c.pit) * Math.min(1, dt * 3);
-      } else {                                                  // at grade: on the terrain, pitched with the slope under the wheels
-        const g = this._gy(c.x, c.z), sl = (this._gy(c.x + c.hx * 1.4, c.z + c.hz * 1.4) - this._gy(c.x - c.hx * 1.4, c.z - c.hz * 1.4)) / 2.8;
+      } else {                                                  // at grade: on the terrain or a bridge, pitched with the slope under the wheels
+        const g = this._floorAt(seg, c.i, c.s, c.x, c.z), up = seg.on && seg.on[c.i], l = up ? seg.cum[c.i + 1] - seg.cum[c.i] : 0;
+        const sl = up ? (l > 1e-3 ? (seg.by[c.i + 1] - seg.by[c.i]) / l * c.dir : 0) : (this._gy(c.x + c.hx * 1.4, c.z + c.hz * 1.4) - this._gy(c.x - c.hx * 1.4, c.z - c.hz * 1.4)) / 2.8;
         if (!(c.ry === c.ry)) c.ry = c.y - g;
         c.ry += (seg.y - c.ry) * Math.min(1, dt * 1.2); c.y = g + c.ry;
         c.pit += (sl - c.pit) * Math.min(1, dt * 5);
@@ -755,7 +764,8 @@ export class Traffic {
   _pedGround(p, seg, i) {
     const w = this.G.world;
     if (w && typeof w.groundY === 'function') {
-      let g = NaN; try { g = +w.groundY(p.x, p.z); } catch (e) { g = NaN; }
+      // (from the height he walks at, so that he stays on, or under, a bridge)
+      let g = NaN; try { g = +w.groundY(p.x, p.z, seg.on && seg.on[i] ? this._floorAt(seg, i, p.s, p.x, p.z) : p.gy); } catch (e) { g = NaN; }
       if (g === g) return g;
     }
     if (!(seg.sidewalk > 0)) return 0;
@@ -789,14 +799,14 @@ export class Traffic {
     const x = this._sx + seg.dz[i] * off, z = this._sz - seg.dx[i] * off;
     if (burst ? !this._spawnOk(x, z, 7, 7, 130) : !this._spawnOk(x, z, 22, 55, 135)) return false;
     const w = this.G.world;
-    if (w && typeof w.isBlocked === 'function') { try { if (w.isBlocked(x, z, 0.3)) return false; } catch (e) { /* world not ready */ } }
+    if (w && typeof w.isBlocked === 'function') { try { if (w.isBlocked(x, z, 0.3, true)) return false; } catch (e) { /* world not ready */ } }
     for (let k = 0; k < this.peds.length; k++) {
       const o = this.peds[k]; if (o.st !== S_OFF && Math.abs(o.x - x) + Math.abs(o.z - z) < 1.6) return false;
     }
     let p = null; for (let k = 0; k < this.peds.length; k++) if (this.peds[k].st === S_OFF) { p = this.peds[k]; break; }
     if (!p) return false;
     p.seg = seg; p.s = s; p.i = i; p.off = off; p.rnd = rnd; p.dir = Math.random() < 0.5 ? 1 : -1;
-    p.x = x; p.z = z; p.gyT = p.gy = this._pedGround(p, seg, i); p.v = 1.1 + Math.random() * 0.4; p.ph = Math.random() * 6.28; p.amp = 0; p.av = 0; p.bob = 0;
+    p.x = x; p.z = z; p.gy = this._floorAt(seg, i, s, x, z); p.gyT = p.gy = this._pedGround(p, seg, i); p.v = 1.1 + Math.random() * 0.4; p.ph = Math.random() * 6.28; p.amp = 0; p.av = 0; p.bob = 0;
     p.H = 0.88 + Math.random() * 0.2; p.wide = 0.9 + Math.random() * 0.25;
     p.shirt = pick(SHIRT_COLORS); p.pants = pick(PANTS_COLORS); p.skin = pick(SKIN_COLORS); p.hair = pick(HAIR_COLORS); p.shoe = pick(SHOE_COLORS);
     if (idle) {
@@ -820,7 +830,12 @@ export class Traffic {
       const rpx = px - p.x, rpz = pz - p.z, pd = Math.hypot(rpx, rpz);
       if (pd > 180) { p.st = S_OUT; continue; }
 
-      if (((this._tick + p.id) & 3) === 0) p.gyT = this._pedGround(p, seg, p.i);
+      if (((this._tick + p.id) & 3) === 0) {
+        p.gyT = this._pedGround(p, seg, p.i);
+        // where the pavement is narrower beside a river than the street's own width says: nearer to the street
+        const w = this.G.world;
+        if (p.off && w && w.isWater && w.isWater(p.x, p.z)) p.off -= Math.sign(p.off) * Math.min(Math.abs(p.off), 0.3);
+      }
       p.gy += (p.gyT - p.gy) * Math.min(1, dt * 12);
       if (p.idle > 0) {                                                  // standing around
         p.idle -= dt; p.amp += (0 - p.amp) * Math.min(1, dt * 6);
@@ -979,6 +994,8 @@ export class Traffic {
     }
   }
 
+  _trackY(seg, s) { const i = this._pieceAt(seg, s); this._sample(seg, i, s); return this._floorAt(seg, i, s, this._sx, this._sz); }
+
   // ------------------------------------------------------------ instance buffers
   _write() {
     const bx = this._bx, bz = this._bz, time = this._time;
@@ -1051,12 +1068,15 @@ export class Traffic {
         if (j < 0) continue;
         const seg = t.cSeg[j], dir = t.cDir[j];
         let s = t.cA[j] + dir * (avail - d); if (s < 0) s = 0; else if (s > seg.len) s = seg.len;
-        const i = this._pieceAt(seg, s); this._sample(seg, i, s);
-        const hx = seg.dx[i] * dir, hz = seg.dz[i] * dir;
-        wm(ta, nt * 16, this._sx - bx, 0.12, this._sz - bz, hx, hz, 0, 1, 1, 1, ls);
+        const i = this._pieceAt(seg, s);
+        // each car stands on the track under its two bogies
+        const s1 = Math.min(seg.len, s + 0.35 * cl), s0 = Math.max(0, s - 0.35 * cl), y1 = this._trackY(seg, s1), y0 = this._trackY(seg, s0);
+        this._sample(seg, i, s);
+        const hx = seg.dx[i] * dir, hz = seg.dz[i] * dir, y = 0.12 + (s1 > s0 ? y0 + (y1 - y0) * (s - s0) / (s1 - s0) : y0), pit = s1 - s0 > 1 ? (y1 - y0) / (s1 - s0) * dir : 0, pl = 1 / Math.sqrt(1 + pit * pit);
+        wm(ta, nt * 16, this._sx - bx, y, this._sz - bz, hx, hz, -pit * pl, pl, 1, 1, ls);
         this._col(tc, nt++, t.col);
-        if (k === 0) { wm(ka, nk * 16, this._sx - bx, 0.12, this._sz - bz, hx, hz, 0, 1, 1, 1, ls); this._col(kc, nk++, t.col); }
-        if (k === t.ncars - 1) { wm(ka, nk * 16, this._sx - bx, 0.12, this._sz - bz, -hx, -hz, 0, 1, 1, 1, ls); this._col(kc, nk++, t.col); }
+        if (k === 0) { wm(ka, nk * 16, this._sx - bx, y, this._sz - bz, hx, hz, -pit * pl, pl, 1, 1, ls); this._col(kc, nk++, t.col); }
+        if (k === t.ncars - 1) { wm(ka, nk * 16, this._sx - bx, y, this._sz - bz, -hx, -hz, pit * pl, pl, 1, 1, ls); this._col(kc, nk++, t.col); }
       }
     }
     this.trainMesh.count = nt; this.cabMesh.count = nk;

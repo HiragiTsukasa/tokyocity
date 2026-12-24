@@ -30,8 +30,10 @@
 
 /** Smallest block, in elevation pixels. */
 export const PXMIN = 2;
-/** Tolerance (m) of blocks of 8 pixels and more, and of 4-pixel blocks. */
-export const TOL_COARSE = 0.6, TOL_FINE = 1.0;
+/** Tolerance (m) of blocks of 8 pixels and more, and of 4-pixel blocks; and of the strip along open water (pixels marked BANK by js/water.js). */
+export const TOL_COARSE = 0.6, TOL_FINE = 1.0, TOL_BANK = 0.3;
+/** Mark of a pixel on the bank of open water in the window's `voids`. */
+export const BANK = 4;
 /** Share of a block's ground pixels that may lie further than the tolerance from its two triangles (S = block size in pixels). */
 export function OUT(S) { return S >= 64 ? 0.03 : S >= 32 ? 0.04 : S >= 16 ? 0.06 : S >= 8 ? 0.08 : 0.0625; }
 
@@ -74,18 +76,20 @@ export function quadtree(win, I0, J0, PX) {
     let whole = S <= PXMIN;
     if (!whole) {
       const h00 = H(i0, j0), h10 = H(i0 + S, j0), h01 = H(i0, j0 + S), h11 = H(i0 + S, j0 + S), inv = 1 / S, tol = S >= 8 ? TOL_COARSE : TOL_FINE;
-      let valid = 0, over = 0;
+      let valid = 0, over = 0, bank = 0, off = 0;
       for (let b = 0; b < S; b++) {
         const o = o0 + (j0 + b) * w + i0, fv = (b + 0.5) * inv;
         for (let a = 0; a < S; a++) {
-          if (vd[o + a] === 1) continue;
+          const vk = vd[o + a];
+          if (vk === 1) continue;
           valid++;
           const fu = (a + 0.5) * inv;
           const e = (fu >= fv ? h00 + fu * (h10 - h00) + fv * (h11 - h10) : h00 + fv * (h01 - h00) + fu * (h11 - h01)) - d[o + a];
           if (e > tol || e < -tol) over++;
+          if (vk === BANK) { bank++; if (e > TOL_BANK || e < -TOL_BANK) off++; }
         }
       }
-      whole = over <= Math.floor(valid * OUT(S));
+      whole = over <= Math.floor(valid * OUT(S)) && off <= Math.floor(bank * 0.12);
     }
     if (whole) {
       const z = S / PXMIN, a0 = i0 / PXMIN, b0 = j0 / PXMIN;

@@ -258,13 +258,14 @@ export class Player {
     return true;
   }
 
-  // The walking surface under the feet: the terrain itself is followed exactly (it is continuous, so a slope is climbed
-  // without lag or steps), only what stands on it — a kerb, a platform edge — is stepped onto smoothly.
+  // The walking surface under the feet: the floor itself — the ground, or the deck of a bridge — is followed exactly (it is
+  // continuous, so a slope is climbed without lag or steps), only what stands on it — a kerb, a platform edge — is stepped
+  // onto smoothly. The height one comes from decides between a bridge and the way below it; after a jump it is the bridge.
   _ground(snap, dt) {
-    const w = this.G.world;
+    const w = this.G.world, from = snap ? undefined : this.terrainY;
     let ty = 0, kerb = 0;
-    if (w && typeof w.terrainY === 'function') {
-      try { ty = +w.terrainY(this.pos.x, this.pos.z) || 0; kerb = +w.kerbAt(this.pos.x, this.pos.z) || 0; } catch (e) { ty = 0; kerb = 0; }
+    if (w && typeof w.floorY === 'function') {
+      try { ty = +w.floorY(this.pos.x, this.pos.z, from) || 0; kerb = +w.kerbAt(this.pos.x, this.pos.z, ty) || 0; } catch (e) { ty = 0; kerb = 0; }
     } else if (w && typeof w.groundY === 'function') { try { kerb = +w.groundY(this.pos.x, this.pos.z) || 0; } catch (e) { kerb = 0; } }
     if (snap || this._kerb === undefined) this._kerb = kerb;
     else this._kerb += (kerb - this._kerb) * (1 - Math.exp(-14 * (dt || 0)));
@@ -323,7 +324,12 @@ export class Player {
         const nx = x + sx, nz = z + sz;
         if (!this._worldReady(nx, nz)) break;
         let res = null;
-        try { res = w.collide(nx, nz, r); } catch (e) { res = null; }
+        const fy = this.terrainY;
+        try {
+          res = w.collide(nx, nz, r, fy);
+          // no room that way (under a bridge that comes too low): slide along it
+          if (res && res.stop) { res = w.collide(nx, z, r, fy); if (res && res.stop) res = w.collide(x, nz, r, fy); if (res && res.stop) res = null; }
+        } catch (e) { res = null; }
         if (!res || !isFinite(res.x) || !isFinite(res.z)) break;
         // never let a push-out throw the player further than the step itself plus a small margin
         const jx = res.x - x, jz = res.z - z, jl = Math.hypot(jx, jz), lim = Math.hypot(sx, sz) * 1.5 + 0.02;

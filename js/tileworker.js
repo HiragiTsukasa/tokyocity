@@ -171,12 +171,13 @@ function cleanRing(src) { // drop consecutive duplicates; returns Float64Array o
   if (out.length < 6) return null;
   return new Float64Array(out);
 }
-// Liang–Barsky polyline clip. Pushes {p:number[], y:number[]|null} pieces into out.
+// Liang–Barsky polyline clip. Pushes {p:number[], y:number[]|null, s: arc length of the line where the piece starts} into out.
 function clipLine(pts, n, ys, x0, z0, x1, z1, out) {
-  var cur = null, cy = null;
+  var cur = null, cy = null, acc = 0, sl = 0;
   for (var i = 0; i < n - 1; i++) {
     var ax = pts[i * 2], az = pts[i * 2 + 1], bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
     var dx = bx - ax, dz = bz - az, t0 = 0, t1 = 1, ok = true, pp, q, r;
+    acc += sl; sl = Math.sqrt(dx * dx + dz * dz);
     for (var e = 0; e < 4 && ok; e++) {
       if (e === 0) { pp = -dx; q = ax - x0; } else if (e === 1) { pp = dx; q = x1 - ax; }
       else if (e === 2) { pp = -dz; q = az - z0; } else { pp = dz; q = z1 - az; }
@@ -187,7 +188,7 @@ function clipLine(pts, n, ys, x0, z0, x1, z1, out) {
     var sx = ax + dx * t0, sz = az + dz * t0, ex = ax + dx * t1, ez = az + dz * t1;
     if (!cur || t0 > 0) {
       cur = [sx, sz]; cy = ys ? [ys[i] + (ys[i + 1] - ys[i]) * t0] : null;
-      out.push({ p: cur, y: cy });
+      out.push({ p: cur, y: cy, s: acc + sl * t0 });
     }
     cur.push(ex, ez);
     if (cy) cy.push(ys[i] + (ys[i + 1] - ys[i]) * t1);
@@ -332,12 +333,12 @@ function classifyRoad(p, rural) {
 // ---------------------------------------------------------------------------------------------
 // Tile processing
 // ---------------------------------------------------------------------------------------------
-var WANTED = { building: 1, transportation: 1, transportation_name: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, park: 1, place: 1, poi: 1 };
+var WANTED = { building: 1, transportation: 1, transportation_name: 1, water: 1, water_name: 1, waterway: 1, landcover: 1, landuse: 1, park: 1, place: 1, poi: 1 };
 var LU_KINDS = { railway: 1, school: 2, university: 2, college: 2, kindergarten: 2, cemetery: 3, pitch: 4, track: 4, stadium: 4, playground: 5, commercial: 6, retail: 6, industrial: 7, hospital: 8, bus_station: 9, garages: 9 };
 
-// record kinds, in the order world.js reads them: buildings, roads, nodes, water, water holes, green, land use, paved areas,
+// record kinds, in the order world.js reads them: buildings, roads, nodes, water, shore, green, land use, paved areas,
 // sidewalk strips, corner patches, stop lines, junction boxes, track fences, level-crossing plates, crossing barriers
-var KINDS = ['b', 'r', 'n', 'w', 'wh', 'g', 'lu', 'ar', 'wk', 'pt', 'st', 'jx', 'fn', 'xr', 'gd'];
+var KINDS = ['b', 'r', 'n', 'w', 'sh', 'g', 'lu', 'ar', 'wk', 'pt', 'st', 'jx', 'fn', 'xr', 'gd'];
 function emptyCells(K) {
   var cells = new Array(K * K);
   for (var i = 0; i < K * K; i++) {
@@ -423,6 +424,281 @@ function processTile(buf, tx, ty) {
     return bb;
   }
   var BB = [0, 0, 0, 0];
+
+  // ---- segment grids (water, viaduct profile, railways)
+  function SegGrid(G) { this.G = G; this.m = new Map(); this.s = []; this.seen = []; this.qid = 0; }
+  SegGrid.prototype.add = function (ax, az, bx, bz, r) {
+    var G = this.G, id = this.s.length / 5;
+    this.s.push(ax, az, bx, bz, r); this.seen.push(0);
+    var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
+    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+      var key = gx * 100003 + gz, l = this.m.get(key);
+      if (!l) this.m.set(key, l = []);
+      l.push(id);
+    }
+  };
+  SegGrid.prototype.addRoad = function (R, r) { for (var q = 0; q < R.n - 1; q++) this.add(R.pts[q * 2], R.pts[q * 2 + 1], R.pts[q * 2 + 2], R.pts[q * 2 + 3], r); };
+  // calls fn(segOffset) once for every stored segment whose grid cells touch the box
+  SegGrid.prototype.each = function (x0, z0, x1, z1, fn) {
+    var G = this.G, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = this.seen, id = ++this.qid;
+    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+      var l = this.m.get(gx * 100003 + gz);
+      if (!l) continue;
+      for (var q = 0; q < l.length; q++) {
+        if (seen[l[q]] === id) continue;
+        seen[l[q]] = id;
+        fn(l[q] * 5);
+      }
+    }
+  };
+  // true when a stored segment may touch the box
+  SegGrid.prototype.any = function (x0, z0, x1, z1) {
+    var G = this.G;
+    if (this.s.length) for (var gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (var gz = Math.floor(z0 / G); gz <= Math.floor(z1 / G); gz++) if (this.m.get(gx * 100003 + gz)) return true;
+    return false;
+  };
+  // proper intersection of segment a with segment b: returns the parameter along a (0..1) or -1; IU receives the parameter along b
+  var IU = 0;
+  function segHit(ax, az, bx, bz, cx, cz, dx, dz) {
+    var d1x = bx - ax, d1z = bz - az, d2x = dx - cx, d2z = dz - cz, den = d1x * d2z - d1z * d2x;
+    if (Math.abs(den) < 1e-9) return -1;
+    var t = ((cx - ax) * d2z - (cz - az) * d2x) / den, u = ((cx - ax) * d1z - (cz - az) * d1x) / den;
+    if (t < 0 || t > 1 || u < 0 || u > 1) return -1;
+    IU = u;
+    return t;
+  }
+  function segDist(px, pz, ax, az, bx, bz) {
+    var ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez, t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    var dx = px - ax - ex * t, dz = pz - az - ez * t;
+    return Math.sqrt(dx * dx + dz * dz);
+  }
+
+  // ------------------------------------------------------------------ open water
+  // Decoded before the streets, because they keep clear of it. A BODY is one outer ring of a water area with its islands, or
+  // a waterway that is only mapped as a line, given the usual width of its class. SHORE RUNS are the parts of the outlines
+  // with land on the other side: not the cuts at the tile buffer, nor the lines where one mapped piece of a river meets the
+  // next. cls: 0 river or canal, 1 still water, 2 sea, 3 swimming pool, 4 line.
+  var bodies = [], shore = [], waterGrid = new SegGrid(32), shoreGrid = new SegGrid(16), WBB = [Infinity, Infinity, -Infinity, -Infinity];
+  var LINEW = { river: 6 * WF, canal: 5 * WF, stream: Math.max(1.6, 2.4 * WF) };
+  // even-odd test against a set of rings, with the edges sorted into rows (a river has thousands of them)
+  function RowIndex(rings) {
+    var a, q, m = 0, bb = [Infinity, Infinity, -Infinity, -Infinity], t = [0, 0, 0, 0];
+    for (a = 0; a < rings.length; a++) {
+      m += rings[a].length >> 1; bbox(rings[a], rings[a].length >> 1, t);
+      bb[0] = Math.min(bb[0], t[0]); bb[1] = Math.min(bb[1], t[1]); bb[2] = Math.max(bb[2], t[2]); bb[3] = Math.max(bb[3], t[3]);
+    }
+    this.bb = bb; this.R = Math.max(1, Math.min(512, m >> 2)); this.h = (bb[3] - bb[1]) / this.R || 1; this.rows = [];
+    for (a = 0; a < this.R; a++) this.rows.push([]);
+    for (a = 0; a < rings.length; a++) for (var r = rings[a], n = r.length >> 1, i = 0, j = n - 1; i < n; j = i++) {
+      var az = r[j * 2 + 1], bz = r[i * 2 + 1];
+      if (az === bz) continue;
+      var r0 = this.row(Math.min(az, bz)), r1 = this.row(Math.max(az, bz));
+      for (q = r0; q <= r1; q++) this.rows[q].push(r[j * 2], az, r[i * 2], bz);
+    }
+  }
+  RowIndex.prototype.row = function (z) { var q = Math.floor((z - this.bb[1]) / this.h); return q < 0 ? 0 : q >= this.R ? this.R - 1 : q; };
+  RowIndex.prototype.has = function (x, z) {
+    var bb = this.bb, c = false;
+    if (x < bb[0] || x > bb[2] || z < bb[1] || z > bb[3]) return false;
+    var l = this.rows[this.row(z)];
+    for (var i = 0; i < l.length; i += 4) { var az = l[i + 1], bz = l[i + 3]; if ((az > z) !== (bz > z) && x < (l[i + 2] - l[i]) * (z - az) / (bz - az) + l[i]) c = !c; }
+    return c;
+  };
+  // the body (never a swimming pool) that covers a point, or −1
+  function waterAt(x, z) {
+    if (x < WBB[0] || x > WBB[2] || z < WBB[1] || z > WBB[3]) return -1;
+    for (var q = 0; q < bodies.length; q++) if (bodies[q].cls !== 3 && bodies[q].idx.has(x, z)) return q;
+    return -1;
+  }
+  function addBody(o, holes, cls, id, area) {
+    var B = { o: o, holes: holes, cls: cls, id: id, moat: false, area: area, idx: new RowIndex([o].concat(holes)), len: 0, keys: [] }, bb = B.idx.bb;
+    bodies.push(B);
+    if (cls !== 3) { WBB[0] = Math.min(WBB[0], bb[0]); WBB[1] = Math.min(WBB[1], bb[1]); WBB[2] = Math.max(WBB[2], bb[2]); WBB[3] = Math.max(WBB[3], bb[3]); }
+    return B;
+  }
+  // Joins the islands of a body to its outer ring by seams (out and back along the same line), so that one ring says it
+  // all: it can be cut at cell borders and triangulated like any other.
+  function seamRing(outer, holes) {
+    var ring = outer.slice(), hs = [], q, k;
+    for (q = 0; q < holes.length; q++) {
+      var h = holes[q], best = 0;
+      for (k = 1; k < h.length >> 1; k++) if (h[k * 2] > h[best * 2]) best = k;
+      hs.push({ r: h, m: best, x: h[best * 2] });
+    }
+    hs.sort(function (a, b) { return b.x - a.x; });          // from the right-most: a ray to the right meets the outer ring or an island joined before
+    for (q = 0; q < hs.length; q++) {
+      var H = hs[q].r, hn = H.length >> 1, mx = H[hs[q].m * 2], mz = H[hs[q].m * 2 + 1], n = ring.length >> 1, bx = Infinity, bi = -1, i, j;
+      for (i = 0, j = n - 1; i < n; j = i++) {               // nearest edge to the right
+        var az = ring[j * 2 + 1], cz = ring[i * 2 + 1];
+        if ((az > mz) === (cz > mz)) continue;
+        var ix = ring[j * 2] + (ring[i * 2] - ring[j * 2]) * (mz - az) / (cz - az);
+        if (ix >= mx - 1e-9 && ix < bx) { bx = ix; bi = ring[j * 2] > ring[i * 2] ? j : i; }
+      }
+      if (bi < 0) continue;
+      // the end of that edge can be hidden behind a corner of the ring inside the triangle: the corner nearest in angle is taken then
+      var px = ring[bi * 2], pz = ring[bi * 2 + 1], tan = Infinity, pick = bi;
+      for (i = 0; i < n; i++) {
+        var x = ring[i * 2], z = ring[i * 2 + 1];
+        if (x < mx - 1e-9 || x > Math.max(px, bx) || i === bi) continue;
+        if (!inTri(x, z, mx, mz, bx, mz, px, pz)) continue;
+        var tn = Math.abs(z - mz) / (x - mx + 1e-9);
+        if (tn < tan || (tn === tan && x < ring[pick * 2])) { tan = tn; pick = i; }
+      }
+      var out = ring.slice(0, pick * 2 + 2);
+      for (k = 0; k <= hn; k++) { var o = ((hs[q].m + k) % hn) * 2; out.push(H[o], H[o + 1]); }
+      for (k = pick * 2; k < ring.length; k++) out.push(ring[k]);
+      ring = out;
+    }
+    return ring;
+  }
+  function inTri(x, z, ax, az, bx, bz, cx, cz) {
+    var d1 = (bx - ax) * (z - az) - (bz - az) * (x - ax), d2 = (cx - bx) * (z - bz) - (cz - bz) * (x - bx), d3 = (ax - cx) * (z - cz) - (az - cz) * (x - cx);
+    return (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0);
+  }
+  function ribbonRing(pts, hw) {
+    var n = pts.length >> 1, L = [], R = [];
+    for (var q = 0; q < n; q++) {
+      var ax = pts[Math.max(0, q - 1) * 2], az = pts[Math.max(0, q - 1) * 2 + 1], bx = pts[Math.min(n - 1, q + 1) * 2], bz = pts[Math.min(n - 1, q + 1) * 2 + 1];
+      var dx = bx - ax, dz = bz - az, dl = Math.sqrt(dx * dx + dz * dz) || 1;
+      dx /= dl; dz /= dl;
+      L.push(pts[q * 2] + dz * hw, pts[q * 2 + 1] - dx * hw);
+      R.push(pts[q * 2] - dz * hw, pts[q * 2 + 1] + dx * hw);
+    }
+    var ring = L.slice();
+    for (q = n - 1; q >= 0; q--) ring.push(R[q * 2], R[q * 2 + 1]);
+    if (ringArea(ring, ring.length >> 1) < 0) { var rv = []; for (q = ring.length - 2; q >= 0; q -= 2) rv.push(ring[q], ring[q + 1]); ring = rv; }
+    return ring;
+  }
+  (function () {
+    var wf = feats('water'), nf = feats('water_name'), lf = feats('waterway'), a, q, b, k, i, w, f, cur, seen = {}, B, bb;
+    for (a = 0; a < wf.length; a++) {
+      f = wf[a];
+      var wc = f.props['class'];
+      if (f.type !== 3 || f.props.brunnel === 'tunnel') continue;
+      cur = null;
+      for (q = 0; q < f.geom.length; q++) {
+        if (f.geom[q].length < 6) continue;
+        w = toWorld(f.geom[q], true);
+        var wa = w.length >= 6 ? ringArea(w, w.length >> 1) : 0;
+        if (wa > 0) {
+          cur = null;
+          if (wa < 4) continue;
+          bbox(w, w.length >> 1, BB);
+          var sig = Math.round(BB[0]) + '|' + Math.round(BB[1]) + '|' + Math.round(BB[2]) + '|' + Math.round(BB[3]) + '|' + Math.round(wa);
+          if (seen[sig]) continue;                            // some rivers are mapped twice (as an area and as its relation)
+          seen[sig] = 1;
+          cur = { o: w, holes: [], cls: wc === 'river' ? 0 : wc === 'ocean' ? 2 : wc === 'swimming_pool' ? 3 : 1, id: f.props.id, area: wa };
+          bodies.push(cur);
+        } else if (wa < -3 && cur) cur.holes.push(w);
+      }
+    }
+    var raw = bodies; bodies = [];
+    for (b = 0; b < raw.length; b++) addBody(raw[b].o, raw[b].holes, raw[b].cls, raw[b].id, raw[b].area);
+    // Castle moats. The map names them (… 濠, … 堀, … 淵; the parts of one moat share its map id); the few unnamed ones all
+    // lie around the palace.
+    var ids = {}, PX = (139.7528 - CFG.LON0) * CFG.MX, PZ = -(35.6852 - CFG.LAT0) * CFG.MZ;
+    for (a = 0; a < nf.length; a++) {
+      var nm = nf[a].props['name:ja'] || nf[a].props.name;
+      if (nf[a].type !== 1 || !nm || !/[濠堀淵]$/.test(nm)) continue;
+      var nx = X(nf[a].geom[0][0]), nz = Z(nf[a].geom[0][1]);
+      for (b = 0; b < bodies.length; b++) if (bodies[b].cls === 1 && bodies[b].idx.has(nx, nz)) { bodies[b].moat = true; if (bodies[b].id) ids[bodies[b].id] = 1; }
+    }
+    for (b = 0; b < bodies.length; b++) {
+      B = bodies[b]; bb = B.idx.bb;
+      if (B.cls === 1 && !B.moat && (ids[B.id] || Math.sqrt(Math.pow((bb[0] + bb[2]) / 2 - PX, 2) + Math.pow((bb[1] + bb[3]) / 2 - PZ, 2)) < 1150 * WS)) B.moat = true;
+    }
+    // small waterways without a mapped water area become narrow bodies of their own; a line that runs into an area ends 1 m inside it
+    for (a = 0; a < bodies.length; a++) if (bodies[a].cls !== 3) for (q = -1; q < bodies[a].holes.length; q++) {
+      var r0 = q < 0 ? bodies[a].o : bodies[a].holes[q];
+      for (i = 0, k = r0.length - 2; i < r0.length; k = i, i += 2) waterGrid.add(r0[k], r0[k + 1], r0[i], r0[i + 1], a);
+    }
+    var lines = [];
+    for (a = 0; a < lf.length; a++) {
+      f = lf[a];
+      var wid = LINEW[f.props['class']];
+      if (!wid || f.type !== 2 || f.props.brunnel === 'tunnel' || +f.props.intermittent === 1) continue;
+      for (q = 0; q < f.geom.length; q++) {
+        w = toWorld(f.geom[q], false);
+        if (w.length < 4) continue;
+        var wn = w.length >> 1, wcum = cumLen(w, wn), runs = dryRuns(w, wn, wcum);
+        for (k = 0; k < runs.length; k += 2) if (runs[k + 1] - runs[k] > 3) lines.push(sliceLine(w, wcum, wn, Math.max(0, runs[k] - 1), Math.min(wcum[wn - 1], runs[k + 1] + 1)), wid);
+      }
+    }
+    for (a = 0; a < lines.length; a += 2) {
+      var rr = ribbonRing(lines[a], lines[a + 1] / 2);
+      B = addBody(rr, [], 4, undefined, Math.abs(ringArea(rr, rr.length >> 1)));
+      B.line = lines[a]; B.hw = lines[a + 1] / 2;
+      for (i = 0, k = rr.length - 2; i < rr.length; k = i, i += 2) waterGrid.add(rr[k], rr[k + 1], rr[i], rr[i + 1], bodies.length - 1);
+    }
+    // outlines: the shore runs, and points for the water level (every 40 m along a river, at most 32 around still water).
+    // Flowing bodies that touch make one group and share their level points; where they meet still water or the sea, the
+    // level there is one more point (ref: that body, −1 for an ordinary point).
+    var lim = X(60) - X(0), OFF = 0.6, up = [], meet = [];
+    function find(n) { while (up[n] !== n) n = up[n] = up[up[n]]; return n; }
+    function flows(c) { return c === 0 || c === 4; }
+    for (b = 0; b < bodies.length; b++) up.push(b);
+    for (b = 0; b < bodies.length; b++) {
+      B = bodies[b];
+      for (q = -1; q < B.holes.length; q++) {
+        var r = q < 0 ? B.o : B.holes[q], n = r.length >> 1, run = null, first = null, s = 0;
+        for (i = 0; i < n; i++) {
+          var j = (i + 1) % n, ax = r[i * 2], az = r[i * 2 + 1], ex = r[j * 2] - ax, ez = r[j * 2 + 1] - az, L = Math.sqrt(ex * ex + ez * ez);
+          s += L;
+          if (L < 1e-6) continue;
+          // cut by the tile buffer: both ends on one of its four lines, 31 m outside the tile
+          var cut = (ax < TX0 - lim && ax + ex < TX0 - lim) || (ax > TX1 + lim && ax + ex > TX1 + lim) || (az < TZ0 - lim && az + ez < TZ0 - lim) || (az > TZ1 + lim && az + ez > TZ1 + lim);
+          var m = Math.max(1, Math.ceil(L / 4)), ox = ez / L * OFF, oz = -ex / L * OFF;
+          for (k = 0; k < m; k++) {
+            var other = cut ? -1 : waterAt(ax + ex * (k + 0.5) / m + ox, az + ez * (k + 0.5) / m + oz), land = !cut && other < 0;
+            if (other >= 0 && other !== b && B.cls !== 3 && flows(B.cls)) {
+              if (flows(bodies[other].cls)) up[find(b)] = find(other);
+              else meet.push(b, other, ax + ex * (k + 0.5) / m, az + ez * (k + 0.5) / m);
+            }
+            if (!land) { run = null; continue; }
+            if (!run) { shore.push(run = { b: b, p: [ax + ex * k / m, az + ez * k / m], closed: false }); if (i === 0 && k === 0) first = run; }
+            if (k === m - 1 || waterAt(ax + ex * (k + 1.5) / m + ox, az + ez * (k + 1.5) / m + oz) >= 0) run.p.push(ax + ex * (k + 1) / m, az + ez * (k + 1) / m);
+          }
+        }
+        if (first && run) {                                   // the ring starts in the middle of a run: join its two halves
+          if (first === run) run.closed = true;
+          else { for (k = 2; k < first.p.length; k++) run.p.push(first.p[k]); shore.splice(shore.indexOf(first), 1); }
+        }
+        B.len += s;
+      }
+      // level points
+      if (B.cls === 2) continue;
+      var on = B.o.concat([B.o[0], B.o[1]]), oc = cumLen(on, on.length >> 1), OL = oc[oc.length - 1];
+      var cnt = B.cls === 3 ? 6 : B.cls === 1 ? Math.min(32, Math.max(3, Math.ceil(OL / 25))) : Math.max(2, Math.ceil(OL / 40));
+      for (k = 0; k < cnt; k++) { var kp = pointAt(on, oc, oc.length, OL * (k + 0.5) / cnt); B.keys.push(kp[0], kp[1], -1); }
+    }
+    for (k = 0; k < meet.length; k += 4) bodies[meet[k]].keys.push(meet[k + 2], meet[k + 3], meet[k + 1]);
+    for (b = 0; b < bodies.length; b++) bodies[b].grp = find(b);
+    for (k = 0; k < shore.length; k++) {
+      if (bodies[shore[k].b].cls === 3) continue;
+      for (i = 0; i + 3 < shore[k].p.length; i += 2) shoreGrid.add(shore[k].p[i], shore[k].p[i + 1], shore[k].p[i + 2], shore[k].p[i + 3], k);
+    }
+  })();
+  // the parts [s0, s1, …] of a line that lie outside all water areas
+  function dryRuns(pts, n, cum) {
+    var at = [0], L = cum[n - 1], out = [];
+    for (var i = 0; i < n - 1; i++) waterHits(pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2], pts[i * 2 + 3], cum[i], cum[i + 1] - cum[i], at);
+    at.push(L); at.sort(function (a, b) { return a - b; });
+    for (i = 0; i < at.length - 1; i++) {
+      if (at[i + 1] - at[i] < 0.02) continue;
+      var p = pointAt(pts, cum, n, (at[i] + at[i + 1]) / 2);
+      if (waterAt(p[0], p[1]) >= 0) continue;
+      if (out.length && at[i] - out[out.length - 1] < 0.05) out[out.length - 1] = at[i + 1]; else out.push(at[i], at[i + 1]);
+    }
+    return out;
+  }
+  // arc lengths at which one piece of a line (from arc length s, l long) crosses the outline of a water area
+  function waterHits(ax, az, bx, bz, s, l, at) {
+    waterGrid.each(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), function (o) {
+      var S = waterGrid.s, t = segHit(ax, az, bx, bz, S[o], S[o + 1], S[o + 2], S[o + 3]);
+      if (t >= 0) at.push(s + t * l);
+    });
+  }
 
   // ------------------------------------------------------------------ buildings
   var bf = feats('building'), known = [], blds = [], fronts = [], frontArea = [], strips = [], builtArea = 0;
@@ -663,6 +939,168 @@ function processTile(buf, tx, ty) {
     roads = out;
   })();
 
+  // ---- decks. A bridge, and any other way where it crosses open water (a culvert, a pier, a gap in the data), is not laid on
+  //      the ground but spans what lies below it. Those ways are cut out here: a bridge as it is mapped, another way from just
+  //      before the bank to just behind the next one. The pieces and the points where they end or join make a graph; its
+  //      heights need the elevation data and are found later (js/water.js).
+  //      deck: 1 bridge, 2 other way over water. A node is an ANCHOR (one piece ends there: on the ground), FREE (pieces
+  //      join in mid-air) or on the BORDER of the tile (the next tile has the rest).
+  var decks = [], dnodes = [];
+  (function () {
+    var out = [], a, q, k, WETMIN = 0.6, BANK = 2, JOIN = 6;
+    function num(x, y) { return x - y; }
+    function part(R, s0, s1) {
+      var P = {}, pts = sliceLine(R.pts, R.cum, R.n, s0, s1);
+      for (var key in R) P[key] = R[key];
+      P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
+      return P;
+    }
+    // stretches [s0, s1, …] of a line over open water, as arc lengths cum
+    function wetOf(pts, n, cum) {
+      var dry = dryRuns(pts, n, cum), L = cum[n - 1], runs = [], pos = 0;
+      for (var i = 0; i < dry.length; i += 2) { if (dry[i] > pos + 0.02) runs.push(pos, dry[i]); pos = dry[i + 1]; }
+      if (pos < L - 0.02) runs.push(pos, L);
+      return runs;
+    }
+    // … of a way. Where it crosses the water at an angle one of its edges gets there before the middle does: those stretches
+    // are grown to where both edges of its strip are on land again
+    function wetRuns(R) {
+      var h = R.hw + (R.ci <= 6 && R.sw > 0 ? R.sw : 0), L = R.cum[R.n - 1];
+      bbox(R.pts, R.n, BB);
+      if (BB[2] < WBB[0] || BB[0] > WBB[2] || BB[3] < WBB[1] || BB[1] > WBB[3]) return [];
+      var runs = wetOf(R.pts, R.n, R.cum);
+      if (!runs.length || h < 0.8) return runs;
+      for (var k = 0; k < 2; k++) {
+        var e = wetOf(edgeLine(R, (k ? -1 : 1) * (h - 0.1)), R.n, R.cum);
+        for (var i = 0; i < runs.length; i += 2) for (var j = 0; j < e.length; j += 2) {
+          if (e[j + 1] < runs[i] || e[j] > runs[i + 1]) continue;
+          runs[i] = Math.min(runs[i], Math.max(e[j], runs[i] - 2.5 * h)); runs[i + 1] = Math.max(runs[i + 1], Math.min(e[j + 1], runs[i + 1] + 2.5 * h));
+        }
+      }
+      var out = [Math.max(0, runs[0]), Math.min(L, runs[1])];
+      for (i = 2; i < runs.length; i += 2) if (runs[i] <= out[out.length - 1]) out[out.length - 1] = Math.max(out[out.length - 1], Math.min(L, runs[i + 1])); else out.push(runs[i], Math.min(L, runs[i + 1]));
+      return out;
+    }
+    // the edge of a way's strip d to the left of its line, point by point
+    function edgeLine(R, d) {
+      var p = R.pts, n = R.n, o = new Float64Array(n * 2);
+      for (var i = 0; i < n; i++) {
+        var a = i > 0 ? i - 1 : i, b = i < n - 1 ? i + 1 : i, ax = p[i * 2] - p[a * 2], az = p[i * 2 + 1] - p[a * 2 + 1], bx = p[b * 2] - p[i * 2], bz = p[b * 2 + 1] - p[i * 2 + 1];
+        var la = Math.sqrt(ax * ax + az * az), lb = Math.sqrt(bx * bx + bz * bz);
+        if (la > 1e-6) { ax /= la; az /= la; } else { ax = bx / (lb || 1); az = bz / (lb || 1); }
+        if (lb > 1e-6) { bx /= lb; bz /= lb; } else { bx = ax; bz = az; }
+        var mx = az + bz, mz = -(ax + bx), ml = Math.sqrt(mx * mx + mz * mz) || 1, f = d / Math.max(0.6, (mx * az - mz * ax) / ml) / ml;
+        o[i * 2] = p[i * 2] + mx * f; o[i * 2 + 1] = p[i * 2 + 1] + mz * f;
+      }
+      return o;
+    }
+    // … and where it crosses the border of the tile: the neighbour draws what lies beyond
+    function borderCuts(R) {
+      var c = [];
+      for (var i = 0; i < R.n - 1; i++) for (var e = 0; e < 4; e++) {
+        var o = e < 2 ? 0 : 1, v = e === 0 ? TX0 : e === 1 ? TX1 : e === 2 ? TZ0 : TZ1, p = R.pts[i * 2 + o], n = R.pts[i * 2 + 2 + o];
+        if ((p < v) === (n < v)) continue;
+        c.push(R.cum[i] + (v - p) / (n - p) * (R.cum[i + 1] - R.cum[i]));
+      }
+      return c.sort(num);
+    }
+    for (a = 0; a < roads.length; a++) {
+      var R = roads[a], L = R.cum[R.n - 1];
+      R.deck = 0; R.di = -1; R.wet = null; R.ends = null;
+      if (R.tunnel || R.elevated || R.sub === 'platform' || L < 0.05) { out.push(R); continue; }
+      var wet = wetRuns(R), iv = [];
+      if (R.bridge) iv.push(0, L);
+      else {
+        for (q = 0; q < wet.length; q += 2) {
+          if (wet[q + 1] - wet[q] < WETMIN) continue;
+          var s0 = Math.max(0, wet[q] - BANK), s1 = Math.min(L, wet[q + 1] + BANK);
+          if (s0 < 1.5) s0 = 0;
+          if (s1 > L - 1.5) s1 = L;
+          if (iv.length && s0 - iv[iv.length - 1] < JOIN) iv[iv.length - 1] = s1; else iv.push(s0, s1);
+        }
+        if (!iv.length) { out.push(R); continue; }
+      }
+      var pos = 0, prev = null, made = [];
+      for (q = 0; q < iv.length; q += 2) {
+        if (iv[q] > pos + 1e-6) { prev = part(R, pos, iv[q]); prev.deck = 0; out.push(prev); if (made.length) made[made.length - 1].ends[1] = prev; }
+        var bc = borderCuts(R), at = [iv[q]];
+        for (k = 0; k < bc.length; k++) if (bc[k] > at[at.length - 1] + 1e-6 && bc[k] < iv[q + 1] - 1e-6) at.push(bc[k]);
+        at.push(iv[q + 1]);
+        for (k = 0; k < at.length - 1; k++) {
+          var P = at.length === 2 && iv[q] === 0 && iv[q + 1] === L ? R : part(R, at[k], at[k + 1]), w = [];
+          P.deck = R.bridge ? 1 : 2; P.ends = [k ? null : prev, null];
+          for (var e = 0; e < wet.length; e += 2) if (wet[e + 1] > at[k] + 0.02 && wet[e] < at[k + 1] - 0.02) w.push(Math.max(0, wet[e] - at[k]), Math.min(at[k + 1], wet[e + 1]) - at[k]);
+          P.wet = w;
+          out.push(P); made.push(P);
+        }
+        pos = iv[q + 1]; prev = null;
+      }
+      if (pos < L - 1e-6) { prev = part(R, pos, L); prev.deck = 0; out.push(prev); if (made.length) made[made.length - 1].ends[1] = prev; }
+    }
+    roads = out;
+    // the graph
+    var ids = new Map(), up = [];
+    function key(x, z) { return Math.round(x * 20) * 1e8 + Math.round(z * 20); }
+    function find(n) { while (up[n] !== n) n = up[n] = up[up[n]]; return n; }
+    function node(x, z) {
+      var kx = Math.round(x * 20), kz = Math.round(z * 20);
+      for (var ox = -1; ox <= 1; ox++) for (var oz = -1; oz <= 1; oz++) {
+        var id = ids.get((kx + ox) * 1e8 + kz + oz);
+        if (id !== undefined && Math.abs(dnodes[id].x - x) < 0.06 && Math.abs(dnodes[id].z - z) < 0.06) return id;
+      }
+      id = dnodes.length;
+      var E = 1e-3, border = Math.abs(x - TX0) < E || Math.abs(x - TX1) < E || Math.abs(z - TZ0) < E || Math.abs(z - TZ1) < E;
+      dnodes.push({ x: x, z: z, deg: 0, border: border, land: 0, comp: 0 }); up.push(id);
+      ids.set(key(x, z), id);
+      return id;
+    }
+    for (a = 0; a < roads.length; a++) {
+      R = roads[a];
+      if (!R.deck) continue;
+      var m = pointAt(R.pts, R.cum, R.n, R.cum[R.n - 1] / 2);
+      if (!inTile(m[0], m[1])) continue;
+      R.di = decks.length; decks.push(R);
+      R.na = node(R.pts[0], R.pts[1]); R.nb = node(R.pts[R.n * 2 - 2], R.pts[R.n * 2 - 1]);
+      dnodes[R.na].deg++; dnodes[R.nb].deg++;
+      up[find(R.na)] = find(R.nb);
+    }
+    if (!decks.length) return;
+    // ways on the ground that meet a node (an end or a vertex of theirs lies on it)
+    for (a = 0; a < roads.length; a++) {
+      R = roads[a];
+      if (R.deck || R.tunnel || R.elevated) continue;
+      for (q = 0; q < R.n; q++) {
+        var kx = Math.round(R.pts[q * 2] * 20), kz = Math.round(R.pts[q * 2 + 1] * 20);
+        for (var ox = -1; ox <= 1; ox++) for (var oz = -1; oz <= 1; oz++) {
+          var id = ids.get((kx + ox) * 1e8 + kz + oz);
+          if (id === undefined) continue;
+          if (R.sub !== 'steps') dnodes[id].land |= 1; else dnodes[id].land |= 2;
+          if (q === 0) R.deckAt0 = true;
+          if (q === R.n - 1) R.deckAt1 = true;
+        }
+      }
+    }
+    for (a = 0; a < dnodes.length; a++) dnodes[a].comp = find(a);
+    // where ways on the ground pass under (or, today, across) a deck: arc lengths along the deck
+    var dg = new SegGrid(24);
+    for (a = 0; a < decks.length; a++) dg.addRoad(decks[a], a);
+    for (a = 0; a < roads.length; a++) {
+      R = roads[a];
+      if (R.deck || R.tunnel || R.elevated || R.sub === 'steps') continue;
+      for (q = 0; q < R.n - 1; q++) {
+        var x0 = R.pts[q * 2], z0 = R.pts[q * 2 + 1], x1 = R.pts[q * 2 + 2], z1 = R.pts[q * 2 + 3];
+        dg.each(Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1), function (o) {
+          var S = dg.s, D = decks[S[o + 4]], t = segHit(S[o], S[o + 1], S[o + 2], S[o + 3], x0, z0, x1, z1);
+          if (t < 0) return;
+          var j = 0;
+          while (j < D.n - 1 && !(D.pts[j * 2] === S[o] && D.pts[j * 2 + 1] === S[o + 1] && D.pts[j * 2 + 2] === S[o + 2] && D.pts[j * 2 + 3] === S[o + 3])) j++;
+          var at = D.cum[j] + t * (D.cum[j + 1] - D.cum[j]);
+          if (at > 1 && at < D.cum[D.n - 1] - 1) (D.over || (D.over = [])).push(at);
+        });
+      }
+    }
+  })();
+
   // ---- structures over a street. A footprint no wider than a wall (a strip of 1.5 m at most) that lies right across
   //      the centre line of a street is a signal gantry, a gate arch or a deck mapped without its height (the ring
   //      over the crossing in 西新宿六丁目, the arch of 歌舞伎町一番街): the street runs below it. It is not a frontage
@@ -727,8 +1165,9 @@ function processTile(buf, tx, ty) {
   //      stand on the sidewalk in front of the building line. They are not the building line: the sidewalk runs past
   //      them, and only the carriageway keeps clear of them. Where the frontages leave a half of a divided road less
   //      room than its share up to the median, the half is narrowed and a paved median remains between the two.
+  //      The water's edge bounds a street like a frontage, except right before a bridge, where the bank runs across.
   (function () {
-    if (!fronts.length) return;
+    if (!fronts.length && !shoreGrid.s.length) return;
     var G = 16, grid = new Map(), fgrid = new Map(), bgrid = new Map(), W = [], Wr = [], a, q, gx, gz;
     function put(m, key, v) { var l = m.get(key); if (!l) m.set(key, l = []); l.push(v); }
     function num(x, y) { return x - y; }
@@ -805,14 +1244,25 @@ function processTile(buf, tx, ty) {
       }
       return best;
     }
-    var STEP = 2.5, MARGIN = 0.2, cl = [], cr = [], both = [];
+    // the same for the water's edge
+    function shoreAt(px, pz, dx, dz, max) {
+      var best = max, ex = px + dx * max, ez = pz + dz * max;
+      shoreGrid.each(Math.min(px, ex), Math.min(pz, ez), Math.max(px, ex), Math.max(pz, ez), function (o) {
+        var S = shoreGrid.s, t = segHit(px, pz, ex, ez, S[o], S[o + 1], S[o + 2], S[o + 3]);
+        if (t >= 0 && t * max < best) best = t * max;
+      });
+      return best;
+    }
+    var STEP = 2.5, MARGIN = 0.2, NEAR = 8, cl = [], cr = [], both = [];
     for (a = 0; a < roads.length; a++) {
       var R = roads[a];
-      if (R.ci > 7 || R.ci === 0 || R.tunnel || R.bridge || R.elevated || R.layer > 0 || R.sub === 'platform' || R.sub === 'pier') continue;
+      if (R.deck || R.ci > 7 || R.ci === 0 || R.tunnel || R.bridge || R.elevated || R.layer > 0 || R.sub === 'platform' || R.sub === 'pier') continue;
       var ped = R.ci === 7 && R.sub === 'pedestrian', H0 = R.hw, S0 = R.ci <= 6 ? R.sw : 0, max = ped ? 8 : H0 + S0 + MARGIN + 0.05;
       var half1 = R.swSide === 1 && S0 > 0;                // half of a divided road: only its left side has a sidewalk
       cl.length = 0; cr.length = 0; both.length = 0;
       var hF = max;                                        // nearest free-standing small structure
+      bbox(R.pts, R.n, BB);
+      var wet = shoreGrid.any(BB[0] - max, BB[1] - max, BB[2] + max, BB[3] + max);
       // clearance to the left and to the right, sampled every 2.5 m along the block
       for (q = 0; q < R.n - 1; q++) {
         var sx = R.pts[q * 2], sz = R.pts[q * 2 + 1], dx2 = R.pts[q * 2 + 2] - sx, dz2 = R.pts[q * 2 + 3] - sz, len = Math.sqrt(dx2 * dx2 + dz2 * dz2);
@@ -821,7 +1271,10 @@ function processTile(buf, tx, ty) {
         for (var k = 0; k < m; k++) {
           var px = sx + dx2 * (k + 0.5) / m, pz = sz + dz2 * (k + 0.5) / m;
           if (indoors(px, pz)) continue;       // a passage through or under a building mapped without a height says nothing
-          var dl = reach(grid, px, pz, uz, -ux, max), dr = reach(grid, px, pz, -uz, ux, max);
+          var dl = reach(grid, px, pz, uz, -ux, max), dr = reach(grid, px, pz, -uz, ux, max), sm = R.cum[q] + len * (k + 0.5) / m;
+          if (wet && !(R.deckAt0 && sm < NEAR) && !(R.deckAt1 && sm > R.cum[R.n - 1] - NEAR)) {
+            dl = Math.min(dl, shoreAt(px, pz, uz, -ux, dl)); dr = Math.min(dr, shoreAt(px, pz, -uz, ux, dr));
+          }
           cl.push(dl); cr.push(dr); both.push(dl < dr ? dl : dr);
           if (nfree) { dl = reach(fgrid, px, pz, uz, -ux, hF); if (dl < hF) hF = dl; dr = reach(fgrid, px, pz, -uz, ux, hF); if (dr < hF) hF = dr; }
         }
@@ -885,6 +1338,102 @@ function processTile(buf, tx, ty) {
         }
       }
       R.hw = hw; R.width = hw * 2; R.sw = sw;
+    }
+    // a way that is carried over water has the cross-section of the street it continues
+    for (a = 0; a < roads.length; a++) {
+      R = roads[a];
+      if (R.deck !== 2 || !R.ends || R.ci > 7) continue;
+      var E0 = R.ends[0], E1 = R.ends[1], E = E0 && E1 ? (E0.hw + E0.sw > E1.hw + E1.sw ? E1 : E0) : E0 || E1;
+      if (E) { R.hw = E.hw; R.width = E.width; R.sw = E.sw; }
+    }
+  })();
+
+  // ---- railings along the water: where a street or a path runs beside a river or a canal with nothing built in between
+  //      (js/meshers.js puts them up where the bank really is a wall). Not across the end of a bridge.
+  var rails = [];
+  (function () {
+    var a, q, k, ways = new SegGrid(16), walls = new SegGrid(16), any = false, SIDE = 8, STEP = 4;
+    for (a = 0; a < shore.length && !any; a++) any = bodies[shore[a].b].cls === 0 && !rural;
+    if (!any) return;
+    for (a = 0; a < roads.length; a++) if (roads[a].ci <= 7 && !roads[a].tunnel && !roads[a].elevated) ways.addRoad(roads[a], a);
+    for (a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i = 0, j = n - 1; i < n; j = i++) walls.add(r[j * 2], r[j * 2 + 1], r[i * 2], r[i * 2 + 1], a);
+    for (a = 0; a < shore.length; a++) {
+      if (bodies[shore[a].b].cls !== 0 || bodies[shore[a].b].moat) continue;
+      var p = shore[a].p, m = p.length >> 1, cum = cumLen(p, m), L = cum[m - 1], cnt = Math.max(1, Math.round(L / STEP)), from = -1, last = -1, seg = 0;
+      for (k = 0; k <= cnt; k++) {
+        var s = L * k / cnt, ok = false, block = false;
+        while (seg < m - 2 && cum[seg + 1] < s) seg++;
+        var ax = p[seg * 2], az = p[seg * 2 + 1], ex = p[seg * 2 + 2] - ax, ez = p[seg * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez) || 1, f = (s - cum[seg]) / l;
+        var x = ax + ex * f, z = az + ez * f, nx = ez / l, nz = -ex / l, best = SIDE + 8, qx = 0, qz = 0;
+        ways.each(x - best, z - best, x + best, z + best, function (o) {
+          var S = ways.s, R = roads[S[o + 4]], d = segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) - R.hw - R.sw;
+          if (R.deck) { if (d < 0.6) block = true; return; }
+          if (d >= SIDE || d >= best) return;
+          var gx = S[o + 2] - S[o], gz = S[o + 3] - S[o + 1], g2 = gx * gx + gz * gz, t = g2 > 0 ? ((x - S[o]) * gx + (z - S[o + 1]) * gz) / g2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          var cx = S[o] + gx * t, cz = S[o + 1] + gz * t;
+          if ((cx - x) * nx + (cz - z) * nz < 0) return;     // across the water
+          best = d; qx = cx; qz = cz; ok = true;
+        });
+        if (ok && !block) walls.each(Math.min(x, qx), Math.min(z, qz), Math.max(x, qx), Math.max(z, qz), function (o) {
+          var S = walls.s;
+          if (ok && segHit(x + nx * 0.05, z + nz * 0.05, qx, qz, S[o], S[o + 1], S[o + 2], S[o + 3]) >= 0) ok = false;
+        });
+        if (ok && !block) { if (from < 0) from = s; last = s; }
+        if (from >= 0 && (block || k === cnt || (!ok && s - last > 5))) {
+          if (last - from > 4) { var run = sliceLine(p, cum, m, from, last); run.run = a; rails.push(run); }
+          from = -1;
+        }
+      }
+    }
+  })();
+
+  // ---- room beside the waterways that are only mapped as a line. js/water.js gives them the width the elevation data shows
+  //      (the real channel is mostly wider than the usual width of its class); here every point of the line gets the
+  //      distance, along its normal, to what stands in the way on the left and on the right:
+  //      kind 0 nothing within REACH, 1 a street or a path (its edge), 2 a building, 3 the point lies under a bridge.
+  var REACH = 24;
+  (function () {
+    var a, q, i, j, k, ways = new SegGrid(16), walls = new SegGrid(16), any = false;
+    for (a = 0; a < bodies.length && !any; a++) any = bodies[a].cls === 4;
+    if (!any) return;
+    for (a = 0; a < roads.length; a++) if (roads[a].ci !== 0 && !roads[a].tunnel && !roads[a].elevated) ways.addRoad(roads[a], a);
+    for (a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i2 = 0, j2 = n - 1; i2 < n; j2 = i2++) walls.add(r[j2 * 2], r[j2 * 2 + 1], r[i2 * 2], r[i2 * 2 + 1], a);
+    for (a = 0; a < bodies.length; a++) {
+      var B = bodies[a], src = B.line;
+      if (!src) continue;
+      // points every 6 m of the coordinate the line mostly runs along, counted from the origin of the world: the same
+      // points in both tiles that have the line
+      var pts = [src[0], src[1]];
+      for (i = 2; i < src.length; i += 2) {
+        var ax = src[i - 2], az = src[i - 1], ex = src[i] - ax, ez = src[i + 1] - az, e = Math.abs(ex) >= Math.abs(ez) ? ex : ez, o = Math.abs(ex) >= Math.abs(ez) ? ax : az;
+        var d = e > 0 ? 1 : -1, g = d > 0 ? Math.floor(o / 6) + 1 : Math.ceil(o / 6) - 1;
+        for (; d > 0 ? g * 6 < o + e : g * 6 > o + e; g += d) { var t = (g * 6 - o) / e, L = Math.sqrt(ex * ex + ez * ez); if (t * L > 1 && (1 - t) * L > 1) pts.push(ax + ex * t, az + ez * t); }
+        pts.push(src[i], src[i + 1]);
+      }
+      var m = pts.length >> 1, lim = [];
+      for (q = 0; q < m; q++) {
+        var x = pts[q * 2], z = pts[q * 2 + 1], p0 = Math.max(0, q - 1), p1 = Math.min(m - 1, q + 1), dx = pts[p1 * 2] - pts[p0 * 2], dz = pts[p1 * 2 + 1] - pts[p0 * 2 + 1], dl = Math.sqrt(dx * dx + dz * dz) || 1;
+        dx /= dl; dz /= dl;
+        for (k = 0; k < 2; k++) {
+          var nx = k ? -dz : dz, nz = k ? dx : -dx, best = REACH, kind = 0, fx = x + nx * REACH, fz = z + nz * REACH;
+          walls.each(Math.min(x, fx), Math.min(z, fz), Math.max(x, fx), Math.max(z, fz), function (o) {
+            var S = walls.s, t = segHit(x, z, fx, fz, S[o], S[o + 1], S[o + 2], S[o + 3]);
+            if (t >= 0 && t * REACH - 0.2 < best) { best = t * REACH - 0.2; kind = 2; }
+          });
+          ways.each(Math.min(x, fx) - 1, Math.min(z, fz) - 1, Math.max(x, fx) + 1, Math.max(z, fz) + 1, function (o) {
+            var S = ways.s, R = roads[S[o + 4]], w = R.hw + (R.ci <= 6 ? R.sw : 0);
+            if (kind !== 3 && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < w + 0.6) { if (R.deck === 1) kind = 3; else { best = 0; if (!kind) kind = 1; } return; }   // it crosses here
+            if (R.deck) return;
+            var t = segHit(x, z, fx, fz, S[o], S[o + 1], S[o + 2], S[o + 3]);
+            if (t < 0) return;
+            var sx = S[o + 2] - S[o], sz = S[o + 3] - S[o + 1], sin = Math.abs(nx * sz - nz * sx) / (Math.sqrt(sx * sx + sz * sz) || 1), d2 = t * REACH - w / Math.max(0.3, sin) - 0.3;
+            if (d2 < best) { best = d2; if (kind !== 3) kind = 1; }
+          });
+          lim.push(Math.max(B.hw, best), kind);
+        }
+      }
+      B.pts = pts; B.lim = lim;
     }
   })();
 
@@ -1126,47 +1675,6 @@ function processTile(buf, tx, ty) {
     }
   })();
 
-  // ---- segment grids shared by the viaduct profile and the railway pass
-  function SegGrid(G) { this.G = G; this.m = new Map(); this.s = []; }
-  SegGrid.prototype.add = function (ax, az, bx, bz, r) {
-    var G = this.G, id = this.s.length / 5;
-    this.s.push(ax, az, bx, bz, r);
-    var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
-    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-      var key = gx * 100003 + gz, l = this.m.get(key);
-      if (!l) this.m.set(key, l = []);
-      l.push(id);
-    }
-  };
-  SegGrid.prototype.addRoad = function (R, r) { for (var q = 0; q < R.n - 1; q++) this.add(R.pts[q * 2], R.pts[q * 2 + 1], R.pts[q * 2 + 2], R.pts[q * 2 + 3], r); };
-  // calls fn(segOffset) once for every stored segment whose grid cells touch the box
-  SegGrid.prototype.each = function (x0, z0, x1, z1, fn) {
-    var G = this.G, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = (gx1 > gx0 || gz1 > gz0) ? {} : null;
-    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-      var l = this.m.get(gx * 100003 + gz);
-      if (!l) continue;
-      for (var q = 0; q < l.length; q++) {
-        if (seen) { if (seen[l[q]]) continue; seen[l[q]] = 1; }
-        fn(l[q] * 5);
-      }
-    }
-  };
-  // proper intersection of segment a with segment b: returns the parameter along a (0..1) or -1; IU receives the parameter along b
-  var IU = 0;
-  function segHit(ax, az, bx, bz, cx, cz, dx, dz) {
-    var d1x = bx - ax, d1z = bz - az, d2x = dx - cx, d2z = dz - cz, den = d1x * d2z - d1z * d2x;
-    if (Math.abs(den) < 1e-9) return -1;
-    var t = ((cx - ax) * d2z - (cz - az) * d2x) / den, u = ((cx - ax) * d1z - (cz - az) * d1x) / den;
-    if (t < 0 || t > 1 || u < 0 || u > 1) return -1;
-    IU = u;
-    return t;
-  }
-  function segDist(px, pz, ax, az, bx, bz) {
-    var ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez, t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    var dx = px - ax - ex * t, dz = pz - az - ez * t;
-    return Math.sqrt(dx * dx + dz * dz);
-  }
   // everything that lies on the ground and must keep clear headroom / may not be fenced over
   var surface = new SegGrid(24);
   for (i = 0; i < roads.length; i++) {
@@ -1386,8 +1894,11 @@ function processTile(buf, tx, ty) {
   })();
 
   // ---- railways on the ground: fences along the outer edge of the track bed (open where a street or path crosses,
-  //      beside platforms and between parallel tracks) and paved plates at the crossings
-  var fences = [], plates = [], guards = [];
+  //      beside platforms and between parallel tracks) and paved plates at the crossings.
+  //      Where one of the two is a bridge, only the heights of their decks tell whether they meet there or pass over each
+  //      other (js/water.js: apart). Such a place gets a number (cross: [x, z, deck of the track, arc length on it, deck of
+  //      the way, arc length on it]); fences, plates and barriers that depend on it carry it (cond: their lists of numbers).
+  var fences = [], plates = [], guards = [], cross = [], cond = [];
   (function () {
     var rails = [], OFF = RAIL_OFF, STEP = 2.5, a, q;
     for (a = 0; a < roads.length; a++) { var R = roads[a]; if (R.ci >= 8 && !R.tunnel && R.sub !== 'tram') rails.push(a); }
@@ -1426,8 +1937,30 @@ function processTile(buf, tx, ty) {
       });
       return hit;
     }
+    function arcAt(W, x, z) {
+      var best = Infinity, s = 0;
+      for (var v = 0; v < W.n - 1; v++) {
+        var ax = W.pts[v * 2], az = W.pts[v * 2 + 1], ex = W.pts[v * 2 + 2] - ax, ez = W.pts[v * 2 + 3] - az, l2 = ex * ex + ez * ez;
+        if (!(l2 > 0)) continue;
+        var t = ((x - ax) * ex + (z - az) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        var dx = ax + ex * t - x, dz = az + ez * t - z, d2 = dx * dx + dz * dz;
+        if (d2 < best) { best = d2; s = W.cum[v] + (W.cum[v + 1] - W.cum[v]) * t; }
+      }
+      return s;
+    }
+    // number of the place where track r and way w come together (−1: neither of them is a bridge there)
+    var pairs = new Map();
+    function crossOf(r, w, x, z) {
+      var A = roads[r], B = roads[w];
+      if (A.di < 0 && B.di < 0) return -1;
+      var key = r * 65536 + w, l = pairs.get(key), c = cross.length / 6;
+      if (!l) pairs.set(key, l = []);
+      for (var k = 0; k < l.length; k++) { var o = l[k] * 6, dx = cross[o] - x, dz = cross[o + 1] - z; if (dx * dx + dz * dz < 100) return l[k]; }
+      cross.push(x, z, A.di, A.di < 0 ? 0 : arcAt(A, x, z), B.di, B.di < 0 ? 0 : arcAt(B, x, z)); l.push(c);
+      return c;
+    }
     // pass 1: every place where a street or path crosses a track → opening radius along the track + a paved plate
-    var xs = [], xg = new Map(), XG = 32;
+    var xs = [], xg = new Map(), XG = 32, XS = 8;
     for (var ri = 0; ri < rails.length; ri++) {
       var R1 = roads[rails[ri]];
       for (var sg = 0; sg < R1.n - 1; sg++) {
@@ -1443,11 +1976,11 @@ function processTile(buf, tx, ty) {
             var ux = (bx - ax) / sl, uz = (bz - az) / sl, sn = Math.abs(ux * wz - uz * wx), cs = Math.abs(ux * wx + uz * wz);
             if (sn < 0.2) sn = 0.2;
             var half = W.hw + (W.ci <= 6 ? W.sw : 0) + 0.6, ix = ax + (bx - ax) * t, iz = az + (bz - az) * t;
-            var id = xs.length / 7, key = Math.floor(ix / XG) * 100003 + Math.floor(iz / XG), l = xg.get(key);
-            xs.push(ix, iz, Math.min(14, (half + OFF * cs) / sn + 0.3), ux, uz, rails[ri], S[o + 4]);
+            var id = xs.length / XS, key = Math.floor(ix / XG) * 100003 + Math.floor(iz / XG), l = xg.get(key), cn = crossOf(rails[ri], S[o + 4], ix, iz);
+            xs.push(ix, iz, Math.min(14, (half + OFF * cs) / sn + 0.3), ux, uz, rails[ri], S[o + 4], cn);
             if (!l) xg.set(key, l = []);
             l.push(id);
-            if (inTile(ix, iz)) plates.push(ix, iz, wx, wz, W.hw, Math.min(9, (W_RAIL / 2 + 0.2) / sn), W.ci <= 6 ? 0 : 1);
+            if (inTile(ix, iz)) plates.push(ix, iz, wx, wz, W.hw, Math.min(9, (W_RAIL / 2 + 0.2) / sn), W.ci <= 6 ? 0 : 1, cn);
           });
         })(R1.pts[sg * 2], R1.pts[sg * 2 + 1], R1.pts[sg * 2 + 2], R1.pts[sg * 2 + 3]);
       }
@@ -1458,11 +1991,26 @@ function processTile(buf, tx, ty) {
         var l = xg.get((gx + ox) * 100003 + gz + oz);
         if (!l) continue;
         for (var k = 0; k < l.length; k++) {
-          var o = l[k] * 7, dx = xs[o] - x, dz = xs[o + 1] - z, g = xs[o + 2] - slack;
+          var o = l[k] * XS, dx = xs[o] - x, dz = xs[o + 1] - z, g = xs[o + 2] - slack;
           if (xs[o + 6] !== skipWay && dx * dx + dz * dz < g * g) return true;
         }
       }
       return false;
+    }
+    // Why the fence of track r has a gap at (x, z) on the track, (qx, qz) on the fence line: null: it has none, []: a way
+    // crosses or runs there, else the numbers of the places where a bridge may keep all those ways apart from the track
+    function gapAt(r, x, z, qx, qz) {
+      var out = null, hard = false, gx = Math.floor(x / XG), gz = Math.floor(z / XG);
+      function add(c) { if (c < 0) hard = true; else if (!out) out = [c]; else if (out.indexOf(c) < 0) out.push(c); }
+      for (var ox = -2; ox <= 2 && !hard; ox++) for (var oz = -2; oz <= 2 && !hard; oz++) {
+        var l = xg.get((gx + ox) * 100003 + gz + oz);
+        if (l) for (var k = 0; k < l.length; k++) {
+          var o = l[k] * XS, dx = xs[o] - x, dz = xs[o + 1] - z;
+          if (dx * dx + dz * dz < xs[o + 2] * xs[o + 2]) add(xs[o + 5] === r ? xs[o + 7] : crossOf(r, xs[o + 6], x, z));
+        }
+      }
+      if (!hard) ways.each(qx - 12.5, qz - 12.5, qx + 12.5, qz + 12.5, function (o) { var S = ways.s, W = roads[S[o + 4]]; if (!hard && segDist(qx, qz, S[o], S[o + 1], S[o + 2], S[o + 3]) < W.hw + (W.ci <= 6 ? W.sw : 0) + 0.3) add(crossOf(r, S[o + 4], qx, qz)); });
+      return hard ? [] : out && out.sort(function (a, b) { return a - b; });
     }
     function onWay(x, z) {
       var hit = false;
@@ -1475,12 +2023,19 @@ function processTile(buf, tx, ty) {
       return hit;
     }
     // pass 2: fences
+    function fence(run, di) {
+      if (run.length < (run.on ? 4 : 6)) return;
+      run.di = di; run.co = cond.length; run.cn = run.on ? run.on.length : 0;
+      if (run.on) for (var c = 0; c < run.on.length; c++) cond.push(run.on[c]);
+      fences.push(run);
+    }
     for (ri = 0; ri < rails.length; ri++) {
       var R2 = roads[rails[ri]], L = R2.cum[R2.n - 1];
       if (L < 1) continue;
       var m = Math.max(1, Math.ceil(L / STEP)), st = L / m;
       for (var side = -1; side <= 1; side += 2) {
         var run = [];
+        run.on = null;
         for (var k = 0; k <= m; k++) {
           var s = k * st, pa = pointAt(R2.pts, R2.cum, R2.n, Math.max(0, s - 0.6)), pax = pa[0], paz = pa[1];
           var pb = pointAt(R2.pts, R2.cum, R2.n, Math.min(L, s + 0.6)), ux = pb[0] - pax, uz = pb[1] - paz, ul = Math.sqrt(ux * ux + uz * uz);
@@ -1488,19 +2043,24 @@ function processTile(buf, tx, ty) {
           if (on) {
             ux /= ul; uz /= ul;
             var sx = uz * side, sz = -ux * side, qx = px + sx * OFF, qz = pz + sz * OFF;
-            if (inOpening(px, pz, 0, -1) || trackBeside(px, pz, ux, uz, sx, sz, rails[ri]) || onWay(qx, qz) || onPlatform(qx, qz) || onPlatform(qx + sx * 1.3, qz + sz * 1.3)) on = false;
-            if (on) run.push(qx, qz);
+            var gap = null;
+            if (trackBeside(px, pz, ux, uz, sx, sz, rails[ri]) || onPlatform(qx, qz) || onPlatform(qx + sx * 1.3, qz + sz * 1.3)) on = false;
+            else { gap = gapAt(rails[ri], px, pz, qx, qz); if (gap && !gap.length) on = false; }
+            if (on && run.length && String(gap) !== String(run.on)) {      // from here on it stands on another condition
+              var next = gap ? [run[run.length - 2], run[run.length - 1]] : [];
+              if (!gap) run.push(qx, qz);
+              fence(run, R2.di);
+              run = next;
+            }
+            if (on) { if (!run.length || gap) run.on = gap; run.push(qx, qz); }
           }
-          if (!on || k === m) {
-            if (run.length >= 6) fences.push(run);
-            run = [];
-          }
+          if (!on || k === m) { fence(run, R2.di); run = []; run.on = null; }
         }
       }
     }
     // pass 3: at both ends of every opening an unseen barrier closes the track bed between the fence ends, so a
     // crossing leads across the line and not onto it
-    for (var xi = 0; xi < xs.length; xi += 7) {
+    for (var xi = 0; xi < xs.length; xi += XS) {
       var cx = xs[xi], cz = xs[xi + 1], g = xs[xi + 2], vx = xs[xi + 3], vz = xs[xi + 4], self = xs[xi + 5];
       for (var dir = -1; dir <= 1; dir += 2) {
         var gx = cx + vx * g * dir, gz = cz + vz * g * dir;
@@ -1518,7 +2078,7 @@ function processTile(buf, tx, ty) {
           if (turn && wi === STEPS) line.push(tx, tz);
         }
         if (line.length >= 4 && (!bestRun || line.length > bestRun.length)) bestRun = line;
-        if (bestRun) guards.push(bestRun);
+        if (bestRun) { bestRun.di = roads[self].di; bestRun.co = cond.length; bestRun.cn = xs[xi + 7] >= 0 ? 1 : 0; if (bestRun.cn) cond.push(xs[xi + 7]); guards.push(bestRun); }
       }
     }
   })();
@@ -1542,7 +2102,7 @@ function processTile(buf, tx, ty) {
           var pc = pieces[q].p, m = pc.length >> 1, len = 0;
           for (var v = 1; v < m; v++) len += Math.sqrt((pc[v * 2] - pc[v * 2 - 2]) * (pc[v * 2] - pc[v * 2 - 2]) + (pc[v * 2 + 1] - pc[v * 2 - 1]) * (pc[v * 2 + 1] - pc[v * 2 - 1]));
           if (len < 0.05) continue;
-          cells[r * K + c].r.push(pushCoords(pc, m * 2), m, ci, si, R.width, R.sw, flags, R.layer, ni, len, R.swSide, pieces[q].y ? pushY(pieces[q].y, m) : -1);
+          cells[r * K + c].r.push(pushCoords(pc, m * 2), m, ci, si, R.width, R.sw, flags, R.layer, ni, len, R.swSide, pieces[q].y ? pushY(pieces[q].y, m) : -1, R.di, pieces[q].s);
         }
       });
       // sidewalk strips: centreline runs between junction cuts, one record per side
@@ -1560,17 +2120,17 @@ function processTile(buf, tx, ty) {
             var sub = (keep[a] <= 0 && keep[a + 1] >= L) ? R.pts : sliceLine(R.pts, R.cum, R.n, keep[a], keep[a + 1]);
             var sn = sub.length >> 1;
             bbox(sub, sn, BB);
-            (function (sub, sn, side) {
+            (function (sub, sn, side, sk) {
               forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
                 pieces.length = 0;
                 clipLine(sub, sn, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
                 for (var q = 0; q < pieces.length; q++) {
                   var pc = pieces[q].p;
                   if (pc.length < 4) continue;
-                  cells[r * K + c].wk.push(pushCoords(pc, pc.length), pc.length >> 1, R.hw, R.sw, side);
+                  cells[r * K + c].wk.push(pushCoords(pc, pc.length), pc.length >> 1, R.hw, R.sw, side, R.di, sk + pieces[q].s);
                 }
               });
-            })(sub, sn, side);
+            })(sub, sn, side, Math.max(0, keep[a]));
           }
         }
       }
@@ -1585,14 +2145,14 @@ function processTile(buf, tx, ty) {
         clipLine(fl, fn, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
         for (var q = 0; q < pieces.length; q++) {
           var pc = pieces[q].p;
-          if (pc.length >= 4) cells[r * K + c][kind].push(pushCoords(pc, pc.length), pc.length >> 1);
+          if (pc.length >= 4) cells[r * K + c][kind].push(pushCoords(pc, pc.length), pc.length >> 1, fl.di === undefined ? -1 : fl.di, fl.co, fl.cn);
         }
       });
     })(i < fences.length ? fences[i] : guards[i - fences.length], i < fences.length ? 'fn' : 'gd');
   }
-  for (i = 0; i < plates.length; i += 7) {
+  for (i = 0; i < plates.length; i += 8) {
     var xcell = cells[cellZ(plates[i + 1]) * K + cellX(plates[i])].xr;
-    for (j = 0; j < 7; j++) xcell.push(plates[i + j]);
+    for (j = 0; j < 8; j++) xcell.push(plates[i + j]);
   }
   for (i = 0; i < patches.length; i += 12) {
     var pcell = cells[cellZ(patches[i + 1]) * K + cellX(patches[i])].pt;
@@ -1610,7 +2170,7 @@ function processTile(buf, tx, ty) {
   }
 
   // ---- polygons clipped per cell
-  function bucketPoly(ring, key, extra) {
+  function bucketPoly(ring, key, extra, more) {
     var n = ring.length >> 1;
     bbox(ring, n, BB);
     var bx0 = BB[0], bz0 = BB[1], bx1 = BB[2], bz1 = BB[3];
@@ -1624,62 +2184,71 @@ function processTile(buf, tx, ty) {
       var rec = cells[r * K + c][key];
       rec.push(pushCoords(out, m * 2), m);
       if (extra !== undefined) rec.push(extra);
+      if (more) for (var e = 0; e < more.length; e++) rec.push(more[e]);
     });
   }
-  for (i = 0; i < areas.length; i++) bucketPoly(areas[i].ring, 'ar', S(areas[i].kind));
-
-  // water polygons (outer rings + island holes)
-  var wf = feats('water'), waterRings = [];
-  for (fi = 0; fi < wf.length; fi++) {
-    f = wf[fi];
-    if (f.type !== 3 || f.props.brunnel === 'tunnel') continue;
-    for (j = 0; j < f.geom.length; j++) {
-      if (f.geom[j].length < 6) continue;
-      var wr = toWorld(f.geom[j], true), wa = ringArea(wr, wr.length >> 1);
-      if (wr.length < 6) continue;
-      if (wa > 0) { bucketPoly(wr, 'w'); waterRings.push(wr); }
-      else if (wa < 0) bucketPoly(wr, 'wh');
-    }
-  }
-  // small waterways without a mapped water area become narrow water ribbons
-  var wwf = feats('waterway');
-  var WWW = { river: 6 * WF, canal: 5 * WF, stream: Math.max(1.6, 2.4 * WF) };
-  var wbb = waterRings.map(function (r) { return bbox(r, r.length >> 1, [0, 0, 0, 0]); });
-  function inWater(x, z) {
-    for (var q = 0; q < waterRings.length; q++) {
-      var b = wbb[q];
-      if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
-      if (pointInRing(waterRings[q], waterRings[q].length >> 1, x, z)) return true;
-    }
-    return false;
-  }
-  function ribbonRing(pts, hw) {
-    var n = pts.length >> 1, L = [], R = [];
-    for (var q = 0; q < n; q++) {
-      var ax = pts[Math.max(0, q - 1) * 2], az = pts[Math.max(0, q - 1) * 2 + 1], bx = pts[Math.min(n - 1, q + 1) * 2], bz = pts[Math.min(n - 1, q + 1) * 2 + 1];
-      var dx = bx - ax, dz = bz - az, dl = Math.sqrt(dx * dx + dz * dz) || 1;
-      dx /= dl; dz /= dl;
-      L.push(pts[q * 2] + dz * hw, pts[q * 2 + 1] - dx * hw);
-      R.push(pts[q * 2] - dz * hw, pts[q * 2 + 1] + dx * hw);
-    }
-    var ring = L.slice();
-    for (q = n - 1; q >= 0; q--) ring.push(R[q * 2], R[q * 2 + 1]);
-    if (ringArea(ring, ring.length >> 1) < 0) { var rv = []; for (q = ring.length - 2; q >= 0; q -= 2) rv.push(ring[q], ring[q + 1]); ring = rv; }
-    return ring;
-  }
-  for (fi = 0; fi < wwf.length; fi++) {
-    f = wwf[fi];
-    var wwid = WWW[f.props['class']];
-    if (!wwid || f.type !== 2 || f.props.brunnel === 'tunnel' || +f.props.intermittent === 1) continue;
-    for (j = 0; j < f.geom.length; j++) {
-      var wl = toWorld(f.geom[j], false), run = [];
-      for (k = 0; k < wl.length; k += 2) {
-        if (inWater(wl[k], wl[k + 1])) { if (run.length >= 4) bucketPoly(ribbonRing(run, wwid / 2), 'w'); run = []; }
-        else run.push(wl[k], wl[k + 1]);
+  // paved areas. flag: 0 on the ground, 1 reaches over water (a pier, a terrace; followed by the place where its outline
+  // leaves the land, NaN where it never touches it), 2 + d the outline of the bridge with deck d
+  for (i = 0; i < areas.length; i++) {
+    var ag = areas[i].ring, an = ag.length >> 1, af = 0, alx = NaN, alz = NaN;
+    bbox(ag, an, BB);
+    if (areas[i].kind === 'bridge') {
+      for (j = 0; j < decks.length && !af; j++) {
+        var am = pointAt(decks[j].pts, decks[j].cum, decks[j].n, decks[j].cum[decks[j].n - 1] / 2);
+        if (am[0] > BB[0] && am[0] < BB[2] && am[1] > BB[1] && am[1] < BB[3] && pointInRing(ag, an, am[0], am[1])) af = 2 + j;
       }
-      if (run.length >= 4) bucketPoly(ribbonRing(run, wwid / 2), 'w');
+    } else if (BB[0] < WBB[2] && BB[2] > WBB[0] && BB[1] < WBB[3] && BB[3] > WBB[1]) {
+      for (j = 0, k = an - 1; j < an && alx !== alx; k = j++) {
+        if (waterAt(ag[j * 2], ag[j * 2 + 1]) >= 0) af = 1;
+        shoreGrid.each(Math.min(ag[k * 2], ag[j * 2]), Math.min(ag[k * 2 + 1], ag[j * 2 + 1]), Math.max(ag[k * 2], ag[j * 2]), Math.max(ag[k * 2 + 1], ag[j * 2 + 1]), function (o) {
+          var Q = shoreGrid.s, h = segHit(ag[k * 2], ag[k * 2 + 1], ag[j * 2], ag[j * 2 + 1], Q[o], Q[o + 1], Q[o + 2], Q[o + 3]);
+          if (h >= 0) { af = 1; alx = ag[k * 2] + (ag[j * 2] - ag[k * 2]) * h; alz = ag[k * 2 + 1] + (ag[j * 2 + 1] - ag[k * 2 + 1]) * h; }
+        });
+      }
+    }
+    bucketPoly(ag, 'ar', S(areas[i].kind), [af, alx, alz]);
+  }
+
+  // open water: one ring per body and cell, islands joined to it by a seam; the shore runs, cut the same way
+  // (waterways mapped as a line go out as that line, see below)
+  for (i = 0; i < bodies.length; i++) if (bodies[i].cls !== 4) bucketPoly(seamRing(bodies[i].o, bodies[i].holes), 'w', i);
+  // (a railing is a stretch of a shore run with 0.5 m of land behind it: kind 1)
+  for (i = 0; i < shore.length + rails.length; i++) {
+    if (i < shore.length && bodies[shore[i].b].cls === 4) continue;
+    (function (p, id, kind) {
+      var n = p.length >> 1;
+      bbox(p, n, BB);
+      forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
+        pieces.length = 0;
+        clipLine(p, n, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
+        for (var q = 0; q < pieces.length; q++) cells[r * K + c].sh.push(pushCoords(pieces[q].p, pieces[q].p.length), pieces[q].p.length >> 1, id, pieces[q].s, kind);
+      });
+    })(i < shore.length ? shore[i].p : rails[i - shore.length], i < shore.length ? i : rails[i - shore.length].run, i < shore.length ? 0 : 1);
+  }
+  // what js/water.js needs to find the levels, the bank tops and the heights of the decks
+  var wt = { body: [], key: [], run: [], deck: [], wet: [], over: [], node: [], line: [], lim: [], cross: cross, cond: cond, rural: rural };
+  for (i = 0; i < bodies.length; i++) {
+    var wb = bodies[i], wr = wb.idx.bb;
+    wt.body.push(wb.cls, wb.moat ? 1 : 0, wb.len > 0 ? 2 * wb.area / wb.len : 0, wt.key.length / 3, wb.keys.length / 3, wr[0], wr[1], wr[2], wr[3], wb.grp, wb.area, +wb.id || 0);
+    for (j = 0; j < wb.keys.length; j++) wt.key.push(wb.keys[j]);
+    if (wb.pts) {
+      wt.line.push(pushCoords(wb.pts, wb.pts.length), wb.pts.length >> 1, i, wb.hw, wt.lim.length, wr[0], wr[1], wr[2], wr[3]);
+      for (j = 0; j < wb.lim.length; j++) wt.lim.push(wb.lim[j]);
     }
   }
+  for (i = 0; i < shore.length; i++) {
+    if (bodies[shore[i].b].cls === 4) { wt.run.push(0, 0, shore[i].b, 0, 0, 0, 0, 0); continue; }
+    bbox(shore[i].p, shore[i].p.length >> 1, BB);
+    wt.run.push(pushCoords(shore[i].p, shore[i].p.length), shore[i].p.length >> 1, shore[i].b, shore[i].closed ? 1 : 0, BB[0], BB[1], BB[2], BB[3]);
+  }
+  for (i = 0; i < decks.length; i++) {
+    var dk = decks[i];
+    wt.deck.push(pushCoords(dk.pts, dk.n * 2), dk.n, dk.na, dk.nb, dk.hw, dk.sw, dk.swSide, dk.deck, dk.ci, wt.wet.length, dk.wet.length, wt.over.length, dk.over ? dk.over.length : 0);
+    for (j = 0; j < dk.wet.length; j++) wt.wet.push(dk.wet[j]);
+    if (dk.over) for (j = 0; j < dk.over.length; j++) wt.over.push(dk.over[j]);
+  }
+  for (i = 0; i < dnodes.length; i++) wt.node.push(dnodes[i].x, dnodes[i].z, dnodes[i].border ? 2 : dnodes[i].deg > 1 ? 1 : 0, dnodes[i].land, dnodes[i].comp);
+  for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
   var lf = feats('landcover');
@@ -1738,7 +2307,7 @@ function processTile(buf, tx, ty) {
   var packed = packCells(cells);
   return {
     tx: tx, ty: ty, K: K, coords: CB.slice(0, CN), elevY: EY.slice(0, EN), strs: strs, xb: xb, zb: zb,
-    kinds: KINDS.length, nums: packed.nums, idx: packed.idx, cells: packed.cells, places: tilePlaces
+    kinds: KINDS.length, nums: packed.nums, idx: packed.idx, cells: packed.cells, places: tilePlaces, water: wt
   };
 }
 
@@ -1794,7 +2363,10 @@ function fetchTile(tx, ty) {
   return loop();
 }
 
-function transferList(d) { return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer]; }
+function transferList(d) {
+  var w = d.water;
+  return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer];
+}
 
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling
 self.onmessage = function (e) {

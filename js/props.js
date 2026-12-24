@@ -12,6 +12,7 @@ const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
 const CYCLE = 60, T_GREEN = 24, T_YELLOW = 27, T_HALF = 30, T_PED = 18, T_PEDBLINK = 22;
 const SLOT_W = 256, SLOT_H = 64;
 const TRI_SOFT_CAP = 34000;
+const ORDER_PAINT = 22;               // crosswalks and stop lines are drawn right after the roads they lie on (js/meshers.js)
 
 // ---------------------------------------------------------------- utilities
 function hash(x, z, s) {
@@ -52,7 +53,15 @@ function pointInRing(r, x, z) {
 // Every vertex is lifted by the surface under it (templates by the surface under their foot), so whatever was laid
 // out on a level plain stands on the terrain.
 let LIFT = null;
-function liftOf(w) { return w && typeof w.terrainY === 'function' ? (x, z) => { const g = w.terrainY(x, z); return g === g ? g : 0; } : null; }
+// Things at a junction that lies on a bridge stand on its deck: BASE is its height there (NaN: on the ground).
+let BASE = NaN;
+function liftOf(w) {
+  return w && typeof w.terrainY === 'function' ? (x, z) => {
+    if (BASE === BASE) { const g = w.floorY(x, z, BASE); return Math.abs(g - BASE) < 1.5 ? g : BASE; }
+    const g = w.terrainY(x, z);
+    return g === g ? g : 0;
+  } : null;
+}
 class MB {
   constructor() {
     this.cap = 4096; this.icap = 8192;
@@ -411,11 +420,15 @@ function segHit(list, x, z, m, mask) {
   }
   return false;
 }
-// Query closures over road tables RD (ground) / ELV (decks), buildings and water rings.
-function makeQueries(RD, ELV, blds, waters) {
-  const clear = (x, z, m, vehOnly) => !segHit(RD, x, z, m, vehOnly ? 1 : 7);       // not on / within m of a ground-level way
+// Query closures over road tables RD (ground) / ELV (decks), buildings and water rings (world: for the bridges).
+function makeQueries(RD, ELV, blds, waters, world) {
+  const wet = [];
+  for (const r of waters) { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < r.length; i += 2) { if (r[i] < x0) x0 = r[i]; if (r[i] > x1) x1 = r[i]; if (r[i + 1] < z0) z0 = r[i + 1]; if (r[i + 1] > z1) z1 = r[i + 1]; } wet.push({ r, x0, z0, x1, z1 }); }
+  const inWater = (x, z) => { for (let k = 0; k < wet.length; k++) { const w = wet[k]; if (x >= w.x0 && x <= w.x1 && z >= w.z0 && z <= w.z1 && pointInRing(w.r, x, z)) return true; } return false; };
+  // not on / within m of a ground-level way, nor out over the water (unless it is a bridge that carries what is placed)
+  const clear = (x, z, m, vehOnly) => !segHit(RD, x, z, m, vehOnly ? 1 : 7) && (BASE === BASE || !inWater(x, z));
   const railNear = (x, z, d) => segHit(RD, x, z, d - 2.2, 4) || segHit(ELV, x, z, d - 2.2, 4);
-  const deck = (x, z, m) => segHit(ELV, x, z, m, 7);                               // under (or within m of) an elevated deck
+  const deck = (x, z, m) => segHit(ELV, x, z, m, 7) || !!(world && world.bridgeOver && world.bridgeOver(x, z, m));   // under (or within m of) an elevated road or a bridge
   const NR = { x: 0, z: 0, d: 0, hw: 0, tx: 1, tz: 0 };
   const nearestRoad = (x, z, maxD, vehOnly) => {
     let best = maxD * maxD, found = false;
@@ -460,7 +473,6 @@ function makeQueries(RD, ELV, blds, waters) {
     }
     return false;
   };
-  const inWater = (x, z) => { for (let k = 0; k < waters.length; k++) if (pointInRing(waters[k], x, z)) return true; return false; };
   // nearest wall point: {x,z,nx,nz (outward),ex,ez (edge dir),t0,t1 (room along the edge),b,d}
   const wallOnRing = (b, x, z, best, out) => {
     const r = b.ring, n = r.length;
@@ -537,7 +549,7 @@ function frontSpot(world, x, z) {
   for (let i = 0; i < lim; i++) {
     const c = cand[i];
     if (c.d > R * R) break;
-    if (world.isReadyAt(c.x, c.z) && !world.isBlocked(c.x, c.z, 0.6)) return { x: c.x, z: c.z };
+    if (world.isReadyAt(c.x, c.z) && !world.isBlocked(c.x, c.z, 0.6, true)) return { x: c.x, z: c.z };
   }
   return null;
 }
@@ -683,6 +695,7 @@ export class Props {
     let done = false;
     const w = this.G.world;
     LIFT = liftOf(w);
+    BASE = NaN;
     try { do { done = job.gen.next().done; } while (!done && nowMs() - t0 < budget); }
     catch (e) { console.warn('props: build failed for cell', job.cell && job.cell.key, e); done = true; if (job.rec && this.recs.get(job.cell.key) !== job.rec) this._free(job.rec); }
     LIFT = null;
@@ -853,7 +866,7 @@ export class Props {
     // ---- clearance queries: this cell plus whatever is loaded within 30 m of it (roads are clipped at cell borders)
     const EDGE = 30, ownRD = this._tab(cell).rd;
     const Q = this._gather(cell.x0 - EDGE, cell.z0 - EDGE, cell.x1 + EDGE, cell.z1 + EDGE, cell);
-    const { clear, deck, nearestRoad, buildingAt, bldNear, inWater, wallOnRing, orient, nearestWall, exitWall } = makeQueries(Q.RD, Q.ELV, Q.blds, Q.waters);
+    const { clear, deck, nearestRoad, buildingAt, bldNear, inWater, wallOnRing, orient, nearestWall, exitWall } = makeQueries(Q.RD, Q.ELV, Q.blds, Q.waters, G.world);
     // shared occupancy of everything standing on the ground: x, z, radius, kind (1 signal, 2 lamp, 3 utility pole, 4 vending, 5 sign / stop / box, 6 tree, 7 station pylon)
     const occ = [];
     const occFree = (x, z, r) => {
@@ -872,13 +885,14 @@ export class Props {
       for (let k = 0; k < nodes.length; k++) { const nd = nodes[k], r = nodeR[k] + extra, dx = x - nd.x, dz = z - nd.z; if (dx * dx + dz * dz < r * r) return true; }
       return false;
     };
+    // (furniture along the streets; where one crosses water it is a bridge and has none of it)
     const walk = (r, start, step, fn) => {
-      const p = r.pts; let acc = 0, next = start, k = 0;
+      const p = r.pts, on = r.on; let acc = 0, next = start, k = 0;
       for (let i = 0; i + 3 < p.length; i += 2) {
         const ax = p[i], az = p[i + 1], dx = p[i + 2] - ax, dz = p[i + 3] - az, l = Math.hypot(dx, dz);
         if (l < 1e-6) continue;
         const tx = dx / l, tz = dz / l;
-        while (next <= acc + l) { const t = next - acc; fn(ax + tx * t, az + tz * t, tx, tz, k++); next += step; }
+        while (next <= acc + l) { const t = next - acc; if (on && on[i >> 1]) k++; else fn(ax + tx * t, az + tz * t, tx, tz, k++); next += step; }
         acc += l;
       }
     };
@@ -897,12 +911,23 @@ export class Props {
     };
     yield;
 
+    // height of the bridge a junction lies on (NaN: it is on the ground)
+    const deckOf = (nd) => {
+      for (const e of ownRD) {
+        const r = e.r, p = r.pts;
+        if (!r.on || nd.x < e.x0 - 0.5 || nd.x > e.x1 + 0.5 || nd.z < e.z0 - 0.5 || nd.z > e.z1 + 0.5) continue;
+        for (let i = 0; i + 1 < p.length; i += 2) if (Math.abs(p[i] - nd.x) < 0.3 && Math.abs(p[i + 1] - nd.z) < 0.3 && (r.on[i >> 1] || (i && r.on[(i >> 1) - 1]))) return r.ey[i >> 1];
+      }
+      return NaN;
+    };
+
     // ================= crosswalks, stop lines, signals
     const PY = 0.075;
     let nn = 0;
     for (const nd of nodes) {
       const arms = nd.arms; if (!arms || arms.length < 3) continue;
-      if ((++nn & 7) === 0) yield;
+      if ((++nn & 7) === 0) { BASE = NaN; yield; }
+      BASE = deckOf(nd);
       const sig = nd.signal, hn = hash(nd.x, nd.z, 11);
       let anySide = false, firstMaj = -1;
       for (let i = 0; i < arms.length; i++) { if (arms[i].sidewalk > 0) anySide = true; if (firstMaj < 0 && MAJOR.has(arms[i].cls)) firstMaj = i; }
@@ -990,6 +1015,7 @@ export class Props {
         }
       }
     }
+    BASE = NaN;
     yield;
 
     // ================= along-road furniture: utility poles + wires, lamps, guard rails, vending machines
@@ -1349,7 +1375,7 @@ export class Props {
 
     // ================= meshes
     const M = this.mats;
-    if (P.ni) this._addMesh(rec, P.geometry(false), M.paint, false).renderOrder = 1;
+    if (P.ni) this._addMesh(rec, P.geometry(false), M.paint, false).renderOrder = ORDER_PAINT;
     yield;
     if (S.ni) this._addMesh(rec, S.geometry(true), M.solid, true);
     yield;
@@ -1447,7 +1473,7 @@ export class Props {
 
   // Where the sign for arrival point a goes: a free-standing pylon within sight, else a board on the nearest wall.
   _signSpot(st, a, Q, key) {
-    const world = this.G.world, q = makeQueries(Q.RD, Q.ELV, Q.blds, Q.waters);
+    const world = this.G.world, q = makeQueries(Q.RD, Q.ELV, Q.blds, Q.waters, world);
     const occs = [];
     this.recs.forEach(r => { const c = r.cell; if (r.occ && c.x1 > a.x - 45 && c.x0 < a.x + 45 && c.z1 > a.z - 45 && c.z0 < a.z + 45) occs.push(r.occ); });
     const crowded = (x, z, m) => {

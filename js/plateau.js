@@ -942,7 +942,7 @@ export class Plateau {
         if (dx * dx + dz * dz > r * r) continue;
         if (m === F.length) { const F2 = new Float32Array(m * 2); F2.set(F); F = this._sf = F2; }
         // at a street: what is walked on in front of the wall (the pavement is looked up at every other point of a wall)
-        if (kerb < 0) { kerb = world.kerbAt(x + onx, z + onz); F[m++] = g + kerb - d; } else { F[m++] = g + kerb - d; kerb = -1; }
+        if (kerb < 0) { kerb = world.kerbAt(x + onx, z + onz, g); F[m++] = g + kerb - d; } else { F[m++] = g + kerb - d; kerb = -1; }
         break;
       }
       return g;

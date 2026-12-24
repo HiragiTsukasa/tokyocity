@@ -5,9 +5,9 @@
 // Both are returned as raw RGBA layer stacks (for a 2D array texture). No three.js dependency.
 // Facade alpha:  0 = wall that takes the building's colour,  0.5 = fixed-colour detail (frames, doors, railings),  1 = glass.
 
-export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, COUNT: 9 };
+export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, REVET: 9, MASONRY: 10, COUNT: 11 };
 // metres covered by one repeat (world-anchored layers must divide 64 m; TRACK and STRIP are laid along the way)
-export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4];
+export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4, 6, 6];
 export const TRACK_ACROSS = 3.2;                       // metres covered across the track by the TRACK layer
 export const BAND = { KERB: 0, STEPS: 1, TACTILE: 2, PLANKS: 3 }; // quarter-height bands of the STRIP layer
 export const TACTILE_PERIOD = 1.2;                     // metres per repeat of the tactile band (4 blocks of 30 cm)
@@ -241,8 +241,90 @@ export function buildGroundTextures() {
   for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => crack(x, y, 90, 'rgba(70,70,72,0.4)', 1)); }
   commit(GROUND.PAINT, 0.06, 0.05, 0.05, 460, (j) => { const w = B[j] * 0.6 + A[j] * 0.4; return w > 0.68 ? Math.max(0.72, 1 - (w - 0.68) * 2.2) : 1; });
 
+  // ---- river wall: cast concrete in lifts of 1.5 m and bays of 3 m, tie holes, weep pipes with their stains, rain
+  //      streaks (6 × 6 m, the canvas' top is the wall's top)
+  {
+    const m = N / 6;
+    ctx.fillStyle = '#aeaba2'; ctx.fillRect(0, 0, N, N);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { const v = R(); ctx.fillStyle = v < 0.5 ? 'rgba(70,68,60,' + (0.02 + v * 0.10).toFixed(3) + ')' : 'rgba(240,238,230,' + ((v - 0.5) * 0.16).toFixed(3) + ')'; ctx.fillRect(c * 3 * m, r * 1.5 * m, 3 * m, 1.5 * m); }
+    for (let i = 0; i < 46; i++) {               // rain streaks below the lift joints and the wall's top
+      const x = R() * N, y = Math.floor(R() * 4) * 1.5 * m, l = (0.5 + R() * 2.2) * m, w = 3 + R() * 16, a = 0.05 + R() * 0.12, dark = R() < 0.8;
+      wrap9(ctx, N, () => { const g = ctx.createLinearGradient(0, y, 0, y + l), k = dark ? '62,62,52' : '226,224,214'; g.addColorStop(0, 'rgba(' + k + ',' + a.toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + k + ',0)'); ctx.fillStyle = g; ctx.fillRect(x, y, w, l); });
+    }
+    for (let r = 0; r < 4; r++) { ctx.fillStyle = 'rgba(58,57,52,0.55)'; ctx.fillRect(0, r * 1.5 * m, N, 2); ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(0, r * 1.5 * m + 2, N, 1); }
+    for (let c = 0; c < 2; c++) { ctx.fillStyle = 'rgba(48,47,43,0.75)'; ctx.fillRect(c * 3 * m, 0, 3, N); }
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { ctx.fillStyle = 'rgba(70,69,64,0.45)'; ctx.beginPath(); ctx.arc((c + 0.5) * 0.75 * m, (r + 0.5) * 0.75 * m, 1.8, 0, 6.3); ctx.fill(); }
+    for (let c = 0; c < 2; c++) for (let r = 0; r < 2; r++) {
+      const x = (c * 3 + 1.5 + (r ? 0.75 : 0)) * m % N, y = (r * 3 + 1.9) * m, l = 1.1 * m;
+      wrap9(ctx, N, () => {
+        const g = ctx.createLinearGradient(0, y, 0, y + l); g.addColorStop(0, 'rgba(64,58,44,0.55)'); g.addColorStop(1, 'rgba(64,58,44,0)');
+        ctx.fillStyle = g; ctx.fillRect(x - 5, y, 10, l);
+        ctx.fillStyle = '#2f2e2a'; ctx.beginPath(); ctx.arc(x, y, 5, 0, 6.3); ctx.fill();
+        ctx.strokeStyle = 'rgba(210,208,200,0.7)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 5.6, 0, 6.3); ctx.stroke();
+      });
+    }
+    commit(GROUND.REVET, 0.10, 0.12, 0.10, 520);
+  }
+
+  // ---- castle wall (石垣): courses of large dressed blocks, 45 … 85 cm high and 60 … 150 cm wide, joints without mortar,
+  //      small filler stones, weathering and lichen (6 × 6 m, top of the canvas = top)
+  {
+    const m = N / 6, tones = ['#a39d90', '#948e82', '#b0a99b', '#878277', '#9c9486', '#a8a194', '#8f8a80', '#b6b0a4'];
+    ctx.fillStyle = '#35322c'; ctx.fillRect(0, 0, N, N);
+    const rows = [0.72, 0.6, 0.84, 0.55, 0.78, 0.66, 0.85, 0.5, 0.5]; let sum = 0; for (const h of rows) sum += h;
+    let y = 0;
+    for (let r = 0; r < rows.length; r++) {
+      const h = rows[r] / sum * N, ws = []; let w = 0;
+      while (w < 5.3) { const v = Math.min(6 - w, 0.6 + R() * 0.9); ws.push(v); w += v; }
+      ws.push(6 - w > 0.35 ? 6 - w : 0); if (!ws[ws.length - 1]) { ws.pop(); ws[ws.length - 1] += 6 - w; }
+      let x = R() * N;
+      for (const v of ws) {
+        const W0 = v * m, t = tones[(R() * tones.length) | 0], q = [];
+        const j = () => (R() - 0.5) * 5;
+        // an uneven quadrilateral with cut corners
+        q.push([x + 2 + R() * 6, y + 2 + R() * 3], [x + W0 - 2 - R() * 6, y + 2 + R() * 3], [x + W0 - 1.5, y + 5 + R() * 7], [x + W0 - 1.5 + j() * 0.3, y + h - 5 - R() * 7], [x + W0 - 3 - R() * 8, y + h - 1.5], [x + 3 + R() * 8, y + h - 1.5], [x + 1.5, y + h - 5 - R() * 7], [x + 1.5, y + 5 + R() * 6]);
+        const lines = 2 + ((R() * 3) | 0), seeds = []; for (let k = 0; k < lines * 3; k++) seeds.push(R());
+        wrap9(ctx, N, () => {
+          ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]); for (let k = 1; k < q.length; k++) ctx.lineTo(q[k][0], q[k][1]); ctx.closePath();
+          ctx.fillStyle = t; ctx.fill();
+          ctx.save(); ctx.clip();
+          const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, 'rgba(255,250,236,0.26)'); g.addColorStop(0.3, 'rgba(255,250,236,0.05)'); g.addColorStop(1, 'rgba(20,18,12,0.30)');
+          ctx.fillStyle = g; ctx.fillRect(x, y, W0, h);
+          for (let k = 0; k < lines; k++) { ctx.strokeStyle = 'rgba(50,46,38,0.22)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + W0 * seeds[k * 3], y); ctx.lineTo(x + W0 * seeds[k * 3 + 1], y + h * (0.4 + 0.6 * seeds[k * 3 + 2])); ctx.stroke(); }
+          ctx.restore();
+        });
+        x += W0;
+      }
+      y += h;
+    }
+    for (let i = 0; i < 26; i++) { const x = R() * N, yy = R() * N, r = 8 + R() * 26, c = R() < 0.55 ? 'rgba(84,92,58,0.20)' : 'rgba(214,210,196,0.16)'; wrap9(ctx, N, () => blob(x, yy, r, c)); }
+    commit(GROUND.MASONRY, 0.20, 0.20, 0.10, 580);
+  }
+
   cv.width = cv.height = 1;
   return { size: N, layers: L, data, avg, bandAvg };
+}
+
+/**
+ * Slopes of a rippled water surface that repeats without a seam: n × n texels, x slope in red, z slope in green (128 = level).
+ * Fifty small waves of random length and direction, so no pattern shows.
+ */
+export function buildRipples(n = 128) {
+  const sx = new Float32Array(n * n), sz = new Float32Array(n * n), T = new Float32Array(n);
+  let seed = 20461;
+  const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  for (let w = 0; w < 50; w++) {
+    const k = 3 + 27 * rnd(), a = rnd() * 2 * Math.PI, kx = Math.round(k * Math.cos(a)), kz = Math.round(k * Math.sin(a)), l = Math.sqrt(kx * kx + kz * kz);
+    if (l < 1.5) continue;
+    const ph = rnd() * 2 * Math.PI, g = 1 / Math.pow(l, 0.3), gx = g * kx / l, gz = g * kz / l;
+    for (let i = 0; i < n; i++) T[i] = Math.cos(2 * Math.PI * i / n + ph);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const v = T[(((kx * i + kz * j) % n) + n) % n], q = j * n + i; sx[q] += v * gx; sz[q] += v * gz; }
+  }
+  let e = 0;
+  for (let q = 0; q < n * n; q++) e += sx[q] * sx[q] + sz[q] * sz[q];
+  const f = 45 / Math.sqrt(e / (2 * n * n)), data = new Uint8Array(n * n * 4), byte = (v) => Math.max(0, Math.min(255, Math.round(128 + v * f)));
+  for (let q = 0; q < n * n; q++) { data[q * 4] = byte(sx[q]); data[q * 4 + 1] = byte(sz[q]); data[q * 4 + 2] = 255; data[q * 4 + 3] = 255; }
+  return { data, size: n };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -357,6 +357,45 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   }
 }
 
+/**
+ * Where the line a → b (world coordinates) bends on the surface: its parameters 0 … 1, ascending, from the point where it
+ * enters the cell to the point where it leaves it, both included; between two of them the surface under it is straight.
+ * null when it misses the cell.
+ */
+export function footLine(lat, ax, az, bx, bz) {
+  const n = lat.n, u0 = (ax - lat.x0) * lat.ix, v0 = (az - lat.z0) * lat.iz, du = (bx - ax) * lat.ix, dv = (bz - az) * lat.iz;
+  let ta = 0, tb = 1;
+  for (let a = 0; a < 2; a++) {
+    const f0 = a ? v0 : u0, df = a ? dv : du;
+    if (Math.abs(df) < 1e-12) { if (f0 < -1e-3 || f0 > n + 1e-3) return null; continue; }
+    let t0 = (-1e-3 - f0) / df, t1 = (n + 1e-3 - f0) / df;
+    if (t0 > t1) { const t = t0; t0 = t1; t1 = t; }
+    if (t0 > ta) ta = t0;
+    if (t1 < tb) tb = t1;
+  }
+  if (tb - ta < 1e-9) return null;
+  const len = Math.sqrt(du * du + dv * dv), te = len > 0 ? EPS / len : 1, T = [];
+  for (let a = 0; a < 3; a++) {
+    const f0 = a === 0 ? u0 : a === 1 ? v0 : u0 - v0, df = a === 0 ? du : a === 1 ? dv : du - dv;
+    if (Math.abs(df) < 1e-12) continue;
+    const fa = f0 + df * ta, fb = f0 + df * tb, lo = Math.min(fa, fb), hi = Math.max(fa, fb);
+    for (let c = Math.ceil(lo + EPS); c <= Math.floor(hi - EPS); c++) { const t = (c - f0) / df; if (t > ta + te && t < tb - te) T.push(t); }
+  }
+  T.sort((p, q) => p - q); T.push(tb);
+  const out = [ta];
+  let tp = ta, key = -1;
+  for (const t of T) {
+    if (t - tp < te) continue;
+    const tm = (tp + t) / 2;
+    locate(lat.lv, n, u0 + du * tm, v0 + dv * tm);
+    const k = (BJ * n + BI) * 2 + (BUP ? 1 : 0);
+    if (k !== key) { if (key >= 0) out.push(tp); key = k; }
+    tp = t;
+  }
+  out.push(tb);
+  return out;
+}
+
 // vertex cache of emitGround(): (surface slot, node) → output vertex
 let NODEV = new Int32Array(0);
 const SLOTS = 24;

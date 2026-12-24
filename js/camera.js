@@ -1,5 +1,7 @@
 // Third-person follow camera: orbits behind/above the player, avoids clipping into buildings and stays above the
 // terrain: the boom is lifted over the ground between the camera and the player (and shortened where that is not enough).
+// Over a river or a moat the ground counts as going on at the height of the bank, so the camera never dips into the channel;
+// a bridge carries it like the ground when the player stands on it, and keeps it below when he walks underneath.
 // Angles: yaw = compass direction the camera looks (0 = north / -z, +π/2 = east / +x),
 //         pitch = downward tilt in radians (positive looks down, negative looks up).
 const PITCH_MIN = -0.62, PITCH_MAX = 1.25;
@@ -15,6 +17,9 @@ const NEAR_CLEAR = 0.5;       // clearance needed around the camera for NEAR_FAR
 const HIDE_AT = 0.75, FADE_AT = 1.25;   // boom lengths: avatar hidden below / fully opaque above
 const RAISE = 0.42;           // extra camera height when the boom is squeezed (look over the head)
 const TERRAIN_CLEAR = 0.3;    // clearance kept between the boom and the ground along its whole run
+const SIDE = 0.45;             // … and it is kept above the ground this far to its left and right, too
+const ROOF_CLEAR = 0.3;       // clearance kept below a bridge overhead
+const RAMP = 0.25;            // a bridge the player walks down may rise this steeply behind him and still be the floor, not a roof
 const LIFT_MAX = 2.2;         // the camera is lifted over rising ground by at most this; beyond it the boom shortens
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
@@ -52,7 +57,8 @@ export class FollowCamera {
 
   /**
    * Longest boom length ≤ want whose whole run from the pivot keeps PROBE_R clearance from buildings
-   * (world.isBlocked probes). Returns 0 when there is no room at all: the view then becomes first-person.
+   * (world.isBlocked probes) and passes below a bridge the player walks under. Returns 0 when there is no room at all: the
+   * view then becomes first-person.
    */
   _limit(want) {
     const w = this.G.world;
@@ -63,22 +69,24 @@ export class FollowCamera {
     if (hl < 0.05) return want;
     const N = Math.max(2, Math.ceil(hl / PROBE_STEP));
     let free = 0, hit = -1;
+    const floor = this._py - PIVOT_H, sp = Math.sin(this.pitch);
+    const shut = (x, z, t) => w.isBlocked(x, z, PROBE_R, false, floor) || (w.roofY && w.roofY(x, z, floor + t * RAMP) < this._py + sp * t + ROOF_CLEAR);
     try {
       // the pivot trails the player slightly; if that lag put it against a wall, use the player's own spot
-      if (w.isBlocked(this._px, this._pz, PROBE_R)) {
+      if (w.isBlocked(this._px, this._pz, PROBE_R, false, floor)) {
         const p = this.G.player;
-        if (!p || w.isBlocked(p.pos.x, p.pos.z, PROBE_R)) return 0;
+        if (!p || w.isBlocked(p.pos.x, p.pos.z, PROBE_R, false, floor)) return 0;
         this._px = p.pos.x; this._pz = p.pos.z;
       }
       for (let i = 1; i <= N; i++) {
         const t = want * i / N;
-        if (w.isBlocked(this._px + hx * t, this._pz + hz * t, PROBE_R)) { hit = t; break; }
+        if (shut(this._px + hx * t, this._pz + hz * t, t)) { hit = t; break; }
         free = t;
       }
       if (hit < 0) return want;
       for (let i = 0; i < 5; i++) {
         const m = (free + hit) * 0.5;
-        if (w.isBlocked(this._px + hx * m, this._pz + hz * m, PROBE_R)) hit = m; else free = m;
+        if (shut(this._px + hx * m, this._pz + hz * m, m)) hit = m; else free = m;
       }
     } catch (e) { return want; }
     return free;                 // a probed, free position
@@ -90,13 +98,16 @@ export class FollowCamera {
    */
   _over(dx, dz, d) {
     const w = this.G.world;
-    if (!w || typeof w.terrainY !== 'function') return this._py - PIVOT_H + CAM_MIN_Y;
+    if (!w || typeof w.floorY !== 'function') return this._py - PIVOT_H + CAM_MIN_Y;
+    const floor = this._py - PIVOT_H;
     let need = -Infinity;
     try {
       // (a sample every third of a metre: with TERRAIN_CLEAR, no crest between two samples reaches the line on slopes up to 180 %)
       const n = Math.max(2, Math.min(48, Math.ceil(d * 3)));
       for (let i = 1; i <= n; i++) {
-        const f = i / n, g = w.terrainY(this._px - dx * d * f, this._pz - dz * d * f) + (i === n ? CAM_MIN_Y : TERRAIN_CLEAR);
+        const f = i / n, x = this._px - dx * d * f, z = this._pz - dz * d * f, up = floor + d * f * RAMP;
+        let g = w.floorY(x, z, up) + (i === n ? CAM_MIN_Y : TERRAIN_CLEAR);
+        if (i === n) for (let s = -SIDE; s < 1; s += 2 * SIDE) g = Math.max(g, w.floorY(x - dz * s, z + dx * s, up) + CAM_MIN_Y / 2);
         // the line pivot → camera passes at pivot + f · (camera − pivot) over this sample
         const y = this._py + (g - this._py) / f;
         if (y > need) need = y;
@@ -109,7 +120,7 @@ export class FollowCamera {
   _nearFor(x, z) {
     const w = this.G.world;
     if (!w || typeof w.isBlocked !== 'function') return NEAR_FAR;
-    try { return w.isBlocked(x, z, NEAR_CLEAR) ? NEAR_TIGHT : NEAR_FAR; } catch (e) { return NEAR_FAR; }
+    try { return w.isBlocked(x, z, NEAR_CLEAR, false, this._py - PIVOT_H) ? NEAR_TIGHT : NEAR_FAR; } catch (e) { return NEAR_FAR; }
   }
 
   _apply() {

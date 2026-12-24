@@ -2,17 +2,26 @@
 //   ground (the cell's height surface + land-use surfaces, green areas)   1 draw call
 //   roads / markings / sidewalks / rails / paving                         1 draw call
 //   buildings (walls + roofs)                                             1 draw call
-//   water surface                                                         0–1 draw call
-//   elevated expressway decks                                             0–1 draw call
+//   water surface, and the opening of the ground above it                 0–2 draw calls
+//   bank walls and slopes, railings, bridges, elevated expressway decks   0–1 draw call
 // Surfaces are textured from two procedural layer stacks (js/textures.js): every ground vertex carries a surface code
 // (`mt`) and every building vertex a facade code; the vertex colour is a tint on top of the texture.
 // Relief: cell.lat (js/lattice.js) is the ground. Every flat layer is built as on a level plain and then laid on that
 // surface by js/drape.js; buildings and viaducts are rigid and stand on it.
 // All vertex data is local to the cell centre in x / z (cell.group sits at the centre, at y = 0) and absolute in y.
+//
+// Openings. Water lies below the ground, so the ground has to be open above it. Nothing is cut out of the ground's
+// triangles for that. The order of drawing does it: first everything that is not a flat ground layer (what lies inside
+// the opening — bank walls, the water — and all that stands around), then the outline of the opening as an unseen lid on
+// the ground's surface (ORDER_LID: no colour, only depth), and last the ground and the layers on it, which stay hidden
+// wherever the lid is in front of them. cell.opening = { lid: outlines, surf, quads } says what is open and what water
+// lies in it; faces that belong inside go into the 'elevated' mesh, in absolute heights. Any other opening of the ground
+// (stairs, an underpass, a cutting) works the same way: its outline into the lid, its walls and floor into that mesh.
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
-import { drape, emitGround, makeCover } from './drape.js?v=4';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures } from './textures.js?v=4';
+import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=4';
+import { FACE, deckAt, RIVER, STILL, SEA, POOL, LINEW } from './water.js?v=4';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures, buildRipples } from './textures.js?v=4';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
 // below, which reason about real buildings and real lane widths, stay right if the layout is ever compressed.
@@ -228,7 +237,8 @@ class GB {
     this.f = withFuv ? new Float32Array(cap * 3) : null;
     this.m = withFuv ? null : new Uint8Array(cap);
     this.t = withFuv ? null : new Int16Array(cap * 2);
-    this.r = withFuv ? null : new Uint8Array(cap);   // layer rank (written by drape(), see LAYER_BIAS)
+    this.r = withFuv ? null : new Uint8Array(cap);   // layer rank (written by drape(), see LAYER_BIAS) …
+    this.rk = 0;      // … or by v() for layers that lie on a bridge deck
     this.mt = 0;      // current surface code, written by v()
     this.av = null;   // untextured fallback: average colour of the current surface (linear 0..1)
     this.i = new Uint32Array(this.icap);
@@ -255,7 +265,7 @@ class GB {
     const av = this.av;
     if (av) { r *= av[0]; g *= av[1]; b *= av[2]; }
     this.c[k] = r; this.c[k + 1] = g; this.c[k + 2] = b;
-    if (this.m) this.m[this.nv] = this.mt;
+    if (this.m) { this.m[this.nv] = this.mt; this.r[this.nv] = this.rk; }
     return this.nv++;
   }
   // along-way texture coordinates (in repeats) of vertex i
@@ -309,14 +319,14 @@ class GB {
 // Surfaces and colours. Colours are linear-space bytes for normalised Uint8 vertex colours.
 // A ground surface is an [r, g, b] tint with two extra fields: .mt = surface code for the shader, .av = layer average
 // (only without textures). The tint is wanted colour ÷ texture average, so the textured result averages to the wanted
-// colour; codes < 32 are world-anchored layers, 32 + layer are laid along the way, 40 = pavers with a tactile strip.
+// colour; codes < 32 are world-anchored layers, 64 + layer are laid along the way, 40 = pavers with a tactile strip.
 // ---------------------------------------------------------------------------------------------
 const _c = new THREE.Color();
 function col(hex) { _c.set(hex); return [Math.round(_c.r * 255), Math.round(_c.g * 255), Math.round(_c.b * 255)]; }
 let TEXTURED = false;
-const ALIGNED = 32, MT_TACTILE = 40;
+const ALIGNED = 64, MT_TACTILE = 40;
 const C = {};
-let LU_COL = [], GREEN_COL = {};
+let LU_COL = [], GREEN_COL = {}, RAIL_COL = [];
 function setupSurfaces(avg, bandAvg) {
   const S = (mt, hex, av) => {
     _c.set(hex);
@@ -341,11 +351,14 @@ function setupSurfaces(avg, bandAvg) {
     platform: W(G.CONCRETE, 0xb4b3ae), bridgeArea: W(G.CONCRETE, 0x8f9194), pierArea: W(G.CONCRETE, 0x9c8669), bank: W(G.CONCRETE, 0x8b8c8a),
     deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
     park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x5b9450), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
+    revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
+    bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
     luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183),
   });
   LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking];
   GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
+  RAIL_COL = [0x9fa8a4, 0xd9dbd6, 0x7e9186, 0x6d5c4b, 0x8c9498, 0xb9bdb6, 0x5e6f69].map((h) => W(G.CONCRETE, h));
 }
 const ROOF_BOTTOM = col(0x8a8c8f);
 
@@ -433,12 +446,12 @@ function patchGround(mat, tex) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float tm = floor(vMt + 0.5);
-          float tl = tm < 31.5 ? tm : (tm > 39.5 ? ${GROUND.PAVER}.0 : tm - 32.0);
+          float tl = tm < 31.5 ? tm : (tm < 63.5 ? ${GROUND.PAVER}.0 : tm - ${ALIGNED}.0);
           vec2 tdx = dFdx(vTuv), tdy = dFdy(vTuv);
           // the strip layer holds four bands: keep its mip level low enough that they do not bleed into each other
           float tlim = abs(tl - ${GROUND.STRIP}.0) < 0.5 ? 0.012 : 1000.0;
           vec4 tx = textureGrad(twGround, vec3(vTuv, tl), clamp(tdx, -tlim, tlim), clamp(tdy, -tlim, tlim));
-          if (tm > 39.5) {
+          if (tm > 39.5 && tm < 40.5) {
             // tactile paving strip (30 cm) along the pavement; vTuv.y = distance from the strip centre in paver repeats
             float td = vTuv.y * ${GROUND_PERIOD[GROUND.PAVER].toFixed(2)};
             float ta = max(fwidth(td), 0.0005);
@@ -538,15 +551,60 @@ function patchBuildingBasic(mat) {
   mat.customProgramCacheKey = () => 'tw-building-basic';
 }
 
-/** Create the shared textures and materials once. `renderer` is used to detect WebGL2 / stencil support. */
+// Water: murky green to blue by kind (vertex colours), a sky reflection that grows towards the horizon and, below the angle
+// at which the opposite bank stands (attribute lr: 50 × its tangent), the dark image of that bank instead of the sky.
+function patchWater(mat) {
+  const R = buildRipples(), tex = new THREE.DataTexture(R.data, R.size, R.size);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = waterTime; sh.uniforms.uRip = { value: tex };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float lr;\nvarying vec2 vWp;\nvarying float vHz;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = position.xz + mod(vec2(modelMatrix[3].x, modelMatrix[3].z), 64.0);\nvHz = lr * 0.02;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform sampler2D uRip;\nvarying vec2 vWp;\nvarying float vHz;')
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        vec2 rp = vWp * 0.015625;
+        vec2 rip = texture2D(uRip, rp * 9.0 + uTime * vec2(0.019, 0.012)).xy + texture2D(uRip, vec2(rp.x * 7.0 + rp.y * 16.0, rp.y * 7.0 - rp.x * 16.0) - uTime * vec2(0.031, -0.017)).xy - 1.0039;
+        normal = normalize(normal + (viewMatrix * vec4(rip.x, 0.0, rip.y, 0.0)).xyz * 0.11);`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb *= 0.93 + 0.28 * (texture2D(uRip, vWp * 0.03125 + uTime * 0.002).x - 0.5);`)
+      .replace('#include <opaque_fragment>', `
+        {
+          vec3 wv = normalize(vViewPosition);
+          vec3 wr = inverseTransformDirection(reflect(-wv, normal), viewMatrix);
+          float wf = 0.03 + 0.9 * pow(1.0 - clamp(dot(wv, normal), 0.0, 1.0), 4.0);
+          float wu = max(wr.y, 0.0), wt = wu / max(length(wr.xz), 0.001);
+          vec3 ws = mix(mix(vec3(0.60, 0.73, 0.83), vec3(0.16, 0.43, 0.82), smoothstep(0.0, 0.4, wu)), vec3(0.03, 0.19, 0.62), smoothstep(0.4, 1.0, wu));
+          vec3 wb = vec3(0.085, 0.095, 0.075);
+          outgoingLight = mix(outgoingLight, mix(wb, ws, smoothstep(vHz * 0.75, vHz * 1.25 + 0.015, wt)), wf);
+        }
+        #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => 'tw-water';
+}
+// The lid of an opening lies on the ground, but the depth it writes is that of the point where the same view ray is still
+// 7 cm above the ground: in front of every layer that could reach over the opening's edge there (paint at most 62 mm), behind
+// what stands higher, from every distance and angle. On the screen it stays where it is.
+const LID_UP = 0.07;
+function patchLid(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        {
+          float up = cameraPosition.y - (modelMatrix * vec4(transformed, 1.0)).y;
+          float k = clamp(${LID_UP} / max(up, 0.02), 0.0, 0.5);
+          vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1.0 - k), 1.0);
+          gl_Position.z = q.z / q.w * gl_Position.w - 30.0 * 2.4e-7 * gl_Position.w;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'tw-lid';
+}
+
+/** Create the shared textures and materials once. `renderer` is used to detect WebGL2 support. */
 export function initMeshers(renderer) {
   if (M) return M;
-  let webgl2 = true, stencil = true;
-  try {
-    webgl2 = !!renderer.capabilities.isWebGL2;
-    const attrs = renderer.getContext().getContextAttributes();
-    stencil = !!(attrs && attrs.stencil);
-  } catch (e) { stencil = false; }
+  let webgl2 = true;
+  try { webgl2 = !!renderer.capabilities.isWebGL2; } catch (e) { /* keep */ }
   TEXTURED = webgl2;
   const gt = buildGroundTextures();
   setupSurfaces(gt.avg, gt.bandAvg);
@@ -561,38 +619,13 @@ export function initMeshers(renderer) {
     facadeTex.wrapT = THREE.ClampToEdgeWrapping; // storeys are stacked in the shader: no bleeding between a tile's top and bottom
     patchGround(flat, groundTex); patchGround(elevated, groundTex); patchGround(ground, groundTex);
     patchBuilding(building, facadeTex);
-  } else { patchBuildingBasic(building); patchLayers(flat, 'tw-layers'); patchLayers(ground, 'tw-layers'); }
-  if (stencil) {
-    ground.stencilWrite = true; ground.stencilFunc = THREE.NotEqualStencilFunc; ground.stencilRef = 1;
-    ground.stencilFail = ground.stencilZFail = ground.stencilZPass = THREE.KeepStencilOp;
-  }
-  const mkMask = (ref) => {
-    const mm = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false });
-    mm.stencilWrite = true; mm.stencilFunc = THREE.AlwaysStencilFunc; mm.stencilRef = ref;
-    mm.stencilFail = mm.stencilZFail = mm.stencilZPass = THREE.ReplaceStencilOp;
-    return mm;
-  };
-  const water = new THREE.MeshPhongMaterial({ color: 0x3f7f9f, specular: 0x9fb6c4, shininess: 90 });
-  water.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = waterTime;
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float lr;\nvarying vec2 vWp;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = position.xz + mod(vec2(modelMatrix[3].x, modelMatrix[3].z), 64.0);')
-      .replace('#include <project_vertex>', LAYER_BIAS);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec2 vWp;')
-      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-        vec2 wq = vWp * 0.09817477;
-        vec2 rip = vec2(
-          sin(wq.x * 9.0 + uTime * 1.3) + 0.7 * sin(wq.y * 14.0 - uTime * 0.9 + wq.x * 5.0) + 0.45 * sin((wq.x + wq.y) * 31.0 + uTime * 2.1),
-          cos(wq.y * 11.0 + uTime * 1.1) + 0.7 * sin(wq.x * 12.0 + uTime * 0.7 - wq.y * 7.0) + 0.45 * cos((wq.x - wq.y) * 27.0 - uTime * 1.7));
-        normal = normalize(normal + (viewMatrix * vec4(rip.x, 0.0, rip.y, 0.0)).xyz * 0.045);`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        diffuseColor.rgb *= 0.9 + 0.1 * sin(vWp.x * 0.19634954 + uTime * 0.25) * cos(vWp.y * 0.29452431 - uTime * 0.2);`);
-  };
-  water.customProgramCacheKey = () => 'tw-water';
+  } else { patchBuildingBasic(building); patchLayers(flat, 'tw-layers'); patchLayers(ground, 'tw-layers'); patchLayers(elevated, 'tw-layers'); }
+  const water = new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x30363c, shininess: 120 });
+  patchWater(water);
+  const lid = new THREE.MeshBasicMaterial({ colorWrite: false, fog: false });
+  patchLid(lid);
 
-  M = { flat, elevated, ground, mask: mkMask(1), maskHole: mkMask(0), water, building, groundTex, facadeTex, stencil, low: null, textured: TEXTURED };
+  M = { flat, elevated, ground, water, lid, building, groundTex, facadeTex, low: null, textured: TEXTURED };
   applyQuality();
   return M;
 }
@@ -644,11 +677,16 @@ function prep(pts, n, ox, oz) {
     pnx = nx; pnz = nz;
   }
 }
+// Heights of the deck the way being built lies on, one per vertex (null: the level plain that drape() lays on the ground):
+// every height below is then measured from it, and layers get their rank here.
+let DECK = null;
 // up-facing mitred ribbon between lateral offsets o0 < o1 (positive = left of travel direction)
 // For surfaces laid along the way: per = metres per repeat, v0 / v1 = texture v at o0 / o1.
 function ribbon(g, n, o0, o1, y, c, ys, yoff, per, v0, v1) {
   const base = g.nv, r = c[0], gg = c[1], b = c[2];
   g.use(c);
+  if (DECK) { ys = DECK; yoff = y; }
+  g.rk = ys ? layerRank(yoff) : 0;
   let u0 = 0;
   if (per) { u0 = (UBASE / per) % 1; if (u0 < 0) u0 += 1; }
   for (let i = 0; i < n; i++) {
@@ -658,6 +696,7 @@ function ribbon(g, n, o0, o1, y, c, ys, yoff, per, v0, v1) {
     if (per) { const u = u0 + CUM[i] / per; g.uv(a, u, v0); g.uv(a1, u, v1); }
   }
   for (let i = 0; i < n - 1; i++) { const k = base + i * 2; g.tri(k + 1, k, k + 2); g.tri(k + 1, k + 2, k + 3); }
+  g.rk = 0;
 }
 function ribbonDown(g, n, o0, o1, c, ys, yoff) {
   const base = g.nv, r = c[0], gg = c[1], b = c[2];
@@ -673,6 +712,7 @@ function ribbonDown(g, n, o0, o1, c, ys, yoff) {
 function wallStrip(g, n, o, y0, y1, s, c, ys, yo0, yo1) {
   const base = g.nv, r = c[0], gg = c[1], b = c[2];
   g.use(c);
+  if (DECK && !ys) { ys = DECK; yo0 = y0; yo1 = y1; }
   for (let i = 0; i < n; i++) {
     const x = LP[i * 2] + MXS[i] * o, z = LP[i * 2 + 1] + MZS[i] * o;
     const ml = Math.sqrt(MXS[i] * MXS[i] + MZS[i] * MZS[i]) || 1, nx = s * MXS[i] / ml, nz = s * MZS[i] / ml;
@@ -688,6 +728,8 @@ function wallStrip(g, n, o, y0, y1, s, c, ys, yo0, yo1) {
 function paint(g, n, off, width, dash, gap, y, c, jx, ox, oz, ys, yoff) {
   const r = c[0], gg = c[1], b = c[2], period = dash + gap, hwid = width / 2;
   g.use(c);
+  if (DECK) { ys = DECK; yoff = y; }
+  g.rk = ys ? layerRank(yoff) : 0;
   let s = gap > 0 ? period * 0.25 : 0; // arc position of the next dash start, relative to current segment start
   for (let i = 0; i < n - 1; i++) {
     const ax = LP[i * 2], az = LP[i * 2 + 1], dx = LP[i * 2 + 2] - ax, dz = LP[i * 2 + 3] - az, L = Math.sqrt(dx * dx + dz * dz);
@@ -713,6 +755,7 @@ function paint(g, n, off, width, dash, gap, y, c, jx, ox, oz, ys, yoff) {
     }
     s -= L;
   }
+  g.rk = 0;
 }
 function pointInRingAbs(r, x, z) {
   let inside = false;
@@ -745,6 +788,68 @@ function fillPoly(g, ring, holes, ox, oz, y, c, down) {
     if ((s < 0) !== !!down) g.tri(base + a, base + bb, base + cc); else g.tri(base + a, base + cc, base + bb);
   }
   return tris.length;
+}
+
+// Outline of an opening or of the water in it: ear clipping, and where the result does not cover the outline's area
+// (islands joined to it by seams can leave it touching itself) trapezoids between its corners' levels instead. Water must
+// have no holes: there is nothing underneath. put(x, z, y) writes a vertex; ys = height at every corner (null: 0).
+function fillOutline(g, ring, ys, ox, oz, put) {
+  const n = ring.length >> 1;
+  TS.length = 0;
+  let area = 0;
+  for (let i = 0; i < n; i++) TS.push(ring[i * 2] - ox, ring[i * 2 + 1] - oz);
+  for (let i = 0, j = n - 1; i < n; j = i++) area += TS[j * 2] * TS[i * 2 + 1] - TS[i * 2] * TS[j * 2 + 1];
+  const tris = triangulate(TS, null);
+  let sum = 0;
+  for (let i = 0; i < tris.length; i += 3) {
+    const a = tris[i] * 2, b = tris[i + 1] * 2, c = tris[i + 2] * 2;
+    sum += Math.abs((TS[b] - TS[a]) * (TS[c + 1] - TS[a + 1]) - (TS[c] - TS[a]) * (TS[b + 1] - TS[a + 1]));
+  }
+  area = Math.abs(area);
+  if (Math.abs(sum - area) <= 0.5 + 0.002 * area) {
+    const base = g.nv;
+    for (let i = 0; i < n; i++) put(TS[i * 2], TS[i * 2 + 1], ys ? ys[i] : 0);
+    for (let i = 0; i < tris.length; i += 3) {
+      const a = tris[i], b = tris[i + 1], c = tris[i + 2];
+      const s = (TS[b * 2] - TS[a * 2]) * (TS[c * 2 + 1] - TS[a * 2 + 1]) - (TS[c * 2] - TS[a * 2]) * (TS[b * 2 + 1] - TS[a * 2 + 1]);
+      if (s < 0) g.tri(base + a, base + b, base + c); else g.tri(base + a, base + c, base + b);
+    }
+    return;
+  }
+  const P = TS.slice(), zs = [];
+  for (let i = 0; i < n; i++) zs.push(P[i * 2 + 1]);
+  zs.sort((a, b) => a - b);
+  for (let q = 0; q + 1 < n; q++) {
+    const z0 = zs[q], z1 = zs[q + 1];
+    if (z1 - z0 < 1e-4) continue;
+    const zm = (z0 + z1) / 2, X = [], pad = 0.005;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const za = P[j * 2 + 1], zb = P[i * 2 + 1];
+      if ((za > zm) === (zb > zm)) continue;
+      const at = (z) => (z - za) / (zb - za), xa = P[j * 2], xb = P[i * 2], ya = ys ? ys[j] : 0, yb = ys ? ys[i] : 0;
+      X.push([xa + (xb - xa) * at(zm), xa + (xb - xa) * at(z0), xa + (xb - xa) * at(z1), ya + (yb - ya) * at(z0), ya + (yb - ya) * at(z1)]);
+    }
+    X.sort((a, b) => a[0] - b[0]);
+    for (let k = 0; k + 1 < X.length; k += 2) {
+      const a = X[k], b = X[k + 1], v0 = put(a[1], z0 - pad, a[3]), v1 = put(a[2], z1 + pad, a[4]), v2 = put(b[2], z1 + pad, b[4]), v3 = put(b[1], z0 - pad, b[3]);
+      g.quad(v0, v1, v2, v3);
+    }
+  }
+}
+// convex outline [x, z, …] with a height at every corner, kept to a rectangle
+function clipRect(ring, ys, x0, z0, x1, z1) {
+  let P = [];
+  for (let i = 0; i < ring.length >> 1; i++) P.push([ring[i * 2], ring[i * 2 + 1], ys[i]]);
+  for (let e = 0; e < 4 && P.length; e++) {
+    const ax = e & 1, lim = [x0, z0, x1, z1][e], sg = e < 2 ? 1 : -1, Q = [];
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const a = (P[j][ax] - lim) * sg, b = (P[i][ax] - lim) * sg;
+      if ((a >= 0) !== (b >= 0)) { const f = a / (a - b), v = [0, 1, 2].map((k) => P[j][k] + (P[i][k] - P[j][k]) * f); v[ax] = lim; Q.push(v); }
+      if (b >= 0) Q.push(P[i]);
+    }
+    P = Q;
+  }
+  return P.length > 2 ? P : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -973,6 +1078,18 @@ function inArea(cell, pts, n) {
 }
 function buildRoad(g, ge, rd, cell) {
   if (rd.tunnel) return;
+  if (rd.parts) {                                          // partly a bridge: each part where it lies
+    for (const p of rd.parts) {
+      if (!p.ey) { p.len = rd.len; buildRoad(g, ge, p, cell); continue; }
+      if (!ge) continue;
+      const whole = Object.assign({}, p, { parts: null, len: rd.len });
+      DECK = p.ey;
+      buildRoad(ge, null, whole, cell);
+      DECK = null;
+      buildSpan(ge, p, cell);
+    }
+    return;
+  }
   const n = rd.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = rd.width / 2, jx = cell.junctionBoxes;
   if (n < 2) return;
   prep(rd.pts, n, ox, oz);
@@ -1006,7 +1123,6 @@ function buildRoad(g, ge, rd, cell) {
       } else if (sub === 'cycleway') c = C.cycle;
       ribbon(g, n, -hw, hw, Y_PATH, c);
     }
-    if (rd.bridge && cell.water.length && sub !== 'platform' && sub !== 'pier') buildParapets(g, rd, cell, n, hw);
     return;
   }
   const y = ROAD_Y[cls] || 0.03;
@@ -1035,7 +1151,6 @@ function buildRoad(g, ge, rd, cell) {
       paint(g, n, -o, 0.14, 5, 5, Y_MARK, C.white, jx, ox, oz);
     }
   }
-  if (rd.bridge && cell.water.length) buildParapets(g, rd, cell, n, hw);
 }
 // distance from an absolute point to the nearest ground-level way of the cell other than `self`, measured to the outer
 // edge of its corridor (≤ 0 = on it). Only the straight flanks count (no end caps), so ways joined end to end do not see
@@ -1062,37 +1177,319 @@ function wayClearance(cell, self, x, z, vehOnly, pad) {
   }
   return best;
 }
-// parapets where a bridge crosses open water: only on sides that really are the outer edge of the crossing
-// (not towards the median of a divided road, a parallel carriageway or a footway carried by the same bridge)
-function buildParapets(g, rd, cell, n, hw) {
-  const ox = cell.ox, oz = cell.oz, edge = hw + (rd.sidewalk || 0) + 0.1, c = C.deckSide, ct = C.deck;
-  for (let s = 1; s >= -1; s -= 2) {
-    if (rd.swSide === 1 && s < 0) continue; // half of a divided road: its right-hand side is the median
-    const e = rd.swSide === 1 || rd.cls === 'path' ? hw + (s > 0 ? (rd.sidewalk || 0) : 0) + 0.1 : edge;
-    for (let i = 0; i < n - 1; i++) {
-      const ax = LP[i * 2], az = LP[i * 2 + 1], dx = LP[i * 2 + 2] - ax, dz = LP[i * 2 + 3] - az, L = Math.sqrt(dx * dx + dz * dz);
-      if (L < 0.5) continue;
-      const nx = dz / L * s, nz = -dx / L * s, parts = Math.max(1, Math.ceil(L / 6));
-      for (let q = 0; q < parts; q++) {
-        const t0 = q / parts, t1 = (q + 1) / parts, tm = (t0 + t1) / 2;
-        const mx = ax + dx * tm + nx * e + ox, mz = az + dz * tm + nz * e + oz;
-        if (!inAnyRing(cell.water, mx, mz)) continue;
-        // something else continues outside this edge (twin carriageway, side footway): the parapet belongs to its far side
-        if (wayClearance(cell, rd, mx, mz, false, 0) < 0.4 || wayClearance(cell, rd, mx + nx * 3, mz + nz * 3, false, 0) < 0.4 || wayClearance(cell, rd, mx + nx * 6, mz + nz * 6, false, 0) < 0.4) continue;
-        const x0 = ax + dx * t0 + nx * e, z0 = az + dz * t0 + nz * e, x1 = ax + dx * t1 + nx * e, z1 = az + dz * t1 + nz * e, tx = nx * 0.22, tz = nz * 0.22;
-        // inner face (towards the road), outer face, top
-        g.use(c);
-        let a = g.v(x0, 0, z0, -nx, 0, -nz, c[0], c[1], c[2]), b = g.v(x1, 0, z1, -nx, 0, -nz, c[0], c[1], c[2]);
-        let d = g.v(x0, 1.0, z0, -nx, 0, -nz, c[0], c[1], c[2]), f = g.v(x1, 1.0, z1, -nx, 0, -nz, c[0], c[1], c[2]);
-        if (s > 0) { g.tri(a, b, f); g.tri(a, f, d); } else { g.tri(b, a, d); g.tri(b, d, f); }
-        a = g.v(x0 + tx, -0.7, z0 + tz, nx, 0, nz, c[0], c[1], c[2]); b = g.v(x1 + tx, -0.7, z1 + tz, nx, 0, nz, c[0], c[1], c[2]);
-        d = g.v(x0 + tx, 1.0, z0 + tz, nx, 0, nz, c[0], c[1], c[2]); f = g.v(x1 + tx, 1.0, z1 + tz, nx, 0, nz, c[0], c[1], c[2]);
-        if (s > 0) { g.tri(b, a, d); g.tri(b, d, f); } else { g.tri(a, b, f); g.tri(a, f, d); }
-        g.use(ct);
-        g.flatQuad(x0, z0, x1, z1, x1 + tx, z1 + tz, x0 + tx, z0 + tz, 1.0, ct[0], ct[1], ct[2]);
+// ---------------------------------------------------------------------------------------------
+// Open water: the sheet itself, its banks, railings
+// ---------------------------------------------------------------------------------------------
+// water level at an absolute position of the cell (NaN: no water there)
+function levelUnder(cell, x, z) {
+  const W = cell.water;
+  for (let i = 0; i < W.length; i++) if (pointInRingAbs(W[i], x, z)) return cell.tw.level(cell.waterBody[i], x, z);
+  return NaN;
+}
+// colour of a body of water: the murky olive of a city river, the algae green of a moat, the grey-blue of the bay, the clear
+// green of a reservoir and of a mountain stream
+const WATER_COL = {};
+function waterColour(k) {
+  const c = k.cls === POOL ? 0x58b4cf : k.moat ? 0x47583f : k.cls === SEA ? 0x35505a : k.cls === STILL ? (k.rural && k.area > 60000 ? 0x246254 : 0x465a44)
+    : k.rural ? 0x4f7a76 : k.width > 60 ? 0x445a5c : 0x434f3f;
+  return WATER_COL[c] || (WATER_COL[c] = col(c));
+}
+function buildWater(g, cell) {
+  const O = cell.opening, ox = cell.ox, oz = cell.oz, lat = cell.lat, looks = new Map();
+  const look = (b) => { let k = looks.get(b); if (!k) { k = cell.tw.look(b); k.c = waterColour(k); looks.set(b, k); } return k; };
+  // (kept in lr: 50 × the tangent of the angle at which the far bank is seen from the middle of the water)
+  const put = (k) => (x, z, y) => { g.rk = Math.max(0, Math.min(255, Math.round(50 * (lat.heightAt(x + ox, z + oz) - y) / Math.max(4, k.width * 0.6)))); const i = g.v(x, y, z, 0, 1, 0, k.c[0], k.c[1], k.c[2]); g.rk = 0; return i; };
+  g.use(C.ground); g.av = null;
+  for (const s of O.surf) fillOutline(g, s.ring, s.y, ox, oz, put(look(s.b)));
+  for (const q of O.quads) {
+    const P = clipRect(q.p, q.y, cell.x0, cell.z0, cell.x1, cell.z1), f = put(look(q.b));
+    if (!P) continue;
+    let a2 = 0;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) a2 += P[j][0] * P[i][1] - P[i][0] * P[j][1];
+    const v = P.map((p) => f(p[0] - ox, p[1] - oz, p[2]));
+    for (let i = 1; i + 1 < v.length; i++) if (a2 < 0) g.tri(v[0], v[i], v[i + 1]); else g.tri(v[0], v[i + 1], v[i]);
+  }
+}
+function buildLid(g, cell) {
+  const O = cell.opening, ox = cell.ox, oz = cell.oz, put = (x, z) => g.v(x, 0, z, 0, 1, 0, 0, 0, 0);
+  g.use(C.ground);
+  for (const r of O.lid) fillOutline(g, r, null, ox, oz, put);
+  for (const q of O.quads) { const p = q.p; g.flatQuad(p[0] - ox, p[1] - oz, p[2] - ox, p[3] - oz, p[4] - ox, p[5] - oz, p[6] - ox, p[7] - oz, 0, 0, 0, 0); }
+}
+
+// Profile of a shore piece: its points and every place where the ground beside it bends — position (absolute), height of the
+// ground, water level, length along the shore, and the offset vector towards the land (mitred at corners); BK 1 = a new
+// stretch starts there.
+let BN = 0, BX = new Float64Array(256), BZ = new Float64Array(256), BY = new Float64Array(256), BW = new Float64Array(256), BS = new Float64Array(256), BMX = new Float64Array(256), BMZ = new Float64Array(256), BK = new Uint8Array(256);
+function shoreLine(S, cell) {
+  const lat = cell.lat, P = S.P, N = P.length >> 1, i0 = S.i0;
+  BN = 0;
+  const push = (x, z, w, s, mx, mz, k) => {
+    if (BN === BX.length) {
+      const up = (a) => { const b = new a.constructor(a.length * 2); b.set(a); return b; };
+      BX = up(BX); BZ = up(BZ); BY = up(BY); BW = up(BW); BS = up(BS); BMX = up(BMX); BMZ = up(BMZ); BK = up(BK);
+    }
+    BX[BN] = x; BZ[BN] = z; BY[BN] = lat.heightAt(x, z); BW[BN] = w; BS[BN] = s; BMX[BN] = mx; BMZ[BN] = mz; BK[BN++] = k;
+  };
+  // land normal of the piece k → k + 1
+  const nx = [0, 0, 0], nz = [0, 0, 0];
+  const norm = (k, q) => {
+    nx[q] = nz[q] = 0;
+    if (k < 0 || k + 1 >= N) return 0;
+    const ex = P[k * 2 + 2] - P[k * 2], ez = P[k * 2 + 3] - P[k * 2 + 1], l = Math.sqrt(ex * ex + ez * ez);
+    if (l > 1e-6) { nx[q] = ez / l; nz[q] = -ex / l; }
+    return l;
+  };
+  const mitre = (a, b) => {
+    let mx = nx[a] + nx[b], mz = nz[a] + nz[b];
+    const l = Math.sqrt(mx * mx + mz * mz);
+    if (l < 1e-3) return [nx[b], nz[b]];
+    mx /= l; mz /= l;
+    const f = 1 / Math.max(0.5, mx * nx[b] + mz * nz[b]);
+    return [mx * f, mz * f];
+  };
+  let s = S.s0, joined = false;
+  for (let k = 0; k < i0; k++) s += norm(k, 0);
+  for (let k = i0; k + 1 < i0 + S.n; k++) {
+    norm(k - 1, 0); norm(k + 1, 2);
+    const l = norm(k, 1);
+    if (l < 1e-6) continue;
+    const ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, T = footLine(lat, ax, az, ax + ex, az + ez);
+    if (!T) { joined = false; s += l; continue; }
+    const wa = S.lv[k - i0], wb = S.lv[k - i0 + 1], ma = mitre(0, 1), mb = mitre(2, 1);
+    for (let q = 0; q < T.length; q++) {
+      const t = T[q];
+      if (q === 0 && joined && t === 0) continue;
+      const m = t <= 0 ? ma : t >= 1 ? mb : null;
+      push(ax + ex * t, az + ez * t, wa + (wb - wa) * t, s + l * t, m ? m[0] : nx[1], m ? m[1] : nz[1], q === 0 ? 1 : 0);
+    }
+    joined = T[T.length - 1] >= 1;
+    s += l;
+  }
+}
+const ROWY = new Float64Array(4), ROWF = [[1, 1, 1], [0.93, 0.93, 0.92], [0.56, 0.61, 0.47], [0.5, 0.56, 0.42]];
+const WALLP = 6;   // metres per repeat of the wall textures
+function buildShore(g, S, cell) {
+  shoreLine(S, cell);
+  const ox = cell.ox, oz = cell.oz, F = S.face;
+  if (S.rail) { bankRailing(g, cell); return; }
+  if (F === FACE.CONCRETE || F === FACE.STONE || F === FACE.POOL || F === FACE.WEIR) {
+    const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
+    g.use(c);
+    for (let i = 1; i < BN; i++) {
+      if (BK[i]) continue;
+      const a = i - 1, ex = BX[i] - BX[a], ez = BZ[i] - BZ[a], l = Math.sqrt(ex * ex + ez * ez);
+      if (l < 1e-5) continue;
+      const nx = -ez / l, nz = ex / l, base = g.nv, u0 = Math.floor(BS[a] / WALLP), v0 = Math.ceil(BY[a] / WALLP);
+      for (let e = 0; e < 2; e++) {
+        const k = e ? i : a, w = BW[k], top = Math.max(F === FACE.WEIR ? S.top : BY[k], w + 0.05), h = top - w;
+        ROWY[0] = top; ROWY[1] = w + Math.min(1, h * 0.5); ROWY[2] = w + Math.min(0.3, h * 0.25); ROWY[3] = w - 0.6;
+        for (let q = 0; q < 4; q++) {
+          const f = ROWF[q], v = g.v(BX[k] - ox, ROWY[q], BZ[k] - oz, nx, 0, nz, c[0] * f[0], c[1] * f[1], c[2] * f[2]);
+          if (laid) g.uv(v, BS[k] / WALLP - u0, v0 - ROWY[q] / WALLP);
+        }
       }
+      for (let q = 0; q < 3; q++) { const t0 = base + q, b0 = t0 + 1, t1 = t0 + 4, b1 = t0 + 5; g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
+    }
+    return;
+  }
+  // a natural shore: the ground goes on down into the water
+  const c = F === FACE.SAND ? C.bankSand : F === FACE.GRAVEL ? C.bankGravel : C.bankEarth, room = Math.max(0.5, cell.tw.width(S.b) * 0.22);
+  const reach = (h) => Math.min(room, F === FACE.SAND ? Math.min(9, 7 * h + 1) : F === FACE.GRAVEL ? Math.min(4, 2.2 * h + 0.8) : Math.min(2.5, 1.4 * h + 0.6));
+  g.use(c);
+  for (let i = 1; i < BN; i++) {
+    if (BK[i]) continue;
+    const a = i - 1, ex = BX[i] - BX[a], ez = BZ[i] - BZ[a], l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 1e-5) continue;
+    const base = g.nv, wx = -ez / l, wz = ex / l;
+    for (let e = 0; e < 2; e++) {
+      const k = e ? i : a, w = BW[k], h = Math.max(0.1, BY[k] - w), d = reach(h), q = Math.sqrt(d * d + h * h), ny = d / q, nh = h / q, x = BX[k] - ox, z = BZ[k] - oz;
+      g.v(x, w + h, z, wx * nh, ny, wz * nh, c[0], c[1], c[2]);
+      g.v(x - BMX[k] * d * 0.85, w + h * 0.15, z - BMZ[k] * d * 0.85, wx * nh, ny, wz * nh, c[0] * 0.72, c[1] * 0.72, c[2] * 0.7);
+      g.v(x - BMX[k] * d * 1.25, w - 0.35, z - BMZ[k] * d * 1.25, wx * nh, ny, wz * nh, c[0] * 0.5, c[1] * 0.52, c[2] * 0.46);
+    }
+    for (let q = 0; q < 2; q++) { const t0 = base + q, b0 = t0 + 1, t1 = t0 + 3, b1 = t0 + 4; g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
+  }
+}
+// A straight piece of steel railing between two foot points (local x / z, absolute y); sa, sb: its place along the whole
+// railing, which puts the posts (every 2 m) of successive pieces in one rhythm.
+const POST = 2;
+function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c) {
+  const dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz);
+  if (l < 0.02) return;
+  const ux = dx / l, uz = dz / l, nx = uz, nz = -ux, r = c[0], gg = c[1], b = c[2], dy = (by - ay) / l;
+  g.use(c);
+  const strip = (o, h0, h1, s) => {               // vertical strip at side offset o, seen from side s
+    const x0 = ax + nx * o, z0 = az + nz * o, x1 = bx + nx * o, z1 = bz + nz * o;
+    const p = g.v(x0, ay + h0, z0, nx * s, 0, nz * s, r, gg, b), q = g.v(x1, by + h0, z1, nx * s, 0, nz * s, r, gg, b), u = g.v(x1, by + h1, z1, nx * s, 0, nz * s, r, gg, b), v = g.v(x0, ay + h1, z0, nx * s, 0, nz * s, r, gg, b);
+    if (s > 0) { g.tri(q, p, v); g.tri(q, v, u); } else { g.tri(p, q, u); g.tri(p, u, v); }
+  };
+  for (let q = 1; q <= 3; q++) { const h = H * (0.06 + q * 0.22); strip(0, h, h + 0.03, 1); strip(0, h, h + 0.03, -1); }
+  strip(0.035, H - 0.06, H, 1); strip(-0.035, H - 0.06, H, -1);
+  const t0 = g.v(ax - nx * 0.035, ay + H, az - nz * 0.035, 0, 1, 0, r, gg, b), t1 = g.v(ax + nx * 0.035, ay + H, az + nz * 0.035, 0, 1, 0, r, gg, b);
+  const t2 = g.v(bx - nx * 0.035, by + H, bz - nz * 0.035, 0, 1, 0, r, gg, b), t3 = g.v(bx + nx * 0.035, by + H, bz + nz * 0.035, 0, 1, 0, r, gg, b);
+  g.tri(t1, t0, t2); g.tri(t1, t2, t3);
+  const w = 0.028;
+  for (let k = Math.ceil(sa / POST - 1e-6); k * POST < sb - 1e-6; k++) {
+    const t = (k * POST - sa) / (sb - sa) * l, x = ax + ux * t, z = az + uz * t, y = ay + dy * t;
+    for (let q = 0; q < 4; q++) {
+      const fx = q === 0 ? nx : q === 1 ? ux : q === 2 ? -nx : -ux, fz = q === 0 ? nz : q === 1 ? uz : q === 2 ? -nz : -uz, sx = fz, sz = -fx;   // face normal, and its left
+      const p0 = g.v(x + (fx + sx) * w, y - 0.05, z + (fz + sz) * w, fx, 0, fz, r, gg, b), p1 = g.v(x + (fx - sx) * w, y - 0.05, z + (fz - sz) * w, fx, 0, fz, r, gg, b);
+      const p2 = g.v(x + (fx - sx) * w, y + H - 0.03, z + (fz - sz) * w, fx, 0, fz, r, gg, b), p3 = g.v(x + (fx + sx) * w, y + H - 0.03, z + (fz + sz) * w, fx, 0, fz, r, gg, b);
+      g.tri(p0, p1, p2); g.tri(p0, p2, p3);
     }
   }
+}
+// the railing's paint changes from district to district
+function railColour(x, z) { return RAIL_COL[hash2(Math.floor(x / 900) * 7.3, Math.floor(z / 900) * 3.1) % RAIL_COL.length]; }
+const RAIL_DROP = 1.2, RAIL_H = 1.05, COPE_H = 0.1, COPE_W = 0.3;
+// along the edge of a river wall (profile from shoreLine): a concrete coping with a railing on it, where the drop is deep
+function bankRailing(g, cell) {
+  const ox = cell.ox, oz = cell.oz;
+  for (let i = 1; i < BN; i++) {
+    const a = i - 1;
+    if (BK[i] || BY[a] - BW[a] < RAIL_DROP || BY[i] - BW[i] < RAIL_DROP) continue;
+    const ex = BX[i] - BX[a], ez = BZ[i] - BZ[a], l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 1e-4) continue;
+    const c = C.coping, nx = ez / l, nz = -ex / l, at = (k, o, y) => [BX[k] - ox + BMX[k] * o, y, BZ[k] - oz + BMZ[k] * o];
+    g.use(c);
+    const quad = (p, q, u, v, x, y, z) => { const i0 = g.v(p[0], p[1], p[2], x, y, z, c[0], c[1], c[2]), i1 = g.v(q[0], q[1], q[2], x, y, z, c[0], c[1], c[2]), i2 = g.v(u[0], u[1], u[2], x, y, z, c[0], c[1], c[2]), i3 = g.v(v[0], v[1], v[2], x, y, z, c[0], c[1], c[2]); g.quad(i0, i1, i2, i3); };
+    const ya = BY[a], yb = BY[i], o0 = -0.03, o1 = COPE_W;
+    quad(at(a, o0, ya - 0.08), at(i, o0, yb - 0.08), at(i, o0, yb + COPE_H), at(a, o0, ya + COPE_H), -nx, 0, -nz);       // towards the water
+    quad(at(i, o1, yb - 0.1), at(a, o1, ya - 0.1), at(a, o1, ya + COPE_H), at(i, o1, yb + COPE_H), nx, 0, nz);           // towards the land
+    quad(at(a, o1, ya + COPE_H), at(a, o0, ya + COPE_H), at(i, o0, yb + COPE_H), at(i, o1, yb + COPE_H), 0, 1, 0);       // top
+    const p = at(a, 0.13, ya + COPE_H), q = at(i, 0.13, yb + COPE_H);
+    railPiece(g, p[0], p[1], p[2], q[0], q[1], q[2], BS[a], BS[i], RAIL_H, railColour(BX[a], BZ[a]));
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bridges: what carries a way over water or over a dip (js/water.js: decks; js/world.js: _decks)
+// ---------------------------------------------------------------------------------------------
+const PARA_H = 1.05;
+function strHash(t) { let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); h ^= h >>> 13; return h >>> 0; }
+// open air or water below a point beside a deck of height y
+function dropBeside(cell, x, z, y) {
+  if (inAnyRing(cell.water, x, z)) return true;
+  if ((x < cell.x0 || x > cell.x1 || z < cell.z0 || z > cell.z1) && cell.tw.inWater(x, z)) return true;
+  return y - cell.lat.heightAt(x, z) > 0.6;
+}
+/**
+ * The structure of one deck part p (its surface is drawn by buildRoad / buildWalk): slab with sides, underside and ends, and
+ * along its open edges a parapet or a railing — none where another deck goes on beside it (a median, a footway). Here is
+ * where the real structure of a bridge belongs once it is known: girders, arches, piers under p.pts at the heights p.ey.
+ */
+function buildSpan(g, p, cell) {
+  const n = p.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = p.width / 2, ys = p.ey, th = p.th;
+  const rail = p.cls === 'rail' || p.cls === 'transit', path = p.cls === 'path', l = hw + p.sidewalk, r = p.swSide === 1 ? hw : l;
+  const lip = path ? 0.1 : rail ? 0.4 : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
+  if (n < 2) return;
+  prep(p.pts, n, ox, oz);
+  ribbonDown(g, n, -r - lip, l + lip, C.deckUnder, ys, -th);
+  wallStrip(g, n, l + lip, 0, 0, 1, C.deckSide, ys, -th, tl);
+  wallStrip(g, n, -r - lip, 0, 0, -1, C.deckSide, ys, -th, tr);
+  ribbon(g, n, l, l + lip, 0, C.deck, ys, tl);
+  ribbon(g, n, -r - lip, -r, 0, C.deck, ys, tr);
+  const c = C.deckSide, ct = C.deck;
+  for (let e = 0; e < 2; e++) {                    // the ends of the slab where it does not run into the ground
+    if (p.touch[e]) continue;
+    const i = e ? n - 1 : 0, k = e ? n - 2 : 0, dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.sqrt(dx * dx + dz * dz);
+    if (L < 1e-3) continue;
+    const f = e ? 1 : -1, ux = dx / L * f, uz = dz / L * f, lx = dz / L, lz = -dx / L, x = LP[i * 2], z = LP[i * 2 + 1], y = ys[i], a = -r - lip, b = l + lip;
+    g.use(c);
+    const p0 = g.v(x + lx * a, y - th, z + lz * a, ux, 0, uz, c[0], c[1], c[2]), p1 = g.v(x + lx * b, y - th, z + lz * b, ux, 0, uz, c[0], c[1], c[2]);
+    const p2 = g.v(x + lx * b, y + tl, z + lz * b, ux, 0, uz, c[0], c[1], c[2]), p3 = g.v(x + lx * a, y + tr, z + lz * a, ux, 0, uz, c[0], c[1], c[2]);
+    if (e) { g.tri(p0, p1, p2); g.tri(p0, p2, p3); } else { g.tri(p1, p0, p3); g.tri(p1, p3, p2); }
+  }
+  if (rail || p.sub === 'pier' || p.sub === 'platform') return;
+  const h = strHash((p.name || '') + '|' + p.cls + '|' + (p.name ? '' : p.sub)), big = p.cls === 'motorway' || p.cls === 'trunk' || p.cls === 'primary' || p.cls === 'secondary';
+  const solid = !path && h % 100 < (big ? 55 : 30), rc = RAIL_COL[(h >>> 8) % RAIL_COL.length];
+  let arc = p.s0;
+  for (let i = 0; i < n - 1; i++) {
+    const L = CUM[i + 1] - CUM[i];
+    if (L < 0.02) { arc += L; continue; }
+    const dx = (LP[i * 2 + 2] - LP[i * 2]) / L, dz = (LP[i * 2 + 3] - LP[i * 2 + 1]) / L, m = Math.max(1, Math.ceil(L / 5));
+    for (let s = 1; s >= -1; s -= 2) {
+      const e = s > 0 ? l : r, nx = dz * s, nz = -dx * s, top = s > 0 ? tl : tr;
+      let from = -1;
+      for (let q = 0; q <= m; q++) {
+        let open = false;
+        if (q < m) {
+          const t = (q + 0.5) / m, x = LP[i * 2] + dx * L * t + ox, z = LP[i * 2 + 1] + dz * L * t + oz, y = ys[i] + (ys[i + 1] - ys[i]) * t;
+          open = dropBeside(cell, x + nx * (e + 0.5), z + nz * (e + 0.5), y);
+          for (const o of p.swSide === 1 && s < 0 ? [0.4, 2.5, 5, 8] : [0.4, 2.5]) open = open && !cell.tw.beside(p.di, x + nx * (e + o), z + nz * (e + o), y, 0.1);
+        }
+        if (open) { if (from < 0) from = q; continue; }
+        if (from < 0) continue;
+        const t0 = from / m, t1 = q / m;
+        from = -1;
+        // the edge from t0 to t1 (offset vectors run from mitre to mitre)
+        const at = (t, o, y) => { const mx = MXS[i] + (MXS[i + 1] - MXS[i]) * t, mz = MZS[i] + (MZS[i + 1] - MZS[i]) * t; return [LP[i * 2] + dx * L * t + mx * s * o, ys[i] + (ys[i + 1] - ys[i]) * t + y, LP[i * 2 + 1] + dz * L * t + mz * s * o]; };
+        if (path) {
+          const a = at(t0, e + 0.04, top), b = at(t1, e + 0.04, top);
+          railPiece(g, a[0], a[1], a[2], b[0], b[1], b[2], arc + L * t0, arc + L * t1, 1.1, rc);
+          continue;
+        }
+        const H = top + (solid ? PARA_H : 0.2);
+        const quad = (a, b, d, f, x, y, z, k) => { const i0 = g.v(a[0], a[1], a[2], x, y, z, k[0], k[1], k[2]), i1 = g.v(b[0], b[1], b[2], x, y, z, k[0], k[1], k[2]), i2 = g.v(d[0], d[1], d[2], x, y, z, k[0], k[1], k[2]), i3 = g.v(f[0], f[1], f[2], x, y, z, k[0], k[1], k[2]); if (s > 0) g.quad(i0, i1, i2, i3); else g.quad(i3, i2, i1, i0); };
+        g.use(c);
+        quad(at(t0, e, top), at(t1, e, top), at(t1, e, H), at(t0, e, H), -nx, 0, -nz, c);                                   // towards the way
+        quad(at(t1, e + lip, top - 0.02), at(t0, e + lip, top - 0.02), at(t0, e + lip, H), at(t1, e + lip, H), nx, 0, nz, c);     // outside
+        g.use(ct);
+        quad(at(t0, e, H), at(t1, e, H), at(t1, e + lip, H), at(t0, e + lip, H), 0, 1, 0, ct);
+        g.use(c);
+        if (t0 > 0 || i === 0) quad(at(t0, e + lip, top), at(t0, e, top), at(t0, e, H), at(t0, e + lip, H), -dx, 0, -dz, c);
+        if (t1 < 1 || i === n - 2) quad(at(t1, e, top), at(t1, e + lip, top), at(t1, e + lip, H), at(t1, e, H), dx, 0, dz, c);
+        if (!solid) {
+          const a = at(t0, e + lip / 2, H), b = at(t1, e + lip / 2, H);
+          railPiece(g, a[0], a[1], a[2], b[0], b[1], b[2], arc + L * t0, arc + L * t1, PARA_H - 0.2, rc);
+        }
+      }
+    }
+    arc += L;
+  }
+}
+// a pier or terrace over water: a level plate with its sides, and a railing along the water unless boats moor there
+function buildPlate(g, ar, cell) {
+  const ring = ar.ring, n = ring.length >> 1, ox = cell.ox, oz = cell.oz, y = ar.y, c = ar.kind === 'pier' ? C.pierArea : C.pedestrian, cs = C.deckSide, E = 1e-3;
+  const own = levelUnder(cell, ring[0], ring[1]), th = Math.max(DECK_MIN, own === own ? Math.min(0.5, y - own - 0.3) : 0.5);
+  g.use(c); g.rk = layerRank(Y_AREA);
+  fillOutline(g, ring, null, ox, oz, (x, z) => g.v(x, y + Y_AREA, z, 0, 1, 0, c[0], c[1], c[2]));
+  g.rk = 0;
+  let area = 0, arc = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) area += ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
+  const s = area > 0 ? 1 : -1;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1], ex = bx - ax, ez = bz - az, l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 1e-4) continue;
+    const border = (Math.abs(ax - bx) < E && (Math.abs(ax - cell.x0) < E || Math.abs(ax - cell.x1) < E)) || (Math.abs(az - bz) < E && (Math.abs(az - cell.z0) < E || Math.abs(az - cell.z1) < E));
+    arc += l;
+    if (border) continue;                          // (cut there: the plate goes on in the next cell)
+    const nx = ez / l * s, nz = -ex / l * s;
+    g.use(cs);
+    const b0 = g.v(ax - ox, y - th, az - oz, nx, 0, nz, cs[0], cs[1], cs[2]), b1 = g.v(bx - ox, y - th, bz - oz, nx, 0, nz, cs[0], cs[1], cs[2]);
+    const t1 = g.v(bx - ox, y + Y_AREA, bz - oz, nx, 0, nz, cs[0], cs[1], cs[2]), t0 = g.v(ax - ox, y + Y_AREA, az - oz, nx, 0, nz, cs[0], cs[1], cs[2]);
+    if (s > 0) { g.tri(b1, b0, t0); g.tri(b1, t0, t1); } else { g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
+    if (ar.kind === 'pier') continue;
+    const mx = (ax + bx) / 2 + nx * 0.5, mz = (az + bz) / 2 + nz * 0.5;
+    if (dropBeside(cell, mx, mz, y) && !cell.tw.beside(-1, mx, mz, y, 0.5)) railPiece(g, ax - ox - nx * 0.08, y + Y_AREA, az - oz - nz * 0.08, bx - ox - nx * 0.08, y + Y_AREA, bz - oz - nz * 0.08, arc - l, arc, 1.1, railColour(ax, az));
+  }
+}
+const DECK_MIN = 0.25;
+const DO = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
+// builds a small flat thing (corner patch, stop line, crossing plate) on the deck it belongs to: the nearest one (rail: of a railway)
+function place(g, cell, x, z, rail, build) {
+  let best = 6, D = null;
+  for (const d of cell.decks) {
+    if (d.ring || !!d.rail !== rail || x < d.x0 - 6 || x > d.x1 + 6 || z < d.z0 - 6 || z > d.z1 + 6) continue;
+    deckAt(d.pts, d.ey, x, z, DO);
+    const e = DO.e - (DO.d >= 0 ? d.l : d.r);
+    if (e < best) { best = e; D = d; }
+  }
+  if (!D) return;
+  const v0 = g.nv;
+  build(g);
+  for (let k = v0; k < g.nv; k++) { const y = g.p[k * 3 + 1]; g.r[k] = layerRank(y); g.p[k * 3 + 1] = y + deckAt(D.pts, D.ey, g.p[k * 3] + cell.ox, g.p[k * 3 + 2] + cell.oz, null); }
 }
 // Elevated deck. rd.elev holds the absolute height of the road surface at every vertex and rd.elevRel its height above
 // the ground (js/world.js makes both from the map data's relative profile and the terrain). Between two vertices the
@@ -1156,7 +1553,8 @@ function buildDeck(g, rd, n0, hw, cell) {
   // cell's edge the ground is the neighbour's: taken from the elevation data and 2.5 m deeper, because that surface
   // lies below the data where a road bed was levelled)
   const fy = (lx, lz) => {
-    const x = lx + ox, z = lz + oz, s = lat.heightAt(x, z);
+    const x = lx + ox, z = lz + oz, wy = levelUnder(cell, x, z), s = wy === wy ? wy - 1 : lat.heightAt(x, z);   // (in a river: below its water)
+    if (wy === wy) return s;
     if ((x >= cell.x0 && x <= cell.x1 && z >= cell.z0 && z <= cell.z1) || !cell.demY) return s;
     const d = cell.demY(x, z);
     return (d < s ? d : s) - 2.5;
@@ -1238,6 +1636,24 @@ function buildFence(g, pts, cell) {
   wallStrip(g, n, -0.04, 0, FENCE_H, -1, C.fence);
   ribbon(g, n, -0.04, 0.04, FENCE_H, C.fenceTop);
 }
+// the same beside a track that crosses a bridge: at the height of the deck there, on the ground before and after it
+function buildFenceUp(ge, fence, cell) {
+  const p = fence.pts, D = cell.decks.filter((d) => d.rail && d.rd.di === fence.di), P = [], Y = [];
+  if (!D.length) return false;
+  for (let i = 0; i + 1 < p.length >> 1; i++) {
+    const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, m = Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / 4));
+    for (let q = i ? 1 : 0; q <= m; q++) {
+      const x = ax + ex * q / m, z = az + ez * q / m;
+      let y = cell.lat.heightAt(x, z);
+      for (const d of D) { const h = deckAt(d.pts, d.ey, x, z, DO); if (!(DO.over > 0.5 && DO.end) && h > y) y = h; }
+      P.push(x, z); Y.push(y);
+    }
+  }
+  DECK = Y;
+  buildFence(ge, P, cell);
+  DECK = null;
+  return true;
+}
 // paved plate where a street or path crosses a track at grade (the rail heads stay visible above it)
 function buildCrossing(g, xr, o, cell) {
   const x = xr[o] - cell.ox, z = xr[o + 1] - cell.oz, ux = xr[o + 2], uz = xr[o + 3], hw = xr[o + 4], hl = xr[o + 5], path = xr[o + 6] === 1;
@@ -1253,7 +1669,11 @@ function buildCrossing(g, xr, o, cell) {
   }
 }
 
-function buildWalk(g, wk, cell) {
+function buildWalk(g, ge, wk, cell) {
+  if (wk.parts) {
+    for (const p of wk.parts) { if (p.ey) { if (!ge) continue; DECK = p.ey; buildWalk(ge, null, Object.assign({}, p, { parts: null }), cell); DECK = null; } else buildWalk(g, ge, p, cell); }
+    return;
+  }
   const n = wk.pts.length >> 1;
   if (n < 2) return;
   prep(wk.pts, n, cell.ox, cell.oz);
@@ -1358,7 +1778,9 @@ function stopLine(g, st, i, ox, oz) {
  *   cell.deckY     (x, z, rel) => height of a viaduct deck that is `rel` above the ground (roads carry .elev / .elevRel)
  *   cell.over      flat-layer records of the neighbouring cells that reach into this one:
  *                  [{ ctx, src, roads, walks, patches, crossings, stops }] (see World._overhang)
+ *   cell.opening, cell.shores, cell.decks, cell.tw   open water, its banks, bridges (js/water.js, World._openWater, _decks)
  */
+const ORDER_LID = 10, ORDER_GROUND = 20, ORDER_ROADS = 21;   // everything else: 0 (see "Openings" above); decals on roads: 22
 export function* buildCellMeshes(cell) {
   const ox = cell.ox, oz = cell.oz, group = cell.group, lat = cell.lat;
   const meshes = [];
@@ -1386,50 +1808,63 @@ export function* buildCellMeshes(cell) {
     const cover = makeCover(lat);
     if (sf.ni) yield* drape(sf, gg, lat, ox, oz, { cover });
     emitGround(gg, lat, ox, oz, cover, C.ground);
-    add(gg.geometry(), M.ground, { receive: true, order: -20, name: 'ground' });
+    add(gg.geometry(), M.ground, { receive: true, order: ORDER_GROUND, name: 'ground' });
   }
   yield;
 
-  // ---- water: a thin sheet on the surface (the elevation data is filled in from bank to bank under open water),
-  // islands painted back on top
-  const sf = new GB(false, 4096);
-  if (cell.water.length) {
-    const sw = new GB(false, 512), gw = new GB(false, 1024);
-    for (let i = 0; i < cell.water.length; i++) fillPoly(sw, cell.water[i], null, ox, oz, 0, C.ground, false);
-    yield* drape(sw, gw, lat, ox, oz, { y: 0.014, level: true });
-    const wgeo = gw.geometry();
-    if (wgeo) { wgeo.deleteAttribute('color'); add(wgeo, M.water, { receive: true, name: 'water' }); }
-    for (let i = 0; i < cell.waterHoles.length; i++) fillPoly(sf, cell.waterHoles[i], null, ox, oz, 0.016, C.ground, false);
+  // ---- open water: the lid of its opening, the water in it, its banks
+  const sf = new GB(false, 4096), ge = new GB(false, 1024);
+  if (cell.opening) {
+    const sl = new GB(false, 512), gl = new GB(false, 1024), gw = new GB(false, 512), drop = (geo, names) => { if (geo) for (const a of names) geo.deleteAttribute(a); return geo; };
+    buildLid(sl, cell);
+    yield* drape(sl, gl, lat, ox, oz, { level: true });
+    add(drop(gl.geometry(), ['normal', 'color', 'mt', 'tuv', 'lr']), M.lid, { order: ORDER_LID, name: 'lid' });
+    buildWater(gw, cell);
+    add(drop(gw.geometry(), ['mt', 'tuv']), M.water, { receive: true, name: 'water' });
+    yield;
+    for (let i = 0; i < cell.shores.length; i++) { buildShore(ge, cell.shores[i], cell); if ((i & 7) === 7) yield; }
     yield;
   }
 
   // ---- paved areas, roads, rails: built as on a level plain …
   for (let i = 0; i < cell.areas.length; i++) {
     const ar = cell.areas[i];
+    if (ar.skip) continue;
+    if (ar.y === ar.y) { buildPlate(ge, ar, cell); continue; }
+    if (ar.over) {                                 // reaches over the water: carried there at the height of the ground beside it
+      const so = new GB(false, 128);
+      fillPoly(so, ar.ring, null, ox, oz, Y_AREA, C.pedestrian, false);
+      yield* drape(so, ge, lat, ox, oz);
+      continue;
+    }
     fillPoly(sf, ar.ring, null, ox, oz, Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian, false);
   }
-  const ge = new GB(false, 512);
   let t = 0;
   for (let i = 0; i < cell.roads.length; i++) {
     buildRoad(sf, ge, cell.roads[i], cell);
     if ((++t & 31) === 0) yield;
   }
   yield;
-  for (let i = 0; i < cell.walks.length; i++) { buildWalk(sf, cell.walks[i], cell); if ((++t & 63) === 0) yield; }
-  for (let i = 0; i < cell.patches.length; i += 12) buildPatch(sf, cell.patches, i, cell);
-  if (cell.railCrossings) for (let i = 0; i + 6 < cell.railCrossings.length; i += 7) buildCrossing(sf, cell.railCrossings, i, cell);
-  if (cell.fences) for (let i = 0; i < cell.fences.length; i++) buildFence(sf, cell.fences[i], cell);
-  for (let i = 0; i + 3 < cell.stopLines.length; i += 4) stopLine(sf, cell.stopLines, i, ox, oz);
+  for (let i = 0; i < cell.walks.length; i++) { buildWalk(sf, ge, cell.walks[i], cell); if ((++t & 63) === 0) yield; }
+  // corner patches, crossing plates, stop lines: on the ground, and those of the bridges on their decks
+  const pt = cell.patches, xr = cell.railCrossings, sl = cell.stopLines, pu = cell.patchesUp, xu = cell.railCrossingsUp, su = cell.stopLinesUp;
+  for (let i = 0; i < pt.length; i += 12) buildPatch(sf, pt, i, cell);
+  for (let i = 0; i < pu.length; i += 12) place(ge, cell, pu[i], pu[i + 1], false, (g) => buildPatch(g, pu, i, cell));
+  for (let i = 0; i < xr.length; i += 8) buildCrossing(sf, xr, i, cell);
+  for (let i = 0; i < xu.length; i += 8) place(ge, cell, xu[i], xu[i + 1], true, (g) => buildCrossing(g, xu, i, cell));
+  if (cell.fences) for (let i = 0; i < cell.fences.length; i++) { const f = cell.fences[i]; if (!(f.di >= 0 && buildFenceUp(ge, f, cell))) buildFence(sf, f.pts, cell); }
+  for (let i = 0; i + 3 < sl.length; i += 4) stopLine(sf, sl, i, ox, oz);
+  for (let i = 0; i + 3 < su.length; i += 4) place(ge, cell, (su[i] + su[i + 2]) / 2, (su[i + 1] + su[i + 3]) / 2, false, (g) => stopLine(g, su, i, ox, oz));
   // … together with what the neighbouring cells' ways, pavements and corners put on this cell's ground
   const over = cell.over;
   if (over) {
     for (let k = 0; k < over.length; k++) {
-      const o = over[k], ctx = o.ctx, R = o.src;
+      const o = over[k], ctx = o.ctx, F = o.src.flat;
       for (let i = 0; i < o.roads.length; i++) { buildRoad(sf, null, o.roads[i], ctx); if ((++t & 31) === 0) yield; }
-      for (let i = 0; i < o.walks.length; i++) buildWalk(sf, o.walks[i], ctx);
-      for (let i = 0; i < o.patches.length; i++) buildPatch(sf, R.patches, o.patches[i], ctx);
-      for (let i = 0; i < o.crossings.length; i++) buildCrossing(sf, R.railCrossings, o.crossings[i], ctx);
-      for (let i = 0; i < o.stops.length; i++) stopLine(sf, R.stopLines, o.stops[i], ox, oz);
+      for (let i = 0; i < o.walks.length; i++) buildWalk(sf, null, o.walks[i], ctx);
+      for (let i = 0; i < o.patches.length; i++) buildPatch(sf, F.patches, o.patches[i], ctx);
+      for (let i = 0; i < o.crossings.length; i++) buildCrossing(sf, F.plates, o.crossings[i], ctx);
+      for (let i = 0; i < o.stops.length; i++) stopLine(sf, F.stops, o.stops[i], ox, oz);
     }
   }
   yield;
@@ -1437,7 +1872,7 @@ export function* buildCellMeshes(cell) {
   {
     const gf = new GB(false, 8192);
     yield* drape(sf, gf, lat, ox, oz);
-    add(gf.geometry(), M.flat, { receive: true, name: 'roads' });
+    add(gf.geometry(), M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
   }
   add(ge.geometry(), M.elevated, { receive: true, cast: true, name: 'elevated' });
   yield;
