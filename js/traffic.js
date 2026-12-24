@@ -24,13 +24,14 @@ const BRAKE = 7.0, ACCEL = 2.2; // m/s²
 const T_SEDAN = 0, T_KEI = 1, T_TAXI = 2, T_TRUCK = 3, T_BUS = 4, NTYPES = 5;
 const CAR_LEN = [4.5, 3.4, 4.5, 5.4, 10.6];
 const CAR_HALF_W = [0.85, 0.74, 0.85, 0.95, 1.25];
+const CAR_TOP = [1.35, 1.5, 1.35, 2.2, 2.9];        // height that counts for being seen (a little below the roof)
 const AXLE_F = [1.4, 1.2, 1.4, 1.95, 2.75], AXLE_R = [1.38, 1.18, 1.38, 1.65, 2.9], TRACK = [0.75, 0.65, 0.75, 0.82, 1.09];   // front and rear axle from the middle, wheels from the centre line (see the models)
 const TILT = 0.033, LEAN = 0.6;   // most a body tilts from one frame to the next, and at all (rise per metre: 1.9°, 31°)
 const VEH_SPEED = { motorway: 16.7, trunk: 13.9, primary: 12.5, secondary: 11.1, tertiary: 8.6, minor: 5.6 };
 const PED_BOXES = 10, PED_HEADS = 2;
 const TRAIN_CAR = 20.0, TRAIN_GAP = 0.6, TRAIN_SPEED = 16.7, MAX_TRAINS = 2, MAX_TRAIN_CARS = 15, CHAIN = 64;
 const BOGIE = 7.1;              // … from the middle of the car (see geoTrain)
-const AHEAD = 30, GRADE = 0.25; // a train chooses its way this far ahead (m); steeper than this no drawn track is followed
+const AHEAD = 30, LOOK = 170, GRADE = 0.25; // a train chooses its way this far ahead (m); steeper than this no drawn track is followed
 const S_OFF = 0, S_IN = 1, S_ON = 2, S_OUT = 3;
 
 function lin(hex) { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }
@@ -357,7 +358,9 @@ export class Traffic {
     this._hooked = false; this._inScene = false;
     this._bx = 0; this._bz = 0; this._based = false;
     this._px = 0; this._pz = 0; this._fx = 0; this._fz = -1;   // player position, camera forward (xz)
-    this._burst = 5; this._trainTimer = 6; this._time = 0; this._tick = 0;
+    this._cam = null; this._cx = 0; this._cy = 0; this._cz = 0; this._haze2 = Infinity; this._tx = 1; this._ty = 1;             // camera, where it is, how far it sees (squared), half its picture per metre of depth
+    this._moreCars = 0; this._morePeds = 0; this._looks = 0;                                   // how many are above the limit; how many more places may be looked at in this frame
+    this._burst = false; this._trainTimer = 6; this._time = 0; this._tick = 0;
     this._sx = 0; this._sz = 0; this._sy = 0; this._sj = 0; this._hl = 0; this._hr = 0;   // scratch outputs
     this._py = 0; this._from = null;
     this._oSeg = null; this._oDir = 1; this._oVi = 0; this._oDot = 1;
@@ -381,7 +384,8 @@ export class Traffic {
     this.trains = []; for (let i = 0; i < MAX_TRAINS; i++) this.trains.push({
       // the ways under it, one after the other: direction, where each is entered, how far that is from the beginning (m), and by how much the rails miss each other there
       on: false, cSeg: new Array(CHAIN).fill(null), cDir: new Int8Array(CHAIN), cA: new Float64Array(CHAIN), cD: new Float64Array(CHAIN), cX: new Float64Array(CHAIN), cH: new Float64Array(CHAIN), cZ: new Float64Array(CHAIN), n: 0,
-      T: 0, ended: false, E: 0,                 // its head; does the track end, and where
+      T: 0, B: 0, ended: false, E: 0,           // its head; where the track begins; does it end, and where
+      halt: Infinity, stay: 0, dwell: 0, eSeg: null, eRev: -1, eStop: false,   // where it stops because the track ends in the open, how long it has stood there and will
       v: TRAIN_SPEED, ncars: 10, clen: TRAIN_CAR, col: TRAIN_COLORS[0], hx: 0, hy: 0, hz: 0, hhx: 0, hhz: 1,
     });
 
@@ -424,19 +428,21 @@ export class Traffic {
     const sh = !!q.shadow;
     for (const m of this.carMeshes) m.castShadow = sh;
     this.pedBox.castShadow = sh; this.pedHead.castShadow = sh; this.trainMesh.castShadow = sh; this.cabMesh.castShadow = sh;
-    // entities above the new limit leave gracefully
-    let n = 0; for (const c of this.cars) if (c.st !== S_OFF) { if (++n > this.maxCars && c.st !== S_OUT) c.st = S_OUT; }
-    n = 0; for (const p of this.peds) if (p.st !== S_OFF) { if (++n > this.maxPeds && p.st !== S_OUT) p.st = S_OUT; }
   }
 
-  // drop everything and repopulate quickly around the (new) player position
+  // drop everything and repopulate around the (new) player position
   reset() {
     for (const c of this.cars) { c.st = S_OFF; c.seg = null; c.nSeg = null; }
     for (const p of this.peds) { p.st = S_OFF; p.seg = null; }
     for (const t of this.trains) this._killTrain(t);
-    this._burst = 5; this._trainTimer = 5 + Math.random() * 6; this._based = false;
+    this._trainTimer = 5 + Math.random() * 6; this._based = false;
     for (const m of this.carMeshes) m.count = 0;
     this.pedBox.count = 0; this.pedHead.count = 0; this.trainMesh.count = 0; this.cabMesh.count = 0;
+    // the place is built and the screen still dark: everybody is there when it opens
+    if (this.segs.veh.length + this.segs.ped.length === 0) return;
+    this._burst = true; this._moreCars = this._morePeds = -1;
+    for (let k = 0; k < 60 && (this._moreCars < 0 || this._morePeds < 0); k++) this.update(1 / 60);
+    this._burst = false;
   }
 
   dispose() {
@@ -575,6 +581,7 @@ export class Traffic {
     return {
       road, cell, cls, sub, kind, pedW, width, sidewalk, ow, y, ey, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false,
       ds, dh, lay: el ? Y_DECK : cls === 'path' ? Y_PATH : ROAD_Y[cls] || 0.03,          // … and how high its surface lies on the ground or on a bridge
+      endRev: -1, known: 0, blind: 0,           // is the way a dead end for cars (_deadEnd)
       swSide: sidewalk > 0 && (road.swSide | 0) === 1 ? 1 : 0,   // 1: divided-road half, sidewalk on the left of the polyline only
       major: cls !== 'minor' && (kind & K_VEH) !== 0, speed: VEH_SPEED[cls] || 5.6,
     };
@@ -667,7 +674,7 @@ export class Traffic {
         if (mode === K_VEH) {
           if (b.ow && b.ow !== d) continue;
           if (dot < -0.5) continue;
-          w = (dot > 0.8 ? 3.5 : 1) * (b.major ? 1.6 : 1) * (heavy && !b.major ? 0.1 : 1);
+          w = (dot > 0.8 ? 3.5 : 1) * (b.major ? 1.6 : 1) * (heavy && !b.major ? 0.1 : 1) * (this._deadEnd(b, d) ? 0.02 : 1);
         } else if (mode === K_RAIL) {
           if (dot < 0.75 || dot - up * 0.15 <= best) continue;           // (rather the track at the same level)
           best = dot - up * 0.15; this._oSeg = b; this._oDir = d; this._oVi = vi; this._oDot = dot;
@@ -680,6 +687,30 @@ export class Traffic {
       }
     }
     return this._oSeg !== null;
+  }
+
+  // Is there no way on for cars at the end of `seg` in direction d, although the world goes on there?
+  _deadEnd(seg, d) {
+    const k = d > 0 ? 1 : 2;
+    if (seg.endRev !== this._rev) { seg.endRev = this._rev; seg.known = seg.blind = 0; }
+    if ((seg.known & k) === 0) {
+      seg.known |= k;
+      const e = d > 0 ? seg.n - 1 : 0, q = d > 0 ? seg.n - 2 : 0, x = seg.px[e], z = seg.pz[e];
+      if (this.G.world.cellAt(x + seg.dx[q] * d * 5, z + seg.dz[q] * d * 5) && !this._leadsOn(x, z, seg)) seg.blind |= k;
+    }
+    return (seg.blind & k) !== 0;
+  }
+  _leadsOn(x, z, seg) {
+    const ix = Math.floor(x / HASH), iz = Math.floor(z / HASH);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const bk = this._hash.get(this._hkey(ix + a, iz + b)); if (!bk) continue;
+      for (let k = 0; k < bk.length; k += 2) {
+        const s = bk[k], v = bk[k + 1]; if (s === seg || !(s.kind & K_VEH) || !s.alive) continue;
+        const ddx = s.px[v] - x, ddz = s.pz[v] - z; if (ddx * ddx + ddz * ddz > JOIN_R2) continue;
+        if ((s.ow >= 0 && s.len - s.cum[v] >= 1.5) || (s.ow <= 0 && s.cum[v] >= 1.5)) return true;
+      }
+    }
+    return false;
   }
 
   // ------------------------------------------------------------ frame
@@ -695,6 +726,8 @@ export class Traffic {
     if (cam && cam.matrixWorld) {
       const e = cam.matrixWorld.elements, fx = -e[8], fz = -e[10], l = Math.hypot(fx, fz);
       if (l > 1e-4) { this._fx = fx / l; this._fz = fz / l; }
+      const f = G.scene.fog, r = f ? f.near + (f.far - f.near) * 0.9 : Infinity, P = cam.projectionMatrix.elements;
+      this._cam = e; this._cx = e[12]; this._cy = e[13]; this._cz = e[14]; this._haze2 = r * r; this._tx = 1 / P[0]; this._ty = 1 / P[5];
     }
     if (!this._based || Math.abs(this._px - this._bx) > REBASE || Math.abs(this._pz - this._bz) > REBASE) {
       this._bx = Math.round(this._px); this._bz = Math.round(this._pz); this._based = true;
@@ -705,9 +738,7 @@ export class Traffic {
     const pr = G.props;
     this._isRed = pr ? (typeof pr.isRed === 'function' ? pr.isRed : (typeof pr.signalIsRed === 'function' ? pr.signalIsRed : null)) : null;
 
-    if (this._burst > 0 && this.segs.veh.length + this.segs.ped.length > 0) this._burst -= dt;
-    const burst = this._burst > 0;
-    this._spawn(burst);
+    this._spawn(this._burst);
     this._updCars(dt);
     this._updPeds(dt);
     this._updTrains(dt);
@@ -718,22 +749,30 @@ export class Traffic {
     let nc = 0, np = 0;
     for (let i = 0; i < this.cars.length; i++) if (this.cars[i].st !== S_OFF) nc++;
     for (let i = 0; i < this.peds.length; i++) if (this.peds[i].st !== S_OFF) np++;
+    this._moreCars = nc - this.maxCars; this._morePeds = np - this.maxPeds;
     if (this.segs.veh.length) {
-      let tries = burst ? 24 : 6, add = burst ? 4 : 1;
-      while (nc < this.maxCars && add > 0 && tries-- > 0) if (this._spawnCar(burst)) { nc++; add--; }
+      let tries = burst ? 24 : 6, add = burst ? 4 : 1; this._looks = 2;
+      while (nc < this.maxCars && add > 0 && this._looks > 0 && tries-- > 0) if (this._spawnCar(burst)) { nc++; add--; }
     }
     if (this.segs.ped.length) {
-      let tries = burst ? 30 : 6, add = burst ? 6 : 1;
-      while (np < this.maxPeds && add > 0 && tries-- > 0) if (this._spawnPed(burst)) { np++; add--; }
+      let tries = burst ? 60 : 16, add = burst ? 6 : 1; this._looks = 2;
+      while (np < this.maxPeds && add > 0 && this._looks > 0 && tries-- > 0) if (this._spawnPed(burst)) { np++; add--; }
     }
   }
 
-  // visible-pop guard: positions in front of the camera must be further away than those behind it
-  _spawnOk(x, z, minBack, minFront, maxR) {
-    const dx = x - this._px, dz = z - this._pz, d = Math.hypot(dx, dz);
-    if (d > maxR || d < minBack) return false;
-    if (d < minFront && (dx * this._fx + dz * this._fz) > 0.25 * d) return false;
-    return true;
+  _spawnOk(x, z, minR, maxR) { const dx = x - this._px, dz = z - this._pz, d2 = dx * dx + dz * dz; return d2 <= maxR * maxR && d2 >= minR * minR; }
+  // Does the camera see something whose top is at (x, y, z): in its picture or within 4 m of it (shadows, a turn of the head), on
+  // this side of the haze, with neither ground nor a building in between? Whoever comes or goes does so only where it does not.
+  _seen(x, y, z) {
+    const e = this._cam, dx = x - this._cx, dy = y - this._cy, dz = z - this._cz;
+    if (e === null || dx * dx + dz * dz > this._haze2) return false;
+    const d = -(dx * e[8] + dy * e[9] + dz * e[10]);
+    if (d < -4 || Math.abs(dx * e[0] + dy * e[1] + dz * e[2]) > d * this._tx + 4 || Math.abs(dx * e[4] + dy * e[5] + dz * e[6]) > d * this._ty + 4) return false;
+    return !this.G.world.hides(this._cx, this._cy, this._cz, x, y, z);
+  }
+  _seenCar(c) {
+    const a = c.len * 0.5, h = c.y + CAR_TOP[c.type];
+    return this._seen(c.x + c.hx * a, h + c.pit * a, c.z + c.hz * a) || this._seen(c.x - c.hx * a, h - c.pit * a, c.z - c.hz * a);
   }
 
   // ------------------------------------------------------------ cars
@@ -759,7 +798,9 @@ export class Traffic {
     const s = Math.random() * seg.len, i = this._pieceAt(seg, s);
     this._sample(seg, i, s);
     const x = this._sx, z = this._sz, maxR = Math.min(this._view * 0.92, 300);
-    if (burst ? !this._spawnOk(x, z, 28, 28, maxR) : !this._spawnOk(x, z, 60, Math.max(110, maxR * 0.55), maxR)) return false;
+    if (!this._spawnOk(x, z, burst ? 28 : 60, maxR)) return false;
+    let dir = seg.ow ? seg.ow : (Math.random() < 0.5 ? 1 : -1);
+    if (this._deadEnd(seg, dir)) { if (seg.ow || this._deadEnd(seg, -dir)) return false; dir = -dir; }
     for (let k = 0; k < this.cars.length; k++) {
       const o = this.cars[k]; if (o.st === S_OFF) continue;
       if (Math.abs(o.x - x) + Math.abs(o.z - z) < 20) return false;
@@ -772,7 +813,7 @@ export class Traffic {
     if (type === T_TRUCK && seg.width < 5 * WF) type = T_KEI;
     const col = type === T_SEDAN ? pick(BODY_COLORS) : type === T_KEI ? pick(KEI_COLORS) : type === T_TAXI ? pick(TAXI_COLORS) : type === T_TRUCK ? pick(TRUCK_COLORS) : pick(BUS_COLORS);
     c.type = type; c.len = CAR_LEN[type]; c.hw = CAR_HALF_W[type]; c.r = col[0]; c.g = col[1]; c.b = col[2];
-    c.seg = seg; c.dir = seg.ow ? seg.ow : (Math.random() < 0.5 ? 1 : -1); c.s = s; c.i = i;
+    c.seg = seg; c.dir = dir; c.s = s; c.i = i;
     c.lane = Math.random() < 0.5 ? 0 : 1; c.laneSign = Math.random() < 0.5 ? -1 : 1;
     if (type === T_BUS) { c.lane = 0; c.laneSign = 1; }     // buses keep to the kerb lane
     c.off = this._carLane(c, seg);
@@ -781,6 +822,7 @@ export class Traffic {
     c.vf = (type === T_BUS ? 0.8 : type === T_TRUCK ? 0.88 : 0.9 + Math.random() * 0.2);
     c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.nPicked = false; c.nSeg = null;
     c.ty = NaN; this._pose(c, 0, 0);
+    if (!burst) { this._looks--; if (this._seenCar(c)) { this._off(c); return false; } }
     c.st = burst ? S_ON : S_IN; c.scale = burst ? 1 : 0.02;
     return true;
   }
@@ -840,17 +882,21 @@ export class Traffic {
         c.scale -= dt * 3; if (c.scale <= 0.02) { this._off(c); continue; }
         const way = c.v * dt; c.x += c.hx * way; c.z += c.hz * way; c.s += c.dir * way; this._pose(c, dt, way); continue;
       }
-      if (Math.abs(c.x - px) > despR || Math.abs(c.z - pz) > despR) { c.st = S_OUT; continue; }
+      // too far away, too many, stuck, at the end of a dead end: it goes as soon as nobody sees it (looked at every eighth frame)
+      const dEnd = c.dir > 0 ? seg.len - c.s : c.s, look = ((this._tick + n) & 7) === 0, lost = c.nPicked && !c.nSeg;
+      if (look) {
+        if ((Math.abs(c.x - px) > despR || Math.abs(c.z - pz) > despR || this._moreCars > 0 || c.stuck > 7 || (lost && dEnd < 25)) && !this._seenCar(c)) { this._moreCars--; c.st = S_OUT; continue; }
+        if (lost) c.nPicked = false;                             // (perhaps the way goes on by now)
+      }
 
       // ---- desired speed
       let vmax = seg.speed * c.vf, blockedByCar = false;
-      const dEnd = c.dir > 0 ? seg.len - c.s : c.s;
       if (dEnd < 30 && (!c.nPicked || (c.nSeg && !c.nSeg.alive))) {
         c.nPicked = true;
         if (this._pickNext(seg, c.dir, K_VEH, c.type >= T_TRUCK)) { c.nSeg = this._oSeg; c.nDir = this._oDir; c.nVi = this._oVi; c.nDot = this._oDot; }
         else c.nSeg = null;
       }
-      if (c.nPicked && !c.nSeg && dEnd < c.v * 0.35 + c.len * 0.5) { c.st = S_OUT; continue; }      // (nothing to drive on: gone before its front leaves the way)
+      if (c.nPicked && !c.nSeg) { const gap = dEnd - c.len * 0.5 - 0.5, lim = gap > 0 ? Math.sqrt(BRAKE * gap) : 0; if (lim < vmax) vmax = lim; }      // nothing to drive on: it stops there
       if (c.nPicked && c.nSeg && c.nDot < 0.75) { const lim = 3.2 + dEnd * 0.55; if (lim < vmax) vmax = lim; }
       const j = c.i + c.dir;                                    // bend inside the polyline
       if (j >= 0 && j < seg.n - 1) {
@@ -896,7 +942,7 @@ export class Traffic {
         }
       }
       if (c.v > vmax) c.v = vmax; else { c.v += ACCEL * dt; if (c.v > vmax) c.v = vmax; }
-      if (blockedByCar && c.v < 0.2) { c.stuck += dt; if (c.stuck > 7) { c.st = S_OUT; continue; } } else c.stuck = 0;
+      if (blockedByCar && c.v < 0.2) c.stuck += dt; else c.stuck = 0;
 
       // ---- advance along the polyline, stitching into the next one
       const way = c.v * dt;
@@ -914,7 +960,7 @@ export class Traffic {
         if (!c.nPicked || (c.nSeg && !c.nSeg.alive)) {
           if (this._pickNext(seg, c.dir, K_VEH, c.type >= T_TRUCK)) { c.nSeg = this._oSeg; c.nDir = this._oDir; c.nVi = this._oVi; } else c.nSeg = null;
         }
-        if (!c.nSeg) { c.s = c.dir > 0 ? seg.len : 0; c.st = S_OUT; break; }
+        if (!c.nSeg) { c.s = c.dir > 0 ? seg.len : 0; c.v = 0; break; }
         const e = c.dir > 0 ? seg.n - 1 : 0;
         c.pSeg = seg; c.pDir = c.dir; c.pS = seg.cum[e];
         c.jx += seg.px[e] - c.nSeg.px[c.nVi]; c.jz += seg.pz[e] - c.nSeg.pz[c.nVi];
@@ -922,7 +968,6 @@ export class Traffic {
         c.i = c.dir > 0 ? c.nVi : c.nVi - 1; c.ent = seg.cum[c.nVi]; c.s = c.ent + c.dir * over;
         c.nPicked = false; c.nSeg = null;
       }
-      if (c.st === S_OUT) { this._pose(c, dt, 0); continue; }
       // ---- pose: smoothed heading, lane offset to the LEFT of travel
       const tx = seg.dx[c.i] * c.dir, tz = seg.dz[c.i] * c.dir;
       const k = Math.min(1, dt * (0.6 + c.v * 0.55));
@@ -959,13 +1004,31 @@ export class Traffic {
     return true;
   }
 
-  // A walker turns round where he is; somebody who cannot get anywhere leaves.
+  // A walker turns round where he is; somebody who cannot get anywhere stands about, and leaves when nobody sees him.
   _turn(p) {
     const seg = p.seg, i = p.i, q = (p.x - seg.px[i]) * seg.dx[i] + (p.z - seg.pz[i]) * seg.dz[i];
     p.dir = -p.dir;
     p.s = Math.min(seg.len, Math.max(0, seg.cum[i] + q + p.dir * 0.4)); p.i = this._pieceAt(seg, p.s);
-    if (this._time - p.tt < 6) { if (++p.tn > 3) p.st = S_OUT; } else p.tn = 0;
+    if (this._time - p.tt < 6) { if (++p.tn > 3) { if (this._seen(p.x, p.gy + 1.5, p.z)) { p.idle = 8 + Math.random() * 12; p.tn = 0; } else p.st = S_OUT; } } else p.tn = 0;
     p.tt = this._time;
+  }
+
+  // Somebody on the pavement `off` metres beside the place s of a way, on ground at height y, comes out of a house: is there a wall
+  // next to him, with level ground up to it? The place behind the wall in _sx, _sz.
+  _door(seg, i, s, off, y) {
+    const w = this.G.world, g = off < 0 ? -1 : 1, ux = seg.dz[i] * g, uz = -seg.dx[i] * g;
+    this._sample(seg, i, s);
+    const x = this._sx, z = this._sz, a0 = Math.abs(off);
+    for (let a = a0 + 0.5; a < a0 + 9; a += 0.5) {
+      const px = x + ux * a, pz = z + uz * a;
+      if (w.isBlocked(px, pz, 0.05)) {
+        this._sx = px + ux; this._sz = pz + uz;
+        return w.isBlocked(this._sx, this._sz, 0.05) && w.isBlocked(px + ux * 1.6, pz + uz * 1.6, 0.05) && Math.abs(this._gy(this._sx, this._sz) - y) < 0.9;
+      }
+      const h = this._gy(px, pz); if (Math.abs(h - y) > 0.45 || w.isWater(px, pz)) return false;
+      y = h;
+    }
+    return false;
   }
 
   _spawnPed(burst) {
@@ -973,7 +1036,11 @@ export class Traffic {
     if (!seg || !seg.alive) return false;
     if (Math.random() > seg.pedW * Math.min(1, seg.len / 12)) return false;
     let s = Math.random() * seg.len, sign = seg.swSide ? 1 : (Math.random() < 0.5 ? -1 : 1);
-    const idle = Math.random() < 0.18;
+    // four in ten where the player is looking, the others all around him
+    this._sample(seg, this._pieceAt(seg, s), s);
+    const dx = this._sx - this._px, dz = this._sz - this._pz, d2 = dx * dx + dz * dz, ahead = Math.random() < 0.4;
+    if (d2 > 145 * 145 || (ahead && dx * this._fx + dz * this._fz < 0.88 * Math.sqrt(d2))) return false;
+    let idle = Math.random() < 0.18;
     if (idle && seg.cell && seg.cell.pois && seg.cell.pois.length) {     // stand near a real POI entrance if one is close to this street
       const poi = seg.cell.pois[(Math.random() * seg.cell.pois.length) | 0];
       let bd = 40 * 40, bv = -1;
@@ -989,7 +1056,7 @@ export class Traffic {
     if (idle && seg.sidewalk <= 0 && seg.cls !== 'path') off = sign * Math.max(0.3, seg.width * 0.5 - 0.25);
     this._sample(seg, i, s);
     const x = this._sx + seg.dz[i] * off, z = this._sz - seg.dx[i] * off;
-    if (burst ? !this._spawnOk(x, z, 7, 7, 130) : !this._spawnOk(x, z, 22, 55, 135)) return false;
+    if (!this._spawnOk(x, z, burst ? 7 : 22, burst ? 130 : 135)) return false;
     const g = this._gy(x, z), fy = this._floor(seg, i, s, x, z, g, 0.5);
     if (this.G.world.isBlocked(x, z, 0.3, true, fy) || (fy === g && Math.abs(g - this._road(x, z)) > 0.3)) return false;      // (nor on the tracks of a railway)
     for (let k = 0; k < this.peds.length; k++) {
@@ -997,8 +1064,14 @@ export class Traffic {
     }
     let p = null; for (let k = 0; k < this.peds.length; k++) if (this.peds[k].st === S_OFF) { p = this.peds[k]; break; }
     if (!p) return false;
+    // in view nobody appears out of nothing: he comes out of a house, not too near
+    let door = false, hx = x, hz = z;
+    if (!burst) {
+      this._looks--;
+      if (this._seen(x, fy + 1.6, z)) { if (!this._spawnOk(x, z, 30, 135) || !this._door(seg, i, s, off, fy)) return false; door = true; idle = false; hx = this._sx; hz = this._sz; }
+    }
     p.seg = seg; p.s = s; p.i = i; p.off = off; p.rnd = rnd; p.dir = Math.random() < 0.5 ? 1 : -1;
-    p.x = x; p.z = z; p.fy = NaN; p.tt = -9; p.tn = 0; this._stand(p, 0, 0); p.v = 1.1 + Math.random() * 0.4; p.ph = Math.random() * 6.28; p.amp = 0; p.av = 0; p.bob = 0;
+    p.x = hx; p.z = hz; p.fy = NaN; p.tt = -9; p.tn = 0; this._stand(p, 0, 0); p.v = 1.1 + Math.random() * 0.4; p.ph = Math.random() * 6.28; p.amp = 0; p.av = 0; p.bob = 0;
     p.H = 0.88 + Math.random() * 0.2; p.wide = 0.9 + Math.random() * 0.25;
     p.shirt = pick(SHIRT_COLORS); p.pants = pick(PANTS_COLORS); p.skin = pick(SKIN_COLORS); p.hair = pick(HAIR_COLORS); p.shoe = pick(SHOE_COLORS);
     if (idle) {
@@ -1007,7 +1080,8 @@ export class Traffic {
       p.hx = seg.dz[i] * f; p.hz = -seg.dx[i] * f;
       if (Math.random() < 0.35) { p.hx = seg.dx[i]; p.hz = seg.dz[i]; }
     } else { p.idle = 0; p.phone = false; p.hx = seg.dx[i] * p.dir; p.hz = seg.dz[i] * p.dir; }
-    p.st = burst ? S_ON : S_IN; p.scale = burst ? 1 : 0.02;
+    if (door) { const l = len2(x - hx, z - hz); p.hx = (x - hx) / l; p.hz = (z - hz) / l; }
+    p.st = burst || door ? S_ON : S_IN; p.scale = burst || door ? 1 : 0.02;
     return true;
   }
 
@@ -1020,7 +1094,7 @@ export class Traffic {
       if (p.st === S_IN) { p.scale += dt * 2.5; if (p.scale >= 1) { p.scale = 1; p.st = S_ON; } }
       else if (p.st === S_OUT) { p.scale -= dt * 3; if (p.scale <= 0.02) { p.st = S_OFF; p.seg = null; } continue; }
       const rpx = px - p.x, rpz = pz - p.z; let pd = len2(rpx, rpz);
-      if (pd > 180) { p.st = S_OUT; continue; }
+      if ((pd > 150 || this._morePeds > 0) && ((this._tick + p.id) & 7) === 0 && !this._seen(p.x, p.gy + 1.5, p.z)) { this._morePeds--; p.st = S_OUT; continue; }
       if (Math.abs(this._py - p.gy) > 2) pd = 99;                         // (the player is on a bridge above, or below one)
 
       if (((this._tick + p.id) & 3) === 0) {
@@ -1107,7 +1181,32 @@ export class Traffic {
   }
 
   // ------------------------------------------------------------ trains
-  _killTrain(t) { t.on = false; t.n = 0; for (let i = 0; i < CHAIN; i++) t.cSeg[i] = null; }
+  _killTrain(t) { t.on = false; t.n = 0; t.eSeg = null; for (let i = 0; i < CHAIN; i++) t.cSeg[i] = null; }
+  // The first k ways of the chain are left out.
+  _shift(t, k) {
+    for (let i = k; i < t.n; i++) { const j = i - k; t.cSeg[j] = t.cSeg[i]; t.cDir[j] = t.cDir[i]; t.cA[j] = t.cA[i]; t.cD[j] = t.cD[i]; t.cX[j] = t.cX[i]; t.cH[j] = t.cH[i]; t.cZ[j] = t.cZ[i]; }
+    for (let i = t.n - k; i < t.n; i++) t.cSeg[i] = null;
+    t.n -= k;
+  }
+  // A cell far away has been let go, and the ways in it: what is on them is out of sight, the rest of the train goes on.
+  _cut(t) {
+    for (let i = t.n - 1; i >= 0; i--) {
+      if (t.cSeg[i].alive) continue;
+      if (i + 1 < t.n && t.cD[i + 1] < t.T) { this._shift(t, i + 1); t.B = t.cD[0]; return; }      // behind: the rest of it comes in from there
+      if (i === 0) { this._killTrain(t); return; }
+      for (let j = i; j < t.n; j++) t.cSeg[j] = null;
+      t.n = i; t.ended = t.cD[i] <= t.T; t.E = t.cD[i]; t.halt = Infinity; t.eSeg = null;           // in front of it, or under its head
+    }
+  }
+  // The track ends in the open: the train goes back the way it has come, its last car first.
+  _turnBack(t) {
+    const n = t.n, D = Array.from(t.cD.subarray(0, n)), A = Array.from(t.cA.subarray(0, n)), R = Array.from(t.cDir.subarray(0, n)), S = t.cSeg.slice(0, n), from = t.T;
+    let i = n - 1, k = 0; while (i > 0 && D[i] >= from) i--;
+    for (let j = i, to = from; j >= 0; to = D[j--], k++) { t.cSeg[k] = S[j]; t.cDir[k] = -R[j]; t.cA[k] = A[j] + R[j] * (to - D[j]); t.cD[k] = from - to; }
+    for (let j = k; j < n; j++) t.cSeg[j] = null;
+    t.n = k; t.cX[0] = t.cH[0] = t.cZ[0] = 0; for (let j = 1; j < k; j++) this._joint(t, j);
+    t.T = t.ncars * t.clen; t.B = 0; t.ended = false; t.E = 0; t.halt = Infinity; t.stay = 0; t.v = 0; t.eSeg = null;
+  }
 
   _spawnTrain() {
     const list = this.segs.rail; if (!list.length) return false;
@@ -1120,9 +1219,10 @@ export class Traffic {
       if (!dir) continue;
       const e = dir > 0 ? 0 : seg.n - 1, x = seg.px[e], z = seg.pz[e];
       if (Math.hypot(x - this._px, z - this._pz) < 110) continue;
-      let busy = false; for (const tr of this.trains) if (tr.on && tr.cSeg[tr.n - 1] === seg) busy = true;
+      const way = this._route(seg, dir, []);
+      let busy = false; for (const tr of this.trains) if (tr.on && (tr.cSeg[tr.n - 1] === seg || this._meets(tr, way))) busy = true;
       if (busy) continue;
-      t.on = true; t.n = 1; t.cSeg[0] = seg; t.cDir[0] = dir; t.cA[0] = dir > 0 ? 0 : seg.len; t.cD[0] = t.cX[0] = t.cH[0] = t.cZ[0] = 0; t.T = 0; t.ended = false; t.E = 0;
+      t.on = true; t.n = 1; t.cSeg[0] = seg; t.cDir[0] = dir; t.cA[0] = dir > 0 ? 0 : seg.len; t.cD[0] = t.cX[0] = t.cH[0] = t.cZ[0] = 0; t.T = 0; t.B = 0; t.ended = false; t.E = 0; t.halt = Infinity; t.stay = 0; t.eSeg = null;
       t.v = TRAIN_SPEED;
       const q = dir > 0 ? 0 : seg.n - 2; t.hhx = seg.dx[q] * dir; t.hhz = seg.dz[q] * dir; this._onRails(t, 0); t.hx = this._sx; t.hy = this._sy; t.hz = this._sz;
       // the real line this track most likely belongs to gives the train its colour and its formation
@@ -1133,6 +1233,24 @@ export class Traffic {
       t.col = line && line.color ? lin(line.color) : pick(TRAIN_COLORS);
       return true;
     }
+    return false;
+  }
+
+  // The ways that a train on `seg` still has before it, each with its direction: up to where it gets out of sight, or to an end
+  // of the track in the open and back again.
+  _route(seg, dir, out) {
+    for (let k = 0, back = false; k < CHAIN; k++) {
+      out.push(seg, dir);
+      if (this._pickNext(seg, dir, K_RAIL, false)) { seg = this._oSeg; dir = this._oDir; }
+      else if (!back && !this._comesIn(seg, dir > 0 ? seg.n - 1 : 0)) { back = true; dir = -dir; } else break;
+    }
+    return out;
+  }
+  // Would train t and one on this route run towards each other on the same track?
+  _meets(t, way) {
+    const R = this._route(t.cSeg[t.n - 1], t.cDir[t.n - 1], []);
+    for (let i = 0; i < t.n; i++) R.push(t.cSeg[i], t.cDir[i]);
+    for (let i = 0; i < R.length; i += 2) for (let j = 0; j < way.length; j += 2) if (R[i] === way[j] && R[i + 1] !== way[j + 1]) return true;
     return false;
   }
 
@@ -1182,26 +1300,35 @@ export class Traffic {
     for (const t of this.trains) {
       if (!t.on) continue;
       // (the ways it has left behind do not matter any more)
-      while (t.n > 1 && t.cD[1] < t.T - t.ncars * t.clen - AHEAD) { for (let i = 1; i < t.n; i++) { t.cSeg[i - 1] = t.cSeg[i]; t.cDir[i - 1] = t.cDir[i]; t.cA[i - 1] = t.cA[i]; t.cD[i - 1] = t.cD[i]; t.cX[i - 1] = t.cX[i]; t.cH[i - 1] = t.cH[i]; t.cZ[i - 1] = t.cZ[i]; } t.cSeg[--t.n] = null; }
-      let dead = false; for (let i = 0; i < t.n; i++) if (!t.cSeg[i].alive) { dead = true; break; }
-      if (dead) { this._killTrain(t); continue; }
+      while (t.n > 1 && t.cD[1] < t.T - t.ncars * t.clen - AHEAD) this._shift(t, 1);
+      for (let i = 0; i < t.n; i++) if (!t.cSeg[i].alive) { this._cut(t); break; }
+      if (!t.on) continue;
       // brake for a player standing on the track ahead
       let vmax = TRAIN_SPEED;
       if (!t.ended || t.T < t.E) {
         const rx = this._px - t.hx, rz = this._pz - t.hz, ah = rx * t.hhx + rz * t.hhz;
         if (ah > -1 && ah < 130 && Math.abs(rx * t.hhz - rz * t.hhx) < 2.6 && Math.abs(this._py - t.hy) < 3 + ah * 0.04) { const gap = ah - 5; vmax = gap > 0 ? Math.sqrt(2 * 1.4 * gap) : 0; }
       }
+      if (t.halt < Infinity) {                                           // the end of the track, in the open: it stops, and goes back after a while
+        const gap = t.halt - t.T, lim = gap > 0.05 ? Math.sqrt(1.8 * gap) : 0; if (lim < vmax) vmax = lim;
+        if (lim < 0.5) { if (t.stay === 0) t.dwell = 18 + Math.random() * 22; t.stay += dt; if (t.stay > t.dwell) { this._turnBack(t); vmax = TRAIN_SPEED; } }
+      }
       if (t.v > vmax) t.v = vmax; else { t.v += 0.9 * dt; if (t.v > vmax) t.v = vmax; }
       t.T += t.v * dt;
       if (t.ended && t.T >= t.E) { if (t.T - t.ncars * t.clen > t.E + 1) this._killTrain(t); continue; }
       let guard = 0;
+      t.ended = false; t.halt = Infinity;                                 // (asked anew: the way may go on by now)
       while (!t.ended && guard++ < 8) {
         const li = t.n - 1, seg = t.cSeg[li], dir = t.cDir[li], end = t.cD[li] + (dir > 0 ? seg.len - t.cA[li] : t.cA[li]);
-        if (t.T + AHEAD <= end) break;
+        if (t.T + LOOK <= end) break;
         if (t.n < CHAIN && this._pickNext(seg, dir, K_RAIL, false)) {
           t.cSeg[t.n] = this._oSeg; t.cDir[t.n] = this._oDir; t.cA[t.n] = this._oSeg.cum[this._oVi]; t.cD[t.n] = end;
           this._joint(t, t.n++);
-        } else { t.ended = true; t.E = end; }
+        } else {
+          t.ended = true; t.E = end;
+          if (t.eSeg !== seg || t.eRev !== this._rev) { t.eSeg = seg; t.eRev = this._rev; t.eStop = !this._comesIn(seg, dir > 0 ? seg.n - 1 : 0); }
+          if (t.eStop) t.halt = end - 3;
+        }
       }
       const i = this._onRails(t, t.T), j = this._sj, seg = t.cSeg[j], dir = t.cDir[j];
       t.hx = this._sx; t.hy = this._sy; t.hz = this._sz; t.hhx = seg.dx[i] * dir; t.hhz = seg.dz[i] * dir;
@@ -1210,10 +1337,11 @@ export class Traffic {
 
   // by how much the rails miss each other where a train passes on to way j (m)
   _joint(t, j) {
-    const a = t.cSeg[j - 1], b = t.cSeg[j], e = t.cDir[j - 1] > 0 ? a.n - 1 : 0;
+    const a = t.cSeg[j - 1], b = t.cSeg[j], s = t.cA[j - 1] + t.cDir[j - 1] * (t.cD[j] - t.cD[j - 1]);      // (where it leaves the way before: at a switch not at its end)
+    this._sample(a, this._pieceAt(a, s), s); const x = this._sx, z = this._sz;
     this._sample(b, this._pieceAt(b, t.cA[j]), t.cA[j]);
-    t.cX[j] = this._sx - a.px[e]; t.cZ[j] = this._sz - a.pz[e];
-    t.cH[j] = a.dh && b.dh ? along(b.ds, b.dh, t.cA[j]) - along(a.ds, a.dh, a.cum[e]) : 0;
+    t.cX[j] = this._sx - x; t.cZ[j] = this._sz - z;
+    t.cH[j] = a.dh && b.dh ? along(b.ds, b.dh, t.cA[j]) - along(a.ds, a.dh, s) : 0;
   }
   // The place on the rails p metres from the beginning of the ways under a train, in _sx, _sy, _sz; before the first and behind
   // the last of them the track is thought to go straight on. Where the rails of two ways do not meet the wheels pass over
@@ -1302,13 +1430,13 @@ export class Traffic {
       for (let k = 0; k < t.ncars; k++) {
         const m = t.T - (k + 0.5) * cl;                                    // its middle
         if (m - cl * 0.5 - 1 > end) continue;                              // gone from sight …
-        if (m + cl * 0.5 + 1 < 0) break;                                   // … or not yet to be seen
+        if (m + cl * 0.5 + 1 < t.B) break;                                 // … or not yet to be seen
         this._onRails(t, m + b); const fx = this._sx, fy = this._sy, fz = this._sz;
         this._onRails(t, m - b);
         let hx = fx - this._sx, hz = fz - this._sz; const l = len2(hx, hz) || 1, pit = (fy - this._sy) / l, pl = 1 / Math.sqrt(1 + pit * pit);
         hx /= l; hz /= l;
         const x = (fx + this._sx) / 2 - bx, y = (fy + this._sy) / 2, z = (fz + this._sz) / 2 - bz;
-        const z0 = Math.max(-m / ls, -13), z1 = Math.min((end - m) / ls, 13);     // the ends of the track, seen from the car
+        const z0 = Math.max((t.B - m) / ls, -13), z1 = Math.min((end - m) / ls, 13);     // the ends of the track, seen from the car
         wm(ta, nt * 16, x, y, z, hx, hz, -pit * pl, pl, 1, 1, ls); te.array[nt * 2] = z0; te.array[nt * 2 + 1] = z1;
         this._col(tc, nt++, t.col);
         if (k === 0) { wm(ka, nk * 16, x, y, z, hx, hz, -pit * pl, pl, 1, 1, ls); ke.array[nk * 2] = z0; ke.array[nk * 2 + 1] = z1; this._col(kc, nk++, t.col); }

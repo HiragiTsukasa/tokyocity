@@ -352,6 +352,36 @@ export class World {
   }
 
   /**
+   * Does the ground or a building of the map data (shown, or with a real model in its place) stand between two points? The
+   * line is looked at every 2.5 m; a building around the first point does not count, bridges and trees are left out.
+   */
+  hides(ax, ay, az, bx, by, bz) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, n = Math.ceil(Math.sqrt(dx * dx + dz * dz) / 2.5);
+    for (const cell of this.cells.values()) {
+      const col = cell._col;
+      if (!col) continue;
+      let t0 = 0, t1 = 1;                                    // the part of the line that passes over the buildings of this cell
+      if (dx !== 0) { const p = (col.x0 - ax) / dx, q = (col.x1 - ax) / dx; t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q)); } else if (ax < col.x0 || ax > col.x1) continue;
+      if (dz !== 0) { const p = (col.z0 - az) / dz, q = (col.z1 - az) / dz; t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q)); } else if (az < col.z0 || az > col.z1) continue;
+      for (let i = Math.max(1, Math.ceil(t0 * n)), e = Math.min(n - 1, Math.floor(t1 * n)); i <= e; i++) {
+        const t = i / n, x = ax + dx * t, y = ay + dy * t, z = az + dz * t;
+        const u = Math.min(col.nx - 1, Math.max(0, Math.floor((x - col.x0) / BUCKET))), v = Math.min(col.nz - 1, Math.max(0, Math.floor((z - col.z0) / BUCKET))), bi = v * col.nx + u;
+        for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
+          const b = cell.buildings[col.items[k]];
+          if (y < b.baseY + b.h && this._within(b, x, z) && !this._within(b, ax, az)) return true;
+        }
+      }
+    }
+    for (let i = 1; i < n; i++) { const t = i / n; if (this.terrainY(ax + dx * t, az + dz * t) > ay + dy * t) return true; }
+    return false;
+  }
+  _within(b, x, z) {
+    if (x < b._x0 || x > b._x1 || z < b._z0 || z > b._z1 || !pointInRing(b.ring, x, z)) return false;
+    for (let i = 0; i < b.holes.length; i++) if (pointInRing(b.holes[i], x, z)) return false;
+    return true;
+  }
+
+  /**
    * Real building models: solid(x,z) → true well inside one, escape(x,z) → nearest open ground {x,z}|null,
    * open(x,z) → true where a model is only a roof over a street or tracks (its wall lines do not count there).
    * Used by collide / isBlocked in addition to the wall lines below.

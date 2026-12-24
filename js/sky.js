@@ -1,5 +1,5 @@
 // Daytime sky: gradient dome with sun disc and drifting clouds, hemisphere + sun light,
-// player-following shadow map and horizon-matched fog.
+// player-following shadow map and a haze that ends in the colour of the sky behind it.
 import * as THREE from '../lib/three.module.min.js';
 
 const SHADOW_HALF = 70;     // m, half size of the shadow frustum
@@ -9,6 +9,45 @@ const COL_ZENITH = 0x2a76d2;
 const COL_MID = 0x6fb0ea;
 const COL_HORIZON = 0xcfe1ee;
 const COL_SUN = 0xfff0d8;
+const SUN_DIR = new THREE.Vector3(-0.46, 0.8, 0.5).normalize();     // early-afternoon sun from the south-west (+z = south, -x = west), ~50° high
+
+const v3 = (v) => `vec3(${v.map((q) => q.toFixed(5)).join(', ')})`, col3 = (hex) => v3(new THREE.Color(hex).toArray());
+// the clear sky in direction d (a unit vector, y up), with the wide glow round the sun
+const CLEAR_SKY = /* glsl */`
+vec3 twSky(vec3 d) {
+  float h = max(d.y, 0.0), s = max(dot(d, ${v3(SUN_DIR.toArray())}), 0.0);
+  vec3 c = mix(${col3(COL_HORIZON)}, ${col3(COL_MID)}, smoothstep(0.0, 0.24, h));
+  return mix(c, ${col3(COL_ZENITH)}, smoothstep(0.16, 0.9, h)) + ${col3(COL_SUN)} * (s * s * s * s * s * 0.07 * smoothstep(0.0, 0.14, h));
+}`;
+
+// The haze of all materials. What gets out of sight must end in exactly the colour of the sky behind it. three.js mixes in one
+// fixed colour, by the depth of the picture: a mountain or a tower that rises above the horizon then stands as a pale shape
+// against the blue even at the end of the haze, and comes and goes at once with its piece of the map; and on a wide screen the
+// edge of the loaded world shows at the left and right, where the depth is much smaller than the distance.
+THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG
+  varying vec3 vFogP;
+#endif`;
+THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
+  vFogP = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;      // from the camera to the point, in the axes of the world
+#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
+  uniform float fogNear;
+  uniform float fogFar;
+  varying vec3 vFogP;
+  ${CLEAR_SKY}
+#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+  {
+    float fd = length(vFogP), ff = smoothstep(fogNear, fogFar, fd);
+    if (ff > 0.0) {
+      vec3 fc = twSky(vFogP / fd);
+      #ifdef TONE_MAPPING
+        fc = toneMapping(fc);
+      #endif
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(fc, 1.0)).rgb, ff);
+    }
+  }
+#endif`;
 
 const VERT = /* glsl */`
 varying vec3 vDir;
@@ -20,14 +59,13 @@ void main() {
 
 const FRAG = /* glsl */`
 precision highp float;
-uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uSunCol;
+uniform vec3 uSunDir; uniform vec3 uSunCol;
 uniform sampler2D uCloud; uniform float uTime;
 varying vec3 vDir;
+${CLEAR_SKY}
 void main() {
   vec3 d = normalize(vDir);
-  float h = max(d.y, 0.0);
-  vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
-  col = mix(col, uZenith, smoothstep(0.16, 0.9, h));
+  vec3 col = twSky(d);
   if (d.y > 0.0) {
     float up = smoothstep(0.0, 0.14, d.y);
     float sd = max(dot(d, uSunDir), 0.0);
@@ -43,7 +81,7 @@ void main() {
     float ca = cov * smoothstep(0.015, 0.2, d.y) * 0.94;
     // sun
     float disc = smoothstep(0.99935, 0.99975, sd);
-    vec3 sun = uSunCol * (disc * 14.0 + pow(sd, 180.0) * 0.9 + pow(sd, 24.0) * 0.22 + pow(sd, 5.0) * 0.07) * up;
+    vec3 sun = uSunCol * (disc * 14.0 + pow(sd, 180.0) * 0.9 + pow(sd, 24.0) * 0.22) * up;
     col += sun * (1.0 - ca * 0.85);
     col = mix(col, cc, ca);
   }
@@ -91,15 +129,11 @@ export class Sky {
   constructor(G) {
     this.G = G;
     const scene = G.scene;
-    // early-afternoon sun from the south-west (+z = south, -x = west), ~50° high
-    this.sunDir = new THREE.Vector3(-0.46, 0.8, 0.5).normalize();
+    this.sunDir = SUN_DIR.clone();
     this.horizonColor = new THREE.Color(COL_HORIZON);
 
     // --- dome
     this._uniforms = {
-      uZenith: { value: new THREE.Color(COL_ZENITH) },
-      uMid: { value: new THREE.Color(COL_MID) },
-      uHorizon: { value: this.horizonColor },
       uSunDir: { value: this.sunDir },
       uSunCol: { value: new THREE.Color(COL_SUN) },
       uCloud: { value: makeCloudTexture(256) },
@@ -134,7 +168,7 @@ export class Sky {
     this._c = new THREE.Vector3();
     this._shadowSize = 0;
 
-    // --- fog + clear colour
+    // --- haze (its colour: see above) + clear colour
     scene.fog = new THREE.Fog(this.horizonColor.getHex(), 200, 400);
     scene.background = this.horizonColor.clone();
 

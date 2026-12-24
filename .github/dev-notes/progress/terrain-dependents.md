@@ -1,13 +1,13 @@
 # terrain-dependents — progress log (roadmap items 3-5, everything that stands or moves on the ground)
 
 Status: DONE on branch `claude/dazzling-albattani-mkq9ta`, started from 7f1f767 (work branch only, never main; the release gate is the
-coordinator's). Commits: 34eb136 props, debfe75 cars / walkers / trains / arrivals, 473ca9e, ba97e30, 3b5ae94, and the last one ("sides of
-bridge decks that go on …").
+coordinator's). Commits: 34eb136 props, debfe75 cars / walkers / trains / arrivals, 473ca9e, ba97e30, 3b5ae94, d380b06 ("sides of
+bridge decks that go on …"), and the one that adds "Who comes and goes, and the haze" below.
 
 Files of this step: js/props.js, js/traffic.js, js/trainride.js, js/ui.js (arrival spots), js/minimap.js if needed, small
 hooks in js/world.js / js/meshers.js. README where it speaks about props, vehicles and trains. Outside that list, because the arrival and
 the floor needed it: js/player.js (`teleport` with a height, `_ground`), js/save.js (`low`), js/main.js (restore), js/tileworker.js
-(underground platforms). js/trainride.js and js/minimap.js: no change needed.
+(underground platforms), js/sky.js (the haze). js/trainride.js and js/minimap.js: no change needed.
 
 ## State
 
@@ -125,7 +125,8 @@ Bugs found by the closing checks and fixed
 - **Invisible walls on bridges (from the water step).** `world._keep` lets nobody nearer than 0.3 m to the side of a deck, also where the next
   deck goes on without a railing (two carriageways, footway beside the street): 聖橋 could not be crossed in the middle at any of 12 tries.
   `world._goesOn`: floor 1, 15 and 32 cm beyond that side makes it no edge. Open deck sides that can be crossed at walking pace (`sides.js`,
-  9 places): 304 → 1,011 of 1,012. Real edges as before: `xpass` over 110 map tiles 239 → 236 of 14,812 crossings blocked, the same 11 steps;
+  9 places): 304 → 1,011 of 1,012. Real edges as before: `xpass` over 110 map tiles 239 → 236 of 14,562 crossings blocked, the same 11 steps
+  (the 14,812 in terrain-water.md and in the README until now counted the blocked and the stepped ones twice; the share, 98.4 %, is the same);
   `roam` 800 walks at 5 bridges: 0 into water, 0 trapped, one step of 0.88 m (聖橋, below).
 - Walkers and the player stood 13 – 15 cm above footways of bridges (`kerbAt` took the pavement of the street below, a platform below a bridge
   counted on it); a walker on a pavement goes up onto a footway deck that covers it (`_floor(…, more)`): 御茶ノ水 worst 0.60 → 0.24 m.
@@ -156,7 +157,9 @@ nihonbashi 0.105 / 0.08 → 0.10 / 0.11, tamacenter 0.095 / 0.09 → 0.14 / 0.19
 12 station arrivals (phone, mid): foot error 0, slope ≤ 0.06, dry, unblocked, 11 – 16 of 16 directions open, camera boom full. 8 free points of the map
 and 13 restore cases (below / on a bridge, moat, river, tracks, mountainside): all on the surface.
 Boot matrix on the final code, PLATEAU off: 36 boots (desktop and iPhone emulation × low, mid, high × tokyo, dogenzaka, tamacenter, okutamaeki, nihonbashi,
-ochanomizu): 0 console or page errors, 0 warnings.
+ochanomizu): 0 console or page errors, 0 warnings. PLATEAU on: 24 boots (the same without tamacenter and ochanomizu): 0 errors, 0 warnings; the models were
+there in each (all 24 pairs draw 27 – 253 % more triangles than with PLATEAU off).
+Cost of `_goesOn` for the player (two runs each): `world.collide` 2.0 – 2.8 → 2.1 – 4.9 µs, `player.update` 8 – 12 → 11 – 18 µs per frame; the same places are blocked.
 
 Known defects of the drawn world, in addition to those above (all for roadmap item 5 unless noted)
 - 中目黒 (-6369, 4305 … 4320): decks of 東横線 / 日比谷線 0.1 – 0.9 m above a side street, cars pass through; 道玄坂上 (-6458, 2822): the ramp 渋谷出口 comes down
@@ -168,6 +171,41 @@ Known defects of the drawn world, in addition to those above (all for roadmap it
 - The height walked on and the drawn pavement differ by the kerb (0.15 m) at 4 – 12 % of the points on pavements, mostly at junctions; the same before.
 - 新宿: a few underground platforms are still drawn on the ground.
 
+## Who comes and goes, and the haze (after d380b06)
+
+The last open sentence of the task: "nothing may pop in mid-air". Measured on d380b06 (`pops.js`, `stroll.js`: a ray from the camera to the car or walker
+against everything drawn): standing still 51 of 1,809 comings and goings were in plain sight, walking down a street 501 of 11,570.
+
+- js/world.js `hides(ax, ay, az, bx, by, bz)`: does the ground or a building of the map stand between two points (a sample every 2.5 m)?
+- js/traffic.js `_seen` / `_seenCar`: in the picture or within 4 m of it, this side of the haze, not hidden. Cars and walkers begin and end only where it is
+  false: out of range, above the limit after a change of quality, stuck, lost in a dead end — all of them wait until nobody looks. At most two
+  places per kind are looked at in one frame.
+- A pavement in sight would then stay empty when the player walks on (first try: 0.1 walkers seen on 靖国通り instead of 1.4). So walkers also come out of
+  houses (`_door`: a wall within 9 m on level ground, he starts 1 m behind it, 30 m or more from the player), four in ten places are looked for
+  where the player is looking, and those left behind are given up from 150 m on (180 m before).
+- Cars keep away from ways that lead nowhere (`_deadEnd`); one that has got into one stops before the end and goes when nobody sees it.
+- `reset()` fills the street at once, while the screen is still dark (2 – 10 ms, the first time 15 – 96 ms), not during the first five seconds.
+- Trains: where the track ends in the open they stop 3 m before it, wait 18 – 40 s and go back (`_turnBack`); a way that is let go under a train far away
+  is cut off, the rest of the train goes on (`_cut`); no two trains towards each other on one track (`_route`, `_meets`).
+- js/sky.js (outside my list): the haze of all materials now ends in the colour of the clear sky in that direction and goes by the true distance. Before, one
+  fixed colour by the depth of the picture: mountains and towers at the end of the haze stood as pale shapes against the blue sky and came and went at once
+  with their cell, and on wide screens the edge of the loaded world showed at the sides. Done in `THREE.ShaderChunk.fog_*`, so it holds for every
+  material; the sky itself draws with the same function. Clouds are not in it: a hazy hill before a cloud still shows faintly.
+
+Measured
+| | before (d380b06) | after |
+|---|---|---|
+| standing, 6 directions × 40 s, q = high: comings and goings in sight | 51 of 1,809 (12 places) | 0 of 2,343 (14 places) |
+| of those present in sight | 8.2 % | 8.7 % |
+| walking 500 m × 4 at 9 places, phone, q = mid: comings and goings in sight | 501 of 11,570 | 3 of 10,429 |
+| cars / walkers seen while walking (mean) | 1.32 / 1.78 | 1.39 / 1.87 |
+| share of the picture that comes and goes with a cell behind the haze (`haze.js`): takaosanguchi / okutamaeki | 0.203 / 0.819 % | 0.004 / 0.020 % |
+| `traffic.update()` p50 / p95, q = high: kudan · okutamaeki · dogenzaka (ms) | 0.10/0.18 · 0.09/0.16 · 0.065/0.115 | 0.09/0.185 · 0.08/0.135 · 0.065/0.13 |
+
+(two of the three were looked at again: in one the ray of the probe ends 1 cm before the wall, in the other the camera stands within the near plane of a wall.)
+Contact with the ground repeated on this version (11 places, 60 s): cars 0.00 – 2.32 % more than 5 cm off, walkers 0.00 – 2.61 %, tilt per frame ≤ 1.38°; trains (9 places)
+0 – 2.82 %, pitch step ≤ 0.29°.
+
 ## Scratch tools (…/scratchpad/td, not in the repo)
 
 `base/` frozen copy of 7f1f767 (`ROOT=…/td/base`), `stage/` newest version under test, `tools/`: lib.js, t_props.js (foot test),
@@ -176,5 +214,7 @@ run_where.sh / run_trains.sh + cmp.py (tables), t_arrive.js, look.js (contact sh
 probe.js + `probes/*.js`; `out/*_before.txt`, `out/where_t4.txt`, `out/trains_after2.txt`.
 Later: `t_stop.js` (do vehicles stop for the player), `t_restore.js` / `t_restore2.js` (stored positions), `t_write.js` (walker matrices old / new), `t_alloc.js`,
 `asplayer.js` (ordinary third-person pictures), `run_matrix.sh` + `t_matrix.js` + `mxsum.py`, `xpass_td.sh` + `xpsum.py`, `roam_td.sh` (tests of the water step for a given
-copy), probes `sides.js` (open deck sides), `drive.js` (the player along given lines), `kerbarea.js`, `wires.js`, `why.js`. ROOT must be an absolute path without `..`.
+copy), `run_probe.sh` (one probe, several copies, several places), `rim.js` (wide pictures towards the edge of the loaded world), `doorpics.js` (walkers coming out
+of houses), probes `pops.js` (standing), `stroll.js` (walking), `lively.js` (how many are in sight), `haze.js`, `fill.js` (cost of reset and update), `turnback.js`
+(trains at the ends of the track), `doorwhy.js`, `sight.js`, `sides.js` (open deck sides), `drive.js` (the player along given lines), `kerbarea.js`, `wires.js`, `why.js`. ROOT must be an absolute path without `..`.
 Run few of them at once: on 24 December the machine ran out of memory with several in parallel and killed a browser.
