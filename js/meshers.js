@@ -18,7 +18,8 @@
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=4';
-import { cutMask, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=4';
+import { maskSteps, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=4';
+import { due } from './step.js?v=4';
 import { FACE, TAPER, deckAt, STILL, SEA, POOL } from './water.js?v=4';
 import { isTrack } from './tracks.js?v=4';
 import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=4';
@@ -623,7 +624,7 @@ function patchCut(mat, soft) {
 // The ground under a bridge deck where it comes up to the surface of the deck: near its ends, for a deck is level across and
 // the ground is not. put(i, j): called for such points of the mask (without it: is there one?)
 const UNDER = 0.3;               // … this far inside the outline of the deck (m)
-function underDecks(cell, put) {
+function* underDecks(cell, put) {
   const n = CUT_SIZE - 1, hx = (cell.x1 - cell.x0) / n, hz = (cell.z1 - cell.z0) / n, lat = cell.lat;
   for (const d of cell.decks) {
     if (d.ring || d.rail) continue;
@@ -641,20 +642,21 @@ function underDecks(cell, put) {
         if (t < 0 || t > l || at + t < UNDER || at + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
         const y = y0 + (y1 - y0) * t / l, g = lat.heightAt(x, z);
         if (g < y - 0.06 || g > y + 0.5) continue;
-        if (!put) return true;
+        if (!put) { yield true; return; }
         put(k, j);
       }
       at += l;
+      if (put && due()) yield;
     }
   }
-  return false;
 }
+const anyUnder = (cell) => underDecks(cell, null).next().value === true;
 const NOCUT = { rings: [], quads: [], edges: [] };
-function groundCut(cell) {
+function* groundCut(cell) {
   const O = cell.opening, B = cell.beds && cell.beds.cut;       // (open water, and what lies along tracks)
   const o = Object.assign({}, !B ? O || NOCUT : !O ? B : { rings: O.rings.concat(B.rings), quads: O.quads.concat(B.quads), edges: outsideBeds(cell.beds, O.edges).concat(B.edges) });
   if (cell.decks.length) o.also = (put) => underDecks(cell, put);
-  const m = cutMask(o, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
+  const m = yield* maskSteps(o, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
   let mat = M.spare.pop();
   if (!mat) {
     mat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -2180,7 +2182,7 @@ export function* buildCellMeshes(cell) {
     return mesh;
   };
   cell.meshes = meshes;   // (set at once so an abandoned build can be disposed of)
-  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = cell.opening || beds || (cell.decks.length && underDecks(cell)) ? groundCut(cell) : null, skip = cut && cut.skip;
+  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = cell.opening || beds || (cell.decks.length && anyUnder(cell)) ? (yield* groundCut(cell)) : null, skip = cut && cut.skip;
   if (cut) yield;
 
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.

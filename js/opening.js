@@ -14,13 +14,15 @@
 // the real edges of it, i.e. not the lines where an outline is merely cut at the border of the cell. The walls and the floor
 // are ordinary geometry in absolute heights.
 
+import { due, run } from './step.js?v=4';
+
 const N = 512, S = N + 1;    // intervals and points along a side of the cell (248 m: 0.48 m apart; 8 to an elevation pixel)
 const R = 1;                 // distances are kept up to this (m)
 const Q = 64;                // squares along a side for the record of what is open altogether
 const EXTRA = 1.5;           // an edge that is cut at the border of the cell goes on this far beyond it (m)
 export const CUT_SIZE = S, CUT_RANGE = R;
 
-let D2 = null, ROW = null, XS = new Float64Array(4096), XN = null, HIT = new Int32Array(16384);
+let busy = false, D2 = null, ROW = null, XS = new Float64Array(4096), XN = null, HIT = new Int32Array(16384);
 
 /**
  * The mask of one cell. o: { rings: [[x, z, …]…], quads: [{ p: 4 corners }…], edges: [{ p, n }…] } in world coordinates,
@@ -29,17 +31,23 @@ let D2 = null, ROW = null, XS = new Float64Array(4096), XN = null, HIT = new Int
  * loose: how many points lay at an edge of the outlines that `edges` does not know (0 as a rule). o.also(put): marks further
  * points (column, row) as open, where the edge need not be true because something covers it.
  */
-export function cutMask(o, rect) {
+export function cutMask(o, rect) { return run(maskSteps(o, rect)); }
+/** The same in small steps (one mask at a time: they share their scratch memory). o.also may be a generator. */
+export function* maskSteps(o, rect) {
+  if (busy) D2.fill(R * R);                        // (the last one was given up half way)
   if (!D2) { D2 = new Float32Array(S * S).fill(R * R); ROW = new Int32Array(S + 1); XN = new Int32Array(S); }
   const { x0, z0, x1, z1 } = rect, hx = (x1 - x0) / N, hz = (z1 - z0) / N, data = new Uint8Array(S * S).fill(255);
-  for (const r of o.rings) fill(data, r, r.length >> 1, x0, z0, z1, hx, hz);
-  for (const q of o.quads) fill(data, q.p, 4, x0, z0, z1, hx, hz);
+  busy = true;
+  for (const r of o.rings) { fill(data, r, r.length >> 1, x0, z0, z1, hx, hz); if (due()) yield; }
+  for (let i = 0; i < o.quads.length; i++) { fill(data, o.quads[i].p, 4, x0, z0, z1, hx, hz); if ((i & 15) === 15 && due()) yield; }
   // distance² to the edges, for the points within R of one
   let nh = 0;
   const E = 1e-3, border = (x, z) => Math.abs(x - x0) < E || Math.abs(x - x1) < E || Math.abs(z - z0) < E || Math.abs(z - z1) < E;
+  let c = 0;
   for (const e of o.edges) {
     const p = e.p;
     for (let k = 0; k + 1 < e.n; k++) {
+      if ((++c & 31) === 0 && due()) yield;
       let ax = p[k * 2], az = p[k * 2 + 1], bx = p[k * 2 + 2], bz = p[k * 2 + 3], ex = bx - ax, ez = bz - az;
       const l = Math.sqrt(ex * ex + ez * ez);
       if (l < 1e-6) continue;
@@ -60,17 +68,23 @@ export function cutMask(o, rect) {
       }
     }
   }
+  if (due()) yield;
   for (let h = 0; h < nh; h++) { const q = HIT[h], d = Math.sqrt(D2[q]) * 127 / R; data[q] = data[q] > 127 ? 128 + d + 0.5 : 128 - d + 0.5; D2[q] = R * R; }
+  busy = false;
   // where an outline ends and no edge is known (an error in the data): the edge runs half way between the points
   const far = 1.6 * Math.max(hx, hz) * 127 / R, near = Math.round(0.5 * Math.min(hx, hz) * 127 / R);
   let loose = 0;
   const pair = (a, b) => { const u = data[a], v = data[b]; if ((u > 127) === (v > 127) || Math.abs(u - v) <= far) return; loose++; data[a] = u > 127 ? 128 + near : 128 - near; data[b] = v > 127 ? 128 + near : 128 - near; };
-  for (let j = 0, q = 0; j < S; j++) for (let i = 0; i < S; i++, q++) {
-    const u = data[q];
-    if (i < N && (u > 127) !== (data[q + 1] > 127)) pair(q, q + 1);
-    if (j < N && (u > 127) !== (data[q + S] > 127)) pair(q, q + S);
+  for (let j = 0, q = 0; j < S; j++) {
+    if ((j & 63) === 0 && due()) yield;
+    for (let i = 0; i < S; i++, q++) {
+      const u = data[q];
+      if (i < N && (u > 127) !== (data[q + 1] > 127)) pair(q, q + 1);
+      if (j < N && (u > 127) !== (data[q + S] > 127)) pair(q, q + S);
+    }
   }
-  if (o.also) o.also((i, j) => { data[j * S + i] = 0; });
+  if (o.also) { const g = o.also((i, j) => { data[j * S + i] = 0; }); if (g && g.next) yield* g; }
+  if (due()) yield;
   const open = new Uint8Array(Q * Q), step = N / Q;
   let land = false;
   for (let b = 0; b < Q; b++) for (let a = 0; a < Q; a++) {

@@ -36,7 +36,8 @@ import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=4';
 import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=4';
-import { buildLattice, quadtree, flatLattice } from './lattice.js?v=4';
+import { latticeSteps, quadtree, flatLattice } from './lattice.js?v=4';
+import { begin, due } from './step.js?v=4';
 import { drapePolygon } from './drape.js?v=4';
 import { windowHeight } from './terrain.js?v=4';
 import { Hydro, seatDeck, deckAt } from './water.js?v=4';
@@ -753,7 +754,7 @@ export class World {
       const b = this._builder, s0 = now();
       let done = false;
       try {
-        do { const q0 = now(); done = b.gen.next().done; const q = now() - q0; if (q > this.stats.stepMsMax) this.stats.stepMsMax = q; } while (!done && now() - t0 < budget);
+        do { const q0 = now(); begin(); done = b.gen.next().done; const q = now() - q0; if (q > this.stats.stepMsMax) this.stats.stepMsMax = q; } while (!done && now() - t0 < budget);
       } catch (err) {
         console.error('[world] cell build failed', err);
         done = true; b.failed = true;
@@ -1063,7 +1064,7 @@ export class World {
     const cell = c.cell, tile = c.tile;
     if (this.cells.get(cell.key) !== cell || this._tiles.get(tile.key) !== tile) { this._check = null; return; }
     let r;
-    do r = c.gen.next(); while (!r.done && now() < until);
+    do { begin(); r = c.gen.next(); } while (!r.done && now() < until);
     if (!r.done) return;
     this._check = null;
     if (r.value === 2) { this._unsettled.delete(cell.key); this._begin(tile, cell.gx, cell.gy, true); }
@@ -1156,9 +1157,10 @@ export class World {
       }
       return y;
     };
-    return (lat) => {
-      this._streetBeds(lat, ways, along, shore, reach);
-      if (rails.length) this._trackBeds(lat, rails, cell);
+    const W = this;
+    return function* (lat) {
+      yield* W._streetBeds(lat, ways, along, shore, reach);
+      if (rails.length) yield* W._trackBeds(lat, rails, cell);
     };
   }
   // the tracks at ground level (bridges included) that come within m of a cell's edge, as profiles (js/tracks.js)
@@ -1181,10 +1183,11 @@ export class World {
   }
   // Tracks lie level across and climb evenly. The nodes beside one take its height where the ground is nearly there anyway
   // (survey noise, a street beside it); at a level crossing they take it in any case, so that street and track meet.
-  _trackBeds(lat, rails, cell) {
+  * _trackBeds(lat, rails, cell) {
     const n = lat.n, N1 = n + 1, nn = N1 * N1, h = lat.h, free = lat.free, R = TRACK_FLAT + TRACK_BLEND;
     const E = new Float64Array(nn).fill(Infinity), Y = new Float64Array(nn);
     for (const { rd, P } of rails) {
+      if (due()) yield;
       const p = P.p, hw = rd.width / 2, m = hw + R;
       for (let s = 0; s + 1 < P.n; s++) {
         const ax = p[s * 2], az = p[s * 2 + 1], dx = p[s * 2 + 2] - ax, dz = p[s * 2 + 3] - az, L2 = dx * dx + dz * dz;
@@ -1202,6 +1205,7 @@ export class World {
     }
     const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)), X = this._atGrade(cell, R + 6);
     for (let k = 0; k < nn; k++) {
+      if ((k & 63) === 0 && due()) yield;
       const e = E[k];
       if (!(e < R)) continue;
       const d = h[k] - Y[k];
@@ -1234,13 +1238,14 @@ export class World {
     return out;
   }
   // (streets: see _bedOf)
-  _streetBeds(lat, ways, demY, shore, reach) {
+  * _streetBeds(lat, ways, demY, shore, reach) {
     if (!ways.length) return;
     const n = lat.n, N1 = n + 1, nn = N1 * N1, h = lat.h, free = lat.free;
     // per node: the nearest way (E: by distance beyond its edge; SD: sideways only), the point on its centre line and the direction there
     // (LO, HI: how far the way goes on from there, back and ahead, before it becomes a bridge)
     const E = new Float64Array(nn).fill(Infinity), SD = new Float64Array(nn).fill(Infinity), QX = new Float64Array(nn), QZ = new Float64Array(nn), TX = new Float64Array(nn), TZ = new Float64Array(nn), LO = new Float64Array(nn), HI = new Float64Array(nn);
     for (let a = 0; a < ways.length; a++) {
+      if (due()) yield;
       const rd = ways[a], p = rd.pts, hw = rd.width / 2, R = hw + reach, cap = rd.cap | 0;
       let arc = 0, len = 0;
       if (cap) for (let s = 0; s + 3 < p.length; s += 2) len += Math.hypot(p[s + 2] - p[s], p[s + 3] - p[s + 1]);
@@ -1270,6 +1275,7 @@ export class World {
       }
     }
     for (let k = 0; k < nn; k++) {
+      if ((k & 63) === 0 && due()) yield;
       const e = SD[k];
       if (!(e < reach)) continue;
       const b = shore ? Math.max(0, Math.min(1, (shore(lat.nodeX(k % N1), lat.nodeZ((k / N1) | 0)) - 8) / 9)) : 1;
@@ -1300,6 +1306,15 @@ export class World {
   }
   // works out the heights of the decks and tracks in and around a cell (they are kept with the map tile)
   * _heights(cell) {
+    // first, in small steps, what they rest on: the water levels, the elevation with its banks, the samples of the tracks
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const gx = cell.gx + dx, gy = cell.gy + dy, tx = Math.floor(gx / K), ty = Math.floor(gy / K), tw = this.hydro.at(tx, ty);
+      if (!tw) continue;
+      yield* tw.warm(gx - tx * K, gy - ty * K);
+      this.hydro.cook(gx, gy);
+      if (due()) yield;
+    }
+    yield* this.tracks.warm(cell.gx, cell.gy);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
       if (!tile || tile.state !== 'ready') continue;
@@ -1360,7 +1375,10 @@ export class World {
         const i = Math.floor(t._u(x, z) + 0.51), j = Math.floor(t._v(x, z) + 0.51), ax = Math.floor(i / P), ay = Math.floor(j / P), c = cooks.get(ax * KEYM + ay), e = c && c.ck ? c.ck.e[(j - ay * P + CM) * N + i - ax * P + CM] : 255;
         return e === 255 ? Infinity : e / 10;
       };
-      cell.lat = buildLattice(win, gx, gy, P, at, rect, this._bedOf(cell, cell.demY, shore));
+      ts.latticeMs += now() - t0; yield; t0 = now();
+      const bed = this._bedOf(cell, cell.demY, shore);
+      if (due()) { ts.latticeMs += now() - t0; yield; t0 = now(); }
+      cell.lat = yield* latticeSteps(win, gx, gy, P, at, rect, bed);
       cell.terrainQuality = cell.lat.quality = win.quality;
     } else {
       const lat = cell.lat = flatLattice(rect);

@@ -39,6 +39,7 @@
 //        bridge (deck −1: that one is not);  cond: numbers of such places, listed by the fences that depend on them
 import { CONFIG } from './config.js?v=4';
 import { BANK } from './lattice.js?v=4';
+import { due } from './step.js?v=4';
 
 const WS = CONFIG.WORLD_SCALE, K = CONFIG.CELLS, KEYM = 1048576;
 const BODY = 12, RUN = 8, LINE = 9, DECK = 13, NODE = 5;
@@ -667,6 +668,42 @@ class TileWater {
   }
 
   // ------------------------------------------------------------------------------------------------ ground
+  /** Works out, in small steps, the level points and the banks that cook(cx, cy) asks for. */
+  * warm(cx, cy) {
+    const had = this.cooks[cy * K + cx];
+    if (had !== undefined && (had === null || had.full || had.serial === this.h.serial)) return;
+    const d = this.data, B = this.w.body, W = this.w.key, L = this.L, G = BAND + RFLOW + 10 * WS, was = this.open;
+    const x0 = d.xb[cx] - G, x1 = d.xb[cx + 1] + G, z0 = d.zb[cy] - G, z1 = d.zb[cy + 1] + G;
+    for (let b = 0; b < this.nb; b++) {
+      const o = b * BODY, c = this.cls(b);
+      if (c === SEA || c === POOL || B[o + 5] > x1 || B[o + 7] < x0 || B[o + 6] > z1 || B[o + 8] < z0) continue;
+      for (let k = B[o + 3], e = k + B[o + 4]; k < e; k++) {
+        if (L.kst[k] === FIN || L.kst[k] === this.h.serial) continue;
+        if (c !== STILL && (W[k * 3] < x0 || W[k * 3] > x1 || W[k * 3 + 1] < z0 || W[k * 3 + 1] > z1)) continue;
+        this._key(k, b);
+        if (due()) { this.open = was; yield; }
+      }
+    }
+    const P = this.t.pixelsPerCell(K), R = this.w.run, X = BAND + M * (d.xb[cx + 1] - d.xb[cx]) / P, Z = BAND + M * (d.zb[cy + 1] - d.zb[cy]) / P;
+    const X0 = d.xb[cx] - X, X1 = d.xb[cx + 1] + X, Z0 = d.zb[cy] - Z, Z1 = d.zb[cy + 1] + Z;
+    for (let r = 0; r < this.nr; r++) {
+      const o = r * RUN;
+      if (!R[o + 1] || this.cls(R[o + 2]) === POOL || R[o + 4] > X1 || R[o + 6] < X0 || R[o + 5] > Z1 || R[o + 7] < Z0) continue;
+      const S = this._shore(r), p = S.p;
+      for (let k = 0; k + 1 < S.n; k++) {
+        const ax = p[k * 2], az = p[k * 2 + 1], bx = p[k * 2 + 2], bz = p[k * 2 + 3];
+        if (Math.min(ax, bx) > X1 || Math.max(ax, bx) < X0 || Math.min(az, bz) > Z1 || Math.max(az, bz) < Z0) continue;
+        this._bank(S, k); this._bank(S, k + 1);
+        if (due()) { this.open = was; yield; }
+      }
+    }
+    if (this.nl) for (let q = 0; q < 16; q++) {
+      const w = (X1 - X0) / 4, h = (Z1 - Z0) / 4, x = X0 + w * (q & 3), z = Z0 + h * (q >> 2);
+      this.channels(x, z, x + w, z + h);
+      if (due()) { this.open = was; yield; }
+    }
+    this.open = was;
+  }
   /** Elevation pixels of cell (cx, cy) of the tile with the banks put in: { d, v, e, full }, null where there is no shore near. */
   cook(cx, cy) {
     const ci = cy * K + cx, had = this.cooks[ci];
@@ -989,6 +1026,10 @@ class TileWater {
   _under(d) {
     const U = this.unders || (this.unders = new Array(this.nd));
     if (U[d] && (U[d].final || U[d].serial === this.h.serial)) return U[d];
+    for (const g = this._sampled(d); ;) { const r = g.next(); if (r.done) return r.value; }
+  }
+  * _sampled(d) {
+    const U = this.unders || (this.unders = new Array(this.nd)), serial = this.h.serial;
     const D = this.w.deck, o = d * DECK, a = D[o], n = D[o + 1], C = this.C, c = this.cum[d], L = c[n - 1], m = Math.max(2, Math.ceil(L / DS)), W = this._wet(d);
     const s = new Float64Array(m + 1), g = new Float64Array(m + 1), h = new Float64Array(m + 1), wet = new Uint8Array(m + 1), fin = new Uint8Array(m + 1), tie = new Uint8Array(m + 1);
     const T = this.h.w.tracks, rail = !!T && D[o + 8] >= 8, had = T && T.open, B = this._beside(d);
@@ -1021,6 +1062,7 @@ class TileWater {
         if (P && (P.final || P.serial === this.h.serial)) { h[i] = Math.max(TileWater.yAt(P, B.at[i]), g[i]); tie[i] = 1; ok = P.final; } else if (own) ok = false;
       }
       if (ok) fin[i] = 1; else final = false;
+      if (due()) { if (T) T.open = had; yield; }
     }
     if (T) T.open = had;
     if (!rail) for (let e = 0; e < 2; e++) {
@@ -1036,7 +1078,7 @@ class TileWater {
       const v = this.w.over[D[o + 11] + q];
       for (let i = 0; i <= m; i++) if (Math.abs(s[i] - v) < 6 && h[i] - g[i] > 1.5 && h[i] - g[i] < ROOM) h[i] = g[i] + ROOM;
     }
-    return (U[d] = { s, g, h, wet, fin, tie, final, serial: this.h.serial });
+    return (U[d] = { s, g, h, wet, fin, tie, final, serial });
   }
   // the pieces along the way that leaves a border node into this tile, up to SPAN: [deck, end it is entered at, …]
   _along(node) {
@@ -1111,21 +1153,42 @@ class TileWater {
     out.y = y; out.up = !dry || y - own > RAISED || y - A.g[0] > RAISED;
     return out;
   }
-  /** Works out the heights of some decks in small steps (deck() then answers at once). */
-  * prepare(list) {
+  // works out, in small steps, what _under(d) asks for along the deck
+  * _ahead(d, busy) {
+    const U = this.unders && this.unders[d], T = this.h.w.tracks;
+    if (!T || (U && (U.final || U.serial === this.h.serial))) return;
+    const D = this.w.deck, B = this._beside(d);
+    // (a footway takes the height of the street bridge beside it: that one first)
+    if (B) for (const e of new Set(B.e)) if (e >= 0) { if (this._comp(e) === this._comp(d)) yield* this._ahead(e, busy); else yield* this.prepare([e], busy); }
+    const o = d * DECK, a = D[o], n = D[o + 1], C = this.C, c = this.cum[d], L = c[n - 1], m = Math.max(1, Math.ceil(L / 27)), rail = D[o + 8] >= 8, half = D[o + 4] + D[o + 5];
+    for (let i = 0, k = 0; i <= m; i++) {
+      const at = L * i / m;
+      while (k < n - 2 && c[k + 1] < at) k++;
+      const f = c[k + 1] > c[k] ? (at - c[k]) / (c[k + 1] - c[k]) : 0;
+      yield* T.ready(C[a + k * 2] + (C[a + k * 2 + 2] - C[a + k * 2]) * f, C[a + k * 2 + 1] + (C[a + k * 2 + 3] - C[a + k * 2 + 1]) * f, rail ? 60 : half + 45, rail ? Infinity : half + 24);
+    }
+    yield* this._sampled(d);
+  }
+  _comp(d) { return this.w.node[this.w.deck[d * DECK + 2] * NODE + 4]; }
+  /** Works out the heights of some decks in small steps (deck() then answers at once). busy: components under way. */
+  * prepare(list, busy = new Set()) {
     if (!this.nd) return;
     this._graph();
     for (const d of list) {
       const P = this.prof[d];
       if (P && (P.final || P.serial === this.h.serial)) continue;
-      const nodes = new Set();
-      for (const q of this.comps.get(this.w.node[this.w.deck[d * DECK + 2] * NODE + 4])) {
+      const nodes = new Set(), cp = this._comp(d);
+      if (busy.has(cp)) continue;
+      busy.add(cp);
+      for (const q of this.comps.get(cp)) {
+        yield* this._ahead(q, busy);
         this._under(q);
         for (let e = 2; e < 4; e++) { const n = this.w.deck[q * DECK + e]; if (this.w.node[n * NODE + 2] === 2) nodes.add(n); }
         yield;
       }
-      for (const n of nodes) { const p = this._partner(n); if (p) { const A = p.tw._along(p.k); for (let a = 0; a < A.length; a += 2) { p.tw._under(A[a]); yield; } } }
+      for (const n of nodes) { const p = this._partner(n); if (p) { const A = p.tw._along(p.k); for (let a = 0; a < A.length; a += 2) { yield* p.tw._ahead(A[a], busy); p.tw._under(A[a]); yield; } } }
       this.deck(d);
+      busy.delete(cp);
       yield;
     }
   }

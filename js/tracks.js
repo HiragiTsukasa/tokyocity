@@ -20,6 +20,7 @@
 // The level is a pure function of the place: it rests on the map tiles and the elevation data around it (within 200 m), not
 // on the cell that asks. So tracks meet at the borders of cells and map tiles. The samples are kept with the map tile.
 import { CONFIG } from './config.js?v=4';
+import { due, run } from './step.js?v=4';
 
 const K = CONFIG.CELLS, KEYM = 1048576;
 const DS = 6;                 // spacing of the samples (m)
@@ -82,7 +83,7 @@ export class Tracks {
       }
       if (n > first) { next[n - 1] = -1; ends.push(first, p[0], p[1], n - 1, p[e], p[e + 1]); }
     }
-    S = n ? { n, a: Float64Array.from(a), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
+    S = n ? { n, gx, gy, a: Float64Array.from(a), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
     R.tracks = S;
     this.stats.cells++; this.stats.sampleMs += performance.now() - t0;
     return S;
@@ -109,12 +110,18 @@ export class Tracks {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < S.n; i++) { const x = S.a[i * F], z = S.a[i * F + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
     this._around((x0 + x1) / 2, (z0 + z1) / 2, Math.max(x1 - x0, z1 - z0) / 2 + 8, near);
+    // (nothing of a cell's samples lies near enough: their bounding box says so)
+    const away = (U, x, z) => {
+      let b = U.box;
+      if (!b) { b = U.box = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < U.n; i++) { const p = U.a[i * F], q = U.a[i * F + 1]; if (p < b[0]) b[0] = p; if (q < b[1]) b[1] = q; if (p > b[2]) b[2] = p; if (q > b[3]) b[3] = q; } }
+      return x < b[0] - JOIN || z < b[1] - JOIN || x > b[2] + JOIN || z > b[3] + JOIN;
+    };
     const add = (i, T, j, d) => { let l = L.get(i); if (!l) L.set(i, l = []); l.push(T, j, d); };
     for (const T of near) for (let e = 0; e < T.ends.length; e += 3) {
       const i = T.ends[e], x = T.ends[e + 1], z = T.ends[e + 2];
       if (x < x0 - 8 || x > x1 + 8 || z < z0 - 8 || z > z1 + 8) continue;
       const tx = T.a[i * F + 2], tz = T.a[i * F + 3];
-      for (const U of T === S ? near : [S]) for (let j = 0; j < U.n; j++) {
+      for (const U of T === S ? near : [S]) for (let j = away(U, x, z) ? U.n : 0; j < U.n; j++) {
         const o = j * F, dx = U.a[o] - x, dz = U.a[o + 1] - z, d = dx * dx + dz * dz;
         if (d > JOIN * JOIN || (U === T && (j === i || j === T.next[i] || j === T.prev[i])) || Math.abs(U.a[o + 2] * tx + U.a[o + 3] * tz) < 0.8) continue;
         const l = Math.sqrt(d) + T.a[i * F + 7] / 2;
@@ -251,6 +258,79 @@ export class Tracks {
     return y;
   }
 
+  // the elevation and the samples of a cell, in small steps
+  * _cell(gx, gy) {
+    const H = this.w.hydro, tx = Math.floor(gx / K), ty = Math.floor(gy / K), tw = H.at(tx, ty), was = this.open;
+    if (tw) { yield* tw.warm(gx - tx * K, gy - ty * K); H.cook(gx, gy); if (due()) yield; }
+    const S = this._samples(gx, gy);
+    this.open = was;
+    return S;
+  }
+  _isLinked(S) { return S.links !== null && (S.linksAt === FIN || S.linksAt === this.w.hydro.serial); }
+  // the connections of the samples of cell (gx, gy), in small steps
+  * _linked(S, gx, gy) {
+    if (this._isLinked(S)) return;
+    const was = this.open;
+    for (let k = 0; k < 9; k++) { yield* this._cell(gx + k % 3 - 1, gy + (k / 3 | 0) - 1); if (due()) yield; }
+    this._links(S);
+    this.open = was;
+  }
+  // _y2(S, i) in small steps: the samples it rests on first
+  * _know(S, i) {
+    const now = this.w.hydro.serial, st = S.s2[i], was = this.open, src = [];
+    if (st === FIN || st === now) return;
+    // (the walk comes to other cells: each has to have its connections first)
+    for (let n = 0, miss = S; miss && n < 60; n++) {
+      if (!this._isLinked(miss)) { yield* this._linked(miss, miss.gx, miss.gy); this.open = was; }
+      miss = null; src.length = 0;
+      this._walk(S, i, R3, (T, j) => { if (!this._isLinked(T)) { miss = T; return true; } const k = T.s1[j]; if (k !== FIN && k !== now && T.a[j * F + 6] !== UNDER) src.push(T, j); return false; });
+    }
+    for (let q = 0; q < src.length; q += 2) {
+      const T = src[q], j = src[q + 1];
+      if (T.a[j * F + 6] !== BRIDGE || this._far(T, j)) this._y1(T, j);
+      if (due()) { this.open = was; yield; }
+    }
+    this._y2(S, i);
+    this.open = was;
+  }
+  /** Works out, in small steps, what the levels of the tracks in and around cell (gx, gy) rest on; level() then answers at once. */
+  * warm(gx, gy) {
+    const W = this.w, L = [], was = this.open, box = W._cellRect(gx, gy);
+    const rest = () => { this.open = was; return due(); };
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const S = yield* this._cell(gx + dx, gy + dy);
+      if (S) { L.push(S); yield* this._linked(S, gx + dx, gy + dy); }
+      if (rest()) yield;
+    }
+    for (const S of L) for (let i = 0; i < S.n; i++) {
+      const x = S.a[i * F], z = S.a[i * F + 1], m = 60;
+      if (x < box.x0 - m || x > box.x1 + m || z < box.z0 - m || z > box.z1 + m) continue;
+      yield* this._know(S, i);
+      if (rest()) yield;
+    }
+    this.open = was;
+  }
+
+  /** The same for the samples within r of a place (reach: only if one lies as near as that). */
+  * ready(x, z, r, reach = Infinity) {
+    const W = this.w, L = [], was = this.open, a = W._cellCoord(x - r, z - r), ax = a.gx, ay = a.gy, b = W._cellCoord(x + r, z + r), bx = b.gx, by = b.gy;
+    const rest = () => { this.open = was; return due(); };
+    for (let gy = ay; gy <= by; gy++) for (let gx = ax; gx <= bx; gx++) {
+      const S = yield* this._cell(gx, gy);
+      if (S) L.push(S);
+      if (rest()) yield;
+    }
+    if (reach < Infinity && !L.some((S) => { for (let i = 0; i < S.n; i++) if ((S.a[i * F] - x) ** 2 + (S.a[i * F + 1] - z) ** 2 < reach * reach) return true; return false; })) return;
+    for (const S of L) yield* this._linked(S, S.gx, S.gy);
+    for (const S of L) for (let i = 0; i < S.n; i++) {
+      const dx = S.a[i * F] - x, dz = S.a[i * F + 1] - z;
+      if (dx * dx + dz * dz > r * r) continue;
+      yield* this._know(S, i);
+      if (rest()) yield;
+    }
+    this.open = was;
+  }
+
   // ------------------------------------------------------------------------------------------------ step 4
   // the sample of the line that runs through (x, z) along (tx, tz)
   _on(x, z, tx, tz, near) {
@@ -277,7 +357,9 @@ export class Tracks {
     if (!S0) return NaN;
     const cable = S0.a[i0 * F + 6] >= CABLE, lim = cable ? 1 : STEEP, own = [];
     this._walk(S0, i0, R2 + 6, (S, i) => { own.push(S, i); return false; });
-    const mark = this._mark;
+    // (the tracks beside it are picked out now: working out a height walks along the tracks, too, and marks them anew)
+    const mark = this._mark, beside = [];
+    for (const S of near) for (let i = 0; i < S.n; i++) { if (S.mark[i] === mark) continue; const dx = S.a[i * F] - x, dz = S.a[i * F + 1] - z; if (dx * dx + dz * dz < 800) beside.push(S, i); }
     let L = this._l, n = 0;
     const put = (S, i, line) => {
       const A = S.a, o = i * F, dx = A[o] - x, dz = A[o + 1] - z, a = dx * tx + dz * tz;
@@ -312,8 +394,6 @@ export class Tracks {
     for (let q = 0; q < own.length; q += 2) put(own[q], own[q + 1], true);
     fit(false);
     if (y === y) {
-      const beside = [];
-      for (const S of near) for (let i = 0; i < S.n; i++) { if (S.mark[i] === mark) continue; const dx = S.a[i * F] - x, dz = S.a[i * F + 1] - z; if (dx * dx + dz * dz < 800) beside.push(S, i); }
       for (let q = 0; q < beside.length; q += 2) put(beside[q], beside[q + 1], false);
       fit(true);
     }
@@ -327,7 +407,7 @@ export class Tracks {
    * t: [tx, tz, …], final }, points at most DP apart. Kept with the record. this.open as for level(). A bridge, and what
    * belongs to the same line of decks, has the height that js/water.js (tw: the water of that map tile) worked out for it.
    */
-  profile(rd, tw) { const P = rd.track; if (!P || !(P.final || P.serial === this.w.hydro.serial)) for (const q of this.trace(rd, tw)) { /* in one go */ } if (!rd.track.final) this.open = true; return rd.track; }
+  profile(rd, tw) { const P = rd.track; if (!P || !(P.final || P.serial === this.w.hydro.serial)) run(this.trace(rd, tw)); if (!rd.track.final) this.open = true; return rd.track; }
   /** The same in small steps. */
   * trace(rd, tw) {
     const serial = this.w.hydro.serial;
@@ -337,12 +417,14 @@ export class Tracks {
     // (a bridge: the points where its line bends, and where it leaves the ground)
     if (D) { B.push(...D.s); for (let q = 0; q < D.spans.length; q += 4) B.push(D.spans[q], D.spans[q + 1]); }
     this.open = !!D && !D.final;
-    let s = 0, px = 0, pz = 0;
+    let s = 0, px = 0, pz = 0, rx = Infinity, rz = 0;
+    const far = (x, z) => !D && !((x - rx) * (x - rx) + (z - rz) * (z - rz) < R2 * R2);
     const put = (x, z, tx, tz) => { X.push(x, z); T.push(tx, tz); S.push(s); Y.push(D ? tw.constructor.yAt(D, rd.s0 + s) : this.level(x, z, tx, tz)); };
     for (let i = 0; i + 1 < m; i++) {
       const dx = p[i * 2 + 2] - p[i * 2], dz = p[i * 2 + 3] - p[i * 2 + 1], l = Math.sqrt(dx * dx + dz * dz);
       if (l < 1e-3) continue;
       const tx = dx / l, tz = dz / l, k = Math.ceil(l / DP);
+      if (far(p[i * 2], p[i * 2 + 1])) { const o = this.open; this.open = was; rx = p[i * 2]; rz = p[i * 2 + 1]; yield* this.ready(rx, rz, 2 * R2 + 6); this.open = o; }
       if (!X.length) put(p[0], p[1], tx, tz);
       else { const b = Math.sqrt((tx + px) ** 2 + (tz + pz) ** 2) || 1; T[T.length - 2] = (tx + px) / b; T[T.length - 1] = (tz + pz) / b; }     // (at a bend: half way between the two)
       const s0 = s, at = [];
@@ -350,8 +432,10 @@ export class Tracks {
       if (D) { for (const v of B) { const f = (v - rd.s0 - s0) / l; if (f * l > 0.05 && (1 - f) * l > 0.05) at.push(f); } at.sort((a, b) => a - b); }
       for (const f of at) {
         if ((s0 + l * f - s < 0.05 && f < 1) || (f < 1 && (1 - f) * l < 0.05)) continue;
-        s = s0 + l * f; put(p[i * 2] + dx * f, p[i * 2 + 1] + dz * f, tx, tz);
-        if (Y.length % 6 === 0) { const o = this.open; this.open = was; yield; this.open = o; }
+        const x = p[i * 2] + dx * f, z = p[i * 2 + 1] + dz * f, o = this.open;
+        if (far(x, z)) { this.open = was; rx = x; rz = z; yield* this.ready(x, z, 2 * R2 + 6); this.open = o; }
+        s = s0 + l * f; put(x, z, tx, tz);
+        if (due()) { const q = this.open; this.open = was; yield; this.open = q; }
       }
       px = tx; pz = tz;
     }

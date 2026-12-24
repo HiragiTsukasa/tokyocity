@@ -28,6 +28,8 @@
 // spacing of the cell's smallest block; nodes inside a larger block lie on its two triangles. heightAt() therefore is a
 // plain array look-up, and lv tells which block a lattice quad belongs to.
 
+import { due, run } from './step.js?v=4';
+
 /** Smallest block, in elevation pixels. */
 export const PXMIN = 2;
 /** Tolerance (m) of blocks of 8 pixels and more, and of 4-pixel blocks; and of the strip along open water (pixels marked BANK by js/water.js). */
@@ -209,7 +211,9 @@ export class Lattice {
  *               border is free in both cells or in neither; the caller must make its adjustment a pure function of the
  *               node's position (lat.nodeX / nodeZ) and of data both cells see.
  */
-export function buildLattice(win, gx, gy, PX, mapOf, rect, adjust) {
+export function buildLattice(...a) { return run(latticeSteps(...a)); }
+/** The same in small steps; adjust may be a generator. */
+export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust) {
   const NB = PX / PXMIN, own = mapOf(gx, gy), I0 = gx * PX, J0 = gy * PX, vs = win.vscale === undefined ? 1 : win.vscale;
   let q = NB;
   for (let k = 0; k < own.length; k++) if (own[k] < q) q = own[k];
@@ -251,8 +255,10 @@ export function buildLattice(win, gx, gy, PX, mapOf, rect, adjust) {
     if ((i & (z - 1)) || (j & (z - 1))) continue;
     corner(i, j); corner(i + z, j); corner(i, j + z); corner(i + z, j + z);
   }
+  if (due()) yield;
   if (adjust) {
-    adjust(lat);
+    const g = adjust(lat);
+    if (g && g.next) yield* g;
     for (let k = 0; k < nn; k++) if (free[k]) h[k] = fround(h[k]);
   }
   // hanging nodes, longest edge first (the ends of an edge hang, if at all, on longer ones)
@@ -264,6 +270,7 @@ export function buildLattice(win, gx, gy, PX, mapOf, rect, adjust) {
       else h[k] = fround(edgePoint(h[j * N1 + s0], h[j * N1 + s0 + z], i - s0, z));
     }
   }
+  if (due()) yield;
   // nodes inside a block: on its two triangles
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const z = lv[j * n + i];
@@ -274,6 +281,7 @@ export function buildLattice(win, gx, gy, PX, mapOf, rect, adjust) {
       h[k + b * N1 + a] = fround(u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01));
     }
   }
+  if (due()) yield;
   finishLattice(lat, win, I0, J0, PX);
   return lat;
 }
