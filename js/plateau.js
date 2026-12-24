@@ -1439,8 +1439,8 @@ export class Plateau {
   //    the building.
   // A service road or driveway counts only in the first case and only under a model that is lower than CANOPY_CUT_H
   // as a whole: inside a larger building it is the garage, the yard or a bus deck on an upper floor, which the map
-  // does not tell apart from a road on the ground.
-  // but not when it is only the end of the street reaching less than CANOPY_CUT_RUN into the model.
+  // does not tell apart from a road on the ground. The mere end of a street reaching less than CANOPY_CUT_RUN into
+  // the model is no way through.
   // Opened are the cells of the model along that part of the street, sidewalks included, that hang together with it.
   _passages(t, i, ways, lim) {
     const world = this.G.world, B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
