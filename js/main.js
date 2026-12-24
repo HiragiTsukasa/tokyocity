@@ -250,7 +250,7 @@ async function boot() {
   let start = { x: tokyo.x, z: tokyo.z, heading: null, away: stationPos };
   const saved = !hasParam && save.existed && save.pos ? save.pos : null;
   if (hasParam) { const p = lonLatToWorld(pLon, pLat); start = { x: p.x, z: p.z, heading: null, away: null }; }
-  else if (saved) { const p = lonLatToWorld(saved.lon, saved.lat); start = { x: p.x, z: p.z, heading: saved.heading, away: null, exact: true }; }
+  else if (saved) { const p = lonLatToWorld(saved.lon, saved.lat); start = { x: p.x, z: p.z, heading: saved.heading, away: null, exact: true, low: saved.low }; }
 
   // preload the map around the likely start while the title is shown
   G.focus = { x: start.x, z: start.z };
@@ -277,8 +277,9 @@ async function boot() {
   ui.setBoot('準備ができました', 1);
 
   // --- spawn
-  if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS)) {
-    G.player.teleport(start.x, start.z, start.heading);
+  const low = start.low ? G.world.terrainY(start.x, start.z) : undefined;      // the height of his feet if he was below a bridge
+  if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS, false, low) && !G.world.isAstray(start.x, start.z, G.world.floorY(start.x, start.z, low))) {
+    G.player.teleport(start.x, start.z, start.heading, low);
     G.followCam.yaw = G.player.heading; G.followCam.snap();
   } else if (start.away) {
     // stand on the street in front of the station, looking away from it

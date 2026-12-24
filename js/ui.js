@@ -264,8 +264,31 @@ export class UI {
 
   // ------------------------------------------------------------------ travel
   /**
+   * What speaks against (x, z) as a place to arrive at, in metres of detour worth making to avoid it: a slope, a drop or a
+   * wall right beside it, the edge of a bank, a bridge overhead. 0 = level, open ground. low: the ground counts even where
+   * a bridge passes above it (a street below), otherwise what carries somebody there: the bridge.
+   */
+  _footing(x, z, low) {
+    const w = this.G.world, y = low ? w.terrainY(x, z) : w.floorY(x, z), deck = y > w.terrainY(x, z) + 0.05;
+    let f = 0;
+    if (!deck) {
+      f = Math.min(120, Math.max(0, w.surfaceNormal(x, z, this._nrm || (this._nrm = {})).slope - 0.06) * 200);
+      const d = w.shoreDist(x, z, 4);
+      if (d < 4) f += d < 1 ? 120 : (4 - d) * 15;
+      if (w.bridgeOver(x, z, 1.5)) f += 120;
+    }
+    let rough = 0;
+    for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 4, r = k < 8 ? 1.6 : 3.5, e = Math.abs(w.floorY(x + Math.sin(a) * r, z + Math.cos(a) * r, y) - y) - 0.15 * r;
+      if (e > rough) rough = e;
+    }
+    return f + Math.min(100, rough * 60);
+  }
+
+  /**
    * A place to stand near (x,z) in front of a station: the pavement of a real street (or a footpath / station
-   * forecourt), clear of buildings, water, railway tracks and traffic lanes. null if nothing suitable is loaded.
+   * forecourt), clear of buildings, water, railway tracks and traffic lanes, rather on level ground than on a slope or at
+   * an edge (see _footing). null if nothing suitable is loaded.
    * `accept(x, z)` may veto spots (a freely chosen point must not end beyond the border of Tokyo).
    */
   _streetSpot(x, z, accept) {
@@ -297,14 +320,15 @@ export class UI {
             else if (vehicle) { lanes.push(ax, az, bx, bz); laneRoad.push(r); }
             if (off < 0) continue;
             const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
-            if (len < 0.5) continue;
+            if (len < 0.5 || (r.on && r.on[i >> 1])) continue;              // (not on a bridge)
             const nx = -dz / len, nz = dx / len, n = Math.max(1, Math.round(len / 7));
             for (let k = 0; k <= n; k++) {
               const t = (k + 0.5) / (n + 1), cx = ax + dx * t, cz = az + dz * t;
               for (let side = -1; side <= 1; side += 2) {
+                if (side > 0 && r.swSide === 1 && r.sidewalk > 0) break;     // one half of a divided road: its only pavement is on the left
                 const px = cx + nx * off * side, pz = cz + nz * off * side;
                 const dd = Math.hypot(px - x, pz - z);
-                if (dd <= R) cand.push({ x: px, z: pz, s: dd + pen, road: r, nx: nx * side, nz: nz * side });
+                if (dd <= R) cand.push({ x: px, z: pz, s: dd + pen, f: -1, road: r, nx: nx * side, nz: nz * side });
                 if (off === 0) break;
               }
             }
@@ -323,8 +347,10 @@ export class UI {
       };
       const lim = Math.min(cand.length, 6000), side = new Float64Array(64);
       const pick = (RAIL_CLEAR, WALL_CLEAR = 0.6) => {
+        let best = null;
         next: for (let i = 0; i < lim; i++) {
         const c = cand[i], own = c.road, ownMinor = own.cls === 'minor' || own.cls === 'service' || own.cls === 'path';
+        if (best && c.s >= best.s + best.f) break;                         // what comes now is no better on the best of grounds
         let built = false;
         for (const cell of cells) if (c.x >= cell.x0 && c.x <= cell.x1 && c.z >= cell.z0 && c.z <= cell.z1) { built = true; break; }
         if (!built) continue;
@@ -353,21 +379,22 @@ export class UI {
             if (vx * c.nx + vz * c.nz > 0.7 * Math.sqrt(d2)) continue next;
           }
         }
-        if (world.isBlocked(c.x, c.z, WALL_CLEAR, true)) continue;
+        if (world.isBlocked(c.x, c.z, WALL_CLEAR, true) || world._wetAt(c.x, c.z)) continue;
         if (accept && !accept(c.x, c.z)) continue;
-        return c;
+        if (c.f < 0) c.f = this._footing(c.x, c.z, true);
+        if (!best || c.s + c.f < best.s + best.f) best = c;
         }
-        return null;
+        return best;
       };
+      const cost = (c) => c.s + c.f, spot = (c) => ({ x: c.x, z: c.z, low: true });
       // well away from the tracks if such a spot is not much farther (passing trains, camera behind the player)
       const tight = pick(6);
       if (!tight) return null;
       const roomy = pick(14);
-      const c = roomy && roomy.s <= tight.s + 90 ? roomy : tight;
+      const c = roomy && cost(roomy) <= cost(tight) + 90 ? roomy : tight;
       // … and off the walls when open ground is about as near: room for the camera behind the player
       const open = pick(c === roomy ? 14 : 6, 2.6);
-      if (open && open.s <= c.s + 30) return { x: open.x, z: open.z };
-      return { x: c.x, z: c.z };
+      return spot(open && cost(open) <= cost(c) + 30 ? open : c);
     } catch (e) { console.error(e); }
     return null;
   }
@@ -441,10 +468,10 @@ export class UI {
       const free = (px, pz, r) => { const c = world.collide(px, pz, r); return Math.abs(c.x - px) < 0.02 && Math.abs(c.z - pz) < 0.02 && !world.isBlocked(px, pz, r, true); };
       const offRails = (px, pz, clear) => { for (let k = 0; k < rails.length; k += 4) if (segD2(rails, k, px, pz) < clear * clear) return false; return true; };
       const side = new Float64Array(32);
-      // a place to stand: free ground in a built cell, off the tracks (and not on a strip with tracks on both sides),
-      // off the carriageway of every main road, inside Tokyo
+      // a place to stand: free ground in a built cell that is not too steep and no edge, off the tracks (and not on a strip
+      // with tracks on both sides), off the carriageway of every main road, inside Tokyo
       const stand = (px, pz) => {
-        if (!world.cellAt(px, pz) || !free(px, pz, 0.45)) return false;
+        if (!world.cellAt(px, pz) || !free(px, pz, 0.45) || this._footing(px, pz) > 150) return false;
         let rn = 0;
         for (let k = 0; k < rails.length; k += 4) {
           const d2 = segD2(rails, k, px, pz);
@@ -491,17 +518,18 @@ export class UI {
         }
         return false;
       };
-      // room for the camera behind the player: a few steps off the walls where that is possible
+      // room for the camera behind the player and a level place for the feet: a few steps on where that is better
       const roomy = (p) => {
-        if (!world.isBlocked(p.x, p.z, 2.6)) return p;
-        for (const rr of [1.6, 3.2, 4.8]) for (let k = 0; k < 8; k++) {
+        const cost = (qx, qz) => (world.isBlocked(qx, qz, 2.6) ? 25 : 0) + this._footing(qx, qz);
+        let best = p, bc = cost(p.x, p.z);
+        for (const rr of [1.6, 3.2, 4.8, 8, 12]) for (let k = 0; k < 8 && rr < bc; k++) {
           const ux = Math.sin(k * Math.PI / 4), uz = Math.cos(k * Math.PI / 4), qx = p.x + ux * rr, qz = p.z + uz * rr;
-          if (world.isBlocked(qx, qz, 2.6) || !stand(qx, qz)) continue;
+          if (world.cellAt(qx, qz) === null || rr + cost(qx, qz) >= bc || !stand(qx, qz)) continue;
           let ok = true;
           for (let t = 0.5; ok && t < rr; t += 0.5) ok = free(p.x + ux * t, p.z + uz * t, 0.35);
-          if (ok) return { x: qx, z: qz };
+          if (ok) { best = { x: qx, z: qz }; bc = rr + cost(qx, qz); }
         }
-        return p;
+        return best;
       };
       // ---- the chosen point itself, or the nearest open ground around it (4 m lattice, nearest first)
       let g = null;
@@ -581,19 +609,24 @@ export class UI {
       try { if (station && G.props && G.props.ensureStationSign) sign = G.props.ensureStationSign(station); } catch (e) { sign = null; }
       let best = h, bs = -Infinity;
       try {
+        const y0 = p.low ? world.terrainY(p.x, p.z) : world.floorY(p.x, p.z);
         for (let k = 0; k < 16; k++) {
           const hh = h + k * Math.PI / 8, fx = Math.sin(hh), fz = -Math.cos(hh);
           let boom = 0;
           for (const dd of [2, 4, 6]) {
             const qx = p.x - fx * dd, qz = p.z - fz * dd;
             if (world.isBlocked(qx, qz, 0.4) || !this._offTracks(qx, qz, 2.6)) break;
+            if (world.floorY(qx, qz, y0) - y0 > 0.9 + 0.3 * dd || world.roofY(qx, qz, y0) - y0 < 1.9 + 0.2 * dd) break;      // (a bank behind him, a bridge)
             boom = dd;
           }
           let open = 0;
           for (const a of [-0.35, 0, 0.35]) {
             const rx = Math.sin(hh + a), rz = -Math.cos(hh + a);
             let dd = 3;
-            for (; dd < 45; dd += 3) if (world.isBlocked(p.x + rx * dd, p.z + rz * dd, 0.6)) break;
+            for (; dd < 45; dd += 3) {
+              const qx = p.x + rx * dd, qz = p.z + rz * dd;
+              if (world.isBlocked(qx, qz, 0.6) || world.floorY(qx, qz, y0) - y0 > 1.6 + 0.1 * dd) break;
+            }
             open += (a === 0 ? 1 : 0.5) * dd;
           }
           let sc = open + boom * 12 + 6 * Math.cos(k * Math.PI / 8);
@@ -606,7 +639,7 @@ export class UI {
       } catch (e) { best = h; }
       h = best;
     }
-    G.player.teleport(p.x, p.z, h);
+    G.player.teleport(p.x, p.z, h, p.low ? world.terrainY(p.x, p.z) : undefined);
     if (G.followCam) { G.followCam.yaw = h; if (G.followCam.snap) G.followCam.snap(); }
     try { if (G.traffic && G.traffic.reset) G.traffic.reset(); } catch (e) { console.error(e); }
     this._lpx = p.x; this._lpz = p.z;
@@ -1275,7 +1308,7 @@ export class UI {
     }
     // remember where we are
     if (G.save && !G.paused && !this.holding) {
-      G.save.setPos(ll.lon, ll.lat, p.heading || 0, (ward ? ward.name : '') + (town ? ' ' + town : ''));
+      G.save.setPos(ll.lon, ll.lat, p.heading || 0, (ward ? ward.name : '') + (town ? ' ' + town : ''), G.world.floorY(p.pos.x, p.pos.z) > p.terrainY + 0.65);
       G.save.tick(G.time);
     }
   }

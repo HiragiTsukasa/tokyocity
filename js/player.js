@@ -236,8 +236,11 @@ export class Player {
   }
 
   // ------------------------------------------------------------------ control
-  /** Instantly move the player. If heading is given the camera is placed behind the new facing. */
-  teleport(x, z, heading) {
+  /**
+   * Instantly move the player. If heading is given the camera is placed behind the new facing. y: height of the feet, which
+   * decides between a bridge and the way below it; without it he stands on the bridge.
+   */
+  teleport(x, z, heading, y) {
     this.pos.x = x; this.pos.z = z;
     this._vx = this._vz = 0; this.speed = 0; this._animSpeed = 0; this._turnRate = 0; this._roll = 0;
     const cam = this.G.followCam;
@@ -245,7 +248,7 @@ export class Player {
       this.heading = wrapPi(heading);
       if (cam) cam.yaw = this.heading;
     }
-    this._ground(true);
+    this._ground(true, 0, y);
     this._sync();
     this._animate(0);
     if (cam && cam.snap) cam.snap();
@@ -261,8 +264,8 @@ export class Player {
   // The walking surface under the feet: the floor itself — the ground, or the deck of a bridge — is followed exactly (it is
   // continuous, so a slope is climbed without lag or steps), only what stands on it — a kerb, a platform edge — is stepped
   // onto smoothly. The height one comes from decides between a bridge and the way below it; after a jump it is the bridge.
-  _ground(snap, dt) {
-    const w = this.G.world, from = snap ? undefined : this.terrainY;
+  _ground(snap, dt, y) {
+    const w = this.G.world, from = snap ? y : this.terrainY;
     let ty = 0, kerb = 0;
     if (w && typeof w.floorY === 'function') {
       try { ty = +w.floorY(this.pos.x, this.pos.z, from) || 0; kerb = +w.kerbAt(this.pos.x, this.pos.z, ty) || 0; } catch (e) { ty = 0; kerb = 0; }

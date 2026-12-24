@@ -1163,8 +1163,9 @@ function box(g, x0, z0, x1, z1, y0, y1, cs, ct) {
 // ---------------------------------------------------------------------------------------------
 // Roads
 // ---------------------------------------------------------------------------------------------
-const ROAD_Y = { motorway: 0.05, trunk: 0.05, primary: 0.045, secondary: 0.04, tertiary: 0.035, minor: 0.03, service: 0.025 };
-const Y_MARK = 0.062, Y_PATH = 0.02, Y_AREA = 0.016, Y_BALLAST = 0.07, Y_RAIL = 0.17, Y_SW = 0.15, FENCE_H = 1.25;
+export const ROAD_Y = { motorway: 0.05, trunk: 0.05, primary: 0.045, secondary: 0.04, tertiary: 0.035, minor: 0.03, service: 0.025 };
+const Y_MARK = 0.062, Y_AREA = 0.016, Y_BALLAST = 0.07, Y_SW = 0.15, FENCE_H = 1.25;
+export const Y_PATH = 0.02, Y_RAIL = 0.17;
 
 // true when the middle of a path lies in a wooded / park area of the cell
 function inGreen(cell, pts, n) {
@@ -1221,7 +1222,8 @@ function prepTrack(L, cell, hw, dip) {
   return y;
 }
 // Rails let into a carriageway (a level crossing, a tram in its street): panels, grooves and rail heads, level with the road
-const Y_PANEL = 0.066, Y_FLUSH = 0.0725;
+const Y_PANEL = 0.066;
+export const Y_FLUSH = 0.0725;
 function buildPaved(g, L, cell) {
   const n = prepTrack(L, cell, L.rd.width / 2, 0).length;
   if (n < 2) return;

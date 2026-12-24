@@ -881,6 +881,33 @@ function processTile(buf, tx, ty) {
       });
     }
   }
+  // Platforms of underground stations are often mapped without a layer. One that lies along a track in a tunnel, with none
+  // on the surface beside it, belongs to that station and not on the street above it.
+  if (platforms.length) (function () {
+    var up = new SegGrid(16), down = new SegGrid(16), i;
+    for (i = 0; i < roads.length; i++) if (roads[i].ci >= 8) (roads[i].tunnel ? down : up).addRoad(roads[i], i);
+    if (!down.s.length) return;
+    // share of an outline that has a track of grid g beside it (one that leads across the platform is on another level)
+    function beside(g, r) {
+      var m = r.length >> 1, all = 0, by = 0, x, z, hit, B = bbox(r, m, [0, 0, 0, 0]), S = g.s, across = {};
+      g.each(B[0], B[1], B[2], B[3], function (o) {
+        var ex = S[o + 2] - S[o], ez = S[o + 3] - S[o + 1], q = Math.ceil(Math.hypot(ex, ez) / 2);
+        for (var j = 0; j <= q && !across[S[o + 4]]; j++) if (pointInRing(r, m, S[o] + ex * j / q, S[o + 1] + ez * j / q)) across[S[o + 4]] = true;
+      });
+      function near(o) { if (!hit && !across[S[o + 4]] && segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3]) < 4) hit = true; }
+      for (var k = 0; k < m; k++) {
+        var n = (k + 1) % m, dx = r[n * 2] - r[k * 2], dz = r[n * 2 + 1] - r[k * 2 + 1], c = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 4));
+        for (var j = 0; j < c; j++) {
+          x = r[k * 2] + dx * (j + 0.5) / c; z = r[k * 2 + 1] + dz * (j + 0.5) / c; hit = false;
+          g.each(x - 4, z - 4, x + 4, z + 4, near);
+          all++; if (hit) by++;
+        }
+      }
+      return by / all;
+    }
+    platforms = platforms.filter(function (r) { return beside(down, r) < 0.4 || beside(up, r) > 0.2; });
+    areas = areas.filter(function (a) { return a.kind !== 'platform' || platforms.indexOf(a.ring) >= 0; });
+  })();
   // elevated motorway polylines get vertices every ≤12 m so decks can follow a height profile
   for (i = 0; i < roads.length; i++) {
     var er = roads[i];
