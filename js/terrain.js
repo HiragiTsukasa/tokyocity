@@ -64,6 +64,7 @@ export class Terrain {
    *                   heightAt() is roughly right before, or without, the detail tiles (default true)
    *   retryDelay      ms before a failed tile of the active area is asked for again (default 4000, then ×3 up to 2 min)
    *   upgradeDelay    ms before a degraded tile is asked for again (default 20000, then ×3 up to 5 min)
+   *                   (both are cut short when the host delivers any tile in full: see _hostAnswers)
    *   indexUrl, workerUrl   overrides for tests
    */
   constructor(opts = {}) {
@@ -401,6 +402,7 @@ export class Terrain {
       this._evict();
       const rect = this._tileWorldRect(r.x, r.y, r.base ? this._sb : this._s);
       this._emit('update', { x0: rect.x0, z0: rect.z0, x1: rect.x1, z1: rect.z1, tx: r.x, ty: r.y, z: r.base ? BASE_Z : this.z, quality: r.quality, previous, base: r.base });
+      if (r.quality === QUALITY.FULL) this._hostAnswers(now);
     } else if (m.aborted) {
       st.aborted++;
       if (!r.h) { r.state = 2; if (map.get(r.key) === r) map.delete(r.key); } else r.refreshing = false;
@@ -437,6 +439,21 @@ export class Terrain {
     if (this.baseTiles.size <= BASE_KEEP) return;
     const c = [...this.baseTiles.values()].filter((r) => r.mem && !r.id && !r.queued).sort((a, b) => a.used - b.used);
     while (this.baseTiles.size > BASE_KEEP && c.length) { const r = c.shift(); this.baseTiles.delete(r.key); this._mem -= r.mem; r.mem = 0; r.h = null; this._st.evicted++; }
+  }
+  // The host has just delivered a tile in full: the tiles of the active area that failed, or that had to come from a
+  // stand-in layer, while it did not answer are asked for again now instead of at the end of their back-off (up to
+  // 2 and 5 minutes). Their count of tries is kept, so a tile that fails again waits longer than before.
+  _hostAnswers(now) {
+    const A = this._active;
+    if (!A) return;
+    let n = 0;
+    for (let ty = A.ty0; ty <= A.ty1; ty++) for (let tx = A.tx0; tx <= A.tx1; tx++) {
+      const r = this.tiles.get(this._key(tx, ty));
+      if (r && !r.id && !r.queued && (r.state === 2 || (r.state === 1 && r.quality === QUALITY.DEGRADED)) && r.retryAt > now + 1500) r.retryAt = now + 500 + 120 * n++;
+    }
+    if (!n) return;
+    if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = 0; }
+    this._scheduleRetry();
   }
   _scheduleRetry() {
     if (this._retryTimer || !this._active) return;

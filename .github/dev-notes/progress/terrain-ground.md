@@ -109,7 +109,7 @@ Layer offsets above the surface (m): fills 0.004 / 0.008 / 0.012, water sheet 0.
    (two 24-bit depth steps per rank, nothing moves on screen).
 7. ELEVATION AREA = built cells + one cell + 6 px on every side (a cell needs its 4 neighbours' block maps and the 4 × 4 median
    window) → usually 9 zoom-15 tiles at start-up: 0.5–1.5 MB, above the 200–350 KB the data notes predicted.
-8. REBUILD POLICY (`_startRebuild`). A cell on a fallback surface is rebuilt when better data for its window (cell ± 70 px)
+8. REBUILD POLICY (`_startRebuild`; js/terrain.js `_hostAnswers` shortens the tiles' back-off when the host is back). A cell on a fallback surface is rebuilt when better data for its window (cell ± 70 px)
    is in: after `REDO_SETTLE` 1.5 s without further news (tiles arrive in bursts), after `DEM_WAIT` 7 s for tiles still loading,
    after `REDO_HOLD` 6 s for tiles that failed. A cell on the LEVEL fallback (quality 0) is never rebuilt on a patchwork (real
    heights where tiles have arrived, level where not — measured at 奥多摩: surfaces spanning 0…403 m and the player lifted to
@@ -159,13 +159,22 @@ Correctness
   along the boom, 3 poses at 御茶ノ水 had the line 12 cm under a crest → `_over` now samples every 0.33 m).
 - Walking: 道玄坂 keyboard 627.5 m, +20.12 m (15.67 → 35.80), player off the surface ≤ 1.2 cm (eased kerb), camera clearance
   ≥ 2.74 m; 神楽坂 CDP touch joystick 443.8 m, +6.48 m, off ≤ 0.7 cm, clearance ≥ 2.55 m. 0 errors.
-- Elevation host (final policy): HTTP 500 at 神楽坂 → walkable after 9.4 s on the level fallback, `world.status.failed` false;
-  host back at 25 s: no rebuild while 5 of 9 tiles were still failing, then 18 rebuilds for 18 cells → all quality 3 at 40 s.
-  Hanging host at 奥多摩 → 9.2 s; back at 36 s → 17 rebuilds for 17 cells, all quality 3 at 41 s. Early recovery (6 s after
-  walkable) with a stand-in layer first: 奥多摩 30–32 rebuilds for 16–17 cells, 渋谷 32 for 16 (two steps: level → stand-in
-  model → final model; before the policy change 46–49 with patchwork surfaces in between). In every rendered frame of those
-  runs (452 / 327 frames) the player was exactly on the surface and the camera above it. Travel with the host down: arrival
-  after 8.3 s on the level fallback, 17 rebuilds after recovery. 0 errors each.
+- Elevation host (final code; `t_dem.js`, `t_swap.js`, `t_propsredo.js`): the game is walkable 8.1–9.8 s after start on the
+  level fallback, `world.status.failed` stays false, no map-data error is shown.
+  - 渋谷, requests aborted, host back at 35.8 s: all 9 tiles in at 41 s, 16 rebuilds for 16 cells, all quality 3 at 46.1 s.
+  - 神楽坂, HTTP 500, back at 32.2 s: 18 rebuilds for 18 cells, all quality 3 at 42.4 s.
+  - 奥多摩, hanging host, back at 36.6 s: 16 rebuilds for 16 cells, all quality 3 at 41.7 s.
+  - host back 5–6 s after the fallback build: 奥多摩 17 rebuilds / 17 cells, 渋谷 16 / 16; in every rendered frame (140 / 94) the
+    player was exactly on the surface and the camera above it; one height step (0 → 338.57 m, 0.15 → 15.29 m).
+  - After the rebuilds: geometries 77, textures 13, draw calls 69 — the numbers of a normal boot at the same place (渋谷). The
+    props of a rebuilt cell are disposed and generated again through the props queue: for 4–8 s (in this slow headless
+    browser) trees / poles / signs of rebuilt cells are missing (seen as geometries 77 → 61 → 77).
+  - Travel with the host down: arrival after 8.3 s on the level fallback, 17 rebuilds after recovery.
+  Before `_hostAnswers` (js/terrain.js: failed and stand-in tiles are asked for again as soon as the host delivers any tile in
+  full, instead of after their own back-off of up to 2 / 5 min) the same runs took 36–41 s after the host was back and left
+  cells on stand-in data for a second round (21 rebuilds for 16 cells; 30–32 with a stand-in layer first); before the
+  no-patchwork rule 46–49 rebuilds with cliffs in between. Requests after an outage are unchanged (165 → 169 for 9 tiles), and
+  a normal boot makes exactly the same requests as before (16 boots compared).
 - Travel: 24 fast travels over 8 places (3 laps): every arrival quality 3 with 0 cells not final; heap after GC at 東京駅
   12.4 (start) → 17.6 → 18.0 → 18.0 MB, geometries 65 each time; elevation cache capped at 45 tiles / 15.9 MB (phone).
   Repeated on the final code (8 travels): same, 0 rebuilds, 0 errors.
