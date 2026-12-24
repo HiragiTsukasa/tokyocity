@@ -652,7 +652,9 @@ class TileWater {
         S.p[j * 2] = x + s * mx * w * f; S.p[j * 2 + 1] = z + s * mz * w * f;
         S.T[j] = T; S.D[j] = D; S.W[j] = c.W; S.wall[j] = wall ? 1 : 0; if (!c.ok) S.ok = false;
         const lk = L[o + 4] + q * 4 + k * 2;
-        S.rail[j] = !this.rural && c.kind === 1 && this.w.lim[lk] - w < 8 * WS && T - c.W > 1.2 ? 1 : 0;
+        // (a railing in the city, but not under a bridge or where a building stands right on the wall; js/meshers.js leaves
+        // it out where the drop is small)
+        S.rail[j] = !this.rural && c.kind !== 3 && (c.kind !== 2 || this.w.lim[lk] - w > 1.5 * WS) ? 1 : 0;
       }
       if (this.open) S.ok = false;
       sides.push(S);
@@ -1622,6 +1624,7 @@ TileWater.prototype.fill = function* (cell, water, shore) {
         if (!(e ? c.open1 : c.open0)) continue;
         const q = e ? m - 1 : 0, lx = A.p[q * 2], lz = A.p[q * 2 + 1], rx = D.p[(m - 1 - q) * 2], rz = D.p[(m - 1 - q) * 2 + 1], p = e ? Float64Array.of(lx, lz, rx, rz) : Float64Array.of(rx, rz, lx, lz);
         cell.shores.push(...uncovered({ p, n: 2, lv: Float32Array.of(y[q], y[q]), face: this._faceOf(c.b, cls, false, !this.rural), rail: false, b: c.b, P: p, i0: 0, s0: 0, t0: -Infinity, t1: Infinity }, rest, steps));
+        if (A.rail[q] || D.rail[m - 1 - q]) cell.shores.push(...uncovered({ p, n: 2, lv: Float32Array.of(y[q], y[q]), face: -1, rail: true, b: c.b, P: p, i0: 0, s0: 0, t0: -Infinity, t1: Infinity }, rest));
       }
     }
     cell.shores.push(...steps);

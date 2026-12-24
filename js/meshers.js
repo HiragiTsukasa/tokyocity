@@ -1664,12 +1664,18 @@ function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c) {
 // the railing's paint changes from district to district
 function railColour(x, z) { return RAIL_COL[hash2(Math.floor(x / 900) * 7.3, Math.floor(z / 900) * 3.1) % RAIL_COL.length]; }
 const RAIL_DROP = 1.2, RAIL_H = 1.05, COPE_H = 0.1, COPE_W = 0.3;
+// does the land behind the edge of a wall rise steeply at point i of the profile?
+function steep(cell, i) {
+  const x = BX[i] + BMX[i] * 3, z = BZ[i] + BMZ[i] * 3;
+  return x >= cell.x0 && x <= cell.x1 && z >= cell.z0 && z <= cell.z1 && cell.lat.heightAt(x, z) - BY[i] > 1.2;
+}
 // along the edge of a river wall (profile from shoreLine): a concrete coping with a railing on it, where the drop is deep
 function bankRailing(g, cell) {
   const ox = cell.ox, oz = cell.oz;
   for (let i = 1; i < BN; i++) {
     const a = i - 1;
     if (BK[i] || BY[a] - BW[a] < RAIL_DROP || BY[i] - BW[i] < RAIL_DROP) continue;
+    if (steep(cell, a) && steep(cell, i)) continue;        // (nobody walks along the foot of a slope)
     const ex = BX[i] - BX[a], ez = BZ[i] - BZ[a], l = Math.sqrt(ex * ex + ez * ez);
     if (l < 1e-4) continue;
     const c = C.coping, nx = ez / l, nz = -ex / l, at = (k, o, y) => [BX[k] - ox + BMX[k] * o, y, BZ[k] - oz + BMZ[k] * o];

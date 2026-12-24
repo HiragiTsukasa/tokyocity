@@ -1390,18 +1390,20 @@ function processTile(buf, tx, ty) {
     }
   })();
 
-  // ---- railings along the water: where a street or a path runs beside a river or a canal with nothing built in between
-  //      (js/meshers.js puts them up where the bank really is a wall). Not across the end of a bridge.
+  // ---- railings along the water: where a street or a path runs beside a river or a canal with nothing built in between, and
+  //      all along the narrow channels of the city, but for buildings that stand right on the wall (js/meshers.js puts them
+  //      up where the bank really is a wall with level land behind it). Not across the end of a bridge.
   var rails = [];
   (function () {
     var a, q, k, ways = new SegGrid(16), walls = new SegGrid(16), any = false, SIDE = 8, STEP = 4;
     for (a = 0; a < shore.length && !any; a++) any = bodies[shore[a].b].cls === 0 && !rural;
     if (!any) return;
-    for (a = 0; a < roads.length; a++) if (roads[a].ci <= 7 && !roads[a].tunnel && !roads[a].elevated) ways.addRoad(roads[a], a);
+    for (a = 0; a < roads.length; a++) if ((roads[a].ci <= 7 || roads[a].deck) && !roads[a].tunnel && !roads[a].elevated) ways.addRoad(roads[a], a);
     for (a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i = 0, j = n - 1; i < n; j = i++) walls.add(r[j * 2], r[j * 2 + 1], r[i * 2], r[i * 2 + 1], a);
     for (a = 0; a < shore.length; a++) {
       if (bodies[shore[a].b].cls !== 0 || bodies[shore[a].b].moat) continue;
-      var p = shore[a].p, m = p.length >> 1, cum = cumLen(p, m), L = cum[m - 1], cnt = Math.max(1, Math.round(L / STEP)), from = -1, last = -1, start = false, was = 0;
+      var p = shore[a].p, m = p.length >> 1, cum = cumLen(p, m), L = cum[m - 1], cnt = Math.max(1, Math.round(L / STEP)), from = -1, last = -1, miss = -1, start = false, was = 0;
+      var narrow = bodies[shore[a].b].len > 0 && 2 * bodies[shore[a].b].area / bodies[shore[a].b].len < 40 * WS;
       // 0 nobody walks there, 1 a railing, 2 a bridge
       var probe = function (s) {
         var seg = 0, ok = false, block = false;
@@ -1422,14 +1424,25 @@ function processTile(buf, tx, ty) {
           var S = walls.s;
           if (ok && segHit(x + nx * 0.05, z + nz * 0.05, qx, qz, S[o], S[o + 1], S[o + 2], S[o + 3]) >= 0) ok = false;
         });
-        return block ? 2 : ok ? 1 : 0;
+        if (block) return 2;
+        if (ok || !narrow) return ok ? 1 : 0;
+        var free = true;
+        walls.each(Math.min(x, x + nx * 1.5), Math.min(z, z + nz * 1.5), Math.max(x, x + nx * 1.5), Math.max(z, z + nz * 1.5), function (o) {
+          var S = walls.s;
+          if (free && segHit(x + nx * 0.05, z + nz * 0.05, x + nx * 1.5, z + nz * 1.5, S[o], S[o + 1], S[o + 2], S[o + 3]) >= 0) free = false;
+        });
+        return free ? 1 : 0;
       };
       // where the bridge begins between u (off it) and v (on it)
       var edge = function (u, v) { for (var i = 0; i < 4; i++) { var c = (u + v) / 2; if (probe(c) === 2) v = c; else u = c; } return u; };
+      // how far the railing goes on from u (it is there) towards v (it is not)
+      var turn = function (u, v) { for (var i = 0; i < 4; i++) { var c = (u + v) / 2; if (probe(c) === 1) u = c; else v = c; } return u; };
       for (k = 0; k <= cnt; k++) {
         var s = L * k / cnt, on = probe(s), end = on === 2;
-        if (on === 1) { if (from < 0) { start = was === 2; from = start ? edge(s, s - L / cnt) : s; } last = s; }
+        if (on === 1) { if (from < 0) { start = was === 2; from = k === 0 ? s : start ? edge(s, s - L / cnt) : turn(s, s - L / cnt); } last = s; miss = -1; }
+        else if (!end && miss < 0) miss = s;
         if (end && was === 1) last = edge(last, s);
+        else if (from >= 0 && miss > last && (end || k === cnt || s - last > 5)) last = turn(last, miss);
         if (from >= 0 && (end || k === cnt || (!on && s - last > 5))) {
           end = end && was === 1;                          // (between two bridges side by side there is none)
           if (last - from > (start && end ? 6 : start || end ? 1.5 : 4)) { var run = sliceLine(p, cum, m, from, last); run.run = a; rails.push(run); }
