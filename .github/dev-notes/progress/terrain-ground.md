@@ -131,9 +131,11 @@ Correctness
 - Known heights (terrainY; expectation): 東京駅丸の内 3.11 (3.0), 新宿東口 38.34 (38.5), 渋谷ハチ公 15.39 (15.4), 道玄坂上
   35.40 (35.7), 高尾山口駅 190.43 (190.6), 奥多摩駅 342.10 at the given point (339.5; raw data there 339.36 — the point lies in
   the bed of the track, which is level with the rails at ≈ 342; the forecourt where the player arrives is 339.26).
-- Generated buildings vs ground (plateau=0, mid): 渋谷 1,835, 神楽坂 2,731, 世田谷 3,336, 多摩センター 517, 奥多摩 943 →
-  9,362 buildings (969 straddle a cell border), 0 floating, 0 with a gap under a wall — at the wall corners and along the whole
-  outline every metre. Around the cell that had the 5 cm gap (多摩センター 116297,51639), approached from 5 sides: 0 gaps.
+- Generated buildings vs ground (plateau=0, mid), final code: 渋谷 1,668, 神楽坂 2,731, 世田谷 3,336, 多摩センター 532, 奥多摩
+  943 → 9,210 buildings (955 straddle a cell border), 0 floating, 0 with a gap under a wall — at the wall corners and along the
+  whole outline every metre; 0 rebuilds needed. (The run before the last edits: 9,362 buildings / 969 straddling, same result;
+  the totals differ by one cell at the edge of the view radius that was or was not loaded yet when the test looked —
+  `t_cells.js` shows the loaded set itself is the same in every boot: 渋谷 17 cells, 1,835 buildings.) Around the cell that had the 5 cm gap (多摩センター 116297,51639), approached from 5 sides: 0 gaps.
   Rebuild path exercised in a scratch copy with the estimate weakened to 0.3 m: 5 rebuilds, then 0 gaps, 0 errors.
   Uphill side in the ground (ground at the wall corners above the floor; median / p90 / p99 / max): 世田谷 0.13 / 0.63 / 2.36 /
   6.89 m; 神楽坂 0.54 / 2.18 / 5.55 / 21.96; 渋谷 0.73 / 3.07 / 6.03 / 9.73; 多摩センター 1.25 / 3.78 / 10.11 / 13.53; 奥多摩
@@ -142,6 +144,16 @@ Correctness
   1.7 / 15.1 / 20.6 %; 高尾山口 7.8 / 32.2 / 49.4 % → 0.9 / 7.0 / 8.2 %; 多摩センター 2.1 / 17.6 / 22.9 % → 0.8 / 6.0 / 7.8 %;
   道玄坂 1.7 / 9.1 / 12 % → 1.0 / 4.4 / 3.1 %; 神楽坂 1.5 / 9.4 → 0.9 / 4.2 (3.3 %); 九段 1.1 / 6.2 → 0.8 / 3.0 (0.9 %);
   東京駅 0.2 / 0.9 → 0.2 / 0.8.
+- Motorway viaducts (`t_deck.js`, 渋谷, 九段, 東京駅, 銀座, q=high): 67 deck roads, 910 profile points: height above the ground
+  median 9.1–10.7 m (map profile 9 m), no point with a profile ≥ 4 m closer than 2 m to the ground (the profile is carried over
+  ground averaged over 32–64 m, so the girder does not follow every bump: up to 4.75 m from "ground + profile"). Pier columns:
+  1,240, every foot ≥ 0.58 m in the ground. Before the last edit 1 column at 九段 had a corner 3 cm above a bank and 4 columns
+  beyond their cell's edge stood only 0.04–0.17 m deep on the neighbour's lower ground → feet now take the lowest ground within
+  a metre, and beyond the cell edge the elevation data − 2.5 m (js/meshers.js `buildDeck`).
+- Water (`t_water.js`, 御茶ノ水, 九段, 奥多摩駅, 高尾山口, 東京駅): 1,031 points in open water, all closed to walking and pushed
+  out by `world.collide` (63 more points lie under road corridors = bridges, walkable as before). The draped water surface is not
+  level: height span inside one water piece of a cell, median 0.6–1.5 m, max 10.5 m (神田川 at 御茶ノ水, where the area reaches
+  up the banks). 31–84 % of the water points lie where the elevation model has no data of its own (`terrain.isVoid`).
 - Camera (`t_cam.js`): 29,160 poses (25 spots × 2 zooms × 5 pitches × 36 yaws at 奥多摩, 高尾山口, 道玄坂, 御茶ノ水; slopes up to
   170 %): camera ≥ 0.35 m above the ground in all, line of sight to the player ≥ 0.21 m above the ground in all (with 6 samples
   along the boom, 3 poses at 御茶ノ水 had the line 12 cm under a crest → `_over` now samples every 0.33 m).
@@ -225,6 +237,9 @@ Run with `NODE_USE_ENV_PROXY=1 NODE_PATH=$(npm root -g) node <tool>`; harness `/
 - `t_misc.js heights|buildings`, `t_cross.js <places>` (cross-fall, surface vs data), `t_kerb.js`, `t_bridge.js`, `t_seat.js`.
 - `t_walk.js <from> <to> <seconds> [--mobile]` — walks along major roads (keyboard or CDP touch joystick).
 - `t_matrix.js --dev mobile,desktop --q low,mid,high --places … --plateau 0` — boot matrix, one JSON line per boot.
+- `t_deck.js <places> [--q high]` (viaduct clearance, pier feet; `t_deck2.js <place>` lists the shallowest feet).
+- `t_water.js <places>` (water closed to walking, span of the draped water surface), `t_cells.js <place> [runs]` (loaded cells and
+  building meshes after boot).
 - `t_cam.js <places>` (camera and line of sight against the terrain at every yaw / pitch / zoom).
 - `t_foot.js <place> <gx,gy>` (footings around one cell from five sides), `t_swap.js <place> abort|500` (player / camera in every
   frame while cells are rebuilt), `t_storm.js <place> <mode> <ms>` (log of every rebuild and tile arrival).

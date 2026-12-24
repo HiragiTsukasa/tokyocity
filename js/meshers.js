@@ -1152,7 +1152,17 @@ function buildDeck(g, rd, n0, hw, cell) {
   // viaduct follows a street it becomes a portal frame (or a cantilever) with its columns beside the lanes. Every
   // column goes 0.6 m into the ground it stands on.
   const free = (lx, lz) => wayClearance(cell, rd, lx + ox, lz + oz, true, 1.2) > 0.75;
-  const foot = (lx, lz) => gy(lx, lz) - 0.6;
+  // (the lowest ground within a metre: on a bank, the downhill corner of a column must not hang in the air. Beyond the
+  // cell's edge the ground is the neighbour's: taken from the elevation data and 2.5 m deeper, because that surface
+  // lies below the data where a road bed was levelled)
+  const fy = (lx, lz) => {
+    const x = lx + ox, z = lz + oz, s = lat.heightAt(x, z);
+    if ((x >= cell.x0 && x <= cell.x1 && z >= cell.z0 && z <= cell.z1) || !cell.demY) return s;
+    const d = cell.demY(x, z);
+    return (d < s ? d : s) - 2.5;
+  };
+  const foot = (lx, lz) => Math.min(fy(lx, lz), fy(lx + 1, lz), fy(lx - 1, lz), fy(lx, lz + 1), fy(lx, lz - 1),
+    fy(lx + 0.8, lz + 0.8), fy(lx - 0.8, lz + 0.8), fy(lx + 0.8, lz - 0.8), fy(lx - 0.8, lz - 0.8)) - 0.6;
   const ALONG = [0, 5, -5, 9, -9];
   let acc = 14 - ((Math.abs(rd.pts[0] + rd.pts[1]) % 28));
   for (let i = 0; i < n - 1; i++) {
