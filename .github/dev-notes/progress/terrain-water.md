@@ -119,6 +119,7 @@ Without a truth value: 弁慶濠 9.90, 二子玉川 6.23, 井の頭池 45.79, �
 | walks of the real player (`roam`, 160 each) | 8 places, about 1,000 walks: 0 into water, 2 falls and 4 climbs of about 1 m (中目黒, 王子), 2 places without exit (両国, 中目黒: since then the player frees himself); camera never below ground or water. Final code, 40 walks each at 聖橋, 中目黒, 吾妻橋, 奥多摩湖: 0 of everything |
 | holes (`holes`, sky pixels of about 10 M per place) | 22 places: 0–151 pixels (edge pixels of thin things) |
 | surface drawn against height walked on (`floor`) | median 0–0.07 m, decks ≤ 0.2 m (王子 0.72, 不忍池 0.50), banks ≤ 0.12 m (聖橋 one point 0.78) |
+| ground checks of the previous stage (`t_ground.js`, 御茶ノ水, 渋谷, 奥多摩, 8,000 points each) | walking height = ground mesh everywhere outside openings; the 95 / 92 / 24 points that differ lie on track beds (209) or in water (2), points without a mesh only in water, on track beds or under a deck; cell borders ≤ 2e-11 m; seen from below no gap except 28 pixels in one of 27 views at 御茶ノ水 |
 | street passability bot | 7 areas, 14 PASS, 0 FAIL |
 | boots, phone and desktop, 8 places each | 0 errors, 0 warnings |
 
