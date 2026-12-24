@@ -14,3 +14,15 @@ explained, before the release. Pictures in `/tmp/claude-0/s/543019230490/scratch
 3. **Mountain streams** mapped as a line lay 2-5 m (at worst 25 m) below the valley floor (measured by terrain-water at 08:02 UTC,
    being corrected there).
 4. The closing checks of the real buildings: `terrain-buildings.md` section 7.
+5. **Main-thread cost of a cell** has grown a lot with the water, decks and tracks (terrain-water's own before / after runs, desktop,
+   preset mid, 12:04 UTC; average and longest build of a cell, longest single step, ms): 東京駅 7.9 / 26 / 3.6 → 70 / 377 / 37;
+   聖橋 11 / 61 / 13 → 48 / 305 / 24; 市ケ谷 7.9 / 34 / 5.5 → 40 / 203 / 63; 中目黒 13 / 62 / 8 → 88 / 757 / 132; 世田谷 8 / 30 / 4.5 →
+   23 / 67 / 15. Slicing is under way there (longest step 346 → 68 ms). Target before the release: no single step over about
+   16 ms in the desktop run (50 ms under 4x throttle), and the world must keep up with a running player on a phone. If slicing
+   does not get there, `js/water.js` has no three.js in it: the work per map tile (levels, banks, decks, tracks) can run in a
+   worker with the elevation window handed over, and the main thread only draws the result.
+6. Known flaws listed by terrain-water itself (its log, "limits"): お茶の水橋 south end (−318, −2083) an open triangle in the ground
+   beside the deck; お台場 green ground showing through the sand; 両国 (2343.9, −1538.4) a wedge between two buildings from which
+   the player cannot get out (older than this work). Nobody may get stuck: check that the "stuck" rescue works there.
+7. Look of the small mountain streams (`va_keiryu_bank0.png`, `va_okutamako_bridge0.png`): the dark rock bank reads as a black hole
+   in the grass, and a brook lies in a slot with tall vertical walls. A sloped bank would look natural.
