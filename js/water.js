@@ -58,7 +58,7 @@ const SPAN = 400 * WS;        // a deck is stretched over this length at most
 const DS = 4 * WS;            // spacing of the ground samples under a deck
 const RAISED = 0.15;          // a deck this far above the ground has left it
 const RISE = 0.12;            // steepest a deck climbs to a point that the ground lifts
-const MINGAP = 1, HEADROOM = 2.2;   // a dry dip shallower than this is not bridged; a street under a deck needs this much room
+const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; a street under a deck needs this much room
 
 /** All the water of the world: one TileWater per decoded map tile. */
 export class Hydro {
@@ -95,6 +95,13 @@ export class Hydro {
       s += h * ((q & 1) ? fu : 1 - fu) * ((q >> 1) ? fv : 1 - fv);
     }
     return s * t.vs;
+  }
+  /** … and whether that is its last word: nothing it rests on is still missing. */
+  finalAt(x, z) {
+    const t = this.terrain, P = t.pixelsPerCell(K);
+    if (t.qualityAt(x, z) < Q_FULL) return false;
+    const c = this.cook(Math.floor(t._u(x, z) / P), Math.floor(t._v(x, z) / P));
+    return !c || c.full;
   }
 }
 
@@ -853,22 +860,42 @@ class TileWater {
     U[d] = { w, final, serial: this.h.serial };
     return w;
   }
-  // ground samples along deck d: { s, g, wet } with s from its first point
+  // Samples along deck d: { s, g, h, wet } with s from its first point, g the ground, h what the deck is stretched over there.
+  // For a railway that is its own level (js/tracks.js; NaN: unknown); a street below a railway bridge gets room to pass. Where
+  // a track runs below a street the ground is the track's: the elevation data may still contain the bridge itself.
   _under(d) {
     const U = this.unders || (this.unders = new Array(this.nd));
     if (U[d] && (U[d].final || U[d].serial === this.h.serial)) return U[d];
     const D = this.w.deck, o = d * DECK, a = D[o], n = D[o + 1], C = this.C, c = this.cum[d], L = c[n - 1], m = Math.max(2, Math.ceil(L / DS)), W = this._wet(d);
-    const s = new Float64Array(m + 1), g = new Float64Array(m + 1), wet = new Uint8Array(m + 1), fin = new Uint8Array(m + 1);
+    const s = new Float64Array(m + 1), g = new Float64Array(m + 1), h = new Float64Array(m + 1), wet = new Uint8Array(m + 1), fin = new Uint8Array(m + 1);
+    const T = this.h.w.tracks, rail = !!T && D[o + 8] >= 8, had = T && T.open;
     let k = 0, final = this.wets[d].final;
     for (let i = 0; i <= m; i++) {
       const at = L * i / m;
       while (k < n - 2 && c[k + 1] < at) k++;
       const f = c[k + 1] > c[k] ? (at - c[k]) / (c[k + 1] - c[k]) : 0, x = C[a + k * 2] + (C[a + k * 2 + 2] - C[a + k * 2]) * f, z = C[a + k * 2 + 1] + (C[a + k * 2 + 3] - C[a + k * 2 + 1]) * f;
-      s[i] = at; g[i] = this.h.groundAt(x, z);
-      if (this._final(x, z)) fin[i] = 1; else final = false;
+      s[i] = at; h[i] = g[i] = this.h.groundAt(x, z);
+      let ok = this._final(x, z);
+      if (T) {
+        T.open = false;
+        const tx = (C[a + k * 2 + 2] - C[a + k * 2]) / (c[k + 1] - c[k] || 1), tz = (C[a + k * 2 + 3] - C[a + k * 2 + 1]) / (c[k + 1] - c[k] || 1), half = D[o + 4] + D[o + 5];
+        if (rail) h[i] = T.level(x, z, tx, tz);
+        else if (!isNaN(T.at(x, z, half + 3))) {     // (at any place across the street)
+          let l = Infinity;
+          for (let q = -2; q <= 2; q++) { const v = T.at(x + tz * half * q / 2, z - tx * half * q / 2, 2.8); if (v < l) l = v; }
+          if (g[i] - l > 2) h[i] = g[i] = l;
+        }
+        if (T.open) ok = false;
+      }
+      if (ok) fin[i] = 1; else final = false;
       for (let q = 0; q < W.length; q += 2) if (at > W[q] - 0.3 && at < W[q + 1] + 0.3) wet[i] = 1;
     }
-    return (U[d] = { s, g, wet, fin, final, serial: this.h.serial });
+    if (T) T.open = had;
+    if (rail) for (let q = 0; q < D[o + 12]; q++) {
+      const v = this.w.over[D[o + 11] + q];
+      for (let i = 0; i <= m; i++) if (Math.abs(s[i] - v) < 6 && h[i] - g[i] > 1.5 && h[i] - g[i] < ROOM) h[i] = g[i] + ROOM;
+    }
+    return (U[d] = { s, g, h, wet, fin, final, serial: this.h.serial });
   }
   // the pieces along the way that leaves a border node into this tile, up to SPAN: [deck, end it is entered at, …]
   _along(node) {
@@ -889,7 +916,7 @@ class TileWater {
     for (let a = 0; a < A.length; a += 2) {
       const u = this._under(A[a]), back = A[a + 1] === 1, n = u.s.length, L = u.s[n - 1];
       if (!u.final) out.final = false;
-      for (let i = a ? 1 : 0; i < n; i++) { const q = back ? n - 1 - i : i, d = at + (back ? L - u.s[q] : u.s[q]); if (!u.wet[q] && d <= SPAN) { out.d.push(d); out.g.push(u.g[q]); } }
+      for (let i = a ? 1 : 0; i < n; i++) { const q = back ? n - 1 - i : i, d = at + (back ? L - u.s[q] : u.s[q]); if (!u.wet[q] && u.h[q] === u.h[q] && d <= SPAN) { out.d.push(d); out.g.push(u.h[q]); } }
       at += L;
     }
     return out;
@@ -931,7 +958,7 @@ class TileWater {
       y = p && q ? (A.g[0] * B.d[0] + B.g[0] * A.d[0]) / (A.d[0] + B.d[0]) : p ? A.g[0] : q ? B.g[0] : own;
     }
     if (!A.final || (B && !B.final)) out.final = false;
-    out.y = y; out.up = !dry || y - own > RAISED;
+    out.y = y; out.up = !dry || y - own > RAISED || y - A.g[0] > RAISED;
     return out;
   }
   /** Works out the heights of some decks in small steps (deck() then answers at once). */
@@ -989,22 +1016,22 @@ class TileWater {
   }
   // One chain: samples of the ground, the taut string over them, and the stretches where it leaves the ground.
   _chain(c, n0, n1, done) {
-    const D = this.w.deck, N = this.w.node, s = [], g = [], wet = [], fin = [], joint = [];
+    const D = this.w.deck, N = this.w.node, s = [], g = [], t = [], wet = [], fin = [], joint = [], rail = D[c[0].d * DECK + 8] >= 8;
     let at = 0;
     for (let i = 0; i < c.length; i++) {
       const u = this._under(c[i].d), n = u.s.length, L = u.s[n - 1];
       c[i].at = at; c[i].L = L;
-      for (let k = i ? 1 : 0; k < n; k++) { const q = c[i].rev ? n - 1 - k : k; s.push(at + (c[i].rev ? L - u.s[q] : u.s[q])); g.push(u.g[q]); wet.push(u.wet[q]); fin.push(u.fin[q]); }
+      for (let k = i ? 1 : 0; k < n; k++) { const q = c[i].rev ? n - 1 - k : k; s.push(at + (c[i].rev ? L - u.s[q] : u.s[q])); g.push(u.g[q]); t.push(u.h[q]); wet.push(u.wet[q]); fin.push(u.fin[q]); }
       if (i < c.length - 1) joint.push(s.length - 1, (c[i].rev ? D[c[i].d * DECK + 2] : D[c[i].d * DECK + 3]));
       at += L;
     }
-    const n = s.length, y = new Float64Array(n).fill(-Infinity), sup = new Uint8Array(n), h = Float64Array.from(g);
-    for (let i = 0; i < n; i++) sup[i] = wet[i] ? 0 : 1;
+    const n = s.length, y = new Float64Array(n).fill(-Infinity), sup = new Uint8Array(n), h = Float64Array.from(t);
+    for (let i = 0; i < n; i++) sup[i] = wet[i] || h[i] !== h[i] ? 0 : 1;
     let up0 = false, up1 = false;                    // the string arrives at that end above the ground, by order
     const fix = (i, node, first) => {
       const ty = N[node * NODE + 2];
       if (ty === 2) { const q = this._cut(node); if (!q.final) fin[i] = 0; h[i] = q.y; sup[i] = 1; return q.up; }
-      if (ty === 1 && done.has(node)) { const q = done.get(node); if (!q.fin) fin[i] = 0; h[i] = q.y; sup[i] = 1; return h[i] - g[i] > RAISED || !!wet[i]; }
+      if (ty === 1 && done.has(node)) { const q = done.get(node); if (!q.fin) fin[i] = 0; h[i] = q.y; sup[i] = 1; return h[i] - g[i] > RAISED || h[i] - t[i] > RAISED || !!wet[i]; }
       return false;
     };
     up0 = fix(0, n0, true); up1 = fix(n - 1, n1, false);
@@ -1041,7 +1068,8 @@ class TileWater {
     // stretches off the ground
     const over = [];
     for (const p of c) { const o = p.d * DECK; for (let q = 0; q < D[o + 12]; q++) { const v = this.w.over[D[o + 11] + q]; over.push(p.at + (p.rev ? p.L - v : v)); } }
-    const lift = (i) => wet[i] || y[i] - g[i] > RAISED, spans = [];
+    // (a railway keeps to its own level on the ground: a bridge of it ends where the string comes down to that)
+    const lift = (i) => wet[i] || y[i] - g[i] > RAISED || (rail && !(y[i] - h[i] < 0.02)), spans = [];
     for (let i = 0; i < n;) {
       if (!lift(i)) { i++; continue; }
       let a = i, b = i, water = false, gap = 0;
@@ -1057,6 +1085,7 @@ class TileWater {
       if (a > 0) a--; if (b < n - 1) b++;
       if (spans.length && spans[spans.length - 1].b >= a) { const l = spans[spans.length - 1]; l.b = b; l.c1 = c1; } else spans.push({ a, b, c0, c1 });
     }
+    if (rail) for (let i = 0, q = 0; i < n; i++) { while (q < spans.length && spans[q].b < i) q++; if (!(q < spans.length && spans[q].a <= i) && h[i] === h[i]) y[i] = h[i]; }
     // back to the pieces: profile [s, y] with only the points where it bends, spans [from, to, touches ground, touches ground]
     for (const p of c) {
       const P = { s: [], y: [], spans: [], final: true, bad: null, serial: this.h.serial }, e = p.at + p.L;
@@ -1105,11 +1134,19 @@ class TileWater {
     for (let q = 0; q < P.spans.length; q += 4) if (s > P.spans[q] - 0.01 && s < P.spans[q + 1] + 0.01) return TileWater.yAt(P, s);
     return NaN;
   }
-  /** Crossing c of a track and a way (data.water.cross): { up: the track is on a bridge there, apart: one passes over the other }. */
-  crossing(c) {
-    const X = this.w.cross, o = c * 6, g = this.h.groundAt(X[o], X[o + 1]);
-    const a = X[o + 2] < 0 ? NaN : this.lifted(X[o + 2], X[o + 3]), b = X[o + 4] < 0 ? NaN : this.lifted(X[o + 4], X[o + 5]);
-    return { up: a === a, apart: Math.abs((a === a ? a : g) - (b === b ? b : g)) > 1.5 };
+  /**
+   * Crossing c of a track and a way (data.water.cross; −1: neither is a bridge, they cross at (x, z)):
+   * { up: the track is on a bridge there, apart: one passes over the other, y: height of the track }.
+   */
+  crossing(c, x, z) {
+    const X = this.w.cross, o = c * 6, T = this.h.w.tracks;
+    if (c >= 0) { x = X[o]; z = X[o + 1]; }
+    let a = c < 0 || X[o + 2] < 0 ? NaN : this.lifted(X[o + 2], X[o + 3]), b = c < 0 || X[o + 4] < 0 ? NaN : this.lifted(X[o + 4], X[o + 5]);
+    const up = a === a, g = this.h.groundAt(x, z);
+    if (!up && T) { const had = T.open; T.open = false; a = T.at(x, z); if (T.open) this.open = true; T.open = had; }
+    if (a !== a) a = g;
+    if (b !== b) b = g;
+    return { up, apart: Math.abs(a - b) > 1.5, y: a };
   }
   /**
    * Cuts a road or pavement record that belongs to a bridge into the parts that lie on the ground and the parts that are
@@ -1132,8 +1169,10 @@ class TileWater {
       if (span >= 0) {
         for (let i = 0; i < P.s.length; i++) if (P.s[i] > a + 0.01 && P.s[i] < b - 0.01) at.push(P.s[i]);
         for (const v of W) if (v > a + 0.01 && v < b - 0.01) at.push(v);
-        // on dry ground close enough that the deck can stay above the drawn surface (the same places for a street and its pavements)
-        for (let v = (Math.floor(a / 6) + 1) * 6; v < b - 0.01; v += 6) if (!isWet(v)) at.push(v);
+        // on dry ground close enough that the deck can stay above the drawn surface (the same places for a street and its
+        // pavements), closer where it meets the ground
+        const A = P.spans[span], Z = P.spans[span + 1];
+        for (let v = Math.floor(a / 2) * 2 + 2; v < b - 0.01; v += 2) if ((v % 6 === 0 || v - A < 8 || Z - v < 8) && !isWet(v)) at.push(v);
       }
       at.push(b); at.sort((x, y) => x - y);
       let k = 0, last = a;
@@ -1165,13 +1204,20 @@ class TileWater {
 }
 /**
  * Seats a deck part (see cut) on the drawn surface `lat` of its cell: where it meets the ground it starts at that very
- * height, and over land it never sinks into it. half: reach of the deck to either side of its reference line.
+ * height (the highest across its width, but for a bank beside it), and over land it never sinks into it. half: reach of the
+ * deck to either side of its reference line.
  */
 export function seatDeck(rd, lat, half) {
   const p = rd.pts, n = p.length >> 1, y = rd.ey, c = new Float64Array(n);
   for (let i = 1; i < n; i++) { const dx = p[i * 2] - p[i * 2 - 2], dz = p[i * 2 + 1] - p[i * 2 - 1]; c[i] = c[i - 1] + Math.sqrt(dx * dx + dz * dz); }
   const L = c[n - 1], B = Math.min(12 * WS, L) || 1, inside = (x, z) => x >= lat.x0 && x <= lat.x1 && z >= lat.z0 && z <= lat.z1;
-  const d0 = rd.touch[0] ? lat.heightAt(p[0], p[1]) - y[0] : 0, d1 = rd.touch[1] ? lat.heightAt(p[n * 2 - 2], p[n * 2 - 1]) - y[n - 1] : 0;
+  const end = (i, k) => {
+    const x = p[i * 2], z = p[i * 2 + 1], dx = p[k * 2] - x, dz = p[k * 2 + 1] - z, l = Math.sqrt(dx * dx + dz * dz) || 1, h = lat.heightAt(x, z);
+    let m = h;
+    for (let q = -4; q <= 4; q++) { const a = x + dz / l * half * q / 4, b = z - dx / l * half * q / 4; if (inside(a, b)) { const v = lat.heightAt(a, b); if (v > m && v < h + 0.2) m = v; } }
+    return m - y[i];
+  };
+  const d0 = rd.touch[0] ? end(0, 1) : 0, d1 = rd.touch[1] ? end(n - 1, n - 2) : 0;
   for (let i = 0; i < n; i++) {
     if (d0 && c[i] < B) y[i] += d0 * (1 - c[i] / B);
     if (d1 && L - c[i] < B) y[i] += d1 * (1 - (L - c[i]) / B);
@@ -1180,7 +1226,7 @@ export function seatDeck(rd, lat, half) {
     let g = lat.heightAt(x, z);
     if (i > 0 && i < n - 1) {                       // (the ends are shared with the next part: the line itself decides there)
       const dx = p[i * 2 + 2] - p[i * 2 - 2], dz = p[i * 2 + 3] - p[i * 2 - 1], l = Math.sqrt(dx * dx + dz * dz) || 1, nx = dz / l * half, nz = -dx / l * half;
-      for (let s = -1; s <= 1; s += 2) if (inside(x + nx * s, z + nz * s)) g = Math.max(g, lat.heightAt(x + nx * s, z + nz * s));
+      for (let s = -1; s <= 1; s += 0.5) if (s && inside(x + nx * s, z + nz * s)) g = Math.max(g, lat.heightAt(x + nx * s, z + nz * s));
       g += 0.02;
     }
     if (y[i] < g) y[i] = g;

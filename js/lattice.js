@@ -62,19 +62,21 @@ export const NODE_WINDOW = 4;
 let QH = new Float32Array(65 * 65);
 /**
  * Block division of the cell whose north-west pixel is (I0, J0). Needs the window to cover the cell plus 2 pixels on
- * every side. Water (void) pixels do not count.
+ * every side. Water (void) pixels do not count. fine: optional (PX / PXMIN)² entries, 1 where only the smallest blocks
+ * will do (along railway tracks, whose bed is levelled more exactly than the tolerance of the larger ones).
  * @returns {Uint8Array} (PX / PXMIN)² entries, row by row from the north-west: the side, in units of PXMIN pixels, of
  *          the block that covers that place (1, 2, 4, …)
  */
-export function quadtree(win, I0, J0, PX) {
+export function quadtree(win, I0, J0, PX, fine) {
   const NB = PX / PXMIN, map = new Uint8Array(NB * NB), N1 = PX + 1;
   if (QH.length < N1 * N1) QH = new Float32Array(N1 * N1);
   QH.fill(NaN, 0, N1 * N1);
   const d = win.data, vd = win.voids, w = win.w, o0 = (J0 - win.j0) * w + (I0 - win.i0);
   const H = (i, j) => { const k = j * N1 + i; let v = QH[k]; if (v !== v) v = QH[k] = nodeHeight(win, I0 + i, J0 + j, NODE_WINDOW); return v; };
   const rec = (i0, j0, S) => {
-    let whole = S <= PXMIN;
-    if (!whole) {
+    let whole = S <= PXMIN, split = false;
+    if (fine && !whole) for (let b = j0 / PXMIN, z = S / PXMIN, e = b + z; b < e && !split; b++) for (let a = i0 / PXMIN, c = a + z; a < c; a++) if (fine[b * NB + a]) { split = true; break; }
+    if (!whole && !split) {
       const h00 = H(i0, j0), h10 = H(i0 + S, j0), h01 = H(i0, j0 + S), h11 = H(i0 + S, j0 + S), inv = 1 / S, tol = S >= 8 ? TOL_COARSE : TOL_FINE;
       let valid = 0, over = 0, bank = 0, off = 0;
       for (let b = 0; b < S; b++) {

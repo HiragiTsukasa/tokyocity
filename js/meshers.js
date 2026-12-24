@@ -10,16 +10,18 @@
 // surface by js/drape.js; buildings and viaducts are rigid and stand on it.
 // All vertex data is local to the cell centre in x / z (cell.group sits at the centre, at y = 0) and absolute in y.
 //
-// Openings. Water lies below the ground, so the ground is open above it. cell.opening (js/water.js: fill) lists the
-// outlines; js/opening.js makes a mask of them, and the ground and all flat layers on it are drawn with a material that
-// leaves out what lies inside (patchCut). Bank walls go into the 'elevated' mesh, in absolute heights. Any other opening
-// of the ground (stairs, an underpass, a cutting) works the same way: its outline into cell.opening, its walls and floor
-// into that mesh.
+// Openings. Water lies below the ground, so the ground is open above it; it is open along railway tracks, too, wherever it
+// does not fit them. cell.opening (js/water.js: fill) and cell.beds.cut (js/beds.js) list the outlines; js/opening.js makes
+// a mask of them (groundCut), and the ground and all flat layers on it are drawn with a material that leaves out what lies
+// inside (patchCut). Bank walls, track beds and their slopes go into the 'elevated' mesh, in absolute heights. Any other
+// opening of the ground (stairs, an underpass) works the same way: outlines into the mask, walls and floor into that mesh.
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=4';
 import { cutMask, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=4';
 import { FACE, TAPER, deckAt, STILL, SEA, POOL } from './water.js?v=4';
+import { isTrack } from './tracks.js?v=4';
+import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=4';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures, buildRipples } from './textures.js?v=4';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
@@ -345,7 +347,7 @@ function setupSurfaces(avg, bandAvg) {
     path: W(G.PAVER, 0xb9b4a9), pathSoil: W(G.SOIL, 0xb9a98b), pathGravel: W(G.SOIL, 0xc2b79f), pedestrian: W(G.STONE, 0xcbc4b5),
     steps: B(BAND.STEPS, 0xa9a297), pier: B(BAND.PLANKS, 0x9c8669), track: W(G.SOIL, 0xa89a80),
     sidewalk: A(G.PAVER, 0xbdbab3), sidewalkT: S(MT_TACTILE, 0xbdbab3, avg[G.PAVER]), patch: W(G.PAVER, 0xbdbab3),
-    kerb: B(BAND.KERB, 0xd0cec8), kerbFace: W(G.CONCRETE, 0x9c9a94),
+    kerb: B(BAND.KERB, 0xd0cec8), kerbFace: W(G.CONCRETE, 0x9c9a94), portal: W(G.CONCRETE, 0x17181a),
     ballast: A(G.TRACK, 0x7f766b), rail: W(G.PAINT, 0x3c3e42), railTop: W(G.PAINT, 0x9a9da2),
     fence: W(G.CONCRETE, 0x8e9a94), fenceTop: W(G.CONCRETE, 0xa7b1ab), crossing: W(G.ASPHALT, 0x5a5c5f), crossingPath: W(G.PAVER, 0xb9b4a9),
     platform: W(G.CONCRETE, 0xb4b3ae), bridgeArea: W(G.CONCRETE, 0x8f9194), pierArea: W(G.CONCRETE, 0x9c8669), bank: W(G.CONCRETE, 0x8b8c8a),
@@ -619,7 +621,8 @@ function patchCut(mat, soft) {
 // The mask of a cell as { mat, skip }: the material for its ground and roads, and the blocks that are open altogether.
 // Materials of cells that are gone are used again, so the shader is compiled once.
 function groundCut(cell) {
-  const m = cutMask(cell.opening, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
+  const O = cell.opening, B = cell.beds && cell.beds.cut;       // (open water, and what lies along tracks)
+  const m = cutMask(!B ? O : !O ? B : { rings: O.rings.concat(B.rings), quads: O.quads.concat(B.quads), edges: outsideBeds(cell.beds, O.edges).concat(B.edges) }, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
   let mat = M.spare.pop();
   if (!mat) {
     mat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -1114,6 +1117,75 @@ function inArea(cell, pts, n) {
   for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'pedestrian' && pointInRingAbs(ar[i].ring, x, z)) return true;
   return false;
 }
+const roadColour = (rd) => (rd.surface === 'unpaved' || (rd.cls === 'service' && rd.sub === 'track' && rd.surface !== 'paved') ? C.track : rd.cls === 'service' ? C.service : rd.cls === 'minor' ? C.asphaltMinor : C.asphalt);
+// ballast with sleepers and rails along the prepared line
+function layTrack(g, n, hw) {
+  ribbon(g, n, -hw, hw, Y_BALLAST, C.ballast, null, 0, GROUND_PERIOD[GROUND.TRACK], 0.5 - hw / TRACK_ACROSS, 0.5 + hw / TRACK_ACROSS);
+  for (let s = -1; s <= 1; s += 2) {
+    const o = s * 0.72;
+    ribbon(g, n, o - 0.05, o + 0.05, Y_RAIL, C.railTop);
+    wallStrip(g, n, o + 0.05, Y_BALLAST, Y_RAIL, 1, C.rail);
+    wallStrip(g, n, o - 0.05, Y_BALLAST, Y_RAIL, -1, C.rail);
+  }
+}
+// One track on the ground at its own level (cell.tracks: js/beds.js), a body of ballast whose shoulders reach down into the ground
+const SHOULDER = 0.55, SLAB_T = 0.7;
+function buildTrack(g, L, cell) {
+  const n = L.y.length, hw = L.rd.width / 2, ys = L.y;
+  if (n < 2) return;
+  prep(L.pts, n, cell.ox, cell.oz);
+  if (L.air) {                                             // a street passes below: a plain slab under the ballast
+    ribbonDown(g, n, -hw, hw, C.deckUnder, ys, -SLAB_T);
+    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * hw, 0, 0, s, C.deckSide, ys, -SLAB_T, Y_BALLAST);
+    return;
+  }
+  DECK = ys;
+  layTrack(g, n, hw);
+  DECK = null;
+  const c = C.luRail, b0 = g.nv, w = SHOULDER * 1.1, nl = 1 / Math.sqrt(1 + 1.21), nu = 1.1 * nl;
+  g.use(c);
+  for (let s = -1; s <= 1; s += 2) for (let i = 0; i < n; i++) {
+    const x = LP[i * 2], z = LP[i * 2 + 1], mx = MXS[i] * s, mz = MZS[i] * s, ml = Math.sqrt(mx * mx + mz * mz) || 1;
+    g.v(x + mx * hw, ys[i] + Y_BALLAST, z + mz * hw, mx / ml * nl, nu, mz / ml * nl, c[0], c[1], c[2]);
+    g.v(x + mx * (hw + w), ys[i] + Y_BALLAST - SHOULDER, z + mz * (hw + w), mx / ml * nl, nu, mz / ml * nl, c[0], c[1], c[2]);
+  }
+  for (let q = 0; q < 2; q++) for (let i = 0; i < n - 1; i++) { const k = b0 + (q * n + i) * 2; if (q) { g.tri(k + 1, k, k + 2); g.tri(k + 1, k + 2, k + 3); } else { g.tri(k, k + 1, k + 2); g.tri(k + 2, k + 1, k + 3); } }
+}
+// What lies in the openings along the tracks (cell.beds: js/beds.js): gravel beds, slopes, retaining walls, tunnel mouths
+const PORTAL_H = 5.3;
+function buildBeds(g, cell) {
+  const B = cell.beds, ox = cell.ox, oz = cell.oz, grass = cell.tw.rural ? C.meadow : C.lawn;
+  for (const q of B.quads) {
+    if (!q.own) continue;
+    const c = q.k === BED ? C.luRail : q.k === GRASS ? grass : C.coping, p = q.p, y = q.y, ax = p[4] - p[0], ay = y[2] - y[0], az = p[5] - p[1], bx = p[6] - p[2], by = y[3] - y[1], bz = p[7] - p[3];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (l < 1e-4) continue;
+    const up = ny > 0, f = (up ? 1 : -1) / l;
+    nx *= f; ny *= f; nz *= f;
+    g.use(c);
+    const k = g.nv;
+    for (let i = 0; i < 4; i++) g.v(p[i * 2] - ox, y[i], p[i * 2 + 1] - oz, nx, ny, nz, c[0], c[1], c[2]);
+    if (up) g.quad(k, k + 1, k + 2, k + 3); else g.quad(k, k + 3, k + 2, k + 1);
+  }
+  const face = (w, a0, a1, b0, b1, c, laid) => {
+    if (a1 - a0 < 1e-3 && b1 - b0 < 1e-3) return;
+    const a = w.a, b = w.b, k = g.nv, u0 = Math.floor(w.s0 / WALLP), v0 = Math.ceil(a1 / WALLP);
+    g.use(c);
+    for (let e = 0; e < 2; e++) for (let q = 0; q < 2; q++) {
+      const p = e ? b : a, y = e ? (q ? b1 : b0) : q ? a1 : a0, f = q ? 1 : 0.9, i = g.v(p[0] - ox, y, p[1] - oz, w.nx, 0, w.nz, c[0] * f, c[1] * f, c[2] * f);
+      if (laid) g.uv(i, (e ? w.s1 : w.s0) / WALLP - u0, v0 - y / WALLP);
+    }
+    if ((b[0] - a[0]) * w.nz - (b[1] - a[1]) * w.nx > 0) { g.tri(k, k + 2, k + 3); g.tri(k, k + 3, k + 1); } else { g.tri(k, k + 3, k + 2); g.tri(k, k + 1, k + 3); }
+  };
+  for (const w of B.walls) {
+    const a = w.a, b = w.b;
+    if (w.k !== PORTAL) { face(w, a[2], a[3], b[2], b[3], C.revet, true); continue; }
+    const ma = Math.min(a[3] - 0.5, a[2] + PORTAL_H), mb = Math.min(b[3] - 0.5, b[2] + PORTAL_H);
+    face(w, a[2], ma, b[2], mb, C.portal, false);
+    face(w, ma, a[3], mb, b[3], C.revet, true);
+  }
+}
 function buildRoad(g, ge, rd, cell) {
   if (rd.tunnel) return;
   if (rd.parts) {                                          // partly a bridge: each part where it lies
@@ -1133,16 +1205,7 @@ function buildRoad(g, ge, rd, cell) {
   prep(rd.pts, n, ox, oz);
   const cls = rd.cls;
   if (rd.elev) { if (ge) buildDeck(ge, rd, n, hw, cell); return; }
-  if (cls === 'rail' || cls === 'transit') {
-    ribbon(g, n, -hw, hw, Y_BALLAST, C.ballast, null, 0, GROUND_PERIOD[GROUND.TRACK], 0.5 - hw / TRACK_ACROSS, 0.5 + hw / TRACK_ACROSS);
-    for (let s = -1; s <= 1; s += 2) {
-      const o = s * 0.72;
-      ribbon(g, n, o - 0.05, o + 0.05, Y_RAIL, C.railTop);
-      wallStrip(g, n, o + 0.05, Y_BALLAST, Y_RAIL, 1, C.rail);
-      wallStrip(g, n, o - 0.05, Y_BALLAST, Y_RAIL, -1, C.rail);
-    }
-    return;
-  }
+  if (cls === 'rail' || cls === 'transit') { layTrack(g, n, hw); return; }
   if (cls === 'path') {
     const sub = rd.sub;
     const SP = GROUND_PERIOD[GROUND.STRIP];
@@ -1164,7 +1227,7 @@ function buildRoad(g, ge, rd, cell) {
     return;
   }
   const y = ROAD_Y[cls] || 0.03;
-  ribbon(g, n, -hw, hw, y, rd.surface === 'unpaved' || (cls === 'service' && rd.sub === 'track' && rd.surface !== 'paved') ? C.track : cls === 'service' ? C.service : cls === 'minor' ? C.asphaltMinor : C.asphalt);
+  ribbon(g, n, -hw, hw, y, roadColour(rd));
   if (cls === 'service' || rd.len < 3) return;
   if (cls === 'minor') {
     if (rd.width >= 4.4 * WF && rd.sub !== 'alley') { paint(g, n, hw - 0.5, 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); paint(g, n, -(hw - 0.5), 0.13, 6, 0, Y_MARK, C.white, jx, ox, oz); }
@@ -1482,15 +1545,24 @@ function buildSpan(g, p, cell) {
   ribbon(g, n, l, l + lip, 0, C.deck, ys, tl);
   ribbon(g, n, -r - lip, -r, 0, C.deck, ys, tr);
   const c = C.deckSide, ct = C.deck;
-  for (let e = 0; e < 2; e++) {                    // the ends of the slab where it does not run into the ground
-    if (p.touch[e]) continue;
+  for (let e = 0; e < 2; e++) {                    // the ends of the slab
     const i = e ? n - 1 : 0, k = e ? n - 2 : 0, dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.sqrt(dx * dx + dz * dz);
     if (L < 1e-3) continue;
     const f = e ? 1 : -1, ux = dx / L * f, uz = dz / L * f, lx = dz / L, lz = -dx / L, x = LP[i * 2], z = LP[i * 2 + 1], y = ys[i], a = -r - lip, b = l + lip;
-    g.use(c);
-    const p0 = g.v(x + lx * a, y - th, z + lz * a, ux, 0, uz, c[0], c[1], c[2]), p1 = g.v(x + lx * b, y - th, z + lz * b, ux, 0, uz, c[0], c[1], c[2]);
-    const p2 = g.v(x + lx * b, y + tl, z + lz * b, ux, 0, uz, c[0], c[1], c[2]), p3 = g.v(x + lx * a, y + tr, z + lz * a, ux, 0, uz, c[0], c[1], c[2]);
-    if (e) { g.tri(p0, p1, p2); g.tri(p0, p2, p3); } else { g.tri(p1, p0, p3); g.tri(p1, p3, p2); }
+    const face = (a, b, y0, ya, yb, nx, ny, nz, c) => {
+      if (b - a < 0.01) return;
+      g.use(c);
+      const p0 = g.v(x + lx * a, y - y0, z + lz * a, nx, ny, nz, c[0], c[1], c[2]), p1 = g.v(x + lx * b, y - y0, z + lz * b, nx, ny, nz, c[0], c[1], c[2]);
+      const p2 = g.v(x + lx * b, y + yb, z + lz * b, nx, ny, nz, c[0], c[1], c[2]), p3 = g.v(x + lx * a, y + ya, z + lz * a, nx, ny, nz, c[0], c[1], c[2]);
+      if (e) { g.tri(p0, p1, p2); g.tri(p0, p2, p3); } else { g.tri(p1, p0, p3); g.tri(p1, p3, p2); }
+    };
+    if (!p.touch[e]) { face(a, b, th, tr, tl, ux, 0, uz, c); continue; }
+    if (rail) continue;
+    // where it runs into the ground: the ground may be a little lower at some place across the road. Its edge there looks like the road.
+    const T = 0.3, w = path ? C.path : C.sidewalk;
+    face(-hw, hw, T, road, road, 0, 1, 0, path ? w : roadColour(p));
+    face(hw, b, T, tl, tl, 0, 1, 0, w);
+    face(a, -hw, T, tr, tr, 0, 1, 0, w);
   }
   if (rail || p.sub === 'pier' || p.sub === 'platform') return;
   const h = strHash((p.name || '') + '|' + p.cls + '|' + (p.name ? '' : p.sub)), big = p.cls === 'motorway' || p.cls === 'trunk' || p.cls === 'primary' || p.cls === 'secondary';
@@ -1718,32 +1790,16 @@ function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, beam) {
   }
 }
 
-// track-side fence: a thin 1.25 m panel wall along an absolute polyline
-function buildFence(g, pts, cell) {
-  const n = pts.length >> 1;
+// track-side fence: a thin 1.25 m panel wall along an absolute polyline (y: heights of its foot)
+function buildFence(g, pts, cell, y) {
+  const n = pts.length >> 1, foot = y ? -0.15 : 0;
   if (n < 2) return;
   prep(pts, n, cell.ox, cell.oz);
-  wallStrip(g, n, 0.04, 0, FENCE_H, 1, C.fence);
-  wallStrip(g, n, -0.04, 0, FENCE_H, -1, C.fence);
+  DECK = y || null;
+  wallStrip(g, n, 0.04, foot, FENCE_H, 1, C.fence);
+  wallStrip(g, n, -0.04, foot, FENCE_H, -1, C.fence);
   ribbon(g, n, -0.04, 0.04, FENCE_H, C.fenceTop);
-}
-// the same beside a track that crosses a bridge: at the height of the deck there, on the ground before and after it
-function buildFenceUp(ge, fence, cell) {
-  const p = fence.pts, D = cell.decks.filter((d) => d.rail && d.rd.di === fence.di), P = [], Y = [];
-  if (!D.length) return false;
-  for (let i = 0; i + 1 < p.length >> 1; i++) {
-    const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, m = Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / 4));
-    for (let q = i ? 1 : 0; q <= m; q++) {
-      const x = ax + ex * q / m, z = az + ez * q / m;
-      let y = cell.lat.heightAt(x, z);
-      for (const d of D) { const h = deckAt(d.pts, d.ey, x, z, DO); if (!(DO.over > 0.5 && DO.end) && h > y) y = h; }
-      P.push(x, z); Y.push(y);
-    }
-  }
-  DECK = Y;
-  buildFence(ge, P, cell);
   DECK = null;
-  return true;
 }
 // paved plate where a street or path crosses a track at grade (the rail heads stay visible above it)
 function buildCrossing(g, xr, o, cell) {
@@ -1870,6 +1926,7 @@ function stopLine(g, st, i, ox, oz) {
  *   cell.over      flat-layer records of the neighbouring cells that reach into this one:
  *                  [{ ctx, src, roads, walks, patches, crossings, stops }] (see World._overhang)
  *   cell.opening, cell.shores, cell.decks, cell.tw   open water, its banks, bridges (js/water.js, World._openWater, _decks)
+ *   cell.tracks, cell.beds   tracks at their own level, and what the ground opens for along them (js/beds.js, World._tracks)
  */
 const ORDER_ROADS = 20, ORDER_GROUND = 21;   // after everything that may hide them (0), the ground after the roads on it; decals on roads: 22
 export function* buildCellMeshes(cell) {
@@ -1887,7 +1944,7 @@ export function* buildCellMeshes(cell) {
     return mesh;
   };
   cell.meshes = meshes;   // (set at once so an abandoned build can be disposed of)
-  const cut = cell.opening ? groundCut(cell) : null, skip = cut && cut.skip;
+  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = cell.opening || beds ? groundCut(cell) : null, skip = cut && cut.skip;
   if (cut) yield;
 
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
@@ -1919,23 +1976,27 @@ export function* buildCellMeshes(cell) {
     for (let i = 0; i < cell.shores.length; i++) { buildShore(ge, cell.shores[i], cell); if ((i & 7) === 7) yield; }
     yield;
   }
+  if (beds) { buildBeds(ge, cell); yield; }
 
   // ---- paved areas, roads, rails: built as on a level plain …
   for (let i = 0; i < cell.areas.length; i++) {
     const ar = cell.areas[i];
     if (ar.skip) continue;
     if (ar.y === ar.y) { buildPlate(ge, ar, cell); continue; }
-    if (ar.over) {                                 // reaches over the water: carried there at the height of the ground beside it
+    const y = Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), c = ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian;
+    if (ar.over || ar.lat) {                       // reaches over the water: carried there at the height of the ground beside it. Or a platform at the level of its tracks
       const so = new GB(false, 128);
-      fillPoly(so, ar.ring, null, ox, oz, Y_AREA, C.pedestrian, false);
-      yield* drape(so, ge, lat, ox, oz);
+      fillPoly(so, ar.ring, null, ox, oz, y, c, false);
+      yield* drape(so, ge, ar.lat || lat, ox, oz);
       continue;
     }
-    fillPoly(sf, ar.ring, null, ox, oz, Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian, false);
+    fillPoly(sf, ar.ring, null, ox, oz, y, c, false);
   }
   let t = 0;
   for (let i = 0; i < cell.roads.length; i++) {
-    buildRoad(sf, ge, cell.roads[i], cell);
+    let rd = cell.roads[i];
+    if (cell.tracks && isTrack(rd)) { if (!rd.parts) continue; rd = Object.assign({}, rd, { parts: rd.parts.filter((p) => p.ey) }); }       // (what lies on the ground: below)
+    buildRoad(sf, ge, rd, cell);
     if ((++t & 31) === 0) yield;
   }
   yield;
@@ -1946,7 +2007,7 @@ export function* buildCellMeshes(cell) {
   for (let i = 0; i < pu.length; i += 12) place(ge, cell, pu[i], pu[i + 1], false, (g) => buildPatch(g, pu, i, cell));
   for (let i = 0; i < xr.length; i += 8) buildCrossing(sf, xr, i, cell);
   for (let i = 0; i < xu.length; i += 8) place(ge, cell, xu[i], xu[i + 1], true, (g) => buildCrossing(g, xu, i, cell));
-  if (cell.fences) for (let i = 0; i < cell.fences.length; i++) { const f = cell.fences[i]; if (!(f.di >= 0 && buildFenceUp(ge, f, cell))) buildFence(sf, f.pts, cell); }
+  for (const f of cell.fences) if (!f.y) buildFence(sf, f.pts, cell);
   for (let i = 0; i + 3 < sl.length; i += 4) stopLine(sf, sl, i, ox, oz);
   for (let i = 0; i + 3 < su.length; i += 4) place(ge, cell, (su[i] + su[i + 2]) / 2, (su[i + 1] + su[i + 3]) / 2, false, (g) => stopLine(g, su, i, ox, oz));
   // … together with what the neighbouring cells' ways, pavements and corners put on this cell's ground
@@ -1966,6 +2027,10 @@ export function* buildCellMeshes(cell) {
   {
     const gf = new GB(false, 8192);
     yield* drape(sf, gf, lat, ox, oz, { skip });
+    // tracks and their fences have heights of their own: with the roads, or outside of the mask where the ground is open for them
+    const g = beds ? ge : gf;
+    if (cell.tracks) for (const L of cell.tracks) { buildTrack(L.air ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
+    for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
     add(gf.geometry(), cut ? cut.mat : M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
   }
   add(ge.geometry(), M.elevated, { receive: true, cast: true, name: 'elevated' });
