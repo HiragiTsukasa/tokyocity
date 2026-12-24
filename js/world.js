@@ -1421,10 +1421,17 @@ export class World {
     };
     for (const rd of cell.roads) {
       if (rd.di < 0 || !(rd.parts = cut(rd))) continue;
-      const rail = rd.cls === 'rail' || rd.cls === 'transit', path = rd.cls === 'path', hw = rd.width / 2, out = hw + rd.sidewalk;
+      const rail = rd.cls === 'rail' || rd.cls === 'transit', path = rd.cls === 'path';
       for (const p of rd.parts) {
         if (!p.ey) continue;
+        const hw = p.width / 2, out = hw + rd.sidewalk;
         if (!isTrack(rd)) seatDeck(p, lat, out);        // (a track has its own level on either side of the bridge)
+        if (p.of) {                                     // (a footway of a street bridge: level with its pavement, or that very pavement)
+          const n = p.ey.length, c = new Float64Array(n);
+          for (let i = 1; i < n; i++) c[i] = c[i - 1] + Math.hypot(p.pts[i * 2] - p.pts[i * 2 - 2], p.pts[i * 2 + 1] - p.pts[i * 2 - 1]);
+          for (let i = 0; i < n; i++) p.ey[i] += p.of.lift * Math.min(1, p.touch[0] ? c[i] / 3 : 1, p.touch[1] ? (c[n - 1] - c[i]) / 3 : 1);
+          if (p.of.in) { p.skip = true; continue; }
+        }
         // the slab is as thick as the room above the water allows
         let th = rail ? DECK_T_RAIL : path ? DECK_T_PATH : DECK_T;
         for (let i = 0; i < p.over.length; i++) {

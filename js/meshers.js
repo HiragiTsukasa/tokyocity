@@ -1241,7 +1241,7 @@ function buildRoad(g, ge, rd, cell) {
   if (rd.parts) {                                          // partly a bridge: each part where it lies
     for (const p of rd.parts) {
       if (!p.ey) { p.len = rd.len; buildRoad(g, ge, p, cell); continue; }
-      if (!ge) continue;
+      if (!ge || p.skip) continue;
       const whole = Object.assign({}, p, { parts: null, len: rd.len });
       DECK = p.ey;
       buildRoad(ge, null, whole, cell);
@@ -1430,20 +1430,62 @@ function shoreLine(S, cell) {
 // The flat top of a bank, a little below the ground that lies on it: it shows where the edge of the ground is rounded at a corner
 // (js/opening.js), and where two waters come so close together that no ground is left between them. On a slope it falls off
 // towards the land, or it would come through the ground between two of its points.
+// (rim: the wall stands up to BT there, with a flat coping)
 const TOPW = 0.5;
-function bankTop(g, cell, c, laid) {
+function bankTop(g, cell, c, laid, rim) {
   const ox = cell.ox, oz = cell.oz, lat = cell.lat;
   g.use(c);
   for (let i = 1; i < BN; i++) {
     if (BK[i]) continue;
     const base = g.nv, u0 = Math.floor(BS[i - 1] / WALLP);
     for (let k = i - 1; k <= i; k++) for (let e = 0; e < 2; e++) {
-      const x = BX[k] + BMX[k] * TOPW * e, z = BZ[k] + BMZ[k] * TOPW * e, h = e ? lat.heightAt(x, z) : 0, y = e ? Math.min(h, BY[k]) - 0.04 - Math.min(0.4, 0.7 * Math.abs(h - BY[k])) : BY[k] - 0.01;
+      const o = e ? TOPW : rim ? -FRONT : 0, x = BX[k] + BMX[k] * o, z = BZ[k] + BMZ[k] * o, h = e ? lat.heightAt(x, z) : 0, y = rim && BT[k] - BY[k] > 0.02 ? BT[k] : e ? Math.min(h, BY[k]) - 0.04 - Math.min(0.4, 0.7 * Math.abs(h - BY[k])) : BY[k] - 0.01;
       const v = g.v(x - ox, y, z - oz, 0, 1, 0, c[0], c[1], c[2]);
       if (laid) g.uv(v, BS[k] / WALLP - u0, TOPW * e / WALLP);
     }
     g.tri(base, base + 2, base + 3); g.tri(base, base + 3, base + 1);
+    if (!rim || (BT[i - 1] - BY[i - 1] <= 0.02 && BT[i] - BY[i] <= 0.02)) continue;
+    const b = g.nv;                                        // (its face towards the land)
+    for (let k = i - 1; k <= i; k++) for (let e = 0; e < 2; e++) {
+      const x = BX[k] + BMX[k] * TOPW, z = BZ[k] + BMZ[k] * TOPW, l = Math.sqrt(BMX[k] * BMX[k] + BMZ[k] * BMZ[k]) || 1, h = lat.heightAt(x, z), t = BT[k] - BY[k] > 0.02 ? BT[k] : h - 0.05, y = e ? Math.min(h, t) - 0.12 : t;
+      const v = g.v(x - ox, y, z - oz, BMX[k] / l, 0, BMZ[k] / l, c[0], c[1], c[2]);
+      if (laid) g.uv(v, BS[k] / WALLP - u0, 1 - (y - BY[k]) / WALLP);
+    }
+    g.tri(b, b + 2, b + 3); g.tri(b, b + 3, b + 1);
   }
+}
+// The upper edge of a stone wall. Where a slope comes down to it, the ground beside it rises and falls a little from one square
+// of the surface to the next; the wall stands up to an even line above that, at most RIM higher than the ground.
+const RIM = 0.6, FRONT = 0.08, RIMS = new WeakMap();      // (FRONT: how far it stands out in front of the edge of the ground, or that would show on it as a line)
+let BT = new Float64Array(256);
+function rimLine(S, cell) {
+  if (BT.length < BX.length) BT = new Float64Array(BX.length);
+  let T = RIMS.get(S.P);
+  if (!T) RIMS.set(S.P, T = evenLine(S.P, cell.lat));
+  const m = T.length;
+  for (let i = 0; i < BN; i++) {
+    const t = Math.max(0, Math.min(m - 1.001, BS[i] - S.s0)), q = Math.floor(t), y = m > 1 ? T[q] + (T[q + 1] - T[q]) * (t - q) : BY[i];
+    BT[i] = BY[i] + Math.max(0, Math.min(RIM, y - BY[i])) * Math.min(1, t / 4, (m - 1.001 - t) / 4);        // (nothing at the ends: the next cell knows only its own part)
+  }
+}
+// an even line over the heights along P, one value per metre
+function evenLine(P, lat) {
+  const N = P.length >> 1, c = new Float64Array(N);
+  for (let i = 1; i < N; i++) c[i] = c[i - 1] + Math.sqrt((P[i * 2] - P[i * 2 - 2]) ** 2 + (P[i * 2 + 1] - P[i * 2 - 1]) ** 2);
+  const L = c[N - 1], m = Math.floor(L) + 1, h = new Float64Array(m), B = new Float64Array(m), r = new Float64Array(m), d = new Float64Array(m);
+  for (let q = 0, k = 0; q < m; q++) {
+    while (k < N - 2 && c[k + 1] < q) k++;
+    const f = c[k + 1] > c[k] ? Math.min(1, (q - c[k]) / (c[k + 1] - c[k])) : 0;
+    h[q] = lat.heightAt(Math.max(lat.x0, Math.min(lat.x1, P[k * 2] + (P[k * 2 + 2] - P[k * 2]) * f)), Math.max(lat.z0, Math.min(lat.z1, P[k * 2 + 1] + (P[k * 2 + 3] - P[k * 2 + 1]) * f)));
+  }
+  // what stands out of the mean over 10 m to either side: its hollows up to 16 m long are filled
+  const mean = (a, q, w) => { const n = Math.min(w, q, m - 1 - q); let s = 0, t = 0; for (let i = -n; i <= n; i++) { const v = n + 1 - Math.abs(i); s += v * a[q + i]; t += v; } return s / t; };
+  const over = (a, q, w, f) => { let v = a[q]; for (let i = Math.max(0, q - w); i <= Math.min(m - 1, q + w); i++) v = f(v, a[i]); return v; };
+  for (let q = 0; q < m; q++) { B[q] = mean(h, q, 10); r[q] = h[q] - B[q]; }
+  for (let q = 0; q < m; q++) d[q] = over(r, q, 8, Math.max);
+  for (let q = 0; q < m; q++) r[q] = over(d, q, 8, Math.min);
+  for (let q = 0; q < m; q++) h[q] = B[q] + mean(r, q, 3);
+  return h;
 }
 const ROWY = new Float64Array(4), ROWF = [[1, 1, 1], [0.93, 0.93, 0.92], [0.56, 0.61, 0.47], [0.5, 0.56, 0.42]];
 const WALLP = 6;   // metres per repeat of the wall textures
@@ -1475,7 +1517,9 @@ function buildShore(g, S, cell) {
   if (S.rail) { bankRailing(g, cell); return; }
   if (F === FACE.CONCRETE || F === FACE.STONE || F === FACE.POOL || F === FACE.ROCK) {
     const c = F === FACE.STONE ? C.masonry : F === FACE.POOL ? C.poolWall : F === FACE.ROCK ? C.bankRock : C.revet, laid = c.mt >= ALIGNED || F !== FACE.POOL;
-    bankTop(g, cell, c, laid);
+    const rim = F === FACE.STONE, out = rim ? FRONT : 0;
+    if (rim) rimLine(S, cell);
+    bankTop(g, cell, c, laid, rim);
     g.use(c);
     for (let i = 1; i < BN; i++) {
       if (BK[i]) continue;
@@ -1483,10 +1527,10 @@ function buildShore(g, S, cell) {
       if (l < 1e-5) continue;
       const nx = -ez / l, nz = ex / l, base = g.nv, u0 = Math.floor(BS[a] / WALLP), v0 = Math.ceil(BY[a] / WALLP);
       for (let e = 0; e < 2; e++) {
-        const k = e ? i : a, w = BW[k], top = Math.max(BY[k], w + 0.05), h = top - w;
+        const k = e ? i : a, w = BW[k], top = Math.max(rim ? BT[k] : BY[k], w + 0.05), h = top - w;
         ROWY[0] = top; ROWY[1] = w + Math.min(1, h * 0.5); ROWY[2] = w + Math.min(0.3, h * 0.25); ROWY[3] = w - 0.6;
         for (let q = 0; q < 4; q++) {
-          const f = ROWF[q], v = g.v(BX[k] - ox, ROWY[q], BZ[k] - oz, nx, 0, nz, c[0] * f[0], c[1] * f[1], c[2] * f[2]);
+          const f = ROWF[q], v = g.v(BX[k] - BMX[k] * out - ox, ROWY[q], BZ[k] - BMZ[k] * out - oz, nx, 0, nz, c[0] * f[0], c[1] * f[1], c[2] * f[2]);
           if (laid) g.uv(v, BS[k] / WALLP - u0, v0 - ROWY[q] / WALLP);
         }
       }

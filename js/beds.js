@@ -29,6 +29,7 @@ const EDGE = 2.55;            // half width of a bed (m): the fence beside the t
 const DS = 4;                 // spacing of the sections (m)
 const FIT = 0.05, LOW = 0.3;  // the ground fits a track when it is nowhere on the bed higher than FIT above its level or lower than LOW below it (m)
 const STEEP = 0.7, MAXST = 1.5;   // slope beside a bed (rise / run), and where the height of the wall below or above it is evened out
+const SOFT = 1, LOWEST = 0.45;    // a side no steeper than this gets along without a wall, and so does one with a wall lower than this (m)
 const REACH = 14;             // widest slope (m)
 const EVEN = 4;               // … over this many sections to either side
 const EASE = 24;              // where a track crosses a street that lies a little off its level, it comes to that level over this distance (m)
@@ -318,15 +319,17 @@ export function* trackBeds(cell, o) {
           wo[j] = u;
         }
       }
-      // the rest that a wall takes: as even along the track as the slope allows
-      const raw = new Float64Array(n), rest = S.rest[e];
-      for (let j = 0; j < n; j++) if (here[j] && !ty[j]) { const [px, pz] = at(S, j, e, wo[j]); raw[j] = Math.max(0, Math.abs(outer(px, pz) - y[j]) - STEEP * (wo[j] - wi[j])); }
+      // The rest that a wall takes, its upper edge as even along the track as the slope allows: in a cutting its height above
+      // the bed (rest), on an embankment how far the slope comes down to it (fall; with no wall: to the ground)
+      const raw = new Float64Array(n), hi = new Float64Array(n), rest = S.rest[e], fall = S.fall[e], none = S.none[e];
+      for (let j = 0; j < n; j++) if (here[j] && !ty[j]) { const [px, pz] = at(S, j, e, wo[j]), w = wo[j] - wi[j]; hi[j] = Math.abs(outer(px, pz) - y[j]); raw[j] = hi[j] <= SOFT * w ? 0 : hi[j] - STEEP * w; }
       for (let j = 0; j < n; j++) {
         if (!here[j]) continue;
         const m = Math.min(EVEN, j, n - 1 - j);
-        let sw = 0, sr = 0;
-        for (let k = -m; k <= m; k++) { if (!here[j + k] || ty[j + k]) continue; const w = m + 1 - Math.abs(k); sw += w; sr += w * raw[j + k]; }
-        rest[j] = sw ? sr / sw : raw[j];
+        let sw = 0, sr = 0, sf = 0;
+        for (let k = -m; k <= m; k++) { if (!here[j + k] || ty[j + k]) continue; const w = m + 1 - Math.abs(k); sw += w; sr += w * raw[j + k]; sf += w * (hi[j + k] - raw[j + k]); }
+        rest[j] = sw ? sr / sw : raw[j]; fall[j] = sw ? sf / sw : hi[j] - raw[j];
+        if (rest[j] < LOWEST) { rest[j] = 0; none[j] = 1; fall[j] = hi[j]; }
       }
     }
     if ((++count & 1) === 0) yield;
@@ -370,7 +373,7 @@ export function* trackBeds(cell, o) {
           else if (D) yo = D.lat.heightAt(O[0], O[1]);
           else { yo = outer(O[0], O[1]); if (sure) { const v = S.yo[e][j] + (S.yo[e][j + 1] - S.yo[e][j]) * t; yo = Math.max(Math.min(yi, v), Math.min(Math.max(yi, v), yo)); } }
           if (up && yo < yi) yo = yi;                 // (a bridge: nothing goes down from its side)
-          const d = yo - yi, rest = wallOf(Math.abs(d), w, S.rest[e][j] + (S.rest[e][j + 1] - S.rest[e][j]) * t, !t0 && !t1);
+          const d = yo - yi, rest = wallOf(Math.abs(d), w, d > 0 ? S.rest[e][j] + (S.rest[e][j + 1] - S.rest[e][j]) * t : S.none[e][j] && S.none[e][j + 1] ? 0 : -d - S.fall[e][j] - (S.fall[e][j + 1] - S.fall[e][j]) * t, !t0 && !t1);
           // the profile here: edge of the bed, bend, outer end (a step between two beds is drawn once, from the lower one)
           const f = { t, I, O, yi, yo, w, yb: d > 0 ? yi + rest : yo + rest, cut: d > 0, skip: !!b && d <= 0 };
           rise = Math.max(rise, b || D ? 0 : d);
@@ -410,7 +413,7 @@ export function* trackBeds(cell, o) {
       const w = t * full - S.wo[1][j], e = w >= 0 ? 0 : 1, v = Math.abs(w);
       const yi = S.ye[e][j];
       if (v <= S.wi[e][j] + 1e-6) return y[j] + (yi - y[j]) * v / S.wi[e][j];
-      const [ox, oz] = at(S, j, e, S.wo[e][j]), yo = outer(ox, oz), L = S.wo[e][j] - S.wi[e][j], d = yo - yi, rest = wallOf(Math.abs(d), L, S.rest[e][j], !S.ty[e][j]), f = (v - S.wi[e][j]) / L;
+      const [ox, oz] = at(S, j, e, S.wo[e][j]), yo = outer(ox, oz), L = S.wo[e][j] - S.wi[e][j], d = yo - yi, rest = wallOf(Math.abs(d), L, d > 0 ? S.rest[e][j] : S.none[e][j] ? 0 : -d - S.fall[e][j], !S.ty[e][j]), f = (v - S.wi[e][j]) / L;
       return d > 0 ? yi + rest + (d - rest) * f : yi + (d + rest) * f;
     };
     const deep = (j === 0 || j === n - 1) && tunnel(S.r.rd, j ? 1 : 0);
@@ -463,7 +466,7 @@ export function* trackBeds(cell, o) {
   return { quads, walls, lines, plates, cut: { rings: Array.from(plates.values(), (D) => D.ring), quads: openQ, edges }, grid: null, onWay };
 }
 // height of the wall in a side of height d and width w: the evened one, as far as the slope does not get too steep or turns over
-const wallOf = (d, w, even, plain) => (w < 0.02 ? d : plain ? Math.min(d, Math.max(even, d - MAXST * w)) : Math.max(0, d - STEEP * w));
+const wallOf = (d, w, even, plain) => (w < 0.02 ? d : plain ? Math.min(d, Math.max(even, d - MAXST * w, 0)) : Math.max(0, d - STEEP * w));
 // where section j of a track leaves the cell the track belongs to: the nearer one of its two sides
 function leaves(S, j) {
   const c = S.r.rect, x = S.x[j], z = S.z[j], dx = S.vx[j], dz = S.vz[j];
@@ -581,7 +584,7 @@ function sections(r) {
     for (let q = 0; q < n; q++) { const i = e ? n - 1 - q : q, w = Math.abs(S[i] - S[j]); if (w >= SKEW) break; const f = k * (1 - w / SKEW); VX[i] += TX[i] * f; VZ[i] += TZ[i] * f; }
   }
   const two = (T) => [new T(n), new T(n)];
-  return { r, P, n, x: X, z: Z, y: Y, s: S, tx: TX, tz: TZ, vx: VX, vz: VZ, cut, wi: two(Float64Array), wo: two(Float64Array), ye: two(Float64Array), rest: two(Float64Array), ty: two(Uint8Array), other: two(Int32Array), gap: two(Float64Array), yo: two(Float64Array), so: two(Float64Array), hi: two(Uint8Array),
+  return { r, P, n, x: X, z: Z, y: Y, s: S, tx: TX, tz: TZ, vx: VX, vz: VZ, cut, wi: two(Float64Array), wo: two(Float64Array), ye: two(Float64Array), rest: two(Float64Array), fall: two(Float64Array), none: two(Uint8Array), ty: two(Uint8Array), other: two(Int32Array), gap: two(Float64Array), yo: two(Float64Array), so: two(Float64Array), hi: two(Uint8Array),
     need: new Uint8Array(n), up: new Uint8Array(n), out: new Uint8Array(n), way: new Uint8Array(n), shut: new Uint8Array(n), air: new Uint8Array(n), on: new Uint8Array(n) };
 }
 
@@ -653,8 +656,9 @@ export function bedAt(B, x, z) {
  */
 export function fenceOn(cell, p, deck, way, over) {
   const B = cell.beds, lat = cell.lat, out = [];
-  let L = null, s = 0, lx = NaN, lz = NaN, was = -1;
-  const cut = () => { if (L && L.y.length > 1) out.push({ pts: Float64Array.from(L.pts), y: Float32Array.from(L.y) }); L = null; lx = NaN; s = 0; };
+  let L = null, s = 0, lx = NaN, lz = NaN, was = -1, from = false;
+  // (a remnant of a few metres beside a street guards nothing)
+  const cut = (off) => { if (L && L.y.length > 1 && !((off || from) && s < 5)) out.push({ pts: Float64Array.from(L.pts), y: Float32Array.from(L.y) }); if (L || off) from = off; L = null; lx = NaN; s = 0; };
   for (let i = 0; i + 3 < p.length; i += 2) {
     const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, tight = !!over && over.near(Math.min(ax, ax + ex), Math.min(az, az + ez), Math.max(ax, ax + ex), Math.max(az, az + ez)), m = Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / (tight ? 0.6 : DS)));
     for (let q = i ? 1 : 0; q <= m; q++) {
@@ -673,7 +677,7 @@ export function fenceOn(cell, p, deck, way, over) {
       }
       if (y !== y) y = lat.heightAt(x, z);
       const off = (top && way(x, z)) || (tight && over.hits(x, z, y));
-      if (top !== was || off) cut();
+      if (top !== was || off) cut(!!off);
       was = top;
       if (off) continue;
       if (lx === lx) { const d = Math.hypot(x - lx, z - lz); if (d < 0.05) continue; s += d; }
@@ -681,6 +685,6 @@ export function fenceOn(cell, p, deck, way, over) {
       add(L, x, z, y, s, 0.02, 0.02); lx = x; lz = z;
     }
   }
-  cut();
+  cut(false);
   return out;
 }

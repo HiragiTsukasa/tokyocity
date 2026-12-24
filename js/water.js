@@ -59,6 +59,8 @@ const SPAN = 400 * WS;        // a deck is stretched over this length at most
 const DS = 4 * WS;            // spacing of the ground samples under a deck
 const RAISED = 0.15;          // a deck this far above the ground has left it
 const RISE = 0.12;            // steepest a deck climbs to a point that the ground lifts
+const PATH = 7;               // class of a footway in the deck table (js/tileworker.js: CLS)
+const MATE = 7 * WS;          // how far the deck of a footway may be moved to join that of the street beside it
 const APPROACH = 12;          // the last metres of a street before a bridge: the data may show the edge of a quay or a cutting there as a ramp …
 const MINFALL = 0.8;          // … if they fall this much below the line on which the street comes (m)
 const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; a street under a deck needs this much room
@@ -787,17 +789,19 @@ class TileWater {
     }
     const B = this.boxes;
     for (let i = 0; i < this.nd; i++) {
-      if (i === d || x < B[i * 4] - pad || z < B[i * 4 + 1] - pad || x > B[i * 4 + 2] + pad || z > B[i * 4 + 3] + pad) continue;
-      const o = i * DECK, a = D[o], n = D[o + 1], c = this.cum[i], l = D[o + 4] + D[o + 5], r = D[o + 6] === 1 ? D[o + 4] : l;
+      if (i === d || x < B[i * 4] - pad - MATE || z < B[i * 4 + 1] - pad - MATE || x > B[i * 4 + 2] + pad + MATE || z > B[i * 4 + 3] + pad + MATE) continue;
+      const m = this._beside(i);
+      if (m && m.in) continue;                             // (it is the pavement of that bridge)
+      const o = i * DECK, Q = m ? m.p : C, a = m ? 0 : D[o], n = m ? m.s.length : D[o + 1], c = m ? m.s : this.cum[i], l = m ? m.half : D[o + 4] + D[o + 5], r = D[o + 6] === 1 ? D[o + 4] : l;
       for (let k = 0; k + 1 < n; k++) {
-        const ax = C[a + k * 2], az = C[a + k * 2 + 1], ex = C[a + k * 2 + 2] - ax, ez = C[a + k * 2 + 3] - az, L = c[k + 1] - c[k];
+        const ax = Q[a + k * 2], az = Q[a + k * 2 + 1], ex = Q[a + k * 2 + 2] - ax, ez = Q[a + k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez);
         if (L < 1e-6) continue;
         const t = ((x - ax) * ex + (z - az) * ez) / (L * L);
         if (t * L < -0.3 || (t - 1) * L > 0.3) continue;
         const q = ((x - ax) * ez - (z - az) * ex) / L;
         if (q > l + pad || -q > r + pad) continue;
         const P = this.deck(i);
-        if (P && P.spans.length && Math.abs(TileWater.yAt(P, c[k] + t * L) - y) < 1.2) return true;
+        if (P && P.spans.length && Math.abs(TileWater.yAt(P, c[k] + t * (c[k + 1] - c[k])) - y) < 1.2) return true;
       }
     }
     return false;
@@ -833,6 +837,84 @@ class TileWater {
       pairs.sort((p, q) => p[0] - q[0]);
       for (const [s, a, b] of pairs) if ((s < -0.3 || E.length === 2) && !E[a].mate && !E[b].mate) { E[a].mate = E[b]; E[b].mate = E[a]; }
     }
+  }
+  // A footway along a street bridge is part of it, though the map draws a line of its own for it, often half on top of the
+  // pavement or a metre or two away from it. For such a footway d: at every sample of _under (arc lengths s) the street deck
+  // beside it (e, −1: none) and the arc length there (at); p: its line moved to where its deck joins the edge of the street's,
+  // half: its half width there, in: it lies on the street's own pavement, lift: from its surface up to that of the pavement.
+  // null: d stands alone. (Footways further away from the edge of the street belong to it if there is one on either side:
+  // then the bridge is simply wider than its class suggests.)
+  _beside(d) {
+    const D = this.w.deck;
+    if (D[d * DECK + 8] !== PATH) return null;
+    const M = this._row(d);
+    if (!M || M.gap <= 3.2 * WS) return M;
+    if (M.pair === undefined) {
+      M.pair = false;
+      for (let q = 0; q < this.nd && !M.pair; q++) if (q !== d && D[q * DECK + 8] === PATH) { const r = this._row(q); if (r && r.of === M.of && r.side !== M.side) M.pair = true; }
+    }
+    return M.pair ? M : null;
+  }
+  _row(d) {
+    const U = this.mates || (this.mates = new Array(this.nd));
+    if (U[d] !== undefined) return U[d];
+    U[d] = null;
+    this._graph();
+    const D = this.w.deck, o = d * DECK, C = this.C;
+    const a = D[o], n = D[o + 1], c = this.cum[d], L = c[n - 1], m = Math.max(2, Math.ceil(L / DS)), h = D[o + 4], G = 4.7 * WS;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = a; k < a + n * 2; k += 2) { x0 = Math.min(x0, C[k]); x1 = Math.max(x1, C[k]); z0 = Math.min(z0, C[k + 1]); z1 = Math.max(z1, C[k + 1]); }
+    const near = [];
+    for (let e = 0; e < this.nd; e++) {
+      const q = e * DECK, A = D[q], N = D[q + 1], w = D[q + 4] + D[q + 5] + h + G;
+      if (D[q + 8] < 1 || D[q + 8] >= PATH) continue;
+      let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity;
+      for (let k = A; k < A + N * 2; k += 2) { a0 = Math.min(a0, C[k]); a1 = Math.max(a1, C[k]); b0 = Math.min(b0, C[k + 1]); b1 = Math.max(b1, C[k + 1]); }
+      if (a0 - w < x1 && a1 + w > x0 && b0 - w < z1 && b1 + w > z0) near.push(e);
+    }
+    if (!near.length) return null;
+    const M = { s: new Float64Array(m + 1), e: new Int32Array(m + 1).fill(-1), at: new Float64Array(m + 1), p: new Float64Array(m * 2 + 2), half: h, in: false, lift: 0, of: -1, side: 0, gap: 0 };
+    const gaps = [], off = new Float64Array(m + 1), edge = new Float64Array(m + 1), ux = new Float64Array(m + 1), uz = new Float64Array(m + 1);
+    let hit = 0, reach = 0, k = 0, paved = 0;
+    for (let i = 0; i <= m; i++) {
+      const s = M.s[i] = L * i / m;
+      while (k < n - 2 && c[k + 1] < s) k++;
+      const l = c[k + 1] - c[k] || 1, f = (s - c[k]) / l, dx = C[a + k * 2 + 2] - C[a + k * 2], dz = C[a + k * 2 + 3] - C[a + k * 2 + 1], x = C[a + k * 2] + dx * f, z = C[a + k * 2 + 1] + dz * f;
+      M.p[i * 2] = x; M.p[i * 2 + 1] = z;
+      let best = G;
+      for (const e of near) {
+        const q = e * DECK, A = D[q], N = D[q + 1], ce = this.cum[e], wide = D[q + 4] + D[q + 5];
+        for (let j = 0; j + 1 < N; j++) {
+          const ax = C[A + j * 2], az = C[A + j * 2 + 1], ex = C[A + j * 2 + 2] - ax, ez = C[A + j * 2 + 3] - az, le = ce[j + 1] - ce[j];
+          if (le < 1e-6 || Math.abs(ex * dx + ez * dz) < 0.94 * le * l) continue;
+          const t = ((x - ax) * ex + (z - az) * ez) / (le * le);
+          if (t * le < -0.6 || (t - 1) * le > 0.6) continue;
+          const v = ((x - ax) * ez - (z - az) * ex) / le, w = v < 0 && D[q + 6] === 1 ? D[q + 4] : wide, gap = Math.abs(v) - w - h;
+          if (gap >= best) continue;
+          best = gap;
+          const g = v < 0 ? -1 : 1;
+          M.e[i] = e; M.at[i] = ce[j] + le * Math.max(0, Math.min(1, t)); off[i] = Math.abs(v); edge[i] = w; ux[i] = ez / le * g; uz[i] = -ex / le * g;
+        }
+      }
+      if (M.e[i] < 0) continue;
+      hit++; reach = Math.max(reach, best + 2 * h); gaps.push(best);
+      if (edge[i] > D[M.e[i] * DECK + 4]) paved++;
+    }
+    if (hit < 0.6 * (m + 1)) return null;
+    gaps.sort((p, q) => p - q); M.gap = gaps[gaps.length >> 1];
+    const mid = M.e.reduce((v, e, i) => e >= 0 && (v < 0 || Math.abs(i * 2 - m) < Math.abs(v * 2 - m)) ? i : v, -1), q = M.e[mid] * DECK;      // (which street, on which side of it)
+    M.of = M.e[mid]; M.side = ux[mid] * (C[D[q] + 3] - C[D[q] + 1]) - uz[mid] * (C[D[q] + 2] - C[D[q]]) > 0 ? 1 : -1;
+    M.in = reach < 0.9 * WS;
+    M.lift = paved * 2 > hit ? 0.12 : 0.025;               // (js/meshers.js: Y_SW, ROAD_Y above Y_PATH)
+    const lap = 0.25;                                      // (its deck reaches this far under the edge of the street's)
+    if (!M.in) M.half = (reach + lap) / 2;
+    if (!M.in) for (let i = 0; i <= m; i++) {
+      let j = i;                                           // (where no street runs beside it: moved like the nearest place where one does)
+      for (let q = 1; M.e[j] < 0; q++) j = i + q <= m && M.e[i + q] >= 0 ? i + q : i - q >= 0 && M.e[i - q] >= 0 ? i - q : j;
+      const t = Math.max(-MATE, Math.min(MATE, edge[j] - lap + M.half - off[j]));
+      M.p[i * 2] += ux[j] * t; M.p[i * 2 + 1] += uz[j] * t;
+    }
+    return (U[d] = M);
   }
   _endAt(node, d, e) { for (const q of this.ends[node]) if (q.d === d && q.e === e) return q; return null; }
   // The stretches of deck d that lie over water, [from, to, …]: those of the tile worker, and across a waterway mapped as a
@@ -896,15 +978,16 @@ class TileWater {
     }
     return out;
   }
-  // Samples along deck d: { s, g, h, wet } with s from its first point, g the ground, h what the deck is stretched over there.
+  // Samples along deck d: { s, g, h, wet, tie } with s from its first point, g the ground, h what the deck is stretched over
+  // there (tie: that is the height of the street bridge it belongs to, also over water).
   // For a railway that is its own level (js/tracks.js; NaN: unknown); a street below a railway bridge gets room to pass. Where
   // a track runs below a street the ground is the track's: the elevation data may still contain the bridge itself.
   _under(d) {
     const U = this.unders || (this.unders = new Array(this.nd));
     if (U[d] && (U[d].final || U[d].serial === this.h.serial)) return U[d];
     const D = this.w.deck, o = d * DECK, a = D[o], n = D[o + 1], C = this.C, c = this.cum[d], L = c[n - 1], m = Math.max(2, Math.ceil(L / DS)), W = this._wet(d);
-    const s = new Float64Array(m + 1), g = new Float64Array(m + 1), h = new Float64Array(m + 1), wet = new Uint8Array(m + 1), fin = new Uint8Array(m + 1);
-    const T = this.h.w.tracks, rail = !!T && D[o + 8] >= 8, had = T && T.open;
+    const s = new Float64Array(m + 1), g = new Float64Array(m + 1), h = new Float64Array(m + 1), wet = new Uint8Array(m + 1), fin = new Uint8Array(m + 1), tie = new Uint8Array(m + 1);
+    const T = this.h.w.tracks, rail = !!T && D[o + 8] >= 8, had = T && T.open, B = this._beside(d);
     let k = 0, final = this.wets[d].final;
     for (let i = 0; i <= m; i++) {
       const at = L * i / m;
@@ -923,11 +1006,21 @@ class TileWater {
         }
         if (T.open) ok = false;
       }
-      if (ok) fin[i] = 1; else final = false;
       for (let q = 0; q < W.length; q += 2) if (at > W[q] - 0.3 && at < W[q + 1] + 0.3) wet[i] = 1;
+      if (B && B.e[i] >= 0) {                              // (a footway of a street bridge: at the height of that)
+        const e = B.e[i], u = this._under(e), S = u.s, l = S.length, own = this.w.node[D[e * DECK + 2] * NODE + 4] === this.w.node[D[o + 2] * NODE + 4], P = own ? this.prof[e] : this.deck(e);
+        let q = 0;
+        while (q < l - 2 && S[q + 1] < B.at[i]) q++;
+        const v = S[q + 1] > S[q] ? Math.max(0, Math.min(1, (B.at[i] - S[q]) / (S[q + 1] - S[q]))) : 0;
+        h[i] = u.h[q] + (u.h[q + 1] - u.h[q]) * v; g[i] = u.g[q] + (u.g[q + 1] - u.g[q]) * v; wet[i] = u.wet[v < 0.5 ? q : q + 1];
+        ok = !!(u.fin[q] && u.fin[q + 1]);
+        if (P && (P.final || P.serial === this.h.serial)) { h[i] = Math.max(TileWater.yAt(P, B.at[i]), g[i]); tie[i] = 1; ok = P.final; } else if (own) ok = false;
+      }
+      if (ok) fin[i] = 1; else final = false;
     }
     if (T) T.open = had;
     if (!rail) for (let e = 0; e < 2; e++) {
+      if (B && B.e[e ? m : 0] >= 0) continue;
       const q = this.w.node[D[o + 2 + e] * NODE + 2] === 0 ? this.abut(D[o + 2 + e]) : null, i = e ? m : 0;
       if (!q) continue;
       if (!q.final) { fin[i] = 0; final = false; }
@@ -937,7 +1030,7 @@ class TileWater {
       const v = this.w.over[D[o + 11] + q];
       for (let i = 0; i <= m; i++) if (Math.abs(s[i] - v) < 6 && h[i] - g[i] > 1.5 && h[i] - g[i] < ROOM) h[i] = g[i] + ROOM;
     }
-    return (U[d] = { s, g, h, wet, fin, final, serial: this.h.serial });
+    return (U[d] = { s, g, h, wet, fin, tie, final, serial: this.h.serial });
   }
   // the pieces along the way that leaves a border node into this tile, up to SPAN: [deck, end it is entered at, …]
   _along(node) {
@@ -999,6 +1092,15 @@ class TileWater {
       // the two banks lie further apart than SPAN: straight between them; support on one side only: level from there
       y = p && q ? (A.g[0] * B.d[0] + B.g[0] * A.d[0]) / (A.d[0] + B.d[0]) : p ? A.g[0] : q ? B.g[0] : own;
     }
+    let of = NaN;                                          // (a footway of a street bridge: the height of that)
+    for (const [t, k] of p ? [[this, node], [p.tw, p.k]] : [[this, node]]) {
+      const q = t.ends[k][0], M = q && t._beside(q.d), i = M && q.e ? M.s.length - 1 : 0;
+      if (!M || M.e[i] < 0) continue;
+      const P = t.deck(M.e[i]), v = P ? TileWater.yAt(P, M.at[i]) : NaN;
+      if (P && !P.final) out.final = false;
+      if (v === v && !(of >= v)) of = v;
+    }
+    if (of === of) y = of;
     if (!A.final || (B && !B.final)) out.final = false;
     out.y = y; out.up = !dry || y - own > RAISED || y - A.g[0] > RAISED;
     return out;
@@ -1042,7 +1144,8 @@ class TileWater {
       if (a && !a.mate) chains.push(walk(a)); else if (b && !b.mate) chains.push(walk(b));
     }
     for (const d of list) if (!used.has(d)) chains.push(walk(this._endAt(D[d * DECK + 2], d, 0)));     // (closed rings)
-    chains.sort((p, q) => q.length - p.length);
+    const later = (c) => c.some((p) => this._beside(p.d)) ? 1 : 0;       // (the footways of a bridge take its height)
+    chains.sort((p, q) => later(p) - later(q) || q.length - p.length);
     const endOf = (c, last) => { const q = last ? c[c.length - 1] : c[0], o = q.d * DECK; return (q.rev !== last) ? D[o + 3] : D[o + 2]; };
     const through = new Map();                       // node → chain that passes through it
     for (const c of chains) for (let i = 1; i < c.length; i++) through.set(endOf([c[i]], false), c);
@@ -1058,17 +1161,17 @@ class TileWater {
   }
   // One chain: samples of the ground, the taut string over them, and the stretches where it leaves the ground.
   _chain(c, n0, n1, done) {
-    const D = this.w.deck, N = this.w.node, s = [], g = [], t = [], wet = [], fin = [], joint = [], rail = D[c[0].d * DECK + 8] >= 8;
+    const D = this.w.deck, N = this.w.node, s = [], g = [], t = [], wet = [], fin = [], tie = [], joint = [], rail = D[c[0].d * DECK + 8] >= 8;
     let at = 0;
     for (let i = 0; i < c.length; i++) {
       const u = this._under(c[i].d), n = u.s.length, L = u.s[n - 1];
       c[i].at = at; c[i].L = L;
-      for (let k = i ? 1 : 0; k < n; k++) { const q = c[i].rev ? n - 1 - k : k; s.push(at + (c[i].rev ? L - u.s[q] : u.s[q])); g.push(u.g[q]); t.push(u.h[q]); wet.push(u.wet[q]); fin.push(u.fin[q]); }
+      for (let k = i ? 1 : 0; k < n; k++) { const q = c[i].rev ? n - 1 - k : k; s.push(at + (c[i].rev ? L - u.s[q] : u.s[q])); g.push(u.g[q]); t.push(u.h[q]); wet.push(u.wet[q]); fin.push(u.fin[q]); tie.push(u.tie[q]); }
       if (i < c.length - 1) joint.push(s.length - 1, (c[i].rev ? D[c[i].d * DECK + 2] : D[c[i].d * DECK + 3]));
       at += L;
     }
     const n = s.length, y = new Float64Array(n).fill(-Infinity), sup = new Uint8Array(n), h = Float64Array.from(t);
-    for (let i = 0; i < n; i++) sup[i] = wet[i] || h[i] !== h[i] ? 0 : 1;
+    for (let i = 0; i < n; i++) sup[i] = h[i] !== h[i] || (wet[i] && !tie[i]) ? 0 : 1;
     let up0 = false, up1 = false;                    // the string arrives at that end above the ground, by order
     const fix = (i, node, first) => {
       const ty = N[node * NODE + 2];
@@ -1077,6 +1180,8 @@ class TileWater {
       return false;
     };
     up0 = fix(0, n0, true); up1 = fix(n - 1, n1, false);
+    if (tie[0] && (wet[0] || h[0] - g[0] > RAISED)) up0 = true;                    // (it ends in the middle of the bridge)
+    if (tie[n - 1] && (wet[n - 1] || h[n - 1] - g[n - 1] > RAISED)) up1 = true;
     const pull = (a, b) => {
       for (let i = a; i <= b; i++) y[i] = sup[i] ? h[i] : -Infinity;
       for (let i = a; i < b; i++) {
@@ -1125,7 +1230,9 @@ class TileWater {
       if (!ok) continue;
       const c0 = a > 0 ? 1 : !up0 && !wet[0] ? 1 : 0, c1 = b < n - 1 ? 1 : !up1 && !wet[n - 1] ? 1 : 0;   // the string touches the ground there
       if (a > 0) a--; if (b < n - 1) b++;
-      if (spans.length && spans[spans.length - 1].b >= a) { const l = spans[spans.length - 1]; l.b = b; l.c1 = c1; } else spans.push({ a, b, c0, c1 });
+      // (it touches the ground for a few metres only and no other way joins it there: one bridge)
+      const l = spans[spans.length - 1], near = l && l.b < a && s[a] - s[l.b] < 12 * WS && !joint.some((v, q) => q % 2 === 0 && v >= l.b && v <= a) && !over.some((v) => v > s[l.b] - 1 && v < s[a] + 1);
+      if (near || (l && l.b >= a)) { l.b = b; l.c1 = c1; } else spans.push({ a, b, c0, c1 });
     }
     if (rail) for (let i = 0, q = 0; i < n; i++) { while (q < spans.length && spans[q].b < i) q++; if (!(q < spans.length && spans[q].a <= i) && h[i] === h[i]) y[i] = h[i]; }
     // back to the pieces: profile [s, y] with only the points where it bends, spans [from, to, touches ground, touches ground]
@@ -1206,7 +1313,7 @@ class TileWater {
     const isWet = (s) => { for (let q = 0; q < W.length; q += 2) if (s > W[q] + 0.02 && s < W[q + 1] - 0.02) return 1; return 0; };
     const part = (a, b, span) => {
       if (b - a < 0.05) return;
-      const at = [a], pts = [], ey = [], wet = [], over = [];
+      const at = [a], pts = [], ey = [], wet = [], over = [], sv = [];
       for (let i = 0; i < n; i++) if (c[i] > a + 0.01 && c[i] < b - 0.01) at.push(c[i]);
       if (span >= 0) {
         for (let i = 0; i < P.s.length; i++) if (P.s[i] > a + 0.01 && P.s[i] < b - 0.01) at.push(P.s[i]);
@@ -1223,6 +1330,7 @@ class TileWater {
         if (i && v - at[i - 1] < 0.01 && i < at.length - 1) continue;
         while (k < n - 2 && c[k + 1] < v) k++;
         const f = c[k + 1] > c[k] ? Math.max(0, Math.min(1, (v - c[k]) / (c[k + 1] - c[k]))) : 0;
+        sv.push(v);
         pts.push(p[k * 2] + (p[k * 2 + 2] - p[k * 2]) * f, p[k * 2 + 1] + (p[k * 2 + 3] - p[k * 2 + 1]) * f);
         if (span >= 0) { if (ey.length) over.push(isWet((last + v) / 2)); ey.push(TileWater.yAt(P, v)); wet.push(isWet(v)); last = v; }
       }
@@ -1231,6 +1339,15 @@ class TileWater {
         const q = P.spans;
         r.ey = Float32Array.from(ey); r.wet = Uint8Array.from(wet); over.push(0); r.over = Uint8Array.from(over);
         r.touch = [q[span + 2] && a - q[span] < 0.02 ? 1 : 0, q[span + 3] && q[span + 1] - b < 0.02 ? 1 : 0];
+        const B = this._beside(rec.di);
+        if (B) {                                           // (a footway of a street bridge: at the edge of its deck)
+          r.of = B; r.width = B.half * 2;
+          for (let i = 0, k = 0; i < sv.length; i++) {
+            while (k < B.s.length - 2 && B.s[k + 1] < sv[i]) k++;
+            const f = Math.max(0, Math.min(1, (sv[i] - B.s[k]) / (B.s[k + 1] - B.s[k] || 1)));
+            r.pts[i * 2] = B.p[k * 2] + (B.p[k * 2 + 2] - B.p[k * 2]) * f; r.pts[i * 2 + 1] = B.p[k * 2 + 1] + (B.p[k * 2 + 3] - B.p[k * 2 + 1]) * f;
+          }
+        }
       } else r.di = -1;
       out.push(r);
     };
