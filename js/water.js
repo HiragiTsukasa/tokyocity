@@ -60,6 +60,7 @@ const DUG = 1.2;              // banks this high (m) make a channel of it
 const REACHW = 15 * WS;       // widest half of a channel fitted to a waterway mapped as a line
 const HILLW = 3;              // in the hills nothing higher than this (m) counts as a wall: it is the slope itself
 const SIDEW = 5 * WS;         // there the banks of a stream slope, over at most this width on either side (m)
+const PART = 8;              // fields of a part of a pond: [body, map id, x0, z0, x1, z1, area, borders of the map tile it reaches (1 west, 2 east, 4 north, 8 south)]
 const SPRING = 20 * WS;       // a stream that begins in the open widens over this length (m)
 const SPAN = 400 * WS;        // a deck is stretched over this length at most
 const DS = 4 * WS;            // spacing of the ground samples under a deck
@@ -129,9 +130,14 @@ class TileWater {
     let L = hydro.levels.get(tile.key);
     if (!L) {
       const nk = w.key.length / 3;
-      if (hydro.levels.size > 400) hydro.levels.clear();
-      // (kst, bst: FIN = the value is final, otherwise the serial it was worked out at)
-      hydro.levels.set(tile.key, L = { key: new Float32Array(nk).fill(NaN), kst: new Int32Array(nk).fill(-1), body: new Float32Array(this.nb).fill(NaN), bst: new Int32Array(this.nb).fill(-1), edge: new Map(), step: new Map() });
+      if (hydro.levels.size > 400) for (const k of hydro.levels.keys()) { if (hydro.levels.size <= 300) break; if (!hydro.w._tiles.has(k)) hydro.levels.delete(k); }
+      // (kst, bst: FIN = the value is final, otherwise the serial it was worked out at; still: the still waters that reach the
+      // border of the map tile, for their other parts on the next one: PART)
+      hydro.levels.set(tile.key, L = { key: new Float32Array(nk).fill(NaN), kst: new Int32Array(nk).fill(-1), body: new Float32Array(this.nb).fill(NaN), bst: new Int32Array(this.nb).fill(-1), edge: new Map(), step: new Map(), still: [] });
+      for (let b = 0, B = w.body, E = 0.5; b < this.nb; b++) {
+        const o = b * BODY, on = (B[o + 5] <= this.x0 + E ? 1 : 0) | (B[o + 7] >= this.x1 - E ? 2 : 0) | (B[o + 6] <= this.z0 + E ? 4 : 0) | (B[o + 8] >= this.z1 - E ? 8 : 0);
+        if (B[o] === STILL && B[o + 11] && on) L.still.push(b, B[o + 11], B[o + 5], B[o + 6], B[o + 7], B[o + 8], B[o + 10], on);
+      }
     }
     this.L = L;
     this.open = false;                               // set whenever a level was asked for that is not final yet
@@ -189,8 +195,8 @@ class TileWater {
     if (this._final(x, z, this.reach)) L.kst[k] = FIN; else { L.kst[k] = this.h.serial; this.open = true; }
     return y;
   }
-  /** The one level of a pond, lake, moat, dock or pool. (x, z): a place on its shore, asked where no level point has data. */
-  still(b, x, z) {
+  /** The one level of a pond, lake, moat, dock or pool. (x, z): a place on its shore, asked where no level point has data. own: whatever its other parts say. */
+  still(b, x, z, own) {
     const L = this.L, st = L.bst[b];
     if (st === FIN) return L.body[b];
     if (st === this.h.serial) { this.open = true; return L.body[b]; }
@@ -202,7 +208,7 @@ class TileWater {
       y = lo - 0.25;
     } else {
       // the other part of a lake on the next map tile may have its level already
-      y = this._adopt(b);
+      y = own ? NaN : this._adopt(b);
       if (y !== y) {
         const v = [], had = this.open;
         final = false;
@@ -220,9 +226,10 @@ class TileWater {
         y = v.length ? v[Math.floor(0.1 * (v.length - 1) + 0.5)] : t.heightAt(W[k0 * 3], W[k0 * 3 + 1]) - 0.5;
         // docks and harbour basins are open to the sea
         if (B[o + 1] !== 1 && B[o + 10] > 30000 * WS * WS && y >= -1 && y <= 0.6) y = 0;
-        // one basin mapped as two areas
-        const U = this.w.touch;
-        for (let q = 0; q < U.length; q += 2) { const e = U[q] === b ? U[q + 1] : U[q + 1] === b ? U[q] : -1; if (e >= 0 && B[e * BODY] === STILL && L.bst[e] === FIN && Math.abs(L.body[e] - y) < 0.3) { y = L.body[e]; break; } }
+        // one basin mapped as two areas: the largest of those that touch has its own level, the others take it
+        const U = this.w.touch, more = (p, q) => B[p * BODY + 10] - B[q * BODY + 10] || q - p, T = [];
+        for (let q = 0; q < U.length; q += 2) { const e = U[q] === b ? U[q + 1] : U[q + 1] === b ? U[q] : -1; if (e >= 0 && B[e * BODY] === STILL && more(e, b) > 0) T.push(e); }
+        for (const e of T.sort((p, q) => more(q, p))) { const l = this.still(e); if (L.bst[e] !== FIN) final = false; if (Math.abs(l - y) < 0.3) { y = l; break; } }
       }
     }
     L.body[b] = y;
@@ -261,30 +268,46 @@ class TileWater {
         for (let i = 0; i < n; i++) if (i < gi) { ax += v[i][1] / gi; az += v[i][2] / gi; } else { bx += v[i][1] / (n - gi); bz += v[i][2] / (n - gi); }
         const l = Math.sqrt((bx - ax) ** 2 + (bz - az) ** 2) || 1;
         r = { x: (p[0][1] + p[1][1]) / 2, z: (p[0][2] + p[1][2]) / 2, nx: (bx - ax) / l, nz: (bz - az) / l, lo: v[Math.floor(0.1 * gi)][0], hi: v[gi + Math.floor(0.1 * (n - gi))][0] };
-        const y = this.L.body[b];                    // (one of the two was in use before the other came to light)
+        const y = this.still(b);                     // (one of the two was in use before the other came to light)
         if (Math.abs(y - r.lo) < 1) r.lo = y; else if (Math.abs(y - r.hi) < 1) r.hi = y;
       }
     }
-    S.set(b, { r, final: !!r || all, serial: this.h.serial });
+    S.set(b, { r, final: r ? this.L.bst[b] === FIN : all, serial: this.h.serial });
     return r;
   }
+  // The level of a pond that goes on on the next map tiles: the one that any of its parts has already, or else that of its
+  // largest part at hand (NaN: that is b itself). The levels are kept when a map tile goes: hydro.levels
   _adopt(b) {
-    const B = this.w.body, o = b * BODY, id = B[o + 11], E = 0.5;
-    if (!id) return NaN;
-    for (let e = 0; e < 4; e++) {
-      const on = e === 0 ? B[o + 5] <= this.x0 + E : e === 1 ? B[o + 7] >= this.x1 - E : e === 2 ? B[o + 6] <= this.z0 + E : B[o + 8] >= this.z1 - E;
-      if (!on) continue;
-      const nt = this.h.at(this.tx + (e === 0 ? -1 : e === 1 ? 1 : 0), this.ty + (e === 2 ? -1 : e === 3 ? 1 : 0));
-      if (!nt) continue;
-      const N = nt.w.body, a = e < 2 ? 6 : 5;        // extent along the border: z for the west / east side, x for the others
-      for (let q = 0; q < nt.nb; q++) {
-        const p = q * BODY;
-        if (N[p + 11] !== id || N[p] !== B[o] || nt.L.bst[q] !== FIN) continue;
-        const touches = e === 0 ? N[p + 7] >= this.x0 - E : e === 1 ? N[p + 5] <= this.x1 + E : e === 2 ? N[p + 8] >= this.z0 - E : N[p + 6] <= this.z1 + E;
-        if (touches && N[p + a] < B[o + a + 2] && N[p + a + 2] > B[o + a]) return nt.L.body[q];
+    const h = this.h, M = this.L.still;
+    let p0 = 0;
+    while (p0 < M.length && M[p0] !== b) p0 += PART;
+    if (p0 >= M.length) return NaN;
+    const Q = [this.tx, this.ty, this.L, p0];        // parts found so far [map tile, its levels, place in their list, …]
+    let T = this, top = p0;
+    for (let q = 0; q < Q.length; q += 4) {
+      const N = Q[q + 2].still, p = Q[q + 3];
+      for (let e = 0; e < 4; e++) {
+        if (!(N[p + 7] & 1 << e)) continue;
+        const tx = Q[q] + (e === 0 ? -1 : e === 1 ? 1 : 0), ty = Q[q + 1] + (e === 2 ? -1 : e === 3 ? 1 : 0), nt = h.at(tx, ty), L = nt ? nt.L : h.levels.get(tx * KEYM + ty);
+        if (!L) continue;
+        const U = L.still, a = e < 2 ? 3 : 2;        // extent along the border: z for the west / east side, x for the others
+        for (let k = 0; k < U.length; k += PART) {
+          if (U[k + 1] !== N[p + 1] || !(U[k + 7] & 1 << (e ^ 1)) || U[k + a] >= N[p + a + 2] || U[k + a + 2] <= N[p + a]) continue;
+          let had = false;
+          for (let i = 0; i < Q.length && !had; i += 4) had = Q[i + 2] === L && Q[i + 3] === k;
+          if (had) continue;
+          if (L.bst[U[k]] === FIN) return L.body[U[k]];
+          Q.push(tx, ty, L, k);
+          const V = T.L.still;
+          if (nt && (U[k + 6] - V[top + 6] || T.tile.key - nt.tile.key || V[top] - U[k]) > 0) { T = nt; top = k; }
+        }
       }
     }
-    return NaN;
+    const c = T.L.still[top];
+    if (T === this && c === b) return NaN;
+    const was = T.open, y = T.still(c, undefined, undefined, true);
+    T.open = was;
+    return T.L.bst[c] === FIN ? y : NaN;
   }
   // level of flowing water: a plane fitted to the level points around the place (weights fall off to 0 at R). It may slope
   // along the river, i.e. the way the points are spread; what they say about a slope across it is noise.
