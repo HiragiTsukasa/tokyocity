@@ -442,7 +442,8 @@ function patchGround(mat, tex) {
         vMt = mt;
         vTwp = twp * 0.015625;
         if (mt > 31.5 && abs(mt - ${MT_BASE}.0) > 0.5) vTuv = tuv * 0.00390625;
-        else vTuv = (abs(normal.y) < 0.5 ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[mt > 31.5 ? ${GROUND.CONCRETE} : int(mt + 0.5)];`)
+        // (the ground itself and what lies on it have normals that turn from corner to corner: no wall, however steep)
+        else vTuv = (abs(normal.y) < (abs(mt - ${MT_BASE}.0) < 0.5 || lr > 0.5 ? 0.05 : 0.5) ? vec2(dot(twp, vec2(-normal.z, normal.x)), position.y) : twp) * twScale[mt > 31.5 ? ${GROUND.CONCRETE} : int(mt + 0.5)];`)
       .replace('#include <project_vertex>', LAYER_BIAS);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>

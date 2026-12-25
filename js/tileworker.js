@@ -925,7 +925,8 @@ function processTile(buf, tx, ty) {
   // ---- divided roads: OSM maps each direction as its own one-way line. Widen each half so the two
   //      carriageways meet at the median (the twin runs on the right-hand side under left-hand traffic), but to no
   //      more than four lanes (three on a prefectural road): halves further apart than that have a real median
-  //      between them (planting, a fence, the piers of an expressway), and it stays open.
+  //      between them (planting, a fence, the piers of an expressway), and it stays open. Nor beyond the middle between it and
+  //      another carriageway of its own direction (a ramp, a frontage road), which has its own width and often its own height.
   (function () {
     var G = 32, grid = new Map(), segs = [];
     function eligible(R) { return R.oneway && R.ci >= 1 && R.ci <= 3 && !R.tunnel && R.sub !== 'alley'; }
@@ -948,7 +949,7 @@ function processTile(buf, tx, ty) {
     for (r = 0; r < roads.length; r++) {
       var R2 = roads[r];
       if (!eligible(R2) || R2.cum[R2.n - 1] < 12) continue;
-      var L = R2.cum[R2.n - 1], found = [];
+      var L = R2.cum[R2.n - 1], found = [], most = Infinity;
       for (var q = 1; q <= 3; q++) {
         var p = pointAt(R2.pts, R2.cum, R2.n, L * q / 4), px = p[0], pz = p[1];
         var p2 = pointAt(R2.pts, R2.cum, R2.n, Math.min(L, L * q / 4 + 2)), ux = p2[0] - px, uz = p2[1] - pz, ul = Math.sqrt(ux * ux + uz * uz);
@@ -962,16 +963,18 @@ function processTile(buf, tx, ty) {
             var o = l2[k] * 5;
             if (segs[o + 4] === r) continue;
             var sx = segs[o], sz = segs[o + 1], ex = segs[o + 2] - sx, ez = segs[o + 3] - sz, el = Math.sqrt(ex * ex + ez * ez);
-            if (el < 0.01 || (ex * ux + ez * uz) / el > -0.75) continue;            // must run the opposite way
+            var along = el < 0.01 ? 0 : (ex * ux + ez * uz) / el;
+            if (Math.abs(along) < 0.75) continue;
             var t = ((px - sx) * ex + (pz - sz) * ez) / (el * el); t = t < 0 ? 0 : t > 1 ? 1 : t;
             var dx = sx + ex * t - px, dz = sz + ez * t - pz, d = Math.sqrt(dx * dx + dz * dz);
             if (d < 3 * WS || dx * -uz + dz * ux < d * 0.8) continue;                   // must lie to the right
-            if (d < best) best = d;
+            if (along > 0) { if (along > 0.95) most = Math.min(most, 2 * d - roads[segs[o + 4]].width); }
+            else if (d < best) best = d;
           }
         }
         if (best < 30 * WS) found.push(best);
       }
-      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(HALFMAX[R2.ci], Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
+      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(HALFMAX[R2.ci], Math.max(ONEW[R2.ci], Math.min(most, found[found.length >> 1] + 0.2)))); }
     }
     for (var w = 0; w < widths.length; w += 2) { roads[widths[w]].width = widths[w + 1]; roads[widths[w]].hw = widths[w + 1] / 2; }
   })();
