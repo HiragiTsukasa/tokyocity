@@ -390,6 +390,8 @@ export class World {
    * (world bounds of one building + its range in segs), segs: Float32Array [x0,z0,x1,z1]×m relative to ox/oz }; null removes.
    */
   setWalls(key, set) { if (set && set.items.length) this._walls.set(key, set); else this._walls.delete(key); }
+  /** True if a circle overlaps a wall line of a real building model. */
+  atWall(x, z, r) { return this._walls.size > 0 && this._wallPush(x, z, r, true) === true; }
   // pushes a circle off the extra walls it overlaps; returns the corrected point or null (test = only report a hit)
   _wallPush(x, z, r, test) {
     const rr = r + WALL_R;

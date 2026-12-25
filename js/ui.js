@@ -604,10 +604,11 @@ export class UI {
     if (heading == null) {
       // Face the street, not a wall: of 16 directions take the one with the most open view ahead and room for the
       // camera boom behind (off walls and tracks); slightly prefer looking away from the station building and
-      // having the station's name sign in view.
-      let sign = null;
+      // having the station's name sign in view. Nothing (a stop sign, a pole, a tree) stands between camera and player.
+      let sign = null, posts = [];
       try { if (station && G.props && G.props.ensureStationSign) sign = G.props.ensureStationSign(station); } catch (e) { sign = null; }
       let best = h, bs = -Infinity;
+      try { if (G.props && G.props.standing) posts = G.props.standing(p.x, p.z, 7); } catch (e) { posts = []; }
       try {
         const y0 = p.low ? world.terrainY(p.x, p.z) : world.floorY(p.x, p.z);
         for (let k = 0; k < 16; k++) {
@@ -630,6 +631,10 @@ export class UI {
             open += (a === 0 ? 1 : 0.5) * dd;
           }
           let sc = open + boom * 12 + 6 * Math.cos(k * Math.PI / 8);
+          for (let i = 0; i < posts.length; i += 4) {
+            const back = -(posts[i] - p.x) * fx - (posts[i + 1] - p.z) * fz, side = Math.abs((posts[i] - p.x) * fz - (posts[i + 1] - p.z) * fx);
+            if (back > 0.3 && back < 6 && side < 0.75) { sc -= 40; break; }
+          }
           if (sign) {
             const sx = sign.x - p.x, sz = sign.z - p.z, sd = Math.hypot(sx, sz);
             if (sd > 5 && sd < 40) { const c = (sx * fx + sz * fz) / sd; if (c > 0.6) sc += 30 * Math.min(1, (c - 0.6) / 0.3); }
