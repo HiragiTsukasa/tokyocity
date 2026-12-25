@@ -30,6 +30,7 @@ export const ARCADE_MAX_H = 15;    // m: an arcade (a roof along a street that t
 export const BRIDGE_H = 5.5;       // m: a long model lying ACROSS the tracks at least this high is a bridge (footbridge), whatever else
 const ZONE_REACH = 6.5;            // m: the strip between two tracks belongs to the railway when they are no more than twice this apart (edge to edge)
 const KEEP = 1, RAIL = 2, STANDS = 4, HARD = 8, ROAD = 32;   // (HARD: inside the structure gauge of a track, or on a carriageway: nothing ever stands there; ROAD: a carriageway or the middle of a footway)
+const SPAN = 12;                   // m: how far a storey over a way reaches out from the part of its model that stands, without a column
 const WIDE = 9.5;                  // m: a strip between two tracks wider than this has two rows of posts
 const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arcade, columns of a storey
 const HALF = [0, 0.11, 0.1, 0.3];  // m: half the side of a post / column
@@ -62,10 +63,10 @@ export function roofKind(f) {
 }
 /**
  * The floor of a storey over tracks: was = the height the model would be opened to anyway, roof = the underside of its roof there, gHi = the
- * rails. RAIL_CLEAR over them where a storey is left above it; where the model is too low for that, less, but as long as its roof allows no
- * less than a train needs (TRAIN_CLEAR): what is left there is a roof, not a storey.
+ * rails. RAIL_CLEAR over them where a storey is left above it; where the model is too low for that, less, but never less than a train needs
+ * (TRAIN_CLEAR): what is left there is a roof, not a storey, and what of it is lower still is raised to that height (lidSlab).
  */
-export function overTracks(roof, gHi, was) { return Math.max(was, Math.min(gHi + RAIL_CLEAR, roof - (STOREY_MIN - 0.45)), Math.min(gHi + TRAIN_CLEAR, roof)); }
+export function overTracks(roof, gHi, was) { return Math.max(was, Math.min(gHi + RAIL_CLEAR, roof - (STOREY_MIN - 0.45)), gHi + TRAIN_CLEAR); }
 
 /** The platforms of the map (plats: [ring or line [x, z, …], half width (0: a ring)]×n) into a window. */
 export function platforms(G, w, plats, dx, dz, bit) {
@@ -190,7 +191,9 @@ export function roofPlan(o) {
         } else if (mode === 1) { if (wv >= 3.2) { put(va + EDGE); put(vb - EDGE); } else if (wv >= 0.5) put((va + vb) / 2); }
         a = z + 1;
       }
-      if (mode !== 3 && posts.length / 2 === first) {
+      // (a storey is carried by the parts of the model that stand beside the way; where none stands within SPAN, columns at its edges)
+      const stLo = mode === 3 && j > 0 && (S[j - 1] & 8), stHi = mode === 3 && e < ns - 1 && (S[e + 1] & 8);
+      if (posts.length / 2 === first && (mode !== 3 || !((stLo && stHi) || ((stLo || stHi) && (e - j + 1) * step < SPAN)))) {
         // nothing stands yet: posts at the edges of the roof, moved outwards off a way where the roof ends over one
         const lo = at(j), hi = at(e), wide = hi - lo + step;
         // a post at an edge of the roof, moved outwards (by `reach` at most) off what `mask` forbids
@@ -199,7 +202,8 @@ export function roofPlan(o) {
           if (k && k * step <= wide / 2 - 0.6 && !(S[j0 + sgn * k] & mask)) { put(v + sgn * k * step); return; }
           for (k = 0; k * step <= reach; k++) { const jj = j0 - sgn * k; if (jj < 0 || jj >= ns) return; if (!(S[jj] & mask)) { put(v - sgn * k * step); return; } }
         };
-        if (wide >= 3.2) { edge(lo + EDGE, 1, j); edge(hi - EDGE, -1, e); }
+        const EG = mode === 3 ? half + 0.1 : EDGE;
+        if (wide >= 3.2) { if (!stLo) edge(lo + EG, 1, j); if (!stHi) edge(hi - EG, -1, e); }
         else {   // a narrow roof along one side of a way: one row, on the side of the way (the kerb), or in the middle
           const wayLo = j > 0 && (S[j - 1] & 16) || (S[j] & 16), wayHi = e < ns - 1 && (S[e + 1] & 16) || (S[e] & 16);
           if (wayLo && !wayHi) { let k = j; while (k < e && (S[k] & 16)) k++; if (!(S[k] & 80)) put(at(k)); }
@@ -211,7 +215,7 @@ export function roofPlan(o) {
           for (let a = j; a <= e;) { if (S[a] & 96) { a++; continue; } let z = a; while (z < e && !(S[z + 1] & 96)) z++; put((at(a) + at(z)) / 2); a = z + 1; }
           if (posts.length / 2 === first) { edge(lo, 1, j, 96); edge(hi, -1, e, 96); }
         }
-        if (posts.length / 2 === first) { edge(lo, 1, j, 80, FAR_REACH); edge(hi, -1, e, 80, FAR_REACH); }   // a way under all of it: a portal across the way
+        if (mode !== 3 && posts.length / 2 === first) { edge(lo, 1, j, 80, FAR_REACH); edge(hi, -1, e, 80, FAR_REACH); }   // a way under all of it: a portal across the way
         if (mode === 1 && posts.length / 2 === first) {
           // the last resort: between the two tracks that lie farthest apart under it, clear of the cars (exact, from the lines of the tracks)
           const X = [];
@@ -301,16 +305,7 @@ function alongStreets(o, w, own, K, blk, ux, uz) {
  * → { pos, nrm (Int8), rgb (Uint8), fuv (u, v, −1 = plain wall: js/meshers.js) }, three corners per triangle.
  */
 export function roofFrame(P, foot, top, rgb, rep) {
-  const np = P.posts.length / 2, nb = P.beams.length / 6, nv = np * 24 + nb * 18, h = P.half, ux = P.ux, uz = P.uz, vx = -uz, vz = ux;
-  const pos = new Float32Array(nv * 3), nrm = new Int8Array(nv * 3), col = new Uint8Array(nv * 3), fuv = new Float32Array(nv * 3);
-  let v = 0;
-  const put = (x, y, z, nx, ny, nz, s) => { const o = v++ * 3; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = nz; col[o] = rgb[0]; col[o + 1] = rgb[1]; col[o + 2] = rgb[2]; fuv[o] = s / rep; fuv[o + 1] = y / rep; fuv[o + 2] = -1; };
-  // an upright face from a to b between y0 and y1, seen from the side (nx, nz)
-  const side = (ax, az, bx, bz, y0, y1, nx, nz) => {
-    const l = Math.hypot(bx - ax, bz - az), NX = Math.round(nx * 127), NZ = Math.round(nz * 127);
-    put(bx, y0, bz, NX, 0, NZ, l); put(ax, y0, az, NX, 0, NZ, 0); put(ax, y1, az, NX, 0, NZ, 0);
-    put(bx, y0, bz, NX, 0, NZ, l); put(ax, y1, az, NX, 0, NZ, 0); put(bx, y1, bz, NX, 0, NZ, l);
-  };
+  const np = P.posts.length / 2, nb = P.beams.length / 6, h = P.half, ux = P.ux, uz = P.uz, vx = -uz, vz = ux, { put, side, geo } = faces(np * 24 + nb * 18, rgb, rep);
   for (let k = 0; k < np; k++) {
     const x = P.posts[k * 2], z = P.posts[k * 2 + 1], y0 = foot[k], y1 = Math.max(y0, top[k]);
     const ax = x - ux * h - vx * h, az = z - uz * h - vz * h, bx = x + ux * h - vx * h, bz = z + uz * h - vz * h, cx = x + ux * h + vx * h, cz = z + uz * h + vz * h, ex = x - ux * h + vx * h, ez = z - uz * h + vz * h;
@@ -326,5 +321,43 @@ export function roofFrame(P, foot, top, rgb, rep) {
     put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(bx + wx, y0, bz + wz, 0, -127, 0, BEAM_W); put(bx - wx, y0, bz - wz, 0, -127, 0, 0);
     put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(ax + wx, y0, az + wz, 0, -127, 0, BEAM_W); put(bx + wx, y0, bz + wz, 0, -127, 0, BEAM_W);
   }
-  return { pos, nrm, rgb: col, fuv };
+  return geo;
+}
+
+/**
+ * Roofs over tracks that are lower than a train (the model does not fit the tracks of the map, or the ground of the game is
+ * not the ground it stands on), raised to the clearance as plain slabs: lids = [polygon seen from above ({ x, z }), number of its
+ * way]×n, ways[i].y0 = the clearance, thick (m), rgb: the colour of the building, under: that of undersides. → as roofFrame
+ */
+export function lidSlab(lids, ways, thick, rgb, under, rep) {
+  const key = (p) => Math.round(p.x * 50) + ',' + Math.round(p.z * 50), E = new Set();
+  let nv = 0;
+  for (let k = 0; k < lids.length; k += 2) { const p = lids[k]; nv += (p.length - 2) * 6; for (let j = 0; j < p.length; j++) E.add(key(p[j]) + '|' + key(p[(j + 1) % p.length])); }
+  const rim = (a, b) => !E.has(key(b) + '|' + key(a));   // (an edge that two pieces share is inside the slab)
+  for (let k = 0; k < lids.length; k += 2) { const p = lids[k]; for (let j = 0; j < p.length; j++) if (rim(p[j], p[(j + 1) % p.length])) nv += 6; }
+  const { put, side, geo } = faces(nv, rgb, rep);
+  for (let k = 0; k < lids.length; k += 2) {
+    const p = lids[k], y0 = ways[lids[k + 1]].y0, y1 = y0 + thick;
+    for (let j = 1; j + 1 < p.length; j++) {
+      for (const e of [p[0], p[j], p[j + 1]]) put(e.x, y1, e.z, 0, 127, 0, e.x);
+      for (const e of [p[0], p[j + 1], p[j]]) put(e.x, y0, e.z, 0, -127, 0, e.x, under);
+    }
+    for (let j = 0; j < p.length; j++) {
+      const a = p[j], b = p[(j + 1) % p.length], l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      if (rim(a, b)) side(b.x, b.z, a.x, a.z, y0, y1, -(b.z - a.z) / l, (b.x - a.x) / l);
+    }
+  }
+  return geo;
+}
+// a writer of plain faces (see roofFrame): put a corner, or an upright face from a to b between y0 and y1, seen from the side (nx, nz)
+function faces(nv, rgb, rep) {
+  const pos = new Float32Array(nv * 3), nrm = new Int8Array(nv * 3), col = new Uint8Array(nv * 3), fuv = new Float32Array(nv * 3);
+  let v = 0;
+  const put = (x, y, z, nx, ny, nz, s, c = rgb) => { const o = v++ * 3; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = nz; col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2]; fuv[o] = s / rep; fuv[o + 1] = (ny ? z : y) / rep; fuv[o + 2] = -1; };
+  const side = (ax, az, bx, bz, y0, y1, nx, nz) => {
+    const l = Math.hypot(bx - ax, bz - az), NX = Math.round(nx * 127), NZ = Math.round(nz * 127);
+    put(bx, y0, bz, NX, 0, NZ, l); put(ax, y0, az, NX, 0, NZ, 0); put(ax, y1, az, NX, 0, NZ, 0);
+    put(bx, y0, bz, NX, 0, NZ, l); put(ax, y1, az, NX, 0, NZ, 0); put(bx, y1, bz, NX, 0, NZ, l);
+  };
+  return { put, side, geo: { pos, nrm, rgb: col, fuv } };
 }
