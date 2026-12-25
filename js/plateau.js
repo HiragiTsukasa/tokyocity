@@ -918,11 +918,13 @@ export class Plateau {
       if (Math.max(ways[k], ways[k + 2]) < bx0 - m || Math.min(ways[k], ways[k + 2]) > bx1 + m || Math.max(ways[k + 1], ways[k + 3]) < bz0 - m || Math.min(ways[k + 1], ways[k + 3]) > bz1 + m) continue;
       near.push(k);
     }
-    let n = 0, m = 0, lo = Infinity, final = true, onx = 0, onz = 0, kerb = -1;   // (onx, onz): half a metre out of the wall being measured
+    let n = 0, m = 0, lo = Infinity, land = Infinity, final = true, onx = 0, onz = 0, kerb = -1;   // (onx, onz): half a metre out of the wall being measured
     const world = this.G.world;
     const take = (x, z) => {   // one point of the outline: → the ground there (NaN: none drawn)
-      const g = this._ground(x, z);
+      let g = this._ground(x, z);
       if (g !== g) return g;
+      const wl = this._gc.water.length ? world.waterAt(this._gc, x, z) : NaN;   // in the water the wall goes down to its surface …
+      if (wl === wl) g = wl > -Infinity ? wl : base; else if (g < land) land = g;
       if (g < lo) lo = g;
       let d = base;
       if (final) {
@@ -930,6 +932,7 @@ export class Plateau {
         else final = false;
       }
       if (n === X.length) { const X2 = new Float32Array(n * 2); X2.set(X); X = this._sx = X2; }
+      if (wl === wl) { X[n++] = 0; return g; }   // … and stands as high as the data say (the ground there is that of the bank, carried on)
       X[n++] = g - d;
       for (let q = 0; q < near.length; q++) {
         const w = near[q], ax = ways[w], az = ways[w + 1], ex = ways[w + 2] - ax, ez = ways[w + 3] - az, l2 = ex * ex + ez * ez, r = ways[w + 4] + SEAT_FRONT_M;
@@ -959,7 +962,7 @@ export class Plateau {
     }
     t.glo[i] = lo;
     if (!n) { t.how[i] = 0; return 0; }
-    if (!final) { t.how[i] = 3; return lo - base; }
+    if (!final) { t.how[i] = 3; return (land < Infinity ? land : lo) - base; }
     const e = seatShift(X.subarray(0, n).sort(), n, F.subarray(0, m).sort(), m);
     t.how[i] = e > SEAT_MIN || e < -SEAT_MIN ? 2 : 1;
     return t.how[i] === 2 ? e : 0;

@@ -11,9 +11,11 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/tv/` (tools, out), pictures in
 - [x] A6 (09:47): controls touch 19/0, keys 23/0; ten buildings rammed 歌舞伎町 12/0, 道玄坂 12/0; list 23/0, map 81/0, ride 24/0, save 24/0 (old format included); walk with slope, kerb, 2 rows of piers, 3 banks by touch all pass, keys the same (banks queued);
   elevation host down 渋谷 (refused) / 奥多摩 (500): walkable after 11 / 12 s, all 16 cells final 36 / 46 s after the host is back, 0 errors; failures 88 PASS + 1 false alarm (place name read in the very frame of the start; `_acc = 1` in js/ui.js writes it with the first frame; test now waits 0.4 s);
   licences and 出典 ok (`fl/tools/credits.js`).
-- [x] A7 (09:47) 21 pictures in shots/final-b, all looked at. Open question: a real model (tile 13101:407, building 0, 9 x 15 m, 10-27 m high) stands in the river west of 聖橋 with a photo of building works on its walls; pictures from both bridges queued (`pics_d.log`).
-- [ ] B: memory (`tv/out/b_mem.log`), load numbers (`b_load.log`, table: `python3 tv/tools/load_table.py`), heights / waters done (Notes), README numbers (lanes 3 and 4, crossings `xp_tv_*.log`), quiet machine: `fl/tools/startcost.js`, `fl/prof/costs8.sh`
-- [ ] B memory, load numbers, heights and water levels, README
+- [x] A7 (09:47) 21 pictures in shots/final-b, all looked at. One defect found there and FIXED (js/plateau.js `_shift`, js/world.js `waterAt`): a real model whose walls stand in the water was seated on the ground of the bank, which the lattice carries on across the river.
+  The working platform beside 聖橋 (tile 13101:407, building 0) stood 10.6 m too high, as a tower above the bridge; 13 more models at お台場, 勝どき, 品川浦, 天王洲 were 0.4 to 2.4 m off. Points of the outline in the water now count as fitting and the foundation wall goes down to the water:
+  moved by more than 0.3 m at 8 river places 16 of 44 → 1 of 44 (`tv/tools/wetseat.js`; the one left, 中目黒, 0.46 m, has its dry side at a levelled street). Pictures retaken.
+- [ ] B: memory 31 PASS / 0 FAIL (`tv/out/b_mem.log`: 東京駅 41.5 -> 41.1 MB after the second round, 10 map cycles 41.2 -> 41.7 MB, 1 WebGL context, 3 workers), load numbers of 30 boots done (table: `python3 tv/tools/load_table.py`; 0 errors, warnings, failed requests), heights / waters done (Notes);
+  open: README numbers (lanes 3 and 4, crossings `xp_tv_*.log`), quiet machine: `fl/tools/startcost.js`, `fl/prof/costs8.sh`
 - [ ] README roadmap items 3-4 ☑, verify-b.md, final push
 
 ## Notes

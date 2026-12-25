@@ -2330,6 +2330,15 @@ export class World {
     for (const r of cell.covered) if (pointInRing(r, x, z)) return false;
     return true;
   }
+  /** Level of the open water at a place of this cell; NaN on land and on a paved area above the water, −Infinity when it is no longer known (the map tile has gone). */
+  waterAt(cell, x, z) {
+    for (let i = 0; i < cell.water.length; i++) if (pointInRing(cell.water[i], x, z)) {
+      for (const r of cell.covered) if (pointInRing(r, x, z)) return NaN;
+      const tw = this.hydro.at(Math.floor(cell.gx / K), Math.floor(cell.gy / K));
+      return tw ? tw.level(cell.waterBody[i], x, z) : -Infinity;
+    }
+    return NaN;
+  }
   // The decks at a place, for somebody whose feet are at height y (undefined: the highest one counts): top = the surface
   // that carries him (−Infinity: none; `inset` m inside its edges), street = the highest carriageway among those that could
   // (a footway beside it may lie a little higher), roof = the lowest underside above him, slab = the bed of
