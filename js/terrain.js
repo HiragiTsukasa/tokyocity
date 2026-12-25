@@ -56,7 +56,7 @@ export class Terrain {
    * @param {object} [opts]
    *   memoryMB        budget for decoded tiles (default 32, 16 on phones; never below 12 tiles)
    *   concurrency     tiles downloaded at once (default 4; a tile is one or two PNG requests)
-   *   timeout         per request, ms (default 15000);  retries: per request (default 2, with back-off)
+   *   timeout         ms without any data after which a request is given up (default 15000);  retries: per request (default 2, with back-off)
    *   decoder         'auto' | 'stream' | 'inflate' | 'bitmap' (see js/terrainworker.js)
    *   vscale          world y per metre of elevation (default CONFIG.WORLD_SCALE)
    *   fallbackHeight  world y returned where nothing is loaded (default 0)
@@ -89,7 +89,9 @@ export class Terrain {
     this._active = null;           // tile range of the most recent ensureArea()
     this._focus = null;
     this._retryTimer = 0;
+    this._fullAt = 0;              // when the host last delivered a tile in full
     this._mem = 0;
+    this.newsAt = 0; this.netBytes = 0;   // when elevation data last arrived (performance.now()), and how much of it so far
     this._st = { bytes: 0, requests: 0, loaded: 0, failed: 0, evicted: 0, aborted: 0, decodeMs: 0, netMs: 0, decoded: 0, degraded: 0, upgraded: 0, decoder: '' };
     this._setScale();
     // world → lon/lat is affine in js/geo.js; measured here instead of assumed, and used without allocating per call
@@ -133,6 +135,7 @@ export class Terrain {
           const m = ev.data;
           if (m.type === 'ready') { this.decoders = m.decoders; const late = done && !this.online; this.online = true; finish(true); if (late) this._retryDue(); }
           else if (m.type === 'tile') this._onTile(m);
+          else if (m.type === 'net') { this.newsAt = performance.now(); this.netBytes += m.bytes; }
           else if ((m.type === 'decoded' || m.type === 'selftest') && this._hooks && this._hooks.has(m.id)) { const f = this._hooks.get(m.id); this._hooks.delete(m.id); f(m); }
         };
         w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (!done) { this.worker = null; finish(false); this._emit('error', { reason: 'worker', error: String(e && e.message || 'worker') }); } };
@@ -345,7 +348,7 @@ export class Terrain {
       if (r.state === 1 && !(r.quality === QUALITY.DEGRADED && now >= r.retryAt)) return r;
       if (r.state === 2 && now < r.retryAt) return r;
     } else {
-      r = { key, x: tx, y: ty, base: !!isBase, state: 0, h: null, flags: null, quality: QUALITY.NONE, used: ++this._tick, tries: 0, retryAt: 0, id: 0, layers: [], bytes: 0, min: 0, max: 0, mem: 0 };
+      r = { key, x: tx, y: ty, base: !!isBase, state: 0, h: null, flags: null, quality: QUALITY.NONE, used: ++this._tick, tries: 0, thin: 0, asked: 0, retryAt: 0, id: 0, layers: [], bytes: 0, min: 0, max: 0, mem: 0 };
       map.set(key, r);
       if (!isBase) {
         const chain = this._chain(tx, ty);
@@ -373,7 +376,7 @@ export class Terrain {
       const r = Q.shift();
       r.queued = false;
       const id = this._nextId++;
-      r.id = id; this._jobs.set(id, r);
+      r.id = id; r.asked = Date.now(); this._jobs.set(id, r);
       const chain = r.base ? { use: [{ layer: BASE_LAYER, z: BASE_Z }], fallback: [] } : this._chain(r.x, r.y);
       this.worker.postMessage({ type: 'load', id, z: r.base ? BASE_Z : this.z, x: r.x, y: r.y, use: chain.use, fallback: chain.fallback });
     }
@@ -394,8 +397,12 @@ export class Terrain {
       r.quality = m.quality === 2 ? QUALITY.FULL : QUALITY.DEGRADED;
       r.layers = m.layers; r.bytes = m.bytes; r.min = m.min; r.max = m.max; r.voids = m.voids;
       r.mem = TILE_BYTES; this._mem += r.mem; r.used = ++this._tick;
-      r.tries = r.quality === QUALITY.FULL ? 0 : r.tries + 1;
-      r.retryAt = r.quality === QUALITY.FULL ? 0 : now + Math.min(300000, this.opts.upgradeDelay * Math.pow(3, r.tries - 1));
+      // (failures and stand-ins are counted apart: a tile that failed while the host was away and then came as a stand-in has
+      // been a stand-in once. If the host delivered another tile in full meanwhile, it is asked again at once, the first time.)
+      const full = r.quality === QUALITY.FULL, alive = !r.thin && this._fullAt > r.asked;
+      r.tries = 0; r.thin = full ? 0 : r.thin + (alive ? 0.5 : 1);
+      r.retryAt = full ? 0 : alive ? now + 500 : now + Math.min(300000, this.opts.upgradeDelay * Math.pow(3, Math.floor(r.thin) - 1));
+      if (full) this._fullAt = now;
       st.loaded++; st.decoded++; st.decodeMs += m.ms.decode; st.netMs += m.ms.net; st.decoder = m.decoder || st.decoder;
       if (r.quality === QUALITY.DEGRADED) st.degraded++; else if (had) st.upgraded++;
       this._lk = -1;
@@ -451,12 +458,11 @@ export class Terrain {
       const r = this.tiles.get(this._key(tx, ty));
       if (r && !r.id && !r.queued && (r.state === 2 || (r.state === 1 && r.quality === QUALITY.DEGRADED)) && r.retryAt > now + 1500) r.retryAt = now + 500 + 120 * n++;
     }
-    if (!n) return;
-    if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = 0; }
-    this._scheduleRetry();
+    if (n) this._scheduleRetry();
   }
   _scheduleRetry() {
-    if (this._retryTimer || !this._active) return;
+    if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = 0; }     // (it may be set for a later time than is needed now)
+    if (!this._active) return;
     const A = this._active;
     let at = Infinity;
     for (let ty = A.ty0; ty <= A.ty1; ty++) for (let tx = A.tx0; tx <= A.tx1; tx++) {
@@ -525,6 +531,8 @@ export class Terrain {
     this._settleAreas();
   }
 
+  /** Tiles are being downloaded or wait for their turn. */
+  get busy() { return this._jobs.size + this._queue.length > 0; }
   /** Counters: bytes downloaded, requests, tiles in memory, memory, average decode time … */
   stats() {
     const s = this._st;
@@ -680,7 +688,7 @@ export class Terrain {
   _setTile(tx, ty, h, flags, quality = QUALITY.FULL) {
     const key = this._key(tx, ty), old = this.tiles.get(key);
     if (old && old.mem) this._mem -= old.mem;
-    this.tiles.set(key, { key, x: tx, y: ty, base: false, state: 1, h, flags: flags || new Uint8Array(NN), quality, used: ++this._tick, tries: 0, retryAt: 0, id: 0, layers: [], bytes: 0, min: 0, max: 0, mem: TILE_BYTES });
+    this.tiles.set(key, { key, x: tx, y: ty, base: false, state: 1, h, flags: flags || new Uint8Array(NN), quality, used: ++this._tick, tries: 0, thin: 0, asked: 0, retryAt: 0, id: 0, layers: [], bytes: 0, min: 0, max: 0, mem: TILE_BYTES });
     this._mem += TILE_BYTES; this._lk = -1;
   }
   /** Test hook: runs a worker request ({ type:'decode', buffer, decoder } or { type:'selftest' }) and resolves with its answer. */
