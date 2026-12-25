@@ -335,7 +335,7 @@ function classifyRoad(p, rural) {
 // Tile processing
 // ---------------------------------------------------------------------------------------------
 var WANTED = { building: 1, transportation: 1, transportation_name: 1, water: 1, water_name: 1, waterway: 1, landcover: 1, landuse: 1, park: 1, place: 1, poi: 1 };
-var LU_KINDS = { railway: 1, school: 2, university: 2, college: 2, kindergarten: 2, cemetery: 3, pitch: 4, track: 4, stadium: 4, playground: 5, commercial: 6, retail: 6, industrial: 7, hospital: 8, bus_station: 9, garages: 9 };
+var LU_KINDS = { railway: 1, school: 2, university: 2, college: 2, kindergarten: 2, cemetery: 3, pitch: 4, track: 4, stadium: 4, playground: 5, commercial: 6, retail: 6, industrial: 7, hospital: 8, bus_station: 9, garages: 9, dam: 10 };
 
 // record kinds, in the order world.js reads them: buildings, roads, nodes, water, shore, green, land use, paved areas,
 // sidewalk strips, corner patches, stop lines, junction boxes, track fences, level-crossing plates, crossing barriers
