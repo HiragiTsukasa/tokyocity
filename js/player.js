@@ -261,19 +261,26 @@ export class Player {
     return true;
   }
 
-  // The walking surface under the feet: the floor itself — the ground, or the deck of a bridge — is followed exactly (it is
-  // continuous, so a slope is climbed without lag or steps), only what stands on it — a kerb, a platform edge — is stepped
-  // onto smoothly. The height one comes from decides between a bridge and the way below it; after a jump it is the bridge.
+  // The walking surface under the feet: the floor itself — the ground, or the deck of a bridge — is followed exactly (a slope
+  // is climbed without lag or steps); what stands on it — a kerb, a platform edge — and a step in it, as at the end of a low
+  // deck, is taken smoothly. The height one comes from decides between a bridge and the way below it; after a jump it is the
+  // bridge.
   _ground(snap, dt, y) {
     const w = this.G.world, from = snap ? y : this.terrainY;
     let ty = 0, kerb = 0;
     if (w && typeof w.floorY === 'function') {
       try { ty = +w.floorY(this.pos.x, this.pos.z, from) || 0; kerb = +w.kerbAt(this.pos.x, this.pos.z, ty) || 0; } catch (e) { ty = 0; kerb = 0; }
     } else if (w && typeof w.groundY === 'function') { try { kerb = +w.groundY(this.pos.x, this.pos.z) || 0; } catch (e) { kerb = 0; } }
-    if (snap || this._kerb === undefined) this._kerb = kerb;
-    else this._kerb += (kerb - this._kerb) * (1 - Math.exp(-14 * (dt || 0)));
+    const p = this.pos, e = Math.exp(-14 * (dt || 0));
+    if (snap || this._kerb === undefined) { this._kerb = kerb; this._step = 0; }
+    else {
+      const d = ty - from;
+      if (dt > 0 && Math.abs(d) > 0.1 + 0.8 * Math.hypot(p.x - this._gx, p.z - this._gz)) this._step -= d;   // (steeper than any way)
+      this._kerb += (kerb - this._kerb) * (1 - e); this._step *= e;
+    }
+    this._gx = p.x; this._gz = p.z;
     this.terrainY = ty;
-    this.groundY = ty + this._kerb;
+    this.groundY = ty + this._kerb + this._step;
   }
 
   /**

@@ -1347,7 +1347,8 @@ export class Plateau {
   // streets, footways and open railway lines of the map around a tile (reach: how far around, 14 m unless given):
   // [ax, az, bx, bz, half width incl. sidewalks, kind (0 street, 1 tracks, 2 footway), half width of the carriageway / track]×n
   // .lines: the streets again as whole lines, [points, half width of the carriageway, half width incl. sidewalks,
-  //         (stations, see _passages), a public street (not a service road or driveway)]×n
+  //         (stations, see _passages), a public street (not a service road or driveway), a street that the map calls a tunnel
+  //         though it runs level on the surface: it is built over (js/world.js _through)]×n
   // .houses: the buildings of the map there
   _ways(t, reach) {
     const out = [], h = t.hm, pad = reach || 14;
@@ -1366,7 +1367,7 @@ export class Plateau {
           if (Math.max(ax, bx) < h.x0 - pad || Math.min(ax, bx) > h.x1 + pad || Math.max(az, bz) < h.z0 - pad || Math.min(az, bz) > h.z1 + pad) continue;
           out.push(ax, az, bx, bz, hw, rail, tight); used = true;
         }
-        if (used && rail === 0) out.lines.push([p, tight, hw, null, rd.cls !== 'service']);
+        if (used && rail === 0) out.lines.push([p, tight, hw, null, rd.cls !== 'service', !!rd.covered]);
       }
     }
     return out;
@@ -1583,7 +1584,8 @@ export class Plateau {
   // Opened are the cells of the model along that part of the street, sidewalks included, that hang together with it.
   // A model that leaves an edge of the street free does not cut it off, but where the middle of a street of two lanes
   // or more runs lengthwise under it (CANOPY_LONG), and the map has a building there too, the street runs under the
-  // building: an elevated station over an avenue. It is opened along the street in the same way.
+  // building: an elevated station over an avenue. It is opened along the street in the same way; and so is every street that
+  // the map itself calls a tunnel there.
   _passages(t, i, ways, w, own, G, at) {
     const B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
     const x0 = w.x0 + t.ox, z0 = w.z0 + t.oz, nx = w.nx, nz = w.nz, res = w.res, STEP = 0.5, dip = t.dip ? t.dip[i] : 0, lowModel = B[o + 4] - dip < CANOPY_CUT_H;
@@ -1593,7 +1595,7 @@ export class Plateau {
     };
     let out = null;
     for (const L of ways.lines) {
-      const p = L[0], tg = L[1], hw = L[2], street = L[4];
+      const p = L[0], tg = L[1], hw = L[2], street = L[4], covered = L[5];
       let hit = false;
       for (let k = 0; k + 3 < p.length && !hit; k += 2) hit = Math.max(p[k], p[k + 2]) >= bx0 - tg && Math.min(p[k], p[k + 2]) <= bx1 + tg && Math.max(p[k + 1], p[k + 3]) >= bz0 - tg && Math.min(p[k + 1], p[k + 3]) <= bz1 + tg;
       if (!hit) continue;
@@ -1676,10 +1678,10 @@ export class Plateau {
       if (street && tg >= CANOPY_LONG_W) {
         const mid = nl >> 1;
         for (let a = 0, b1 = -1; a <= ns; a++) {
-          const q = a < ns ? M[a * nl + mid] : -1, in1 = q >= 0 && (G[q] & HOUSE) > 0;
+          const q = a < ns ? M[a * nl + mid] : -1, in1 = q >= 0 && (covered || (G[q] & HOUSE) > 0);
           if (in1 && b1 < 0) b1 = a;
           if (in1 || b1 < 0) continue;
-          if ((a - b1) * STEP >= CANOPY_LONG) { const from = []; for (let u = b1; u < a; u++) from.push(u * nl + mid); open(from, b1, a - 1); }
+          if (covered || (a - b1) * STEP >= CANOPY_LONG) { const from = []; for (let u = b1; u < a; u++) from.push(u * nl + mid); open(from, b1, a - 1); }
           b1 = -1;
         }
       }

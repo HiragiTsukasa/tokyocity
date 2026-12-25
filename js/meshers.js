@@ -1410,30 +1410,57 @@ function buildRoad(g, ge, rd, cell) {
     }
   }
 }
-// distance from an absolute point to the nearest ground-level way of the cell other than `self`, measured to the outer
-// edge of its corridor (≤ 0 = on it). Only the straight flanks count (no end caps), so ways joined end to end do not see
-// each other. `vehOnly` restricts the test to carriageways and tracks, and leaves the 1 m median strip on the right-hand
-// edge of each half of a divided road free.
-function wayClearance(cell, self, x, z, vehOnly, pad) {
-  const roads = cell.roads;
-  let best = Infinity;
-  for (let ri = 0; ri < roads.length; ri++) {
-    const rd = roads[ri];
-    if (rd === self || rd.tunnel || rd.elev) continue;
-    const rail = rd.cls === 'rail' || rd.cls === 'transit';
-    if (vehOnly && (rd.cls === 'path' || rd.cls === 'service')) continue;
-    const half = rd.width / 2 + (vehOnly || rail ? 0 : rd.sidewalk || 0), p = rd.pts, n = p.length >> 1;
-    for (let i = 0; i < n - 1; i++) {
-      const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l2 = ex * ex + ez * ez;
-      if (l2 < 1e-6) continue;
-      const l = Math.sqrt(l2), t = ((x - ax) * ex + (z - az) * ez) / l2, over = t < 0 ? -t * l : t > 1 ? (t - 1) * l : 0;
-      if (over > pad) continue;
-      const lat = ((x - ax) * ez - (z - az) * ex) / l; // > 0 on the left of the way's direction
-      const d = lat >= 0 ? lat - half : -lat - (vehOnly && rd.swSide === 1 ? half - 1 : half);
-      if (d < best) best = d;
+// The ways on the ground under a viaduct around an absolute point: straight pieces [x, z, ux, uz, length, way]. Only their
+// flanks count (no end caps), so ways joined end to end do not see each other.
+function waysUnder(ways, x, z, R) {
+  const out = [];
+  for (const rd of ways) {
+    const p = rd.pts, m = R + rd.width / 2 + (rd.sidewalk || 0);
+    if (x < rd.x0 - m || x > rd.x1 + m || z < rd.z0 - m || z > rd.z1 + m) continue;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l = Math.sqrt(ex * ex + ez * ez);
+      if (l < 1e-3) continue;
+      const ux = ex / l, uz = ez / l, rx = x - ax, rz = z - az, t = rx * ux + rz * uz, d = rx * uz - rz * ux;
+      if (t > -R && t < l + R && d < m && d > -m) out.push(ax, az, ux, uz, l, rd);
     }
   }
-  return best;
+  return out;
+}
+// the buildings of the cell around an absolute point that reach down to the ground
+function buildingsUnder(cell, x, z, R) {
+  const out = [];
+  for (const b of cell.buildings) {
+    if (b.minH >= 2.4) continue;
+    const r = b.ring;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < r.length; i += 2) { if (r[i] < x0) x0 = r[i]; if (r[i] > x1) x1 = r[i]; if (r[i + 1] < z0) z0 = r[i + 1]; if (r[i + 1] > z1) z1 = r[i + 1]; }
+    if (x > x0 - R && x < x1 + R && z > z0 - R && z < z1 + R) out.push(r);
+  }
+  return out;
+}
+// Room beside a column that stands at an absolute place, a along (ux, uz) and w across it: −1 when it would stand in a
+// carriageway or on a track, 0 in a building, else the widest strip it leaves free of the narrowest pavement or path it
+// stands on (99: on none). The 1 m median strip on the right-hand edge of each half of a divided road is free for it.
+function columnRoom(S, B, x, z, ux, uz, a, w) {
+  let room = 99;
+  for (let i = 0; i < S.length; i += 6) {
+    const rx = x - S[i], rz = z - S[i + 1], sx = S[i + 2], sz = S[i + 3], l = S[i + 4], rd = S[i + 5];
+    const c = Math.abs(ux * sx + uz * sz), q = Math.abs(ux * sz - uz * sx), t = rx * sx + rz * sz, over = t < 0 ? -t : t > l ? t - l : 0;
+    if (over > c * a + q * w + 0.4) continue;
+    const d = rx * sz - rz * sx, e = q * a + c * w, half = rd.width / 2, cls = rd.cls;      // d > 0 on the left of the way
+    if (cls === 'path' || cls === 'service') {
+      if ((d > 0 ? d : -d) - e < half - 0.05) room = Math.min(room, Math.max(half - d - e, half + d - e));
+      continue;
+    }
+    const m = d >= 0 ? d : -d, one = d < 0 && rd.swSide === 1;
+    if (m - (one ? half - 1 : half) - e < 0.05) return -1;
+    const sw = one ? 0 : rd.sidewalk || 0;
+    if (sw > 0 && m - e < half + sw - 0.05) room = Math.min(room, Math.max(m - half - e, half + sw - m - e));
+  }
+  for (let i = 0; i < B.length && room > 0; i++) {
+    for (let k = 0; k < 5; k++) { const p = k ? (k & 1 ? a : -a) : 0, q = k ? (k > 2 ? w : -w) : 0; if (pointInRingAbs(B[i], x + ux * p + uz * q, z + uz * p - ux * q)) { room = 0; break; } }
+  }
+  return room < 0 ? 0 : room;
 }
 // ---------------------------------------------------------------------------------------------
 // Open water: the sheet itself, its banks, railings
@@ -2017,9 +2044,9 @@ function buildDeck(g, rd, n0, hw, cell) {
     if (e) { g.tri(a, b, t1); g.tri(a, t1, t0); } else { g.tri(b, a, t0); g.tri(b, t0, t1); }
   }
   // piers every 28 m. A pier never stands in a carriageway or on a track: it is moved along the deck, and where the
-  // viaduct follows a street it becomes a portal frame (or a cantilever) with its columns beside the lanes. Every
-  // column goes 0.6 m into the ground it stands on.
-  const free = (lx, lz) => wayClearance(cell, rd, lx + ox, lz + oz, true, 1.2) > 0.75;
+  // viaduct follows a street it becomes a portal frame (or a cantilever) with its columns beside the lanes. Of a pavement
+  // or path it leaves a strip to walk on where that can be had by moving it (WALK: the first width that some place
+  // offers); if not, it stands at the kerb. Every column goes 0.6 m into the ground it stands on.
   // (the lowest ground within a metre: on a bank, the downhill corner of a column must not hang in the air. Beyond the
   // cell's edge the ground is the neighbour's: taken from the elevation data and 2.5 m deeper, because that surface
   // lies below the data where a road bed was levelled)
@@ -2032,40 +2059,42 @@ function buildDeck(g, rd, n0, hw, cell) {
   };
   const foot = (lx, lz) => Math.min(fy(lx, lz), fy(lx + 1, lz), fy(lx - 1, lz), fy(lx, lz + 1), fy(lx, lz - 1),
     fy(lx + 0.8, lz + 0.8), fy(lx - 0.8, lz + 0.8), fy(lx + 0.8, lz - 0.8), fy(lx - 0.8, lz - 0.8)) - 0.6;
-  const ALONG = [0, 5, -5, 9, -9];
+  const ALONG = [0, 5, -5, 9, -9], WALK = [1.5, 0.9, 0], ways = cell.waysBy ? cell.waysBy() : cell.roads.filter((r) => !r.tunnel && !r.elev);
   let acc = 14 - ((Math.abs(rd.pts[0] + rd.pts[1]) % 28));
   for (let i = 0; i < n - 1; i++) {
     const ax = LP[i * 2], az = LP[i * 2 + 1], dx = LP[i * 2 + 2] - ax, dz = LP[i * 2 + 3] - az, L = Math.sqrt(dx * dx + dz * dz);
     if (L < 1e-3) continue;
     const ux = dx / L, uz = dz / L, nx = uz, nz = -ux;
+    // (cell.columns: what nobody walks through, see js/world.js _columnAt)
+    const column = (px, pz, a, w, y0, y1) => { pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, false); cell.columns.push({ x: px + ox, z: pz + oz, ux, uz, a, w, y1 }); };
     while (acc < L) {
       const y = ys[i] + (ys[i + 1] - ys[i]) * (acc / L) - TH;
       if (y - gy(ax + ux * acc, az + uz * acc) > 2.2) {
-        const a = 0.8, w = Math.min(2.4, hw * 0.55), cap = Math.min(hw * 0.95, w + 2.2);
-        let done = false;
-        for (let q = 0; q < ALONG.length && !done; q++) {
-          const px = ax + ux * (acc + ALONG[q]), pz = az + uz * (acc + ALONG[q]);
-          if (!free(px, pz) || !free(px + nx * w, pz + nz * w) || !free(px - nx * w, pz - nz * w)) continue;
-          pier(g, px, pz, ux, uz, nx, nz, a, w, Math.min(foot(px + nx * w, pz + nz * w), foot(px - nx * w, pz - nz * w)), y - 0.9, false);
-          pier(g, px, pz, ux, uz, nx, nz, a + 0.15, cap, y - 0.9, y, true); // cap beam
-          done = true;
-        }
-        if (!done) {
-          const px = ax + ux * acc, pz = az + uz * acc;
-          let l = 0, r = 0;
-          for (let o = 1.5; o <= 20 && !l; o += 0.75) if (free(px + nx * o, pz + nz * o)) l = o;
-          for (let o = 1.5; o <= 20 && !r; o += 0.75) if (free(px - nx * o, pz - nz * o)) r = o;
-          const near = l && r ? Math.min(l, r) : l || r, reach = Math.min(hw * 0.9, 3);
-          let o0 = 0, o1 = 0;
-          if (near && near <= 6.5) { if (near === l) { l = near; r = 0; } else { r = near; l = 0; } }   // column in a median / beside the lane
-          else if (l && r && l + r <= 30) { /* portal frame over the street */ }
-          else if (near && near <= 13) { if (near === l) r = 0; else l = 0; }                           // cantilever
-          else l = r = 0;
-          if (l || r) {
-            o0 = r ? -r - 0.7 : -reach; o1 = l ? l + 0.7 : reach;
-            if (l) pier(g, px + nx * l, pz + nz * l, ux, uz, nx, nz, 0.75, 0.7, foot(px + nx * l, pz + nz * l), y - 1.3, false);
-            if (r) pier(g, px - nx * r, pz - nz * r, ux, uz, nx, nz, 0.75, 0.7, foot(px - nx * r, pz - nz * r), y - 1.3, false);
+        const a = 0.8, w = Math.min(2.4, hw * 0.55), cap = Math.min(hw * 0.95, w + 2.2), reach = Math.min(hw * 0.9, 3);
+        const cx = ax + ux * acc + ox, cz = az + uz * acc + oz, S = waysUnder(ways, cx, cz, 34), B = buildingsUnder(cell, cx, cz, 34);
+        for (let k = 0, done = false; k < WALK.length && !done; k++) {
+          for (let q = 0; q < ALONG.length && !done; q++) {
+            const px = ax + ux * (acc + ALONG[q]), pz = az + uz * (acc + ALONG[q]);
+            if (columnRoom(S, B, px + ox, pz + oz, ux, uz, a, w) < WALK[k]) continue;
+            column(px, pz, a, w, Math.min(foot(px + nx * w, pz + nz * w), foot(px - nx * w, pz - nz * w)), y - 0.9);
+            pier(g, px, pz, ux, uz, nx, nz, a + 0.15, cap, y - 0.9, y, true); // cap beam
+            done = true;
+          }
+          for (let q = 0; q < ALONG.length && !done; q++) {
+            const px = ax + ux * (acc + ALONG[q]), pz = az + uz * (acc + ALONG[q]);
+            const beside = (s) => { for (let o = 1.5; o <= 20; o += 0.75) if (columnRoom(S, B, px + nx * o * s + ox, pz + nz * o * s + oz, ux, uz, 0.75, 0.7) >= WALK[k]) return o; return 0; };
+            let l = beside(1), r = beside(-1);
+            const near = l && r ? Math.min(l, r) : l || r;
+            if (near && near <= 6.5) { if (near === l) { l = near; r = 0; } else { r = near; l = 0; } }   // column in a median / beside the lane
+            else if (l && r && l + r <= 30) { /* portal frame over the street */ }
+            else if (near && near <= 13) { if (near === l) r = 0; else l = 0; }                           // cantilever
+            else l = r = 0;
+            if (!l && !r) continue;
+            const o0 = r ? -r - 0.7 : -reach, o1 = l ? l + 0.7 : reach;
+            if (l) column(px + nx * l, pz + nz * l, 0.75, 0.7, foot(px + nx * l, pz + nz * l), y - 1.3);
+            if (r) column(px - nx * r, pz - nz * r, 0.75, 0.7, foot(px - nx * r, pz - nz * r), y - 1.3);
             pier(g, px + nx * (o0 + o1) / 2, pz + nz * (o0 + o1) / 2, ux, uz, nx, nz, 0.9, (o1 - o0) / 2, y - 1.3, y, true); // cross beam
+            done = true;
           }
         }
       }
