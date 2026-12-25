@@ -16,12 +16,12 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
 | 4 | cost of the start | done as far as it goes (07:10), see below |
 | 10 | real ground late after an outage | done (05:55) |
 | 12 | stone walls at every small still water | done (06:05) |
-| 13 | level of a pond depends on the order of visits | open |
-| 14 | licence text of three.js | open |
-| 15 | shared gate scripts | open |
-| 11 | README costs, fine print | open |
-| 2 | mountain forest, dam face (simple half) | open |
-| 1 | mountain brooks beside their valley | open |
+| 13 | level of a pond depends on the order of visits | done (07:20) |
+| 14 | licence text of three.js | done (07:35) |
+| 15 | shared gate scripts | done (07:23) |
+| 11 | README costs, fine print | done (07:50); the release gate measures the numbers again |
+| 2 | mountain forest, dam face (simple half) | done (07:45); tree density: open-issues.md item 12 |
+| 1 | mountain brooks beside their valley | left: open-issues.md item 11 |
 
 ## Finding 8: bridges mapped as a paved area (done)
 
@@ -116,3 +116,35 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
   props 8 %, water 5 %, beds 4 %): nothing single to take away. The next real step would be to move the levels of water and tracks into a worker.
 - Not done on purpose: a smaller radius of ground on slow devices. The player would stand in a void beyond 120 m for the half minute the rest takes, and
   could not walk there.
+
+## Finding 13: level of a pond (done)
+
+- js/water.js: a pond, lake or moat that goes on on the next map tiles has one level for all its parts. _adopt() walks from part to part (also through
+  map tiles that have been dropped: hydro.levels keeps the levels and a list of the parts that reach the border, L.still) and takes the level any part
+  has already, or lets the largest part at hand work it out. Of two waters that touch in one map tile the larger one decides, no longer the one asked first.
+- fl/tools/setpond.mjs (all pairs of parts at the borders of 12 map tiles, asked in 6 random orders), largest difference before → after: 奥多摩湖 0.62 → 0 m,
+  多摩湖 / 狭山湖 1.07 → 0 m, 皇居 0.25 → 0 m. ownlevel.mjs: no part gets the level of another basin (外濠 at 市ヶ谷 keeps its step).
+- What stays: a trip to one end of a lake, then a trip to its other end with neither map tile next to the other loaded, can still give the two ends levels of
+  their own; the part between then takes one of them. The level itself may differ by up to 0.25 m between two sessions that begin at different ends.
+
+## Findings 14, 15, 11 (done)
+
+- 14: lib/three.LICENSE.txt (from the package three@0.160.0, whose build/three.module.min.js is the file in lib/, byte for byte), linked in 出典 and README.
+- 15: scratch gate/tools/page_helpers.js asks world.isWater, t_map.js expects three workers (old files kept as *.before-fix-loading).
+- 11: README has one list of costs, 「処理の重さと通信量」; the contradicting lines in 「地形」 and 「川・堀・橋と線路」 are gone. The fine print on the start page no longer
+  says that water levels and banks are not real. Numbers measured on the merged code of 07:15: `fl/prof/costs8.sh <out file>` (env ROOT; desktop, mid, real buildings off, 8 places:
+  draw calls 47 – 81, mean 67.9; triangles 89,541 – 193,960, mean 144,217; heap mean 20.9 MB; elevation 0.49 – 1.31 MB). Time per cell: `fl/tools/warm8.sh <root> …` gives
+  the same CPU time as the reviewed state (mean 67 ms in Node on the loaded machine, both), so the 49 ms measured on a quiet machine still stand.
+  Start: `fl/tools/startcost.js`. For the release gate: measure the time per cell and the longest step (tw/tools/steps.js) again on a quiet machine.
+
+## Finding 2: mountain forest and dam (simple half, done)
+
+- js/meshers.js: ground of woods (map class wood) 0x5b9450 → 0x4b603a, a dark undergrowth instead of a lawn; also in 明治神宮 and the woods of the parks.
+- Dams are now read from the map (js/tileworker.js LU_KINDS dam: 10). The map does not say what they are made of, their face does (steepDam()): 小河内ダム 1.25 – 1.4 (70 %
+  value of the gradient) → concrete; the earth dams of 多摩湖 and 狭山湖 0.08 – 0.34 → grass as before (fl/tools/damslope.mjs).
+- Pictures: fl/shots/forest2_sheet.jpg (left before, right after: 奥多摩, 明治神宮), dam_sheet.jpg, forestM_face.png (the dam from below).
+- README says that the trees are far fewer than in a real forest.
+
+## Finding 1: brooks beside their valley (left)
+
+- Not started: more than 20 minutes. What it needs: open-issues.md item 11.

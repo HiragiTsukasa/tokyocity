@@ -353,13 +353,13 @@ function setupSurfaces(avg, bandAvg) {
     fence: W(G.CONCRETE, 0x8e9a94), fenceTop: W(G.CONCRETE, 0xa7b1ab), crossing: W(G.ASPHALT, 0x5a5c5f), crossingPath: W(G.PAVER, 0xb9b4a9),
     platform: W(G.CONCRETE, 0xb4b3ae), bridgeArea: W(G.CONCRETE, 0x8f9194), pierArea: W(G.CONCRETE, 0x9c8669), bank: W(G.CONCRETE, 0x8b8c8a),
     deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
-    park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x5b9450), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
+    park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x4b603a), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
     revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
     bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
-    luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183),
+    luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183), luDam: W(G.CONCRETE, 0x9a988f),
   });
-  LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking];
+  LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking, C.luDam];
   GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
   RAIL_COL = [0x9fa8a4, 0xd9dbd6, 0x7e9186, 0x6d5c4b, 0x8c9498, 0xb9bdb6, 0x5e6f69].map((h) => W(G.CONCRETE, h));
 }
@@ -971,6 +971,21 @@ function isUrbanCore(cell) {
     if (b.h * HREAL > 11) mid += b.area;
   }
   return total > 0 && (tall > total * 0.3 || mid > total * 0.6);
+}
+// The map does not say what a dam is made of, its face does: earth and rock do not stand steeper than about 30 degrees (and are
+// grown over, like the ground around them), concrete does. ring: the part of the dam in this cell.
+const DAM = 10;
+function steepDam(lat, ring) {
+  const G = [], S = 6;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]); }
+  for (let z = z0 + S / 2; z < z1; z += S) for (let x = x0 + S / 2; x < x1; x += S) {
+    if (!pointInRingAbs(ring, x, z)) continue;
+    const a = Math.max(lat.x0, x - S), b = Math.min(lat.x1, x + S), c = Math.max(lat.z0, z - S), d = Math.min(lat.z1, z + S);
+    G.push(((lat.heightAt(b, z) - lat.heightAt(a, z)) / (b - a)) ** 2 + ((lat.heightAt(x, d) - lat.heightAt(x, c)) / (d - c)) ** 2);
+  }
+  G.sort((p, q) => p - q);
+  return G.length > 0 && G[Math.floor(G.length * 0.7)] > 0.65 * 0.65;
 }
 // land-use class (commercial / industrial / school / hospital …) of the map area a point lies in, 0 if none
 function landuseAt(cell, x, z) {
@@ -2300,7 +2315,7 @@ export function* buildCellMeshes(cell) {
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, false); }
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.01, C.sand, false); }        // (a beach is a part of the park around it)
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
+    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; if (lu.kind !== DAM || steepDam(lat, lu.ring)) fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
     if (cell.lawns && cell.lawns.length) fillLawns(sf, cell);
     yield;
     const cover = makeCover(lat);
