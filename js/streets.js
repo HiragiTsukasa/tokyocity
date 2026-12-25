@@ -1,0 +1,325 @@
+// The ground under and beside the streets of a cell.
+//
+// The elevation data is a grid of 3.9 m. On a hillside, at the edge of a moat, beside a ramp or an embankment it runs across
+// a street as a slope, and what is a wall in reality is smeared over one or two of its points. One rule decides which height
+// the ground gets there:
+//
+//   A street is level across, up to its own edge: carriageway and pavements lie at the height of its centre line (evened
+//   out over 8 m either way). So does the ground for one small block beyond (RIM), so that no triangle that carries a part
+//   of the street reaches down to something else. Behind that the ground is what the data says. What differs from the street
+//   there by no more than the noise of the data is evened out, all else begins at once, as a bank.
+//
+//   Where streets of different height come close, each keeps its own footprint and the bank lies between the two; where
+//   there is no room for that, the one on the surface goes first and the ramp, the cutting or the end of a bridge that runs
+//   beside it has to give way (rank).
+//
+//   A ramp that leads down into a tunnel between or beside the carriageways of a street stays at the level of that street:
+//   tunnels are not dug out, and a trench that ends at a wall of earth would be neither what the data says nor what one sees
+//   there (FILL).
+//
+// Such a bank needs finer blocks than those of the surface (js/lattice.js: 7.75 m). divide() finds the small blocks in which
+// the street would be tilted, or the ground beside it would miss the data, and divides them, down to half a pixel of the
+// data (1.94 m). Everywhere else the blocks stay as they are.
+//
+// All of it is a pure function of the place: of the ways around it (whichever cell asks, the nine cells around it hold all
+// that matter), of the elevation data and of the block division made from it. Two cells therefore agree on their border.
+
+import { PXMIN, FINE, NODE_WINDOW, nodeBetween, diagonal } from './lattice.js?v=4';
+import { due } from './step.js?v=4';
+
+const RIM = 2;                // the ground goes on at the level of a street this far beyond its edge at most (m): the side of the smallest block
+const EVEN = 5.5, BLEND = 8;  // … and further, over the next stretch less and less, where the data is nearly there:
+const NEAR = 0.35, FAR = 1.1; // within the first of these differences altogether, beyond the second one not at all (m)
+export const REACH = EVEN + BLEND;
+const DS = 2;                 // spacing of the heights kept along a street (m); each is the mean of five, 4 m apart
+const SIDE = 0.45;            // a wide carriageway is measured on three lines, this share of its half width apart
+const TILT = 0.25, MISS = 0.8, BESIDE = 5;   // a small block is divided where the street would be out by more than the first (m), or the ground up to BESIDE metres from it by more than the second
+const CLOSE = 0.5;            // a level that differs from the data by no more than this is taken to be right (m)
+const DIVE = 200, DIVE0 = 120;               // ramps: along the way as far as this from the mouth of a tunnel, less and less from the second (m)
+const GAP0 = 8, GAP = 18;                    // … that run no further than this from the edge of a street (m) …
+const BANK = 20;                             // … in a trench: the ground rises on both sides within this distance from their edges (m)
+
+const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+const RING = 4 * FINE;        // the raster goes on this many units (half pixels) beyond the cell: the largest blocks looked at are as big
+
+// Whose is a place that the footprints of several ways claim, or the rim around them? The lowest rank wins; among equals the
+// data decides, i.e. the level that lies nearer to it (CO), then the distance.
+const END = 0, IN = 1, BY = 2, LOW = 3, LOWBY = 4, OPEN = 5;     // the end of a way at a bridge; in a street; its rim; in a ramp or a cutting; its rim; none of them
+
+// scratch for one cell (cells are built one after the other): a raster of half pixels
+let A = 0, WI = null, SG = null, SS = null, DF = null, RK = null, CO = null, RW = null, GV = null, ND = null;
+function scratch(n) {
+  if (A !== n) { A = n; const m = n * n; WI = new Int16Array(m); SG = new Int16Array(m); RK = new Uint8Array(m); ND = new Uint8Array(m); SS = new Float64Array(m); DF = new Float64Array(m); CO = new Float64Array(m); RW = new Float64Array(m); GV = new Float64Array(m); }
+  WI.fill(-1); RW.fill(NaN); GV.fill(NaN); ND.fill(0);
+}
+
+export class Streets {
+  /**
+   * o.win, o.gx, o.gy, o.P: elevation window, cell, pixels along its side; o.rect(gx, gy): world rectangle of a cell;
+   * o.demY(x, z): elevation; o.ways: the ways on the ground that come within REACH of the cell or of the first block
+   * beyond its border; o.around: all ways on the ground in the nine cells; o.mouths: tunnels of roads there.
+   */
+  constructor(o) {
+    Object.assign(this, o);
+    this.F = o.P / PXMIN * FINE;                         // units (half pixels) along the cell
+    this.made = new Map();
+    this.list = o.ways.map((rd) => this._way(rd));
+    this.all = null;
+    if (o.mouths.length) this._dives();
+  }
+  _way(rd) {
+    let W = this.made.get(rd);
+    if (W) return W;
+    const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
+    for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
+    const len = cum[n - 1], m = Math.ceil(len / DS) + 1, hw = rd.width / 2;
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, c: new Float64Array(m + 8).fill(NaN), y: new Float64Array(m).fill(NaN), f: new Float64Array(m) };
+    this.made.set(rd, W);
+    return W;
+  }
+  // elevation at the arc length s of a way (beyond its ends straight on; not onto a bridge)
+  _centre(W, s) {
+    const p = W.p;
+    if (s < 0 && (W.cap & 1)) s = 0; else if (s > W.len && (W.cap & 2)) s = W.len;
+    let i = 0;
+    while (i < W.n - 2 && W.cum[i + 1] < s) i++;
+    const l = W.cum[i + 1] - W.cum[i] || 1, tx = (p[i * 2 + 2] - p[i * 2]) / l, tz = (p[i * 2 + 3] - p[i * 2 + 1]) / l, x = p[i * 2] + tx * (s - W.cum[i]), z = p[i * 2 + 1] + tz * (s - W.cum[i]);
+    const y = this.demY(x, z);
+    if (W.hw < 3.2) return y;
+    // (the edge of a cutting or an embankment that the map has drawn into the carriageway is on one side of it only)
+    const e = W.hw * SIDE, a = this.demY(x + tz * e, z - tx * e), b = this.demY(x - tz * e, z + tx * e);
+    return Math.max(Math.min(a, b), Math.min(y, Math.max(a, b)));
+  }
+  // … its height, and f: how much of it is that of a street beside it
+  _station(W, i) {
+    let y = W.y[i];
+    if (y === y) return y;
+    const c = W.c;
+    y = 0;
+    for (let q = i; q <= i + 8; q += 2) { let v = c[q]; if (v !== v) v = c[q] = this._centre(W, (q - 4) * DS); y += v; }
+    y /= 5;
+    const s = Math.min(i * DS, W.len), f = 1 - smooth((this._dive(W, s) - DIVE0) / (DIVE - DIVE0));
+    if (f > 0) y = this._fill(W, i, s, y, f);
+    return W.y[i] = y;
+  }
+  /** Level of a way at the arc length s. */
+  level(W, s) {
+    const u = s / DS, i = Math.min(W.y.length - 1, Math.floor(u)), a = this._station(W, i), t = u - i;
+    return t > 0 && i + 1 < W.y.length ? a + (this._station(W, i + 1) - a) * t : a;
+  }
+  _dive(W, s) { return Math.min(s + W.d0, W.len - s + W.d1); }
+
+  // How far it is from the ends of the ways to the mouth of a tunnel, going straight on: d0 beyond the first point, d1 beyond the last
+  _dives() {
+    const all = this.all = this.around.map((rd) => this._way(rd)), at = new Map(), key = (x, z) => Math.round(x * 2) * 1e7 + Math.round(z * 2), Q = [];
+    all.forEach((W) => { const e = W.n * 2 - 2; for (const o of [0, e]) { const k = key(W.p[o], W.p[o + 1]); let l = at.get(k); if (!l) at.set(k, l = []); l.push(W, o ? 1 : 0); } });
+    // the ways that go on from (x, z) in the direction (dx, dz)
+    const on = (x, z, dx, dz, d) => {
+      if (!(d < DIVE)) return;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        const l = at.get(key(x + a * 0.5, z + b * 0.5));
+        if (l) for (let i = 0; i < l.length; i += 2) {
+          const W = l[i], e = l[i + 1], p = W.p, k = e ? W.n * 2 - 2 : 0, j = e ? k - 2 : 2;
+          if (Math.abs(p[k] - x) > 0.6 || Math.abs(p[k + 1] - z) > 0.6) continue;
+          const ex = p[j] - p[k], ez = p[j + 1] - p[k + 1], c = (ex * dx + ez * dz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(dx, dz) || 1));
+          if (c < 0.7 || !(d < (e ? W.d1 : W.d0) - 1e-6)) continue;
+          if (e) W.d1 = d; else W.d0 = d;
+          Q.push(W, e);
+        }
+      }
+    };
+    for (const rd of this.mouths) { const p = rd.pts, e = p.length - 2; on(p[0], p[1], p[0] - p[2], p[1] - p[3], 0); on(p[e], p[e + 1], p[e] - p[e - 2], p[e + 1] - p[e - 1], 0); }
+    for (let q = 0; q < Q.length; q += 2) {
+      const W = Q[q], e = Q[q + 1], p = W.p, k = e ? 0 : W.n * 2 - 2, j = e ? 2 : k - 2;
+      on(p[k], p[k + 1], p[k] - p[j], p[k + 1] - p[j + 1], (e ? W.d1 : W.d0) + W.len);
+    }
+  }
+  // the level y of a ramp at its station i, raised to that of the street beside it
+  _fill(W, i, s, y, f) {
+    const p = W.p;
+    let k = 0;
+    while (k < W.n - 2 && W.cum[k + 1] < s) k++;
+    const l = W.cum[k + 1] - W.cum[k] || 1, tx = (p[k * 2 + 2] - p[k * 2]) / l, tz = (p[k * 2 + 3] - p[k * 2 + 1]) / l, x = p[k * 2] + tx * (s - W.cum[k]), z = p[k * 2 + 1] + tz * (s - W.cum[k]);
+    let sw = 0, sy = 0, best = 0;
+    for (const V of this.all) {
+      const v = V.rd, m = W.hw + V.l + GAP;
+      if (V === W || V.low || x < v.x0 - m || x > v.x1 + m || z < v.z0 - m || z > v.z1 + m) continue;
+      let bd = Infinity, bs = 0, bc = 0, br = 0;
+      for (let a = 0; a + 1 < V.n; a++) {
+        const ax = V.p[a * 2], az = V.p[a * 2 + 1], ex = V.p[a * 2 + 2] - ax, ez = V.p[a * 2 + 3] - az, L = V.cum[a + 1] - V.cum[a];
+        if (L < 1e-3) continue;
+        const t = ((x - ax) * ex + (z - az) * ez) / (L * L);
+        if (t < 0 || t > 1) continue;
+        const cr = ((x - ax) * ez - (z - az) * ex) / L, d = Math.abs(cr);
+        if (d < bd) { bd = d; bs = V.cum[a] + t * L; bc = Math.abs(ex * tx + ez * tz) / L; br = cr > 0 ? V.l : V.r; }
+      }
+      const gap = bd - W.hw - br;
+      if (!(gap < GAP) || bc < 0.85 || this._dive(V, bs) < DIVE) continue;
+      const g = 1 - smooth((Math.max(0, gap) - GAP0) / (GAP - GAP0)), w = g / (1 + Math.max(0, gap));
+      if (!(g > 0)) continue;
+      sw += w; sy += w * this.level(V, bs); best = Math.max(best, g);
+    }
+    if (!(sw > 0) || sy / sw < y) return y;
+    let a = -Infinity, b = -Infinity;
+    for (let d = W.hw + 4; d <= W.hw + BANK; d += 4) { a = Math.max(a, this.demY(x + tz * d, z - tx * d)); b = Math.max(b, this.demY(x - tz * d, z + tx * d)); }
+    const top = Math.min(sy / sw, Math.max(y, Math.min(a, b) + 0.3));
+    W.f[i] = f * best * smooth((top - y) / 0.5);
+    return y + f * best * (top - y);
+  }
+
+  // positions of the raster: those of the cells they belong to, so that every cell means the same places
+  _frame() {
+    const F = this.F, n = F + 2 * RING + 1, X = this.X = new Float64Array(n), Z = this.Z = new Float64Array(n), c = this.box = this.rect(this.gx, this.gy), w = this.rect(this.gx - 1, this.gy), e = this.rect(this.gx + 1, this.gy), o = this.rect(this.gx, this.gy - 1), s = this.rect(this.gx, this.gy + 1);
+    const put = (T, lo, hi, a, b, f, g) => { for (let k = 0; k < n; k++) { const u = k - RING; const [p, q, v] = u < 0 ? [a, b, u + F] : u > F ? [f, g, u - F] : [lo, hi, u]; T[k] = p + (q - p) * (v / F); } };
+    put(X, c.x0, c.x1, w.x0, w.x1, e.x0, e.x1); put(Z, c.z0, c.z1, o.z0, o.z1, s.z0, s.z1);
+    this.side = Math.max((c.x1 - c.x0) / F, (c.z1 - c.z0) / F);          // of the smallest block (m)
+    scratch(n);
+  }
+  // For the points of the raster (every step-th one, of those only the marked ones): which way decides, and where on it.
+  // (The rim is as wide as it has to be: a street's edge then lies on triangles with all their corners at its level, given the
+  // right diagonals.)
+  * _trace(step, marked) {
+    const { X, Z, box, F } = this, n = A, ux = F / (box.x1 - box.x0), uz = F / (box.z1 - box.z0);
+    for (let w = 0; w < this.list.length; w++) {
+      const W = this.list[w], p = W.p, R = Math.max(W.l, W.r) + REACH;
+      if (due()) yield;
+      for (let s = 0; s + 1 < W.n; s++) {
+        const ax = p[s * 2], az = p[s * 2 + 1], bx = p[s * 2 + 2], bz = p[s * 2 + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+        if (L2 < 1e-6) continue;
+        const L = Math.sqrt(L2), tx = dx / L, tz = dz / L, rim = this.side * Math.max(Math.abs(tx), Math.abs(tz)) + 0.02, end0 = s === 0 && (W.cap & 1), end1 = s + 2 === W.n && (W.cap & 2);
+        const lim = (v) => (v < 0 ? 0 : v > n - 1 ? n - 1 : v), up = (v) => Math.ceil(v / step) * step;
+        const i0 = up(lim(Math.floor((Math.min(ax, bx) - R - box.x0) * ux) + RING)), i1 = lim(Math.ceil((Math.max(ax, bx) + R - box.x0) * ux) + RING);
+        const j0 = up(lim(Math.floor((Math.min(az, bz) - R - box.z0) * uz) + RING)), j1 = lim(Math.ceil((Math.max(az, bz) + R - box.z0) * uz) + RING);
+        for (let j = j0; j <= j1; j += step) {
+          const z = Z[j], qz0 = z - az;
+          for (let i = i0; i <= i1; i += step) {
+            const k = j * n + i;
+            if (marked && !ND[k]) continue;
+            const qx0 = X[i] - ax, cr = qx0 * tz - qz0 * tx, side = cr > 0 ? cr - W.l : -cr - W.r;
+            if (side > REACH) continue;
+            let t = (qx0 * tx + qz0 * tz) / L, past = 0, d = side;
+            if (t < 0) { if (end0) past = -t * L; else d = Math.sqrt(qx0 * qx0 + qz0 * qz0) - (cr > 0 ? W.l : W.r); t = 0; }
+            else if (t > 1) { if (end1) past = (t - 1) * L; else { const ex = X[i] - bx, ez = z - bz; d = Math.sqrt(ex * ex + ez * ez) - (cr > 0 ? W.l : W.r); } t = 1; }
+            if (d > REACH || past > RIM) continue;
+            const at = W.cum[s] + t * L, last = (W.cap & 1 && at < rim) || (W.cap & 2 && W.len - at < rim);
+            let r = OPEN, c = 0;
+            if (last && d <= 0) r = END;                             // (the ground reaches up to a bridge at its level, and a step below it)
+            else if (past > 0) d = Math.max(d, 0) + past;            // (what lies below the bridge is not the way's)
+            if (r === OPEN && d <= rim) r = (W.low || this._dive(W, at) < DIVE ? LOW : IN) + (d <= 0 ? 0 : 1);
+            if (WI[k] >= 0 && r > RK[k]) continue;
+            if (r > END && r < OPEN) c = Math.max(0, Math.abs(this.demY(X[i], z) - this.level(W, at)) - CLOSE);
+            if (WI[k] >= 0 && r === RK[k]) {
+              if (c > CO[k] || (c === CO[k] && d > DF[k])) continue;
+              if (c === CO[k] && d === DF[k] && !this._before(W, s, t, this.list[WI[k]], SG[k], SS[k])) continue;
+            }
+            WI[k] = w; SG[k] = s; SS[k] = at; DF[k] = d; RK[k] = r; CO[k] = c;
+          }
+        }
+      }
+    }
+  }
+  // two places on ways that are equally near: which comes first (the same whichever cell asks)
+  _before(W, s, t, V, g, at) {
+    const p = W.p, q = V.p, L = V.cum[g + 1] - V.cum[g] || 1, u = (at - V.cum[g]) / L;
+    const a = [p[s * 2] + (p[s * 2 + 2] - p[s * 2]) * t, p[s * 2 + 1] + (p[s * 2 + 3] - p[s * 2 + 1]) * t, p[s * 2 + 2] - p[s * 2], p[s * 2 + 3] - p[s * 2 + 1]];
+    const b = [q[g * 2] + (q[g * 2 + 2] - q[g * 2]) * u, q[g * 2 + 1] + (q[g * 2 + 3] - q[g * 2 + 1]) * u, q[g * 2 + 2] - q[g * 2], q[g * 2 + 3] - q[g * 2 + 1]];
+    for (let i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > 1e-7) return a[i] < b[i];
+    return false;
+  }
+  // the plain ground at a point of the raster …
+  _raw(k) {
+    let v = RW[k];
+    if (v !== v) v = RW[k] = nodeBetween(this.win, this.gx * this.P + (k % A - RING) * PXMIN / FINE, this.gy * this.P + (Math.floor(k / A) - RING) * PXMIN / FINE, NODE_WINDOW) * (this.win.vscale === undefined ? 1 : this.win.vscale);
+    return v;
+  }
+  // … and the ground with its streets
+  _ground(k) {
+    let v = GV[k];
+    if (v === v) return v;
+    const w = WI[k];
+    if (w < 0) return GV[k] = this._raw(k);
+    const W = this.list[w], y = this.level(W, SS[k]);
+    if (RK[k] < OPEN) v = y;
+    else {
+      const r = this._raw(k), i = Math.min(W.f.length - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND);
+      v = r + (y - r) * e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR)));
+    }
+    return GV[k] = v;
+  }
+
+  // Would a block of z units at the point k tilt a street, or the ground beside it miss what it should be? (every step-th point is looked at)
+  _parts(k, z, step) {
+    const n = A, h00 = this._ground(k), h10 = this._ground(k + z), h01 = this._ground(k + z * n), h11 = this._ground(k + z * n + z), t = diagonal(h00, h10, h01, h11);
+    for (let j = 0; j <= z; j += step) for (let i = 0; i <= z; i += step) {
+      const q = k + j * n + i;
+      if (WI[q] < 0 || DF[q] > BESIDE) continue;
+      const u = i / z, v = j / z, h = t ? (u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)) : u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01);
+      if (Math.abs(h - this._ground(q)) > (DF[q] <= 0 ? TILT : MISS)) return true;
+    }
+    return false;
+  }
+  /** See latticeSteps(): the block division of the cell with the small blocks at the edges of streets divided further. */
+  * divide(maps) {
+    this._frame();
+    yield* this._trace(FINE, false);
+    const F = this.F, NB = F / FINE, n = A, blocks = [], own = new Uint8Array(F * F), eb = [0, 1, 2, 3].map(() => new Uint8Array(F));
+    let any = false;
+    // (a, b: units from the cell's north-west corner; e: −1 for the cell itself, else on the far side of which border)
+    const at = (a, b) => (b + RING) * n + a + RING;
+    const put = (a, b, z, e) => {
+      if (e < 0) { for (let j = b; j < b + z; j++) own.fill(z, j * F + a, j * F + a + z); } else for (let i = 0, p = e & 1 ? b : a; i < z; i++) eb[e][p + i] = z;
+    };
+    const four = (a, b, z, e, f) => {
+      const h = z >> 1;
+      for (let q = 0; q < 4; q++) {
+        const u = q & 1, v = q >> 1;
+        if (e < 0 || (e === 0 ? v : e === 1 ? !u : e === 2 ? !v : u)) f(a + u * h, b + v * h, h, e);      // (of a neighbour only what lies along the border)
+      }
+    };
+    // a small block in which a street and the ground beside it may part: looked at more closely
+    const look = (a, b, e) => {
+      const k = at(a, b);
+      let near = false, apart = 0, lo = Infinity, hi = -Infinity;
+      for (let q = 0; q < 4; q++) {
+        const c = k + (q & 1) * FINE + (q >> 1) * FINE * n;
+        if (WI[c] < 0) continue;
+        const y = this.level(this.list[WI[c]], SS[c]);
+        if (DF[c] < 11.5) near = true;
+        apart = Math.max(apart, Math.abs(this._raw(c) - y));
+        if (y < lo) lo = y; if (y > hi) hi = y;
+      }
+      if (!near || (apart < TILT && hi - lo < 1)) return;
+      blocks.push(a, b, e);
+      for (let j = 0; j <= FINE; j++) ND.fill(1, k + j * n, k + j * n + FINE + 1);
+    };
+    const coarse = (a, b, z, e) => {
+      if (z > FINE && z <= RING && this._parts(at(a, b), z, FINE)) { any = true; four(a, b, z, e, coarse); return; }
+      put(a, b, z, e);
+      if (z === FINE) look(a, b, e);
+    };
+    for (let j = 0; j < NB; j++) {
+      if ((j & 3) === 3 && due()) yield;
+      for (let i = 0; i < NB; i++) { const z = maps[0][j * NB + i]; if (!(i & (z - 1)) && !(j & (z - 1))) coarse(i * FINE, j * FINE, z * FINE, -1); }
+    }
+    for (let e = 0; e < 4; e++) for (let p = 0; p < NB;) {
+      const z = maps[e + 1][e === 0 ? (NB - 1) * NB + p : e === 1 ? p * NB : e === 2 ? p : p * NB + NB - 1], o = p * FINE, w = z * FINE;
+      if (e & 1) coarse(e === 1 ? F : -w, o, w, e); else coarse(o, e === 2 ? F : -w, w, e);
+      p += z;
+    }
+    if (blocks.length) {
+      yield* this._trace(1, true);
+      const fine = (a, b, z, e) => { if (z > 1 && this._parts(at(a, b), z, 1)) { any = true; four(a, b, z, e, fine); } else put(a, b, z, e); };
+      for (let i = 0; i < blocks.length; i += 3) { if ((i & 31) === 31 && due()) yield; fine(blocks[i], blocks[i + 1], FINE, blocks[i + 2]); }
+    }
+    return any ? { own, eb } : null;
+  }
+  /** See latticeSteps(): gives the independent nodes their height. */
+  * adjust(lat) {
+    const N1 = lat.n + 1, q = this.F / lat.n, h = lat.h, free = lat.free;
+    for (let j = 0; j < N1; j++) {
+      if ((j & 7) === 0 && due()) yield;
+      for (let i = 0; i < N1; i++) { const k = j * N1 + i; if (free[k]) h[k] = this._ground((j * q + RING) * A + i * q + RING); }
+    }
+  }
+}

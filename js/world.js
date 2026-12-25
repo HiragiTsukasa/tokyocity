@@ -43,6 +43,7 @@ import { windowHeight } from './terrain.js?v=4';
 import { Hydro, seatDeck, deckAt } from './water.js?v=4';
 import { Tracks, isTrack } from './tracks.js?v=4';
 import { trackBeds, bedAt, fenceOn } from './beds.js?v=4';
+import { Streets, REACH } from './streets.js?v=4';
 
 const K = CONFIG.CELLS;
 const KEYM = 1048576;
@@ -57,13 +58,10 @@ const WALL_R = 0.1;        // half thickness of an extra wall line (m)
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const DEM_WAIT = 7000;     // a cell waits this long (ms) for elevation tiles that are still loading, then it is built on the fallback surface
-const BED_FLAT = 8, BED_BLEND = 8, BED_STEP = 4;   // road beds (m): level this far beyond the road's edge, blended back to the terrain over the next stretch; spacing of the profile samples
 const TRACK_FLAT = 11, TRACK_BLEND = 6;      // the ground beside a track goes on at its level this far beyond the bed, and returns to the terrain over the next stretch (m) …
 const RAIL_HW = 1.9;                         // half the width of a track bed (js/tileworker.js: W_RAIL)
 const TRACK_REACH = 14;                      // tracks this far beyond a cell matter to the beds in it (m; js/beds.js: REACH)
 const TRACK_NEAR = 0.35, TRACK_FAR = 1.1;    // … where it lies nearly at that level anyway; from this difference on it is left as it is (js/tracks.js: beds)
-const SHOULDER = 4.5;       // … beside water it is level only this far (just enough for a level road on a surface whose nodes are 7.8 m apart)
-const CAP = 11.2;           // … before a bridge it goes on this far beyond the end of the road on the ground (the diagonal of a square), so that the two meet level
 const REDO_HOLD = 6000;     // ms a cell with elevation tiles still failing waits after the last improvement before it is rebuilt
 const REDO_SETTLE = 1500;   // ms without further news before any rebuild starts (tiles arrive in bursts: one rebuild, not one per tile)
 const Q_FULL = 3;          // terrain QUALITY.FULL
@@ -1149,18 +1147,17 @@ export class World {
     return t.qualityAt(cell.ox, cell.oz) >= 1 && t.qualityAt(cell.x0 - m, cell.z0 - m) >= 1 && t.qualityAt(cell.x1 + m, cell.z0 - m) >= 1 &&
       t.qualityAt(cell.x0 - m, cell.z1 + m) >= 1 && t.qualityAt(cell.x1 + m, cell.z1 + m) >= 1;
   }
-  // Road beds. The elevation data is too coarse to show the shelf a road is built on: on a hillside the surface would
-  // tilt the carriageway sideways with the slope. So the surface nodes near a road or a track at ground level take the
-  // height of the road itself — the elevation along its centre line, averaged over ±8 m — out to BED_FLAT beyond its
-  // edge, and return to the terrain over the next BED_BLEND (the cut or the embankment). Only independent nodes move
-  // (lat.free), so large flat blocks stay as they are. Beside water the bed ends a step beyond the road: the terrace below
-  // a street, the edge of a revetment are where the data has them; and it ends where the road goes over into a bridge.
-  // Returns the adjustment for buildLattice, or null.
+  // The ground under streets and tracks. The elevation data is too coarse to show the shelf a road is built on: on a hillside
+  // the surface would tilt the carriageway sideways with the slope. So the surface nodes near a road at ground level take the
+  // height of the road itself, and the blocks at its edge are divided where that differs from the ground beside it
+  // (js/streets.js); those beside a track at ground level take the height of the track (_trackBeds). Only independent nodes
+  // move (lat.free), so large flat blocks stay as they are.
+  // Returns { divide, adjust } for buildLattice, or null.
   // A node's new height depends only on its position, the ways near it (the same records whichever cell asks: the
   // cell itself and its eight neighbours cover everything within reach of a border node) and the elevation data, so
   // both cells that share a node move it alike.
-  _bedOf(cell, demY, shore) {
-    const ways = [], reach = BED_FLAT + BED_BLEND, seen = new Set(), ends = [], far = reach + CAP + 2 * BED_STEP + 14;
+  _bedOf(cell, demY, win) {
+    const ways = [], around = [], mouths = [], seen = new Set(), ends = [], far = REACH + 60;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
       if (!tile || tile.state !== 'ready') { this._missing(cell, Math.floor(gx / K) * KEYM + Math.floor(gy / K)); continue; }   // (built again when that tile arrives)
@@ -1172,8 +1169,10 @@ export class World {
       const R = this._split(tile, this._records(tile, gx, gy)).ground;
       for (let i = 0; i < R.length; i++) {
         const rd = R[i];
-        if (rd.tunnel || rd.elev || rd.cls === 'path' || !(rd.width >= 2.5) || isTrack(rd)) continue;
-        const m = rd.width / 2 + reach;
+        if (rd.elev || rd.cls === 'path' || !(rd.width >= 2.5) || isTrack(rd)) continue;
+        if (rd.tunnel) { if (rd.cls !== 'rail' && rd.cls !== 'transit') mouths.push(rd); continue; }
+        around.push(rd);
+        const m = rd.width / 2 + rd.sidewalk + REACH + 32;           // (32: a block of the neighbour)
         if (rd.x1 + m > cell.x0 && rd.x0 - m < cell.x1 && rd.z1 + m > cell.z0 && rd.z0 - m < cell.z1) ways.push(rd);
       }
     }
@@ -1193,10 +1192,13 @@ export class World {
       }
       return y;
     };
-    const W = this;
-    return function* (lat) {
-      yield* W._streetBeds(lat, ways, along, shore, reach);
-      if (rails.length) yield* W._trackBeds(lat, rails, cell);
+    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY: along, ways, around, mouths }) : null;
+    return {
+      divide: S ? (maps) => S.divide(maps) : null,
+      adjust: function* (lat) {
+        if (S) yield* S.adjust(lat);
+        if (rails.length) yield* W._trackBeds(lat, rails, cell);
+      },
     };
   }
   // the tracks at ground level (bridges included) that come within m of a cell's edge, as profiles (js/tracks.js)
@@ -1272,57 +1274,6 @@ export class World {
       tw.open = had;
     }
     return out;
-  }
-  // (streets: see _bedOf)
-  * _streetBeds(lat, ways, demY, shore, reach) {
-    if (!ways.length) return;
-    const n = lat.n, N1 = n + 1, nn = N1 * N1, h = lat.h, free = lat.free;
-    // per node: the nearest way (E: by distance beyond its edge; SD: sideways only), the point on its centre line and the direction there
-    // (LO, HI: how far the way goes on from there, back and ahead, before it becomes a bridge)
-    const E = new Float64Array(nn).fill(Infinity), SD = new Float64Array(nn).fill(Infinity), QX = new Float64Array(nn), QZ = new Float64Array(nn), TX = new Float64Array(nn), TZ = new Float64Array(nn), LO = new Float64Array(nn), HI = new Float64Array(nn);
-    for (let a = 0; a < ways.length; a++) {
-      if (due()) yield;
-      const rd = ways[a], p = rd.pts, hw = rd.width / 2, R = hw + reach, cap = rd.cap | 0;
-      let arc = 0, len = 0;
-      if (cap) for (let s = 0; s + 3 < p.length; s += 2) len += Math.hypot(p[s + 2] - p[s], p[s + 3] - p[s + 1]);
-      for (let s = 0; s + 3 < p.length; s += 2) {
-        const ax = p[s], az = p[s + 1], bx = p[s + 2], bz = p[s + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
-        if (L2 < 1e-6) continue;
-        const L = Math.sqrt(L2), tx = dx / L, tz = dz / L, s0 = arc, end0 = s === 0 && (cap & 1), end1 = s + 5 >= p.length && (cap & 2);
-        arc += L;
-        const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - R - lat.x0) * lat.ix)), i1 = Math.min(n, Math.floor((Math.max(ax, bx) + R - lat.x0) * lat.ix));
-        const j0 = Math.max(0, Math.ceil((Math.min(az, bz) - R - lat.z0) * lat.iz)), j1 = Math.min(n, Math.floor((Math.max(az, bz) + R - lat.z0) * lat.iz));
-        for (let j = j0; j <= j1; j++) {
-          const z = lat.nodeZ(j);
-          for (let i = i0; i <= i1; i++) {
-            const k = j * N1 + i;
-            if (!free[k]) continue;
-            const x = lat.nodeX(i);
-            let t = ((x - ax) * dx + (z - az) * dz) / L2;
-            const past = end0 && t < 0 ? -t * L : end1 && t > 1 ? (t - 1) * L : 0;
-            if (past > CAP) continue;
-            t = t < 0 ? 0 : t > 1 ? 1 : t;
-            const qx = ax + dx * t, qz = az + dz * t, side = (past > 0 ? Math.abs((x - ax) * tz - (z - az) * tx) : Math.hypot(x - qx, z - qz)) - hw, e = side + past, o = E[k];
-            if (side >= reach || e > o) continue;
-            // (ties — a node as near to two pieces of a road — are settled the same way in every cell)
-            if (e < o || qx < QX[k] || (qx === QX[k] && (qz < QZ[k] || (qz === QZ[k] && (tx < TX[k] || (tx === TX[k] && tz < TZ[k])))))) { E[k] = e; SD[k] = side; QX[k] = qx; QZ[k] = qz; TX[k] = tx; TZ[k] = tz; LO[k] = cap & 1 ? s0 + L * t : Infinity; HI[k] = cap & 2 ? len - s0 - L * t : Infinity; }
-          }
-        }
-      }
-    }
-    for (let k = 0; k < nn; k++) {
-      if ((k & 63) === 0 && due()) yield;
-      const e = SD[k];
-      if (!(e < reach)) continue;
-      const b = shore ? Math.max(0, Math.min(1, (shore(lat.nodeX(k % N1), lat.nodeZ((k / N1) | 0)) - 8) / 9)) : 1;
-      const flat = SHOULDER + (BED_FLAT - SHOULDER) * b, blend = 2.5 + (BED_BLEND - 2.5) * b;
-      if (e >= flat + blend) continue;
-      let sum = 0;
-      for (let m = -2; m <= 2; m++) { const d = Math.max(-LO[k], Math.min(HI[k], m * BED_STEP)); sum += demY(QX[k] + TX[k] * d, QZ[k] + TZ[k] * d); }
-      let w = e <= flat ? 1 : 1 - (e - flat) / blend;
-      w = w * w * (3 - 2 * w);
-      h[k] += w * (sum / 5 - h[k]);
-    }
   }
   // block division of a cell (js/lattice.js: quadtree): from its own elevation pixels where water has touched them,
   // else from the elevation window of the cell being built
@@ -1404,17 +1355,10 @@ export class World {
       // elevation at any place, banks included: from the window within the nine cells, beyond them by asking
       const u0 = (gx - 1) * P, u1 = (gx + 2) * P - 1, v0 = (gy - 1) * P, v1 = (gy + 2) * P - 1;
       cell.demY = (x, z) => { const u = t._u(x, z), v = t._v(x, z); return u >= u0 && u <= u1 && v >= v0 && v <= v1 ? windowHeight(win, u, v) : h.groundAt(x, z); };
-      // distance (m) of a place from the nearest shore, up to 18
-      let any = false;
-      for (const c of cooks.values()) if (c.ck) any = true;
-      const shore = !any ? null : (x, z) => {
-        const i = Math.floor(t._u(x, z) + 0.51), j = Math.floor(t._v(x, z) + 0.51), ax = Math.floor(i / P), ay = Math.floor(j / P), c = cooks.get(ax * KEYM + ay), e = c && c.ck ? c.ck.e[(j - ay * P + CM) * N + i - ax * P + CM] : 255;
-        return e === 255 ? Infinity : e / 10;
-      };
       ts.latticeMs += now() - t0; yield; t0 = now();
-      const bed = this._bedOf(cell, cell.demY, shore);
+      const bed = this._bedOf(cell, cell.demY, win);
       if (due()) { ts.latticeMs += now() - t0; yield; t0 = now(); }
-      cell.lat = yield* latticeSteps(win, gx, gy, P, at, rect, bed);
+      cell.lat = yield* latticeSteps(win, gx, gy, P, at, rect, bed && bed.adjust, bed && bed.divide);
       cell.terrainQuality = cell.lat.quality = win.quality;
     } else {
       const lat = cell.lat = flatLattice(rect);

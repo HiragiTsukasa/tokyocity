@@ -6,13 +6,16 @@
 // the same triangles.
 //
 // Shape. The cell is divided like a quadtree into square BLOCKS of 64, 32, 16, 8, 4 or 2 pixels (248 m … 7.75 m). A
-// block is two flat triangles (every block is split along the same diagonal, north-west → south-east). A block is
-// kept whole when the elevation data inside it stays close to those two triangles — within TOL_COARSE for all but a
-// small share of its ground pixels (OUT) — and is divided into four otherwise (quadtree()). Flat lowland, with its few
-// decimetres of survey noise, the odd ramp or light well, ends up as a handful of large blocks; a street that climbs a
-// hill as a few blocks along its even gradient; embankments, cuttings, moats, scarps and mountain sides take the small
-// ones. The division is judged from the elevation pixels of the cell alone, so every cell that needs to know its
-// neighbour's blocks along the common border finds the same answer.
+// block is two flat triangles, split along the diagonal that suits it: on a bank the one that runs with it, else the bank
+// would get teeth. A block is kept whole when the elevation data inside it stays close to such a pair of triangles —
+// within TOL_COARSE for all but a small share of its ground pixels (OUT) — and is divided into four otherwise
+// (quadtree()). Flat lowland, with its few decimetres of survey noise, the odd ramp or light well, ends up as a handful of
+// large blocks; a street that climbs a hill as a few blocks along its even gradient; embankments, cuttings, moats, scarps
+// and mountain sides take the small ones. The division is judged from the elevation pixels of the cell alone, so every
+// cell that needs to know its neighbour's blocks along the common border finds the same answer.
+//
+// Where a street, level across, lies beside ground of another height, even the smallest of these blocks would tilt it.
+// There the blocks at its edge are divided further, down to half a pixel (1.94 m; js/streets.js decides where).
 //
 // Because large blocks really are flat, a road or a pavement lying on one needs no cutting at all: geometry draped on
 // the surface (js/drape.js) is cut only where the surface bends — on block edges and on the diagonals.
@@ -26,12 +29,14 @@
 //
 // Storage. The heights are kept as a regular lattice of n × n quads, n = PX / (2 · smallest block of the cell) … the
 // spacing of the cell's smallest block; nodes inside a larger block lie on its two triangles. heightAt() therefore is a
-// plain array look-up, and lv tells which block a lattice quad belongs to.
+// plain array look-up; lv tells which block a lattice quad belongs to, dg along which diagonal that block is split.
 
 import { due, run } from './step.js?v=4';
 
-/** Smallest block, in elevation pixels. */
+/** Smallest block, in elevation pixels … */
 export const PXMIN = 2;
+/** … and into how many parts along its side it can be divided beside a street (js/streets.js). */
+export const FINE = 4;
 /** Tolerance (m) of blocks of 8 pixels and more, and of 4-pixel blocks; and of the strip along open water (pixels marked BANK by js/water.js). */
 export const TOL_COARSE = 0.6, TOL_FINE = 1.0, TOL_BANK = 0.3;
 /** Mark of a pixel on the bank of open water in the window's `voids`. */
@@ -60,6 +65,16 @@ export function nodeHeight(win, I, J, s) {
 }
 /** Pixels of the median window of a node (see nodeHeight). */
 export const NODE_WINDOW = 4;
+/** … at a corner of a pixel or half way between two or four of them. */
+export function nodeBetween(win, I, J, s) {
+  const i = Math.floor(I), j = Math.floor(J), u = I > i, v = J > j, a = nodeHeight(win, i, j, s);
+  if (!u && !v) return a;
+  if (!v) return 0.5 * (a + nodeHeight(win, i + 1, j, s));
+  if (!u) return 0.5 * (a + nodeHeight(win, i, j + 1, s));
+  return 0.25 * (a + nodeHeight(win, i + 1, j, s) + nodeHeight(win, i, j + 1, s) + nodeHeight(win, i + 1, j + 1, s));
+}
+/** Diagonal of a small block: 1 where the one from north-east to south-west lies more nearly level than the other (a bank runs with it). */
+export function diagonal(h00, h10, h01, h11) { return Math.abs(h10 - h01) < Math.abs(h00 - h11) - 0.005 ? 1 : 0; }
 
 let QH = new Float32Array(65 * 65);
 /**
@@ -80,8 +95,9 @@ export function quadtree(win, I0, J0, PX, fine) {
     if (fine && !whole) for (let b = j0 / PXMIN, z = S / PXMIN, e = b + z; b < e && !split; b++) for (let a = i0 / PXMIN, c = a + z; a < c; a++) if (fine[b * NB + a]) { split = true; break; }
     if (!whole && !split) {
       const h00 = H(i0, j0), h10 = H(i0 + S, j0), h01 = H(i0, j0 + S), h11 = H(i0 + S, j0 + S), inv = 1 / S, tol = S >= 8 ? TOL_COARSE : TOL_FINE;
-      let valid = 0, over = 0, bank = 0, off = 0;
-      for (let b = 0; b < S; b++) {
+      let valid = 0, over = 0, bank = 0, off = 0, over1 = 0, off1 = 0;     // (…1: with the other diagonal)
+      const most = S * S * OUT(S);
+      for (let b = 0; b < S && (over <= most || over1 <= most); b++) {
         const o = o0 + (j0 + b) * w + i0, fv = (b + 0.5) * inv;
         for (let a = 0; a < S; a++) {
           const vk = vd[o + a];
@@ -89,11 +105,14 @@ export function quadtree(win, I0, J0, PX, fine) {
           valid++;
           const fu = (a + 0.5) * inv;
           const e = (fu >= fv ? h00 + fu * (h10 - h00) + fv * (h11 - h10) : h00 + fv * (h01 - h00) + fu * (h11 - h01)) - d[o + a];
+          const f = (fu + fv <= 1 ? h00 + fu * (h10 - h00) + fv * (h01 - h00) : h11 + (1 - fu) * (h01 - h11) + (1 - fv) * (h10 - h11)) - d[o + a];
           if (e > tol || e < -tol) over++;
-          if (vk === BANK) { bank++; if (e > TOL_BANK || e < -TOL_BANK) off++; }
+          if (f > tol || f < -tol) over1++;
+          if (vk === BANK) { bank++; if (e > TOL_BANK || e < -TOL_BANK) off++; if (f > TOL_BANK || f < -TOL_BANK) off1++; }
         }
       }
-      whole = over <= Math.floor(valid * OUT(S)) && off <= Math.floor(bank * 0.12);
+      const lim = Math.floor(valid * OUT(S)), limB = Math.floor(bank * 0.12);
+      whole = (over <= lim && off <= limB) || (over1 <= lim && off1 <= limB);
     }
     if (whole) {
       const z = S / PXMIN, a0 = i0 / PXMIN, b0 = j0 / PXMIN;
@@ -114,9 +133,12 @@ export class Lattice {
     this.h = new Float32Array((n + 1) * (n + 1));       // node heights (world y)
     this.nrm = new Int8Array((n + 1) * (n + 1) * 3);    // smooth node normals × 127
     this.lv = new Uint8Array(n * n).fill(1);            // per lattice quad: side (in lattice quads) of the block it belongs to
-    this.q = 1;                                         // PXMIN-pixel units per lattice quad
-    this.eb = null;                                     // [north, east, south, west]: the neighbour's block sides along the border (PXMIN units, per unit)
-    this.ebn = null;                                    // … and the normals × 127 at every PXMIN unit of the four borders
+    this.dg = new Uint8Array(n * n);                    // … and that block's diagonal: 0 north-west → south-east, 1 north-east → south-west
+    this.turned = false;                                // is there any block with the second one?
+    if (rect.dg && rect.n === n) { this.dg.set(rect.dg); this.turned = rect.turned; }   // (a surface laid over another one: js/beds.js)
+    this.q = 1;                                         // units per lattice quad (PXMIN pixels, or 1 / FINE of that in a cell with finer blocks)
+    this.eb = null;                                     // [north, east, south, west]: the neighbour's block sides along the border (in units, per unit)
+    this.ebn = null;                                    // … and the normals × 127 at every unit of the four borders
     this.free = null;                                   // Uint8 per node: 1 where the caller may adjust the height (see buildLattice)
     this.blocks = n * n;                                // number of blocks
     this.ymin = 0; this.ymax = 0;
@@ -129,6 +151,7 @@ export class Lattice {
     if (i < 0) i = 0; else if (i >= n) i = n - 1;
     if (j < 0) j = 0; else if (j >= n) j = n - 1;
     const u = fx - i, v = fz - j, h = this.h, k = j * (n + 1) + i, h00 = h[k], h11 = h[k + n + 2];
+    if (this.dg[j * n + i]) return u + v <= 1 ? h00 + u * (h[k + 1] - h00) + v * (h[k + n + 1] - h00) : h11 + (1 - u) * (h[k + n + 1] - h11) + (1 - v) * (h[k + 1] - h11);
     return u >= v ? h00 + u * (h[k + 1] - h00) + v * (h11 - h[k + 1]) : h00 + v * (h[k + n + 1] - h00) + u * (h11 - h[k + n + 1]);
   }
   /**
@@ -142,7 +165,9 @@ export class Lattice {
     if (j < 0) j = 0; else if (j >= n) j = n - 1;
     const u = fx - i, v = fz - j, h = this.h, k = j * (n + 1) + i;
     let gx, gz;
-    if (u >= v) { gx = (h[k + 1] - h[k]) / this.sx; gz = (h[k + n + 2] - h[k + 1]) / this.sz; }
+    if (this.dg[j * n + i] ? u + v <= 1 : false) { gx = (h[k + 1] - h[k]) / this.sx; gz = (h[k + n + 1] - h[k]) / this.sz; }
+    else if (this.dg[j * n + i]) { gx = (h[k + n + 2] - h[k + n + 1]) / this.sx; gz = (h[k + n + 2] - h[k + 1]) / this.sz; }
+    else if (u >= v) { gx = (h[k + 1] - h[k]) / this.sx; gz = (h[k + n + 2] - h[k + 1]) / this.sz; }
     else { gx = (h[k + n + 2] - h[k + n + 1]) / this.sx; gz = (h[k + n + 1] - h[k]) / this.sz; }
     const l = 1 / Math.sqrt(gx * gx + gz * gz + 1);
     out.x = -gx * l; out.y = l; out.z = -gz * l; out.slope = Math.sqrt(gx * gx + gz * gz);
@@ -167,12 +192,12 @@ export class Lattice {
       if (bx < bx0) bx0 = bx; if (bx > bx1) bx1 = bx; if (bz < bz0) bz0 = bz; if (bz > bz1) bz1 = bz;
       const u0 = (ax - this.x0) * this.ix, v0 = (az - this.z0) * this.iz, u1 = (bx - this.x0) * this.ix, v1 = (bz - this.z0) * this.iz;
       if (u1 < -E || u1 > n + E || v1 < -E || v1 > n + E) outside = true; else take(this.heightAt(bx, bz));
-      // crossings with the three families of lattice lines: u = const, v = const, u − v = const
-      for (let f = 0; f < 3; f++) {
-        const p0 = f === 0 ? u0 : f === 1 ? v0 : u0 - v0, p1 = f === 0 ? u1 : f === 1 ? v1 : u1 - v1;
+      // crossings with the families of lattice lines: u = const, v = const, u − v = const, u + v = const
+      for (let f = 0; f < (this.turned ? 4 : 3); f++) {
+        const p0 = f === 0 ? u0 : f === 1 ? v0 : f === 2 ? u0 - v0 : u0 + v0, p1 = f === 0 ? u1 : f === 1 ? v1 : f === 2 ? u1 - v1 : u1 + v1;
         if (p0 === p1) continue;
         const lo2 = Math.min(p0, p1), hi2 = Math.max(p0, p1);
-        for (let c = Math.max(f === 2 ? -n : 0, Math.ceil(lo2)); c <= Math.min(n, Math.floor(hi2)); c++) {
+        for (let c = Math.max(f === 2 ? -n : 0, Math.ceil(lo2)); c <= Math.min(f === 3 ? 2 * n : n, Math.floor(hi2)); c++) {
           const t = (c - p0) / (p1 - p0), u = u0 + (u1 - u0) * t, v = v0 + (v1 - v0) * t;
           if (u < -E || u > n + E || v < -E || v > n + E) continue;
           take(this.heightAt(ax + (bx - ax) * t, az + (bz - az) * t));
@@ -210,11 +235,17 @@ export class Lattice {
  *               nodes and the normals are derived: it may change lat.h[k] wherever lat.free[k] === 1. A node on the
  *               border is free in both cells or in neither; the caller must make its adjustment a pure function of the
  *               node's position (lat.nodeX / nodeZ) and of data both cells see.
+ * @param divide optional (maps) => { own, eb } | null, asked first: the block division with some of the smallest blocks
+ *               divided further. maps: those of the cell and of its neighbours in the north, east, south and west; own and
+ *               eb like lat.lv and lat.eb below, but in units of PXMIN / FINE pixels (a generator may do as well).
  */
 export function buildLattice(...a) { return run(latticeSteps(...a)); }
 /** The same in small steps; adjust may be a generator. */
-export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust) {
-  const NB = PX / PXMIN, own = mapOf(gx, gy), I0 = gx * PX, J0 = gy * PX, vs = win.vscale === undefined ? 1 : win.vscale;
+export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust, divide) {
+  const maps = [mapOf(gx, gy), mapOf(gx, gy - 1), mapOf(gx + 1, gy), mapOf(gx, gy + 1), mapOf(gx - 1, gy)];
+  let more = divide ? divide(maps) : null;
+  if (more && more.next) more = yield* more;
+  const NB = PX / PXMIN * (more ? FINE : 1), own = more ? more.own : maps[0], I0 = gx * PX, J0 = gy * PX, vs = win.vscale === undefined ? 1 : win.vscale;
   let q = NB;
   for (let k = 0; k < own.length; k++) if (own[k] < q) q = own[k];
   const n = NB / q, N1 = n + 1, sp = PX / n;
@@ -222,9 +253,8 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust) {
   lat.q = q;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) lv[j * n + i] = own[j * q * NB + i * q] / q;
   // the neighbours' blocks along the four borders
-  const mN = mapOf(gx, gy - 1), mE = mapOf(gx + 1, gy), mS = mapOf(gx, gy + 1), mW = mapOf(gx - 1, gy);
-  const eb = lat.eb = [new Uint8Array(NB), new Uint8Array(NB), new Uint8Array(NB), new Uint8Array(NB)];
-  for (let p = 0; p < NB; p++) { eb[0][p] = mN[(NB - 1) * NB + p]; eb[1][p] = mE[p * NB]; eb[2][p] = mS[p]; eb[3][p] = mW[p * NB + NB - 1]; }
+  const eb = lat.eb = more ? more.eb : [new Uint8Array(NB), new Uint8Array(NB), new Uint8Array(NB), new Uint8Array(NB)];
+  if (!more) for (let p = 0; p < NB; p++) { eb[0][p] = maps[1][(NB - 1) * NB + p]; eb[1][p] = maps[2][p * NB]; eb[2][p] = maps[3][p]; eb[3][p] = maps[4][p * NB + NB - 1]; }
   // hanging nodes: the largest block edge that has the node in its interior (hz = its length, ha = where it starts, hd = 1: it runs north-south)
   const nn = N1 * N1, hz = new Uint8Array(nn), ha = new Uint8Array(nn), hd = new Uint8Array(nn), free = lat.free = new Uint8Array(nn);
   const mark = (i, j, dir, start, z) => { const k = j * N1 + i; if (z > hz[k]) { hz[k] = z; ha[k] = start; hd[k] = dir; } };
@@ -249,7 +279,7 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust) {
   }
   // independent nodes: block corners that hang on nothing
   h.fill(NaN);
-  const corner = (i, j) => { const k = j * N1 + i; if (hz[k] === 0 && h[k] !== h[k]) { h[k] = fround(nodeHeight(win, I0 + i * sp, J0 + j * sp, NODE_WINDOW) * vs); free[k] = 1; } };
+  const corner = (i, j) => { const k = j * N1 + i; if (hz[k] === 0 && h[k] !== h[k]) { h[k] = fround(nodeBetween(win, I0 + i * sp, J0 + j * sp, NODE_WINDOW) * vs); free[k] = 1; } };
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const z = lv[j * n + i];
     if ((i & (z - 1)) || (j & (z - 1))) continue;
@@ -271,34 +301,53 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust) {
     }
   }
   if (due()) yield;
-  // nodes inside a block: on its two triangles
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const z = lv[j * n + i];
-    if (z < 2 || (i & (z - 1)) || (j & (z - 1))) continue;
-    const k = j * N1 + i, h00 = h[k], h10 = h[k + z], h01 = h[k + z * N1], h11 = h[k + z * N1 + z];
-    for (let b = 1; b < z; b++) for (let a = 1; a < z; a++) {
-      const u = a / z, v = b / z;
-      h[k + b * N1 + a] = fround(u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01));
+  // the diagonal of every block, and the nodes inside it on its two triangles
+  const dg = lat.dg, W = win.w, o0 = (J0 - win.j0) * W + I0 - win.i0;
+  for (let j = 0; j < n; j++) {
+    if ((j & 15) === 0 && due()) yield;
+    for (let i = 0; i < n; i++) {
+      const z = lv[j * n + i];
+      if ((i & (z - 1)) || (j & (z - 1))) continue;
+      const k = j * N1 + i, h00 = h[k], h10 = h[k + z], h01 = h[k + z * N1], h11 = h[k + z * N1 + z], S = z * sp;
+      let t = 0;
+      if (Math.abs(h00 + h11 - h10 - h01) > 0.02) {
+        if (S <= PXMIN) t = diagonal(h00, h10, h01, h11);
+        else {                                       // the one that the pixels lie closer to
+          let e0 = 0, e1 = 0;
+          for (let b = 0; b < S; b++) for (let a = 0, c = o0 + (j * sp + b) * W + i * sp, v = (b + 0.5) / S; a < S; a++) {
+            const u = (a + 0.5) / S, y = win.data[c + a] * vs;
+            if (win.voids[c + a] === 1) continue;
+            const p = Math.abs((u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01)) - y), r = Math.abs((u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)) - y);
+            e0 += p < 2 ? p * p : 4; e1 += r < 2 ? r * r : 4;
+          }
+          if (e1 < e0 * 0.98) t = 1;
+        }
+      }
+      if (t) { lat.turned = true; for (let b = 0; b < z; b++) dg.fill(1, (j + b) * n + i, (j + b) * n + i + z); }
+      for (let b = 1; b < z; b++) for (let a = 1; a < z; a++) {
+        const u = a / z, v = b / z;
+        h[k + b * N1 + a] = fround(t ? (u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)) : u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01));
+      }
     }
   }
   if (due()) yield;
-  finishLattice(lat, win, I0, J0, PX);
+  finishLattice(lat, win, I0, J0, PX, NB);
   return lat;
 }
 /** Height of the r-th of q − 1 points between two nodes a and b of a block edge (the one expression every cell uses). */
 export function edgePoint(a, b, r, q) { return a + (b - a) * (r / q); }
 
 // normals (inside: central differences of the lattice; on the border: of the elevation data, the same for both cells) and range
-function finishLattice(lat, win, I0, J0, PX) {
-  const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, NB = PX / PXMIN, q = lat.q, vs = win.vscale === undefined ? 1 : win.vscale;
+function finishLattice(lat, win, I0, J0, PX, NB) {
+  const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, un = PX / NB, q = lat.q, vs = win.vscale === undefined ? 1 : win.vscale;
   let lo = Infinity, hi = -Infinity;
   for (let k = 0; k < h.length; k++) { const v = h[k]; if (v < lo) lo = v; if (v > hi) hi = v; }
   lat.ymin = lo; lat.ymax = hi;
   const ex = 2 * (lat.x1 - lat.x0) / PX, ez = 2 * (lat.z1 - lat.z0) / PX;          // border stencil: 2 pixels each way
   const ebn = lat.ebn = [new Int8Array((NB + 1) * 3), new Int8Array((NB + 1) * 3), new Int8Array((NB + 1) * 3), new Int8Array((NB + 1) * 3)];
   for (let e = 0; e < 4; e++) for (let p = 0; p <= NB; p++) {
-    const I = I0 + (e === 1 ? PX : e === 3 ? 0 : p * PXMIN), J = J0 + (e === 0 ? 0 : e === 2 ? PX : p * PXMIN);
-    const gx = (nodeHeight(win, I + 2, J, 1) - nodeHeight(win, I - 2, J, 1)) * vs / (2 * ex), gz = (nodeHeight(win, I, J + 2, 1) - nodeHeight(win, I, J - 2, 1)) * vs / (2 * ez);
+    const I = I0 + (e === 1 ? PX : e === 3 ? 0 : p * un), J = J0 + (e === 0 ? 0 : e === 2 ? PX : p * un);
+    const gx = (nodeBetween(win, I + 2, J, 1) - nodeBetween(win, I - 2, J, 1)) * vs / (2 * ex), gz = (nodeBetween(win, I, J + 2, 1) - nodeBetween(win, I, J - 2, 1)) * vs / (2 * ez);
     const l = 127 / Math.sqrt(gx * gx + gz * gz + 1), o = p * 3;
     ebn[e][o] = Math.round(-gx * l); ebn[e][o + 1] = Math.round(l); ebn[e][o + 2] = Math.round(-gz * l);
   }
@@ -320,7 +369,8 @@ function finishLattice(lat, win, I0, J0, PX) {
  * V holds the three corners as [x, z, y, nx, ny, nz] × 3 (world position, smooth normal × 127); K their node indices
  * (j · (n + 1) + i, or −1 for a point that only exists on a finer neighbour cell's lattice); quad = j · n + i of the
  * block's north-west lattice quad and half = 0 for the south-west triangle of the block (NW, SW, SE), 1 for the
- * north-east one (NW, SE, NE). A block triangle next to smaller blocks is split into a fan through their corners; the
+ * north-east one (NW, SE, NE); in a block split along its other diagonal 0 for the north-west (NE, NW, SW), 1 for the
+ * south-east one (SW, SE, NE). A block triangle next to smaller blocks is split into a fan through their corners; the
  * pieces are coplanar with the plain triangle, so heightAt() is unaffected and there is no T-junction.
  */
 export function forEachTriangle(lat, fn) {
@@ -331,7 +381,7 @@ export function forEachTriangle(lat, fn) {
   const dx = lat.x1 - lat.x0, dz = lat.z1 - lat.z0;
   const room = () => { if (m >= CK.length) { const c = new Float64Array(C.length * 2); c.set(C); C = c; const k = new Int32Array(CK.length * 2); k.set(CK); CK = k; } };
   const node = (i, j) => { room(); const k = j * N1 + i, o = m * 6; CK[m++] = k; C[o] = lat.nodeX(i); C[o + 1] = lat.nodeZ(j); C[o + 2] = h[k]; C[o + 3] = nr[k * 3]; C[o + 4] = nr[k * 3 + 1]; C[o + 5] = nr[k * 3 + 2]; };
-  // point at PXMIN unit p of border e, between the lattice nodes ka and kb of a block edge that is zz units long and starts at unit s0
+  // point at unit p of border e, between the lattice nodes ka and kb of a block edge that is zz units long and starts at unit s0
   const mid = (e, p, ka, kb, s0, zz) => {
     room();
     const o = m * 6, B = ebn[e], f = p / NBq;
@@ -340,7 +390,7 @@ export function forEachTriangle(lat, fn) {
     C[o + 2] = fround(edgePoint(h[ka], h[kb], p - s0, zz));
     C[o + 3] = B[p * 3]; C[o + 4] = B[p * 3 + 1]; C[o + 5] = B[p * 3 + 2];
   };
-  // offsets (lattice quads, or PXMIN units on a cell border: neg) of the points strictly inside one edge of block (i0, j0, z); count returned
+  // offsets (lattice quads, or units on a cell border: neg) of the points strictly inside one edge of block (i0, j0, z); count returned
   let onBorder = false;
   const inner = (e, i0, j0, z) => {
     let c = 0;
@@ -385,6 +435,23 @@ export function forEachTriangle(lat, fn) {
     const z = lv[j * n + i];
     if ((i & (z - 1)) || (j & (z - 1))) continue;
     const quad = j * n + i;
+    if (lat.dg[quad]) {
+      // the same with the other diagonal: north-west triangle NE, (north points going west), NW, (west points), SW …
+      m = 0;
+      node(i + z, j); chain(0, i, j, z, true); node(i, j);
+      let c = m - 1;
+      chain(3, i, j, z, false); node(i, j + z);
+      for (let a = 0; a < c - 1; a++) tri(m - 1, a, a + 1, quad, 0);
+      for (let a = c; a < m - 1; a++) tri(c - 1, a, a + 1, quad, 0);
+      // … and south-east triangle SW, (south points), SE, (east points going north), NE
+      m = 0;
+      node(i, j + z); chain(2, i, j, z, false); node(i + z, j + z);
+      c = m - 1;
+      chain(1, i, j, z, true); node(i + z, j);
+      for (let a = 0; a < c - 1; a++) tri(m - 1, a, a + 1, quad, 1);
+      for (let a = c; a < m - 1; a++) tri(c - 1, a, a + 1, quad, 1);
+      continue;
+    }
     // south-west triangle: chain NW, (west points), SW, (south points), SE
     m = 0;
     node(i, j); chain(3, i, j, z, false); node(i, j + z);
