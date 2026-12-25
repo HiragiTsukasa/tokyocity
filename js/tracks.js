@@ -31,6 +31,12 @@ const LONG = 60;              // the ground below a bridge counts from this far 
 const STEEP = 0.04;           // steepest gradient of a railway (cable cars excepted)
 const FLAT = 0.07;            // ground tilted this much across the line counts half
 const OFF = [2.6, 2, 1.6, 1.6];   // samples further than this from the gradient do not count (m, one fit after the other)
+const APART = 1;              // a track higher than this above a street passes over it (m; js/beds.js) …
+const ROOM = 4.1, ROOMP = 2.8;    // … and then has this much from the street to the top of its bed: 3.5 m of room and the slab. Over a path: 2.2 m
+const BANK = 2;               // a street higher than this above the ground on both sides of a bridge: that is the bank of the railway, not the street (m)
+const RAMP = 105;             // how far before and behind the street it may rise for that (m) …
+const LEVEL = 8;              // … and it is that high as far as this beyond the edge of the street (m)
+const HUMP = 0.1;             // steepest rise next to a level crossing (or below the bridge of a street), where the two are too close to each other
 const DP = 8;                 // spacing of the points of a profile (m)
 const JOIN = 3.6;             // an end of a track belongs to the track whose nearest sample is this close (m)
 const F = 8;                  // fields of a sample: x, z, direction (2), height, weight, kind, length it stands for
@@ -61,7 +67,7 @@ export class Tracks {
     const R = W._records(tile, gx, gy), h = W.hydro;
     let S = R.tracks;
     if (S !== undefined && (S === null || S.final || S.serial === h.serial)) return S;
-    const t0 = performance.now(), a = [], v = this._v, ends = [], next = [], prev = [], roads = R.roads;
+    const t0 = performance.now(), a = [], v = this._v, ends = [], next = [], prev = [], over = new Map(), roads = R.roads;
     let final = true, n = 0;
     for (const r of roads) {
       if (!isTrack(r)) continue;
@@ -82,11 +88,49 @@ export class Tracks {
         }
       }
       if (n > first) { next[n - 1] = -1; ends.push(first, p[0], p[1], n - 1, p[e], p[e + 1]); }
+      if (n > first && !cable) this._crossed(roads, r, a, first, n, over);
     }
-    S = n ? { n, gx, gy, a: Float64Array.from(a), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
+    for (const l of over.values()) for (const c of l) if (!c.final) final = false;
+    S = n ? { n, gx, gy, a: Float64Array.from(a), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), y3: new Float64Array(n), s3: new Int32Array(n).fill(-1), over, far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
     R.tracks = S;
     this.stats.cells++; this.stats.sampleMs += performance.now() - t0;
     return S;
+  }
+  // The streets and paths on the ground that cross track r of a cell, by the sample nearest to each (first … n − 1 of a):
+  // { x, z, y0, y: height of the street there and the highest around, m: how far along the track it reaches, room: what it needs up to the
+  // track, br: the map has a railway bridge there, final }
+  _crossed(roads, r, a, first, n, over) {
+    const p = r.pts, h = this.w.hydro, g = this._g || (this._g = new Float64Array(7));
+    for (const w of roads) {
+      if (w.tunnel || w.elev || w.bridge || w.cls === 'rail' || w.cls === 'transit' || w.sub === 'steps' || w.sub === 'platform' || w.sub === 'corridor' || w.sub === 'pier') continue;
+      if (w.x1 < r.x0 || w.x0 > r.x1 || w.z1 < r.z0 || w.z0 > r.z1) continue;
+      const q = w.pts, path = w.cls === 'path';
+      for (let i = 0; i + 3 < p.length; i += 2) for (let k = 0; k + 3 < q.length; k += 2) {
+        const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, cx = q[k], cz = q[k + 1], fx = q[k + 2] - cx, fz = q[k + 3] - cz, det = ex * fz - ez * fx, le = Math.sqrt(ex * ex + ez * ez), lf = Math.sqrt(fx * fx + fz * fz);
+        if (Math.abs(det) < 1e-6) continue;
+        const t = ((cx - ax) * fz - (cz - az) * fx) / det, u = ((cx - ax) * ez - (cz - az) * ex) / det;
+        if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+        const x = ax + ex * t, z = az + ez * t, tx = fx / lf, tz = fz / lf;
+        // (as World._streetBeds lays it: y0 there, y the highest of three places across the track)
+        for (let m = 0; m < 7; m++) g[m] = h.groundAt(x + tx * (m - 3) * 4, z + tz * (m - 3) * 4);
+        const y0 = path ? g[3] : (g[1] + g[2] + g[3] + g[4] + g[5]) / 5, y = path ? Math.max(g[2], y0, g[4]) : Math.max(y0, (g[0] + g[1] + g[2] + g[3] + g[4]) / 5, (g[2] + g[3] + g[4] + g[5] + g[6]) / 5);
+        // Is the ground lower on both sides? Then the data shows the bank that the bridge belongs to, not the street below it: the
+        // track lies at that height, and the two meet at one level as long as the street is not known
+        let br = !!r.bridge, l0 = Infinity, l1 = Infinity;
+        if (br) { for (let m = 16; m <= 64; m += 8) { l0 = Math.min(l0, h.groundAt(x - tx * m, z - tz * m)); l1 = Math.min(l1, h.groundAt(x + tx * m, z + tz * m)); } br = y - Math.max(l0, l1) < BANK; }
+        let j = first, d = Infinity;
+        for (let m = first; m < n; m++) { const e = (a[m * F] - x) ** 2 + (a[m * F + 1] - z) ** 2; if (e < d) { d = e; j = m; } }
+        let l = over.get(j);
+        if (!l) over.set(j, l = []);
+        l.push({ x, z, y, y0, m: (w.width / 2 + w.sidewalk) / Math.max(0.35, Math.abs(det) / le / lf) + LEVEL, room: path ? ROOMP : ROOM, br, final: h.finalAt(x, z) && (!r.bridge || (h.finalAt(x - tx * 64, z - tz * 64) && h.finalAt(x + tx * 64, z + tz * 64))) });
+      }
+    }
+  }
+  /** What crosses a track on the ground at (x, z) (see _crossed), or null. this.open as for level(). */
+  crossed(x, z) {
+    let b = 1, r = null;
+    for (const S of this._around(x, z, 2, [])) for (const l of S.over.values()) for (const c of l) { const e = Math.abs(c.x - x) + Math.abs(c.z - z); if (e < b) { b = e; r = c; } }
+    return r;
   }
   // the cells with samples within r of a place
   _around(x, z, r, out) {
@@ -258,6 +302,39 @@ export class Tracks {
     return y;
   }
 
+  // … and where the track passes over a street or a path as high as that needs: it rises before it and comes down behind it.
+  // It keeps its own height at a level crossing and below the bridge of another way.
+  _y3(S, i) {
+    const serial = this.w.hydro.serial;
+    if (S.s3[i] === FIN) return S.y3[i];
+    if (S.s3[i] === serial) { this.open = true; return S.y3[i]; }
+    const was = this.open, src = this._near(S, i);
+    this.open = false;
+    let y = this._y2(S, i);
+    if (y === y && src.length) {
+      let need = -Infinity, up = -Infinity, cap = Infinity;
+      for (let q = 0; q < src.length; q += 4) {
+        const c = src[q + 2], d = src[q + 3], v = c && c.br ? 0 : this._y2(src[q], src[q + 1]);
+        if (c && (c.br || v - c.y0 > APART)) { const h = c.y + c.room; if (d <= c.m) need = Math.max(need, h); else up = Math.max(up, h - STEEP * (d - c.m)); }
+        else cap = Math.min(cap, v + HUMP * Math.max(0, d - (c ? c.m : LEVEL)));
+      }
+      y = Math.max(y, need, Math.min(up, cap));
+    }
+    S.y3[i] = y; S.s3[i] = this.open ? serial : FIN;
+    this.open = this.open || was;
+    return y;
+  }
+  // what a sample has to do with there: [cell, sample, crossing (null: it lies below a bridge), distance, …], nothing where no way passes below
+  _near(S, i) {
+    const src = [];
+    if (S.a[i * F + 6] >= CABLE) return src;
+    const was = this.open, near = this._around(S.a[i * F], S.a[i * F + 1], RAMP, []);
+    this.open = was;
+    if (!near.some((T) => T.over.size)) return src;
+    this._walk(S, i, RAMP, (T, j, d) => { const l = T.over.get(j); if (l) for (const c of l) src.push(T, j, c, d); if (T.a[j * F + 6] === UNDER) src.push(T, j, null, d); return false; });
+    return src;
+  }
+
   // the elevation and the samples of a cell, in small steps
   * _cell(gx, gy) {
     const H = this.w.hydro, tx = Math.floor(gx / K), ty = Math.floor(gy / K), tw = H.at(tx, ty), was = this.open;
@@ -275,8 +352,18 @@ export class Tracks {
     this._links(S);
     this.open = was;
   }
-  // _y2(S, i) in small steps: the samples it rests on first
+  // _y3(S, i) in small steps: what it rests on first
   * _know(S, i) {
+    const now = this.w.hydro.serial, st = S.s3[i], was = this.open;
+    if (st === FIN || st === now) return;
+    yield* this._know2(S, i);
+    const src = this._near(S, i);
+    for (let q = 0; q < src.length; q += 4) if (!src[q + 2] || !src[q + 2].br) yield* this._know2(src[q], src[q + 1]);
+    this._y3(S, i);
+    this.open = was;
+  }
+  // _y2(S, i) in small steps: the samples it rests on first
+  * _know2(S, i) {
     const now = this.w.hydro.serial, st = S.s2[i], was = this.open, src = [];
     if (st === FIN || st === now) return;
     // (the walk comes to other cells: each has to have its connections first)
@@ -369,7 +456,7 @@ export class Tracks {
       if (c < 0.8 || (A[o + 6] >= CABLE) !== cable) return;
       const b = Math.abs(dz * tx - dx * tz - a * s / (1 + c));
       if (b > 7) return;
-      const y = this._y2(S, i);
+      const y = this._y3(S, i);
       if (y !== y) return;
       const k = a / R2, q = 1 - k * k;
       if (n * 4 + 4 > L.length) { const m = new Float64Array(L.length * 2); m.set(L); L = this._l = m; }

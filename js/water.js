@@ -69,7 +69,7 @@ const PATH = 7;               // class of a footway in the deck table (js/tilewo
 const MATE = 7 * WS;          // how far the deck of a footway may be moved to join that of the street beside it
 const APPROACH = 12;          // the last metres of a street before a bridge: the data may show the edge of a quay or a cutting there as a ramp …
 const MINFALL = 0.8;          // … if they fall this much below the line on which the street comes (m)
-const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; from a street to the top of a deck above it, of a street and of a railway
+const MINGAP = 1, HEADROOM = 2.2;   // a dry dip shallower than this is not bridged; from a street to the top of the deck of a street above it (of a railway: js/tracks.js)
 
 /** All the water of the world: one TileWater per decoded map tile. */
 export class Hydro {
@@ -1115,10 +1115,6 @@ class TileWater {
       if (!q) continue;
       if (!q.final) { fin[i] = 0; final = false; }
       if (q.y > h[i]) h[i] = g[i] = q.y;
-    }
-    if (rail) for (let q = 0; q < D[o + 12]; q++) {
-      const v = this.w.over[D[o + 11] + q];
-      for (let i = 0; i <= m; i++) if (Math.abs(s[i] - v) < 6 && h[i] - g[i] > 1.5 && h[i] - g[i] < ROOM) h[i] = g[i] + ROOM;
     }
     return (U[d] = { s, g, h, wet, fin, tie, final, serial });
   }
