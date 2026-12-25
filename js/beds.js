@@ -229,7 +229,7 @@ export function* trackBeds(cell, o) {
     const L = { pts: [], y: [], s: [], air: [], paved: null }, { n, x, z, y } = S;
     for (let j = 0; j < n; j++) {
       add(L, x[j], z[j], S.way[j] ? lat.heightAt(x[j], z[j]) : y[j], S.s[j], 0.005, 0.003);
-      if (j + 1 < n && S.way[j] && S.way[j + 1]) { const T = footLine(lat, x[j], z[j], x[j + 1], z[j + 1]); if (T) for (const t of T) if (t > 0.03 && t < 0.97) { const a = x[j] + (x[j + 1] - x[j]) * t, b = z[j] + (z[j + 1] - z[j]) * t; add(L, a, b, lat.heightAt(a, b), S.s[j] + (S.s[j + 1] - S.s[j]) * t, 0.005, 0.003); } }
+      if (j + 1 < n && S.way[j] && S.way[j + 1]) { const T = footLine(lat, x[j], z[j], x[j + 1], z[j + 1]); if (T) for (const t of T) if (t > 0.03 && t < 0.97) { const a = x[j] + (x[j + 1] - x[j]) * t, b = z[j] + (z[j + 1] - z[j]) * t, h = lat.heightAt(a, b); if (Math.abs(h - y[j] - (y[j + 1] - y[j]) * t) < 1 || S.r.rd.sub === 'tram') add(L, a, b, h, S.s[j] + (S.s[j + 1] - S.s[j]) * t, 0.005, 0.003); } }      // (the foot of a wall beside the crossing is none of it)
       if (S.air[j]) { const a = S.s[Math.max(0, j - 1)], b = S.s[Math.min(n - 1, j + 1)], m = L.air.length; if (m && L.air[m - 1] >= a) L.air[m - 1] = b; else L.air.push(a, b); }
     }
     L.paved = paved(S, wg);

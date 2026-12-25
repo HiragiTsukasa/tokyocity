@@ -1470,7 +1470,7 @@ export class World {
           if (p.of.in) { p.skip = true; continue; }
         }
         // the slab is as thick as the room above the ways that pass below and above the water allows
-        let th = Math.min(rail ? DECK_T_RAIL : path ? DECK_T_PATH : DECK_T, tw.clearance(rd.di) - HEAD - 0.1);
+        let th = rail ? Math.min(DECK_T_RAIL, tw.slab(rd.di)) : Math.min(path ? DECK_T_PATH : DECK_T, tw.clearance(rd.di) - HEAD - 0.1);
         for (let i = 0; i < p.over.length; i++) {
           if (!p.over[i]) continue;
           const x = (p.pts[i * 2] + p.pts[i * 2 + 2]) / 2, z = (p.pts[i * 2 + 1] + p.pts[i * 2 + 3]) / 2;
@@ -2116,7 +2116,7 @@ export class World {
           // a fence on a bridge does not stop who passes below, nor one on the ground who crosses above
           // (no height given: that of somebody who walks there)
           const Y = fs[i].y;
-          if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -2) continue; }
+          if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; }
           else if (y !== undefined && this._nDecks) {
             const t = fs[i].di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : -Infinity;
             if (Math.abs((t > -Infinity ? t : this.terrainY(cx, cz)) - y) > 2) continue;

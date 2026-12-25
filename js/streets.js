@@ -193,6 +193,22 @@ export class Streets {
     const u = s / DS, i = Math.min(W.y.length - 1, Math.floor(u)), a = this._station(W, i), t = u - i;
     return t > 0 && i + 1 < W.y.length ? a + (this._station(W, i + 1) - a) * t : a;
   }
+  /** Level of the street in whose footprint (its rim included) a place lies: of the one whose edge is furthest from it. NaN: of none. */
+  levelAt(x, z) {
+    let best = RIM, y = NaN;
+    for (const W of this.all) {
+      const v = W.rd, m = W.l + RIM;
+      if (x < v.x0 - m || x > v.x1 + m || z < v.z0 - m || z > v.z1 + m) continue;
+      for (let a = 0; a + 1 < W.n; a++) {
+        const ax = W.p[a * 2], az = W.p[a * 2 + 1], ex = W.p[a * 2 + 2] - ax, ez = W.p[a * 2 + 3] - az, L = W.cum[a + 1] - W.cum[a];
+        if (L < 1e-3) continue;
+        let t = ((x - ax) * ex + (z - az) * ez) / (L * L); t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const cr = (x - ax) * ez - (z - az) * ex, d = Math.hypot(x - ax - ex * t, z - az - ez * t) - (cr > 0 ? W.l : W.r);
+        if (d < best) { best = d; y = this.level(W, W.cum[a] + t * L); }
+      }
+    }
+    return y;
+  }
   _dive(W, s) { return Math.min(s + W.d0, W.len - s + W.d1); }
 
   // How far it is from the ends of the ways to the mouth of a tunnel, going straight on: d0 beyond the first point, d1 beyond the last

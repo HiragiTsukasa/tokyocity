@@ -21,7 +21,7 @@ import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=
 import { maskSteps, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=4';
 import { due } from './step.js?v=4';
 import { FACE, TAPER, deckAt, STILL, SEA, POOL } from './water.js?v=4';
-import { isTrack } from './tracks.js?v=4';
+import { isTrack, SLAB } from './tracks.js?v=4';
 import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=4';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures, buildRipples } from './textures.js?v=4';
 
@@ -1235,7 +1235,7 @@ function buildPaved(g, L, cell) {
   }
 }
 // One track on the ground at its own level (cell.tracks: js/beds.js), a body of ballast whose shoulders reach down into the ground
-const SHOULDER = 0.55, SLAB_T = 0.7, RAIL_LIP = 0.4;       // (RAIL_LIP: the edge of a railway bridge beside the ballast, where its fence stands)
+const SHOULDER = 0.55, RAIL_LIP = 0.4;       // (RAIL_LIP: the edge of a railway bridge beside the ballast, where its fence stands)
 function buildTrack(g, L, cell) {
   const hw = L.rd.width / 2;
   if (L.y.length < 2) return;
@@ -1243,8 +1243,8 @@ function buildTrack(g, L, cell) {
   if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast, as wide as a bridge (buildSpan)
     const n = ys.length, w = hw + RAIL_LIP;
     prep(L.pts, n, cell.ox, cell.oz);
-    ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB_T);
-    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * w, 0, 0, s, C.deckSide, ys, -SLAB_T, 0);
+    ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB);
+    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * w, 0, 0, s, C.deckSide, ys, -SLAB, 0);
     ribbon(g, n, hw, w, 0, C.deck, ys, 0);
     ribbon(g, n, -w, -hw, 0, C.deck, ys, 0);
     return;
