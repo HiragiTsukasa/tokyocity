@@ -137,6 +137,9 @@ where there is none, on the main thread. When both branches are merged:
   - test: `.github/dev-tools/cells/reopen.txt` (an `--eval` for shot.js) lets all opened tiles come again and compares them with cuts made in one go.
 
 
+Trial of the merge (wt-roofs at 01acbf4, nothing committed): git reports conflicts in 13 files, in most of them only because the query number was raised
+beside changed imports. With one number in base, ours and theirs (`sed` over the three versions of a file, then `git merge-file`) only js/plateau.js (7 places) and js/meshers.js (1 place) are left to settle by hand.
+
 ## 7. Decisions and measurements
 
 Decisions:
@@ -181,14 +184,22 @@ Trip 東京駅 → 渋谷, 1.5 Mbit/s, everything 4 × slower: 29.2 / 23.6 / 19.
 
 Walking (profile, ms per new cell, 銀座 600 m, not slowed): `World._tick` 301 → 10 (all frames of the walk; taking a cell over 3.6, its
 message 1.7, wrapping it 0.3). Props 80 ms per cell in steps of at most 4 ms, as before.
-Longest single stretch with the page 4 × slower, 渋谷 300 m, before → after: world 81 → 27, props 97 → 33, ui 36 → 43, traffic 50 → 32 ms;
-real models 91 → 77 ms, in other runs up to 117: uploading one photo (`initTexture`, 66–77 ms with the software GPU: the step above 50 ms that is
-left), and making the cuts of an opened tile again when it came in a sharper edition. The latter is now done in slices before the swap (`_preopen`).
-Longest step of it per tile, best of 6 rounds, not slowed, busy machine (`reopen_ms.sh`), before → after: 渋谷 14.6 → 7.9, 東京駅 9.2 → 4.5,
-上野 7.3 → 5.7, 新宿 2.1 → 2.3 ms; times 4 that is 58 → 32 ms at worst. This is a calculation: a run with the CPU slowed down was not repeated (load 15 to 24).
+Longest step with the page 4 × slower: three changes at the end brought it down.
+- What was opened below in a real model is opened in its sharper edition in slices before the swap (`_preopen`). Longest step per tile, best of 6, not slowed,
+  busy machine (`reopen_ms.sh`), before → after: 渋谷 14.6 → 7.9, 東京駅 9.2 → 4.5, 上野 7.3 → 5.7, 新宿 2.1 → 2.3 ms.
+- Photos of real models of 0.4 million pixels and more come from the worker in strips of about 0.26 million pixels and go to the graphics card one strip at a
+  time (`cutStrips` in js/plateauworker.js, `fillStrip` in js/plateau.js; WebGL 2 only, otherwise whole). `photosteps.js`, CPU 4 × slower, three runs each, alternating,
+  whole → strips: longest upload step 64 / 58 / 110 → 9 / 30 / 45 ms (one earlier pair on a busy machine: 31 → 49), median of the longest per tile 12–26 → 8–12 ms. Price: a
+  tile is shown later after it has arrived, median 0.5–0.9 → 1.1–1.6 s. The photos on the graphics card are bit for bit the same (13 photos, full size and reduced, `photocmp.sh`).
+- Putting tiles on screen and their upkeep take turns once a frame has used 4 ms (`update`, `_part`): before, the steps of both and of the requests added up.
+
+Walk of 300 m in 渋谷, CPU of the page 4 × slower, profile (`walkprof.js --cpu 4`, `longsteps.mjs`): longest stretch in one `update`, ms, published / new, last
+pair (load 11 to 16, the quietest): world 49 / 19, props 77 / 39, real models 66 / 40, ui 35 / 26: none of the new above 50. The machine was never quiet, and these are wall times:
+in the three other new runs with this frame order (load 15 to 24) real models had 2, 7 and 10 stretches above 50 (longest 61, 82, 144; published 9, 10 and 3, longest 149, 120, 108),
+among them garbage collections of 27 to 82 ms. So: the target holds on a quiet machine as far as measured, one pair, and drawing itself (software GPU) is not counted.
 
 Memory (`memproc.js`: heaps and arrays of page and workers after a garbage collection, 8 travels, iPhone profile, mean of the last
-four): 239 → 246 MB (+3 %), the page alone 157 → 104 MB; private memory of the renderer process 619 → 590 MB.
+four): 239 → 250 MB (+4 %), the page alone 157 → 108 MB; private memory of the renderer process 619 → 595 MB, of the graphics process 192 → 211 MB (+10 %).
 
 Same results: `same.mjs`, 16 places, 165 cells, 93.9 million values: identical (elevation facade of the main thread: ≤ 3e-7 m rounding).
 Fields that no longer travel, because nobody asked for them: `roads/tracks/walks.parts`, `roads.elevRel`, `areas.nrm`, `shores.P`, `shores.room`.
@@ -213,8 +224,11 @@ Done: everything in sections 1–7. Left: see the end of this list (kept current
 - [x] ramming 道玄坂: 11 / 1. The FAIL is in the published code as well: at the corner (−6308.77, 2632.6) of a real model the path cuts 6 to 14 cm through the drawn wall
   (seen in 1 of 1 repeated runs of the published code, the release gate had passed it once). 60,000 collision answers there and around: same checksum in both. Not repaired here
 - [x] `_openAgain` split (7c58060): 25 opened tiles in 上野 and 新宿 let come again: meshes identical to cuts made in one go (`reopen.txt`); with this code 16 of 16 boots without errors
-- [ ] step above 50 ms with a CPU 4 times slower: upload of one photo (software GPU; a phone's was not measured)
-- [ ] merge origin/main once the roofs release is published (section 6; at 20:24 UTC it was still 29bf321)
+- [x] third run (snapshot s22 = 426ada8): photos in strips, taking turns; see "Longest step" above. Checks on it: 16 of 16 boots at 8 places on phone and desktop without errors or
+  warnings; `t_behave.js` 16 / 0, `t_workers.js` 34 / 0, train 24 / 0, travel list 23 / 0, outages 89 / 0; 18 opened tiles in 上野 and 新宿 let come again: identical
+  (`reopen.txt`, wait 60 s: after 9 s there are no opened tiles yet and the test says nothing). Not repeated: street bot, crossings, `same.mjs` (only js/plateau.js and js/plateauworker.js changed)
+- [ ] nothing was tried on a real device, nor the walk at 4 × on a really quiet machine
+- [ ] merge origin/main once the roofs release is published (section 6; at 22:07 UTC it was still 29bf321)
 
 Not pushed since d3d49f6: struct-heights has pushed to the shared branch. It takes the local branch `wt-cell-worker`.
 

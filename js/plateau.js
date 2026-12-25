@@ -205,7 +205,7 @@ export class Plateau {
     this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _seat)
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
-    this._fading = []; this._ft = 0;   // tiles dissolving in
+    this._fading = []; this._ft = 0; this._waited = this._upkeepFirst = false;   // tiles dissolving in
   }
 
   async init() {
@@ -346,6 +346,7 @@ export class Plateau {
   update(px, pz) {
     if (!this.ready) return;
     this._px = px; this._pz = pz;
+    const tb = performance.now();
     if (this.enabled && this.worker) {
       const t = now(), moved = Math.abs(px - this._lx) + Math.abs(pz - this._lz), W = this.G.world, hold = !!(W && W.groundFirst && W.groundFirst());
       if (hold !== this._hold) { this._hold = hold; this._dirty = true; }       // (the ground of an arrival is downloaded first)
@@ -357,14 +358,21 @@ export class Plateau {
     if (this._fading.length) this._fade(Math.min(0.1, (t0 - this._ft) / 1000));
     this._ft = t0;
     this._reseat(t0);
-    this._apply(t0);
-    const t1 = performance.now();
-    // (a tile that has just been put on screen was enough for this frame; but never twice in a row)
-    this._rest = !this._rest && t1 - t0 > APPLY_MS && !this.G.noRender && !this.G.paused;
-    if (!this._rest) this._housekeeping(t1);
-    const t2 = performance.now(), S = this.stats;
-    if (t1 - t0 > S.msApplyMax) S.msApplyMax = t1 - t0;
-    if (t2 - t1 > S.msUpkeepMax) S.msUpkeepMax = t2 - t1;
+    // Putting tiles on screen and the upkeep take turns at going first. Once this frame has used APPLY_MS the other one waits for
+    // the next frame, and so does the first (but never twice in a row): the long steps of a slow phone do not add up in one frame.
+    const hurry = this.G.noRender || this.G.paused, late = () => !hurry && performance.now() - tb > APPLY_MS;
+    if (this._waited || !late()) {
+      const up = !hurry && this._upkeepFirst;
+      this._waited = false; this._upkeepFirst = !up;
+      this._part(up, t0);
+      if (!late()) this._part(!up, t0);
+    } else this._waited = true;
+  }
+  _part(upkeep, t0) {
+    const t = performance.now(), S = this.stats, k = upkeep ? 'msUpkeepMax' : 'msApplyMax';
+    if (upkeep) this._housekeeping(t); else this._apply(t0);
+    const ms = performance.now() - t;
+    if (ms > S[k]) S[k] = ms;
   }
 
   // Which tiles should be on screen, and with how many texture pixels each. Everything here follows from the player's
@@ -1880,7 +1888,7 @@ function fillStrip(r, tex) {
   if (u.row === undefined) { u.row = 0; r.initTexture(tex); tex.generateMipmaps = false; return true; }
   const b = u.strips.shift(), more = u.strips.length > 0;
   if (!more) { tex.generateMipmaps = true; u.strips = null; }
-  r.copyTextureToTexture({ x: 0, y: u.row }, { image: b }, tex);
+  try { r.copyTextureToTexture({ x: 0, y: u.row }, { image: b }, tex); } catch (e) { /* this strip stays dark; the tile must not hang on it */ }
   u.row += b.height; b.close();
   return more;
 }
