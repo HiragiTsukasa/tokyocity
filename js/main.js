@@ -25,7 +25,7 @@ const G = {
   ui: null, rail: null, places: null, save: null, plateau: null,
   time: 0, dt: 0, paused: true,
   focus: null,        // {x,z}: where the world should load while the player is being moved (teleport / train)
-  noRender: true,     // 3D rendering suspended (title screen, train ride)
+  noRender: true,     // 3D rendering suspended (title screen, map, train ride, dark screen of a trip)
 };
 window.__tw = G;
 
@@ -206,6 +206,7 @@ async function boot() {
   G.terrain = new Terrain();
   G.terrain.init();
   G.world = new World(G);
+  G.world.hurry = true;
   G.sky = new Sky(G);
   G.player = new Player(G);
   G.world.beforeSwap = () => G.player.hold();
@@ -299,7 +300,7 @@ async function boot() {
   if (tokyoSt && !hasParam) save.visitStation(tokyoSt.id);
 
   // render a few frames behind the title so the first visible frame is complete
-  G.noRender = false;
+  G.noRender = G.world.hurry = false;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   ui.beginPlay();
 
