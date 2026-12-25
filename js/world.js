@@ -239,7 +239,7 @@ export class World {
   _arrived(x, z, reach = Infinity) { return this._ready(x, z, Math.min(reach, this._viewRadius())); }
 
   whenReadyAt(x, z, reach) {
-    if (this._arrived(x, z, reach)) { this._addLinger(x, z); return Promise.resolve(); }
+    if (this._arrived(x, z, reach)) { if (reach === undefined) this._addLinger(x, z); return Promise.resolve(); }
     return new Promise((resolve, reject) => {
       this._waiters.push({ x, z, reach, resolve, reject });
       this._dirty = true;
@@ -2026,7 +2026,7 @@ export class World {
       const w = this._waiters[i];
       if (this._arrived(w.x, w.z, w.reach)) {
         this._waiters.splice(i, 1);
-        this._addLinger(w.x, w.z);
+        if (w.reach === undefined) this._addLinger(w.x, w.z);        // (after a first look at a place, the wait for the spot itself follows)
         w.resolve();
         continue;
       }
