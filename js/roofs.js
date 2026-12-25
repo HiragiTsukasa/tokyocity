@@ -193,6 +193,7 @@ function away(ways, k, x, z) {
  *        far (mode 3, set by itself: the second pass, with the columns as far as PORTAL_REACH beside the model),
  *        shelter (mode 1: a low shelter beside the track; its posts stand under its own roof, as far from the tracks as it reaches,
  *        also where a street of the map reaches under it: that is the platform of a tram stop, which the map does not know),
+ *        across (mode 2, set by itself: a portal across the way also under a roof that does not reach over it),
  *        low (mode 3, optional, (x, z) → true where a girder would be in the way of a train on the track there),
  *        block (optional, (x, z, own) → true where another building stands: no post goes there) }
  * → null (nothing to stand) or { mode, half, ux, uz (the direction of the rows), reach (m: how far a post stands beside its roof at most), posts: Float32Array [x, z]×n, under: Float32Array [x, z]×n
@@ -249,6 +250,7 @@ export function roofPlan(o) {
   }
   if (!any) return null;
   const out = o.far ? PORTAL_REACH : FAR_REACH;
+  let left = false, house = false;   // (mode 2: a slice was left without the posts of a portal; a house stands beside such a slice)
   let bare = 0, run = 0;   // slices of a storey that nothing carries: in a row up to here, the most of them in a row
   const L = u1 - u0, end = L > 2.4 ? 1.2 : L / 2, bays = Math.max(1, Math.round((L - 2 * end) / (o.shelter ? 4 : PITCH[mode]))), half = HALF[mode];
   const posts = [], under = [], beams = [], step = res * 0.5, ext = out + step, ns = Math.ceil((v1 - v0 + 2 * ext) / step) + 1, S = new Uint8Array(ns + 2);
@@ -334,6 +336,14 @@ export function roofPlan(o) {
           if (posts.length / 2 === first) { edge(lo, 1, j, 96); edge(hi, -1, e, 96); }
         }
         if (mode !== 3 && posts.length / 2 === first) { edge(lo, 1, j, 80, FAR_REACH); edge(hi, -1, e, 80, FAR_REACH); }   // a way under all of it: a portal across the way
+        if (mode === 2 && !o.across && posts.length / 2 > first) {   // … but only where the roof itself lies across the way: that of a pavement arcade does not reach over the street, and has no beams over it: it rests on the houses beside it
+          let v2 = Infinity, v3 = -Infinity;
+          for (let k = first; k < posts.length / 2; k++) { const v = (posts[k * 2] - w.x0) * vx + (posts[k * 2 + 1] - w.z0) * vz; if (v < v2) v2 = v; if (v > v3) v3 = v; }
+          if (Math.max(hi, v3) - Math.min(lo, v2) > wide * 2 + 1) {
+            posts.length = under.length = first * 2; left = true;
+            for (let k = Math.max(0, j - Math.ceil(2.5 / step)), m = Math.min(ns - 1, e + Math.ceil(2.5 / step)); k <= m; k++) if (S[k] & 64) house = true;
+          }
+        }
         if (mode === 3 && posts.length / 2 === first) {
           if (!o.far) none = true;
           else {   // the same for a storey: a column on either side of the way (or the part of the model that stands there) and a girder across; never one that only reaches out
@@ -392,6 +402,7 @@ export function roofPlan(o) {
     for (let r = 0; r < nz; r++) for (let q = 0; q < nx; q++) lab[(r + c) * W.nx + q + c] = o.lab[r * nx + q];
     return roofPlan({ ...o, w: W, lab, far: true });
   }
+  if (!posts.length && left && !house) return roofPlan({ ...o, across: true });   // (nothing at all beside it: then the portal after all, or it would hang in the air)
   if (!posts.length) return null;
   const lines = [];
   let reach = 0;   // how far a post stands from the place under the roof that it carries
