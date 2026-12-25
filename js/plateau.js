@@ -19,6 +19,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=4';
 import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=4';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=4';
+import { stamp, fill, rasterize, planOpening, planMargin, wallCuts, closings, clip, split } from './cutout.js?v=4';
 
 const VER = '?v=4';
 // Per quality preset (distances in metres: the world is at true scale):
@@ -73,7 +74,6 @@ const SETTLE_R = 80;                   // tiles this near an arrival point are w
 const COVER = 0.35;                    // a generated building is hidden when this share of its footprint is under real roofs
 const HS = CONFIG.HEIGHT_SCALE || 1;    // building heights are scaled by this (1 at true scale): height thresholds follow
 const OPEN_FRAME_H = 77 * HS;          // m: models at least this tall can count as open frames (lattice towers)
-const OPEN_PAD = 0.8;                  // m: reach of an opening beyond its own cells (the wall line at its mouth)
 const SOLID_IN = 1.1;                  // m: a point this far inside a footprint on all sides is inside the building
 const WALL_MIN_H = 2.2;                // real models lower than this (kerbs, planters) are no obstacle
 const BST = 12;                        // numbers per building in a tile's list (see js/plateauworker.js: bld)
@@ -95,20 +95,27 @@ const SEAT_PAD = 30;                   // m: new ground this near to a building 
 const DIP_STEP = 0.5;                  // m: a floor that comes to lie this much deeper under the ground, or less deep, is looked at again
 // Roofs over streets and tracks. PLATEAU models shopping-street arcades, platform sheds, pedestrian decks and station
 // buildings over the tracks as solid blocks from the ground up. Where such a model stands on a street or a railway
-// line of the map instead of on a building footprint, it is opened below: its lower vertices are raised to a clearance
-// height and nothing blocks there. A whole model is treated this way when it is a low roof over tracks or a long, low
-// roof along a street; of any other model up to CANOPY_MAX_H only the part over the carriageway or the tracks.
+// line of the map instead of on a building footprint, it is opened below. A low roof over tracks, or a long, low roof
+// along a street, is opened as a whole: its lower corners are raised to the clearance height, and nothing blocks there.
+// Of any other model up to CANOPY_MAX_H the part over the carriageway (with the pavements beside it) or the tracks is cut
+// away up to the clearance height, along a clean line, and closed again by a ceiling and walls (js/cutout.js): what
+// remains stands, and blocks, where it is drawn.
 // (real heights: an arcade roof up to 8.4 m, a platform shed up to 11.6 m, anything else up to 32 m)
 // A model that cuts a street off completely (its cells bar the carriageway from one edge to the other, at whatever
 // angle: a bridge between two buildings, a deck, a gate, a building the street passes through) is opened along that
-// street: LOD2 models are solid down to the ground and carry no underside. This is done where the map has a street
-// and no building, if the model is lower than CANOPY_CUT_H over the street (a tower there has more likely replaced a
-// street that the map still shows), and where the map itself draws a public street through a building, whatever the
-// height (see _passages). The way through is cut out of the walls (a gate CANOPY_CLEAR high, as wide as the street with its
-// sidewalks) and lined inside: the height of the real underside is not in the data.
-const CANOPY_ROAD_H = 8.4 * HS, CANOPY_SHED_H = 11.6 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_PART_M2 = 60;
+// street in the same way: LOD2 models are solid down to the ground and carry no underside. This is done where the map has
+// a street and no building, if the model is lower than CANOPY_CUT_H over the street (a tower there has more likely
+// replaced a street that the map still shows), and where the map itself draws a public street through a building,
+// whatever the height (see _passages). The height of the real underside is not in the data: the way through is
+// CANOPY_CLEAR high, or lower under a lower roof.
+const CANOPY_ROAD_H = 8.4 * HS, CANOPY_SHED_H = 11.6 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_LEAST = 2.4, CANOPY_PART_M2 = 60;
+const CANOPY_LONG = 6, CANOPY_LONG_W = 2.2;   // m: a street of at least twice this width that runs this far lengthwise under a model
 const CANOPY_CUT_H = 48 * HS, CANOPY_CUT_RUN = 2.25;   // (CANOPY_CUT_RUN: the end of a street reaching less than this into a model is no way through)
-const LINER_DEEP = 0.6;                // m: the lining of a way through a building begins this far under the lowest ground of the way
+const CANOPY_SIDE = 5;                 // m: a way takes in what belongs to the street this far beside its carriageway or the tracks
+const CUT_RES = 0.95, CUT_CELLS = 120000;   // cells of a way: at most this large (m), and at most so many over one model
+const LINER_DEEP = 0.6;                // m: the walls along a way through a building begin this far under the lowest ground of the way
+const STREET = 1, TRACKS = 2, CARRIAGE = 4, FOOTWAY = 8, TRACKBED = 16, HOUSE = 32, MAPPED = 64;   // what the map has in a cell (see _survey)
+const ALL = 65535;
 const LOADING = 1, PREPARING = 2, SHOWN = 3;
 const resolveQuery = (code) => '{area(code:' + JSON.stringify(code) + '){datasets(input:{includeTypes:["bldg"]}){items{url format ... on PlateauDatasetItem{lod texture}}}}}';
 const now = () => performance.now() / 1000;
@@ -168,7 +175,7 @@ export class Plateau {
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0;   // tiles dissolving in
-    this._anyOpen = false;             // some tile has had a model opened below (see openNear)
+    this._cellRev = 0;                 // counts the map cells that have come in (see _refreshWalls)
   }
 
   async init() {
@@ -189,9 +196,9 @@ export class Plateau {
     this._startWorker();
     if (G.world && !this._hooked) {
       this._hooked = true;
-      G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) this._wallDirty.add(t); this._groundChanged(cell); });
+      G.world.onCellBuilt((cell) => { this._cellRev++; this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) this._wallDirty.add(t); this._groundChanged(cell); });
       G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
-      if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z), (x, z) => this.openNear(x, z));
+      if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z));
     }
     // better elevation data under buildings that are shown: they are seated again (the ground itself is drawn anew by
     // js/world.js where it changes, which seats them as well)
@@ -262,7 +269,7 @@ export class Plateau {
   /** Re-read the render settings of the active quality preset (shadows, texture filtering). */
   applyQuality() {
     const shadow = !!(CONFIG.q && CONFIG.q.shadow);
-    for (const t of this.tiles.values()) for (const mesh of t.meshes) { mesh.castShadow = shadow; mesh.receiveShadow = shadow; }
+    for (const t of this.tiles.values()) { for (const mesh of t.meshes) { mesh.castShadow = shadow; mesh.receiveShadow = shadow; } if (t.liner) t.liner.receiveShadow = shadow; }
   }
   _aniso() { let m = 1; try { m = this.G.renderer.capabilities.getMaxAnisotropy(); } catch (e) { m = 1; } return Math.max(1, Math.min(this.q.aniso, m)); }
   /** Start over after a network problem: forget back-off times and abandon requests that are still hanging. */
@@ -532,7 +539,7 @@ export class Plateau {
     t.group = B.group; t.meshes = B.meshes; t.bids = B.bids; t.texs = B.texs; t.texMB = B.texMB; t.texPx = B.texPx; t.tris = m.stats.tris;
     t.bud = p.job.texBudget; t.sharp = p.job.sharp && B.texs.length > 0; t.textured = B.texs.length > 0; t.job = 0;
     t.bld = m.bld; t.segs = m.segs; t.segb = m.segb; t.skc = m.skc; t.hm = m.hm; t.hm.x1 = m.hm.x0 + m.hm.nx * m.hm.res; t.hm.z1 = m.hm.z0 + m.hm.nz * m.hm.res;
-    t.skirt = B.skirt; t.seat = null; t.undo = null; t.y0 = null; t.yg = null;
+    t.skirt = B.skirt; t.seat = null;
     // tall models whose roofs cover little of their outline (see _covers)
     t.tall = null;
     for (let o = 0, B = t.bld; o < B.length; o += BST) {
@@ -541,19 +548,12 @@ export class Plateau {
     if (t.cv && (t.cv.length !== t.bld.length / BST || (t.open && t.open.length !== t.hm.nx * t.hm.nz))) {
       // the tile came back from another edition with other buildings (never seen, but nothing below may rely on it): decide again
       for (let i = 0; i < t.cv.length; i++) if (t.cv[i] >= 2) S.canopies--;
-      t.cv = null; t.open = null; t.mouths = null;
+      t.cv = null; t.seen = null; t.open = null; t.foot = null; t.cut = null; t.wi = 0;
       this._wallDirty.add(t);
     }
     t.pre = p.pre;
     this._seat(t, true);   // the new meshes stand on the terrain (see _preseat)
-    if (t.cv) { // roofs over streets found before the rebuild
-      const d = t.hm.data, op = t.open;
-      if (op) for (let q = 0; q < op.length; q++) if (op[q]) d[q] &= 32767;
-      t.mouths = null;
-      for (let i = 0; i < t.cv.length; i++) if (t.cv[i] >= 2) this._raise(t, i);
-      this._line(t);
-      this._wallDirty.add(t);
-    }
+    if (t.cut) this._openAgain(t);   // roofs over streets found before the rebuild
     this.group.add(B.group);
     S.tris += t.tris; S.texMB += t.texMB; S.drawCalls += t.meshes.length; S.bytes += m.stats.bytes;
     if (m.stats.wallLuma) { const H = S.wallLuma || (S.wallLuma = new Array(16).fill(0)); for (let i = 0; i < 16; i++) H[i] += m.stats.wallLuma[i]; }
@@ -665,7 +665,7 @@ export class Plateau {
     const S = this.stats; S.tris -= t.tris; S.texMB -= t.texMB; S.drawCalls -= t.meshes.length;
     t.meshes = []; t.bids = []; t.texs = []; t.group = null; t.tris = 0; t.texMB = 0; t.texPx = 0;
     if (t.skirt) { S.skirts -= t.skirt.used; t.skirt = null; }
-    t.undo = null;
+    t.tix = null; t.stale = null;
   }
   _disposeTile(t) {
     if (t.job) this._cancel(t);
@@ -678,8 +678,8 @@ export class Plateau {
       this.stats.walls -= t.walls || 0; this.stats.disposed++;
       if (t.cv) for (let i = 0; i < t.cv.length; i++) if (t.cv[i] >= 2) this.stats.canopies--;
     }
-    t.state = 0; t.hm = null; t.bld = null; t.segs = null; t.segb = null; t.skc = null; t.cv = null; t.open = null; t.mouths = null;
-    t.seat = t.how = t.glo = t.dip = t.runLo = t.runHi = t.sd = t.ns = t.y0 = t.yg = t.wS = t.pre = null;
+    t.state = 0; t.hm = null; t.bld = null; t.segs = null; t.segb = null; t.skc = null; t.cv = null; t.seen = null; t.open = null; t.foot = null; t.cut = null; t.wW = null;
+    t.seat = t.how = t.glo = t.dip = t.runLo = t.runHi = t.sd = t.ns = t.wS = t.pre = null;
     this._seatDirty.delete(t);
     this.tiles.delete(t.key);
   }
@@ -716,12 +716,6 @@ export class Plateau {
       if (x < h.x0 || x >= h.x1 || z < h.z0 || z >= h.z1) continue;
       if (h.data[Math.floor((z - h.z0) / h.res) * h.nx + Math.floor((x - h.x0) / h.res)] & 32768) return true;
     }
-    return false;
-  }
-  /** True within a step of where a real model on screen has been opened below: its wall lines do not block there. */
-  openNear(x, z) {
-    if (!this._anyOpen) return false;
-    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (this.openAt(x + a * OPEN_PAD, z + b * OPEN_PAD)) return true;
     return false;
   }
   /** True where a real model on screen has been opened below (a roof over a street or over tracks: see CANOPY_*). */
@@ -814,10 +808,11 @@ export class Plateau {
     for (let i = 0; i < S.length; i++) {
       const t = S[i], h = t.hm;
       if (x < h.x0 - maxD || x > h.x1 + maxD || z < h.z0 - maxD || z > h.z1 + maxD) continue;
-      const B = t.bld, sg = t.segs, cv = t.cv, lx = x - t.ox, lz = z - t.oz;
+      const B = t.bld, cut = t.cut, lx = x - t.ox, lz = z - t.oz;
       for (let o = 0; o < B.length; o += BST) {
-        if (!B[o + 9] || (cv && cv[o / BST] === 2) || x < B[o] - maxD || x > B[o + 2] + maxD || z < B[o + 1] - maxD || z > B[o + 3] + maxD) continue;
-        for (let k = B[o + 8] * 4, e = k + B[o + 9] * 4; k < e; k += 4) {
+        if (!B[o + 9] || x < B[o] - maxD || x > B[o + 2] + maxD || z < B[o + 1] - maxD || z > B[o + 3] + maxD) continue;
+        const C = cut && cut.get(o / BST), sg = C ? C.lines : t.segs;   // (of a model that has been opened: what still stands)
+        for (let k = C ? 0 : B[o + 8] * 4, e = C ? C.nStand * 4 : k + B[o + 9] * 4; k < e; k += 4) {
           const ax = sg[k], az = sg[k + 1], dx = sg[k + 2] - ax, dz = sg[k + 3] - az, l2 = dx * dx + dz * dz;
           if (l2 < 0.04) continue;
           const l = Math.sqrt(l2), ex = dx / l, ez = dz / l;
@@ -1074,7 +1069,7 @@ export class Plateau {
     }
     t.sdNow = false; t.wS = null;
     if (until) S.reseats++;
-    const D = new Float32Array(nb), did = !first && t.undo ? new Uint8Array(nb) : null;
+    const D = new Float32Array(nb), did = !first && t.cut ? new Uint8Array(nb) : null;
     let moved = 0;
     for (let i = 0; i < nb; i++) {
       const y = ns[i];
@@ -1087,7 +1082,7 @@ export class Plateau {
       // or not: _survey, _refreshWalls) is judged by its height above the ground, and again when that changes
       const dip = t.glo[i] < Infinity ? Math.max(0, t.glo[i] - seat[i]) : 0;
       if (first) t.dip[i] = dip;
-      else if (Math.abs(dip - t.dip[i]) > DIP_STEP) { t.dip[i] = dip; if (t.cv && t.cv[i] === 1) t.cv[i] = 0; this._wallDirty.add(t); }
+      else if (Math.abs(dip - t.dip[i]) > DIP_STEP) { t.dip[i] = dip; if (t.cv && t.cv[i] < 2) { t.cv[i] = 0; t.seen[i] = 0; t.wi = 0; t.wRev = -1; } this._wallDirty.add(t); }
     }
     if (moved || first) {
       const sk = t.skirt;
@@ -1105,15 +1100,9 @@ export class Plateau {
       }
     }
     if (did) {   // what was opened below: again, from the ground as it is now (unless nothing has changed for it)
-      let lined = false;
-      for (const i of t.undo.keys()) {
-        if (!did[i] || !t.cv || t.cv[i] < 2) continue;
-        const whole = t.cv[i] === 2, g = this._openGround(t, i, whole);
-        if (D[i] === 0 && Math.abs(clearance(seat[i], B[i * BST + 4], whole, g.hi) - t.y0[i]) < 0.01 && Math.abs(g.lo - t.yg[i]) < 0.01) continue;
-        this._restore(t, i); this._raise(t, i); S.reopened++;
-        if (t.cv[i] === 4) lined = true;
-      }
-      if (lined) this._line(t);
+      let anew = false;
+      for (const [i, C] of t.cut) if (did[i] && (this._levels(t, i, C) || D[i] !== 0)) { if (C.plan) { this._cut(t, i, C); anew = true; } else this._raise(t, i, C); S.reopened++; }
+      if (anew) { this._compile(t); this._line(t); }
     }
     this._skirt(t);
     const ms = performance.now() - tA, kind = first ? 'msSeatFirst' : until ? 'msSeatSlice' : 'msSeatNow';
@@ -1132,7 +1121,7 @@ export class Plateau {
     if (!sk || !t.seat) return;
     const mesh = t.meshes[sk.k], geo = mesh.geometry, A = geo.attributes, P = A.position.array, N = A.normal.array, C = A.color.array, F = A.fuv.array;
     const B = t.bld, sg = t.segs, sb = t.segb, rl = t.runLo, rh = t.runHi, seat = t.seat, cv = t.cv, skc = t.skc, nb = seat.length, S = this.stats;
-    const PP = PLAIN_P || (PLAIN_P = facadeSpec().plain), h = t.hm, open = t.open;
+    const PP = PLAIN_P || (PLAIN_P = facadeSpec().plain);
     // the gap under a wall line: foot − lowest ground, with the allowance for folds (≤ 0: none)
     const gap = (i, k) => (rl[k] < Infinity ? seat[i] + sb[k] - rl[k] + SKIRT_FOLD * (rh[k] - rl[k]) : 0);
     let min = SKIRT_MIN, want = 0;
@@ -1163,24 +1152,11 @@ export class Plateau {
       if (bot < low) low = bot; if (top > high) high = top;
     };
     for (let i = 0; i < nb; i++) {
-      const c = cv ? cv[i] : 0, o = i * BST;
-      if (c === 2) continue;   // a roof: it has been lifted off the ground
-      for (let k = B[o + 8], e = k + B[o + 9]; k < e; k++) {
-        if (!(gap(i, k) > min)) continue;
-        const ax = sg[k * 4], az = sg[k * 4 + 1], bx = sg[k * 4 + 2], bz = sg[k * 4 + 3], top = seat[i] + sb[k], bot = rl[k] - SKIRT_FOLD * (rh[k] - rl[k]) - SKIRT_DEEP;
-        if (c < 3 || !open) { put(ax, az, bx, bz, top, bot, i, 0); continue; }
-        // a model that is opened below in places: only along what still stands
-        const ex = bx - ax, ez = bz - az, len = Math.sqrt(ex * ex + ez * ez), n = Math.max(1, Math.ceil(len / h.res));
-        for (let q = 0, from = -1; q <= n; q++) {
-          let on = q < n;
-          if (on) {
-            const cc = Math.floor((ax + ex * (q + 0.5) / n + t.ox - h.x0) / h.res), rr = Math.floor((az + ez * (q + 0.5) / n + t.oz - h.z0) / h.res);
-            for (let b = -1; b <= 1 && on; b++) for (let a = -1; a <= 1; a++) { const c2 = cc + a, r2 = rr + b; if (c2 >= 0 && r2 >= 0 && c2 < h.nx && r2 < h.nz && open[r2 * h.nx + c2]) { on = false; break; } }
-          }
-          if (on && from < 0) from = q;
-          else if (!on && from >= 0) { put(ax + ex * from / n, az + ez * from / n, ax + ex * q / n, az + ez * q / n, top, bot, i, len * from / n); from = -1; }
-        }
-      }
+      const o = i * BST, C = cv && cv[i] >= 2 ? t.cut.get(i) : null;
+      const wall = (k, ax, az, bx, bz, s0) => { if (gap(i, k) > min) put(ax, az, bx, bz, seat[i] + sb[k], rl[k] - SKIRT_FOLD * (rh[k] - rl[k]) - SKIRT_DEEP, i, s0); };
+      // (of a model that has been opened below: under what still stands)
+      if (C) for (let j = 0, L = C.lines; j < C.nStand; j++) wall(C.from[j * 2], L[j * 4], L[j * 4 + 1], L[j * 4 + 2], L[j * 4 + 3], C.from[j * 2 + 1]);
+      else for (let k = B[o + 8], e = k + B[o + 9]; k < e; k++) wall(k, sg[k * 4], sg[k * 4 + 1], sg[k * 4 + 2], sg[k * 4 + 3], 0);
     }
     const used = sk.cap - v / 6;
     S.skirtCut += left;
@@ -1234,10 +1210,11 @@ export class Plateau {
     const world = this.G.world;
     if (!world) return;
     // collision walls of the real models (first: a generated building hidden below must not leave a gap in the collision)
-    for (let k = 0; k < 2 && this._wallDirty.size && performance.now() - t0 < 3; k++) {
+    // (behind a loading screen there is more time)
+    const until = t0 + (this.G.paused || this.G.noRender ? 10 : 3);
+    while (this._wallDirty.size && performance.now() < until) {
       const t = this._wallDirty.values().next().value;
-      this._wallDirty.delete(t);
-      if (t.state === SHOWN) this._refreshWalls(t);
+      if (t.state !== SHOWN || !this._refreshWalls(t, until)) this._wallDirty.delete(t);
     }
     // generated buildings under a real model are hidden (and shown again when the model goes away)
     while (this._cellDirty.size && !this._wallDirty.size && performance.now() - t0 < 3) {
@@ -1300,7 +1277,7 @@ export class Plateau {
         if (this.heightAt(qx, qz) >= 0) { hit++; if (this.footAt(qx, qz)) foot++; else if (this.openAt(qx, qz)) open++; }
       }
     }
-    if (hit >= tot * COVER) return foot * 2 >= hit ? 2 : open * 2 >= hit ? 3 : 1;
+    if (hit >= tot * COVER) return foot * 2 >= hit ? 2 : (foot + open) * 2 >= hit ? 3 : 1;
     // an open structure (lattice tower, big frame): its model has hardly any roof, so the map's own version of it, or
     // of its parts, is found by lying within the outline of a tall real model instead
     const k = b.rad * 0.6;
@@ -1312,44 +1289,72 @@ export class Plateau {
   }
 
   // Collision for one tile: the ground-level wall lines of every real building in it (never a simplified stand-in).
-  // Models over streets and tracks are opened below first (see CANOPY_*).
-  _refreshWalls(t) {
-    const world = this.G.world, B = t.bld, n = B.length / BST, items = [];
-    if (!world.setWalls) return;
-    // per building: 0 = not decided (the map around it is still loading), 1 = building, 2 = roof over a street or over
-    // tracks (open below everywhere), 3 = open below where it crosses a carriageway or tracks, 4 = a building that a
-    // street passes through: the way through is cut out of its walls
-    if (!t.cv) t.cv = new Uint8Array(n);
-    const cv = t.cv;
-    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, ways = null, changed = false;
-    for (let i = 0; i < n; i++) {
-      const o = i * BST, cnt = B[o + 9];
-      if (B[o + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;   // (height above the ground: a floor can lie under it)
-      if (cv[i] === 0) {
-        if (!ways) ways = this._ways(t);
-        const was = t.open ? 1 : 0, c = this._survey(t, i, ways);
-        if (c >= 2) { cv[i] = c; this._raise(t, i); this.stats.canopies++; changed = true; }
-        else if (c === 1) cv[i] = 1;
-        else if (!was && t.open) changed = true;
+  // Models over streets and tracks are opened below first (see CANOPY_*); of those only what is still drawn blocks: the
+  // wall lines that stand, and the walls along the ways. A building is looked at when the map under it has come in, and
+  // again only when more of the map under it has (t.seen). Works until `until` (performance.now), at least on one
+  // building → true when some are left.
+  _refreshWalls(t, until) {
+    const world = this.G.world, B = t.bld, n = B.length / BST;
+    if (!world.setWalls) return false;
+    // per building: 0 = nothing to open as far as the map around it has come in, 1 = building, 2 = roof over a street or
+    // over tracks (open below everywhere), 3 = open below where it crosses a carriageway or tracks, 4 = a building that a
+    // street passes through
+    if (!t.cv) { t.cv = new Uint8Array(n); t.seen = new Uint16Array(n); t.wi = 0; t.wRev = -1; }
+    const cv = t.cv, seen = t.seen;
+    if (t.wRev !== this._cellRev) {
+      if (!t.wi) t.wScan = this._cellRev;
+      let looked = 0;
+      for (let i = t.wi; i < n; i++) {
+        if (seen[i] === ALL || B[i * BST + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;   // (height above the ground: a floor can lie under it)
+        const c = this._standing(t, i);
+        if (c <= seen[i]) continue;
+        if (looked++ && performance.now() > until) { t.wi = i; return true; }
+        if (!t.wW || t.wW.rev !== this._cellRev) { t.wW = this._ways(t); t.wW.rev = this._cellRev; }
+        seen[i] = c;
+        this._decide(t, i, t.wW, c === ALL);
       }
-      if (cv[i] === 2 || !cnt) continue;
-      items.push(B[o], B[o + 1], B[o + 2], B[o + 3], B[o + 8], cnt);
+      t.wi = 0; t.wW = null; t.wRev = t.wScan;
+      if (t.wRev !== this._cellRev) return true;   // (map cells have come in meanwhile)
+    }
+    if (t.wNew) { this._compile(t); this._markCells(t.hm); this._line(t); this._skirt(t); }
+    if (t.wNew || !t.mapRev) t.mapRev = (t.mapRev | 0) + 1;      // the footprint raster changed (the minimap draws it)
+    t.wNew = false;
+    let segs = t.segs, items = [], more = segs.length, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    if (t.cut) {   // the lines of the models that have been opened stand behind those of the tile
+      for (const C of t.cut.values()) more += C.lines.length;
+      segs = new Float32Array(more); segs.set(t.segs); more = t.segs.length;
+    }
+    for (let i = 0; i < n; i++) {
+      const o = i * BST, C = cv[i] >= 2 ? t.cut.get(i) : null;
+      let first = B[o + 8], cnt = B[o + 9];
+      if (C) { segs.set(C.lines, more); first = more / 4; cnt = C.lines.length / 4; more += C.lines.length; }
+      if (!cnt || B[o + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;
+      items.push(B[o], B[o + 1], B[o + 2], B[o + 3], first, cnt);
       if (B[o] < x0) x0 = B[o]; if (B[o + 1] < z0) z0 = B[o + 1]; if (B[o + 2] > x1) x1 = B[o + 2]; if (B[o + 3] > z1) z1 = B[o + 3];
     }
-    if (changed) { this._markCells(t.hm); this._line(t); this._skirt(t); }
-    if (changed || !t.mapRev) t.mapRev = (t.mapRev | 0) + 1;      // the footprint raster changed (the minimap draws it)
     this.stats.walls += items.length / 6 - (t.walls || 0); t.walls = items.length / 6;
-    world.setWalls('plateau:' + t.key, items.length ? { x0, z0, x1, z1, ox: t.ox, oz: t.oz, items: new Float64Array(items), segs: t.segs } : null);
+    world.setWalls('plateau:' + t.key, items.length ? { x0, z0, x1, z1, ox: t.ox, oz: t.oz, items: new Float64Array(items), segs } : null);
+    return false;
+  }
+  // how much of the map under building i of a tile has come in: ALL, or 1 + the number of places (its corners, and
+  // places between them if it is larger than a map cell) where it has
+  _standing(t, i) {
+    const world = this.G.world, B = t.bld, o = i * BST, nx = Math.ceil((B[o + 2] - B[o]) / 200) || 1, nz = Math.ceil((B[o + 3] - B[o + 1]) / 200) || 1;
+    let n = 0;
+    for (let r = 0; r <= nz; r++) for (let c = 0; c <= nx; c++) if (world.cellAt(B[o] + (B[o + 2] - B[o]) * c / nx, B[o + 1] + (B[o + 3] - B[o + 1]) * r / nz)) n++;
+    return n === (nx + 1) * (nz + 1) ? ALL : n + 1;
   }
   // streets, footways and open railway lines of the map around a tile (reach: how far around, 14 m unless given):
   // [ax, az, bx, bz, half width incl. sidewalks, kind (0 street, 1 tracks, 2 footway), half width of the carriageway / track]×n
   // .lines: the streets again as whole lines, [points, half width of the carriageway, half width incl. sidewalks,
   //         (stations, see _passages), a public street (not a service road or driveway)]×n
+  // .houses: the buildings of the map there
   _ways(t, reach) {
     const out = [], h = t.hm, pad = reach || 14;
-    out.lines = [];
+    out.lines = []; out.houses = [];
     for (const c of this.G.world.cells.values()) {
       if (!overlap(h, c, pad)) continue;
+      if (!reach) for (const b of c.buildings) if (b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
       for (const rd of c.roads) {
         if (rd.tunnel || rd.cls === 'motorway') continue;
         const path = rd.cls === 'path', rail = rd.cls === 'rail' || rd.cls === 'transit' ? 1 : path ? 2 : 0, p = rd.pts;   // 2 = footway
@@ -1366,76 +1371,209 @@ export class Plateau {
     }
     return out;
   }
-  // Decide what building i of a tile is (see _refreshWalls) and mark the cells of the height map where it is open below.
-  _survey(t, i, ways) {
-    const world = this.G.world, B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
-    const dip = t.dip ? t.dip[i] : 0, top = B[o + 4] - dip;   // top: the height of the model above the ground (the limits below are real heights above a street)
-    const mapped = !!(world.cellAt(bx0, bz0) && world.cellAt(bx1, bz0) && world.cellAt(bx0, bz1) && world.cellAt(bx1, bz1));
+  // Decides what building i of a tile is (see _refreshWalls) and opens it below where it has to be. mapped: the map under
+  // it has come in completely. A model that has been opened on part of the map is opened anew when more of it is there.
+  _decide(t, i, ways, mapped) {
+    const was = t.cut && t.cut.get(i);
+    if (was) this._close(t, i, was);
+    const C = this._survey(t, i, ways, mapped), c = t.cv[i] = C ? C.kind : mapped ? 1 : 0;
+    this.stats.canopies += (c >= 2 ? 1 : 0) - (was ? 1 : 0);
+    if (!C) return;
+    const h = t.hm, d = h.data;
+    if (!t.open) { t.open = new Uint8Array(d.length); t.foot = new Uint8Array(d.length); for (let q = 0; q < d.length; q++) t.foot[q] = d[q] >> 15; }
+    for (const q of C.cells) { t.open[q]++; d[q] &= 32767; }
+    (t.cut || (t.cut = new Map())).set(i, C);
+    this._levels(t, i, C);
+    if (C.plan) this._cut(t, i, C); else this._raise(t, i, C);
+    t.wNew = true;
+  }
+  // building i of a tile as it was before it was opened
+  _close(t, i, C) {
+    const d = t.hm.data;
+    for (const q of C.cells) if (!--t.open[q] && t.foot[q]) d[q] |= 32768;
+    if (C.lifts) this._lower(t, i, C);
+    if (C.res) for (const k of C.res.keys()) (t.stale || (t.stale = new Set())).add(k);
+    t.cut.delete(i); t.wNew = true;
+  }
+  // The meshes of a tile have been replaced: what was opened below in the old ones is opened in the new ones.
+  _openAgain(t) {
+    const d = t.hm.data;
+    for (let q = 0; q < d.length; q++) { t.foot[q] = d[q] >> 15; if (t.open[q]) d[q] &= 32767; }
+    for (const [i, C] of t.cut) { C.res = null; C.lifts = null; this._levels(t, i, C); if (C.plan) this._cut(t, i, C); else this._raise(t, i, C); }
+    this._compile(t); this._line(t);
+    this._wallDirty.add(t);
+  }
+  // What building i of a tile is, by what the map has under it: null = a building, or what has to be opened: { kind (see
+  // _refreshWalls), cells (of the height map, opened below), lim (its height, in the units of the height map), lines + nStand
+  // (its wall lines that still stand, then the walls along the ways: [ax, az, bx, bz]×n), and for a model that is cut (kind 3
+  // and 4) plan + w (see js/cutout.js), tris (the triangles it stands on), from ([wall line, metres along it] per line that
+  // stands), shut (the walls along the ways) }.
+  _survey(t, i, ways, mapped) {
+    const B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
+    const dip = t.dip ? t.dip[i] : 0, top = B[o + 4] - dip, low = top < CANOPY_MAX_H;   // top: the height of the model above the ground (the limits are real heights above a street)
     const near = [];   // the ways that pass this model at all
     for (let k = 0; k < ways.length; k += 7) {
       const hw = ways[k + 4];
       if (Math.max(ways[k], ways[k + 2]) < bx0 - hw || Math.min(ways[k], ways[k + 2]) > bx1 + hw || Math.max(ways[k + 1], ways[k + 3]) < bz0 - hw || Math.min(ways[k + 1], ways[k + 3]) > bz1 + hw) continue;
       near.push(k);
     }
-    if (!near.length || (top >= CANOPY_MAX_H && !mapped)) return mapped ? 1 : 0;
-    // which way runs over (x,z)? bit 0: a street incl. sidewalks, bit 1: tracks, bit 2: a carriageway proper, bit 3: a footway
-    const over = (x, z) => {
-      let f = 0;
-      for (let q = 0; q < near.length && f !== 15; q++) {
-        const k = near[q], ax = ways[k], az = ways[k + 1], ex = ways[k + 2] - ax, ez = ways[k + 3] - az, l2 = ex * ex + ez * ez, hw = ways[k + 4], tg = ways[k + 6];
-        let u = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
-        const dx = x - ax - ex * u, dz = z - az - ez * u, d2 = dx * dx + dz * dz;
-        if (d2 >= hw * hw) continue;
-        if (ways[k + 5] === 1) f |= 2; else if (ways[k + 5] === 2) f |= 8; else { f |= 1; if (d2 < tg * tg) f |= 4; }
+    if (!near.length) return null;
+    // what the map has over the cells of a window (dx, dz: from world coordinates to those of the window)
+    const map = (F, w, dx, dz) => {
+      for (const k of near) {
+        const ax = ways[k] + dx, az = ways[k + 1] + dz, ex = ways[k + 2] + dx, ez = ways[k + 3] + dz, kind = ways[k + 5];
+        stamp(F, w, ax, az, ex, ez, ways[k + 4], kind === 1 ? TRACKS : kind === 2 ? FOOTWAY : STREET);
+        if (kind === 0) stamp(F, w, ax, az, ex, ez, ways[k + 6], CARRIAGE);
+        else if (kind === 1) stamp(F, w, ax, az, ex, ez, ways[k + 4] - 0.8, TRACKBED);
       }
-      return f;
+      if (!mapped) for (const c of this.G.world.cells.values()) if (c.x1 > bx0 && c.x0 < bx1 && c.z1 > bz0 && c.z0 < bz1) fill(F, w, [[c.x0, c.z0, c.x1, c.z0, c.x1, c.z1, c.x0, c.z1]], dx, dz, MAPPED);
     };
-    // sample the model's own cells of the height map
-    const h = t.hm, d = h.data, c0 = Math.max(0, Math.floor((bx0 - h.x0) / h.res)), c1 = Math.min(h.nx - 1, Math.floor((bx1 - h.x0) / h.res));
-    const r0 = Math.max(0, Math.floor((bz0 - h.z0) / h.res)), r1 = Math.min(h.nz - 1, Math.floor((bz1 - h.z0) / h.res));
-    const st = Math.max(1, Math.ceil(Math.sqrt((c1 - c0 + 1) * (r1 - r0 + 1) / 220))), lim = Math.round((B[o + 4] + 0.3) * 10) + 1;
-    let ns = 0, nRoad = 0, nRail = 0, nMap = 0, nPart = 0, sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0;
-    if (top < CANOPY_MAX_H) for (let r = r0; r <= r1; r += st) for (let c = c0; c <= c1; c += st) {
-      const v = d[r * h.nx + c] & 32767;
-      if (!v || v > lim) continue;
-      const x = h.x0 + (c + 0.5) * h.res, z = h.z0 + (r + 0.5) * h.res, f = over(x, z), map = world.inFootprint(x, z, 0);
-      ns++; sx += x; sz += z; sxx += x * x; szz += z * z; sxz += x * z;
-      if (f & 2) nRail++; if (f & 9) nRoad++; if (map) nMap++;
-      if ((f & 2) || ((f & 4) && !map)) nPart++;
+    const houses = (F, w, dx, dz) => { for (const b of ways.houses) if (b.cx + b.rad > bx0 && b.cx - b.rad < bx1 && b.cz + b.rad > bz0 && b.cz - b.rad < bz1) fill(F, w, b.holes && b.holes.length ? [b.ring, ...b.holes] : [b.ring], dx, dz, HOUSE); };
+    // over the cells of the height map where the model is
+    const h = t.hm, d = h.data, res = h.res, c0 = Math.max(0, Math.floor((bx0 - h.x0) / res)), r0 = Math.max(0, Math.floor((bz0 - h.z0) / res));
+    const w = { x0: h.x0 + c0 * res, z0: h.z0 + r0 * res, res, nx: Math.min(h.nx - 1, Math.floor((bx1 - h.x0) / res)) - c0 + 1, nz: Math.min(h.nz - 1, Math.floor((bz1 - h.z0) / res)) - r0 + 1 }, N = w.nx * w.nz;
+    if (!(w.nx > 0 && w.nz > 0)) return null;
+    const lim = Math.round((B[o + 4] + 0.3) * 10) + 1, F = this._F && this._F.length >= N ? this._F.fill(0, 0, N) : (this._F = new Uint8Array(Math.max(N, 4096)));
+    map(F, w, 0, 0);
+    let all = 0, ns = 0, nRoad = 0, nRail = 0, nWay = 0;
+    for (let r = 0, q = 0; r < w.nz; r++) for (let c = 0, p = (r + r0) * h.nx + c0; c < w.nx; c++, p++, q++) {
+      const v = d[p] & 32767, f = F[q];
+      if (!v || v > lim) { F[q] = 0; continue; }
+      all++;
+      if (!mapped && !(f & MAPPED)) { F[q] = 0; continue; }
+      F[q] |= 128; ns++;   // (128: a cell of the model on the map)
+      if (f & TRACKS) nRail++; if (f & (STREET | FOOTWAY)) nRoad++; if (f & CARRIAGE) nWay++;
     }
-    if (ns < 6 && top < CANOPY_MAX_H) return mapped ? 1 : 0;
+    if (!nWay && !(low && ns >= 6 && (nRail || nRoad >= ns * 0.55))) return null;   // none of the rules below can apply
+    houses(F, w, 0, 0);
+    let nMap = 0, nPart = 0, sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0;
+    for (let r = 0, q = 0; r < w.nz; r++) for (let c = 0; c < w.nx; c++, q++) {
+      const f = F[q];
+      if (!(f & 128)) continue;
+      sx += c; sz += r; sxx += c * c; szz += r * r; sxz += c * r;
+      if (f & HOUSE) nMap++;
+      if ((f & TRACKS) || ((f & CARRIAGE) && !(f & HOUSE))) nPart++;
+    }
     let whole = false;
-    if (mapped && top < CANOPY_MAX_H) {
+    if (low && ns >= 6 && ns >= all * 0.5) {
       if (nRail >= ns * 0.25 && (top < CANOPY_SHED_H || nMap <= ns * 0.3)) whole = true;     // platform shed, roof or deck over the tracks
       else if (top < CANOPY_ROAD_H && ns >= 10 && nRoad >= ns * 0.55 && nMap <= ns * 0.3) {     // long and narrow along a street: an arcade
-        const mx = sx / ns, mz = sz / ns, a = sxx / ns - mx * mx, c = szz / ns - mz * mz, b = sxz / ns - mx * mz;   // principal axes of the samples
-        const m = (a + c) / 2, e = Math.sqrt(Math.max(0, (a - c) * (a - c) / 4 + b * b)), len = Math.sqrt(12 * Math.max(0, m + e)), wid = Math.sqrt(12 * Math.max(0.01, m - e));
+        const mx = sx / ns, mz = sz / ns, a = sxx / ns - mx * mx, c = szz / ns - mz * mz, b = sxz / ns - mx * mz;   // principal axes of the cells
+        const m = (a + c) / 2, e = Math.sqrt(Math.max(0, (a - c) * (a - c) / 4 + b * b)), len = Math.sqrt(12 * Math.max(0, m + e)) * res, wid = Math.sqrt(12 * Math.max(0.01, m - e)) * res;
         whole = len >= 10 && len >= wid * 2.5;
       }
     }
-    const pass = !whole && mapped ? this._passages(t, i, ways, lim) : null;   // the streets it cuts off (cells to open)
-    const part = top < CANOPY_MAX_H && nPart * st * st * h.res * h.res >= CANOPY_PART_M2;
-    if (!whole && !pass && !part) return mapped ? 1 : 0;
-    // t.open, per cell of the height map: 1 = opened below by the rules for roofs, 2 = on a way cut through a model
-    const open = t.open || (t.open = new Uint8Array(h.nx * h.nz));
-    this._anyOpen = true;
-    if (pass) for (let k = 0; k < pass.length; k++) { open[pass[k]] = 2; d[pass[k]] &= 32767; }
-    if (whole || part) for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-      const q = r * h.nx + c, v = d[q] & 32767;
-      if (!v || v > lim || open[q]) continue;
-      if (!whole) {
-        const x = h.x0 + (c + 0.5) * h.res, z = h.z0 + (r + 0.5) * h.res, f = over(x, z);
-        if (!((f & 2) && top < CANOPY_MAX_H) && !((f & 1) && world.cellAt(x, z) && !world.inFootprint(x, z, 0.3))) continue;   // (the street with its sidewalks)
-      }
-      open[q] = 1; d[q] &= 32767;
+    if (!whole && !nWay && !(low && nPart * res * res >= CANOPY_PART_M2)) return null;
+    // the model itself (the height map does not say whose roof it holds)
+    const tris = this._standsOn(t, i), dx = -t.ox, dz = -t.oz, cells = [];
+    if (whole) {
+      const own = new Uint8Array(N);
+      rasterize(own, { ...w, x0: w.x0 + dx, z0: w.z0 + dz }, tris, 1);
+      for (let r = 0, q = 0; r < w.nz; r++) for (let c = 0, p = (r + r0) * h.nx + c0; c < w.nx; c++, p++, q++) if (own[q] && (d[p] & 32767) <= lim) cells.push(p);
+      return { kind: 2, cells, lim, lines: new Float32Array(0), nStand: 0 };
     }
-    return whole ? 2 : !mapped ? 0 : part ? 3 : 4;
+    let m = Math.ceil(res / CUT_RES);
+    while (m > 1 && N * m * m > CUT_CELLS) m--;
+    const s = res / m, pad = planMargin(s), W = { x0: w.x0 + dx - pad * s, z0: w.z0 + dz - pad * s, res: s, nx: w.nx * m + 2 * pad, nz: w.nz * m + 2 * pad }, n = W.nx * W.nz;
+    const own = new Uint8Array(n), G = new Uint8Array(n), hit = new Uint8Array(n);
+    rasterize(own, W, tris, 1); map(G, W, dx, dz); houses(G, W, dx, dz);
+    let area = 0;
+    for (let q = 0; q < n; q++) {
+      const f = G[q];
+      if (!own[q] || (!mapped && !(f & MAPPED))) continue;
+      if (f & TRACKS) { hit[q] = f & TRACKBED ? 2 : 1; area++; }
+      else if ((f & STREET) && !(f & HOUSE)) { hit[q] = f & CARRIAGE ? 2 : 1; if (f & CARRIAGE) area++; }
+    }
+    const part = low && area * s * s >= CANOPY_PART_M2;
+    if (!part) hit.fill(0);
+    const at = (q) => { const c = q % W.nx, x = Math.floor((W.x0 - dx + (c + 0.5) * s - h.x0) / res), z = Math.floor((W.z0 - dz + ((q - c) / W.nx + 0.5) * s - h.z0) / res); return d[Math.min(h.nz - 1, z) * h.nx + Math.min(h.nx - 1, x)] & 32767; };
+    const pass = this._passages(t, i, ways, W, own, G, at);   // the streets it cuts off
+    if (pass) for (const q of pass) if (hit[q] < 2) hit[q] = G[q] & CARRIAGE ? 2 : 1;
+    const plan = part || pass ? planOpening(W, own, hit, CANOPY_SIDE) : null;
+    if (!plan) return null;
+    for (let r = 0; r < w.nz; r++) for (let c = 0, p = (r + r0) * h.nx + c0; c < w.nx; c++, p++) {
+      const v = d[p] & 32767;
+      if (v && v <= lim && plan.lab[(pad + r * m + (m >> 1)) * W.nx + pad + c * m + (m >> 1)] > 0) cells.push(p);
+    }
+    const C = { kind: part ? 3 : 4, cells, lim, lines: null, nStand: 0, plan, w: W, tris, from: null, shut: closings(W, plan, tris), cuts: new Map(), res: null, ceil: null, close: null };
+    this._stand(t, i, C);
+    return C;
   }
-  // The streets that building i of a tile cuts off: → the cells of the height map to open along them, or null.
+  // what still stands of the wall lines of building i after the ways have been cut through it, and the walls along the ways (C.lines)
+  _stand(t, i, C) {
+    const B = t.bld, sg = t.segs, out = [], from = [], walls = C.walls = new Map();
+    for (let k = B[i * BST + 8], e = k + B[i * BST + 9]; k < e; k++) {
+      const ax = sg[k * 4], az = sg[k * 4 + 1], dx = sg[k * 4 + 2] - ax, dz = sg[k * 4 + 3] - az, l = Math.sqrt(dx * dx + dz * dz);
+      if (l < 0.01) continue;
+      const nx = dz / l, nz = -dx / l, sa = az * nx - ax * nz;   // (the outside of a wall line lies on the side (bz − az, ax − bx))
+      let s = 0;
+      const put = (a, b) => { if (b - a < 0.1) return; out.push(ax + dx / l * a, az + dz / l * a, ax + dx / l * b, az + dz / l * b); from.push(k, a); };
+      const w = { nx, nz, p: ax * nx + az * nz, s0: sa, s1: sa + l, cuts: this._cutsOf(C, nx, nz, ax * nx + az * nz) }, dir = Math.round(Math.atan2(nz, nx) * 20);
+      if (walls.has(dir)) walls.get(dir).push(w); else walls.set(dir, [w]);
+      for (const c of w.cuts) { if (c[1] - sa <= s) continue; if (c[0] - sa >= l) break; put(s, Math.min(l, c[0] - sa)); s = c[1] - sa; }
+      put(s, l);
+    }
+    C.nStand = out.length / 4; C.from = from;
+    for (let j = 0; j < C.shut.length; j += 5) out.push(C.shut[j], C.shut[j + 1], C.shut[j + 2], C.shut[j + 3]);
+    C.lines = new Float32Array(out);
+  }
+  // the stretches cut out of a wall of a model (see wallCuts in js/cutout.js)
+  _cutsOf(C, nx, nz, p) {
+    const key = (Math.round(Math.atan2(nz, nx) * 60) + 200) * 100000 + Math.round(p * 8);
+    let c = C.cuts.get(key);
+    if (!c) C.cuts.set(key, c = wallCuts(C.w, C.plan, nx, nz, p));
+    return c;
+  }
+  // The wall line that a drawn wall through (x, z), facing (nx, nz), belongs to: one line can stand for several faces that are
+  // not quite in one plane, and they have to be cut where the line is.
+  _wallAt(C, nx, nz, x, z) {
+    const dir = Math.round(Math.atan2(nz, nx) * 20);
+    let best = null, bd = 0.4;
+    for (let e = -1; e < 2; e++) {
+      const L = C.walls.get(dir + e > 63 ? dir + e - 126 : dir + e < -63 ? dir + e + 126 : dir + e);
+      if (L) for (const w of L) {
+        const d = Math.abs(x * w.nx + z * w.nz - w.p), s = z * w.nx - x * w.nz;
+        if (d < bd && s > w.s0 - 0.3 && s < w.s1 + 0.3 && w.nx * nx + w.nz * nz > 0.996) { bd = d; best = w; }
+      }
+    }
+    return best;
+  }
+  // The triangles of mesh k of a tile by building, as they came: list[off[i] … off[i + 1]] = numbers of the triangles of
+  // building i; I: the indices (null: three vertices each, in order), bid: the building of every vertex.
+  _tris(t, k) {
+    const T = t.tix || (t.tix = []);
+    if (T[k]) return T[k];
+    const bid = t.bids[k], g = t.meshes[k].geometry, I = g.index ? g.index.array : null, n = (I ? I.length : bid.length) / 3, nb = t.bld.length / BST, off = new Uint32Array(nb + 2);
+    for (let f = 0; f < n; f++) { const b = bid[I ? I[f * 3] : f * 3]; if (b < nb) off[b + 2]++; }
+    for (let b = 2; b < off.length; b++) off[b] += off[b - 1];
+    const list = new Uint32Array(off[nb + 1]);
+    for (let f = 0; f < n; f++) { const b = bid[I ? I[f * 3] : f * 3]; if (b < nb) list[off[b + 1]++] = f; }
+    return (T[k] = { off, list, I, bid });
+  }
+  // The triangles building i stands on, seen from above (tile coordinates, [ax, az, bx, bz, cx, cz]×n): its ground faces
+  // (also those that end over the ground, but lower than one can walk under), or its roofs where a model has none.
+  _standsOn(t, i) {
+    const seat = t.seat ? t.seat[i] : 0, down = [], up = [];
+    let aDown = 0, aUp = 0;
+    for (let k = 0; k < t.meshes.length; k++) {
+      const X = this._tris(t, k), P = t.meshes[k].geometry.attributes.position.array;
+      for (let u = X.off[i]; u < X.off[i + 1]; u++) {
+        const f = X.list[u] * 3, a = (X.I ? X.I[f] : f) * 3, b = (X.I ? X.I[f + 1] : f + 1) * 3, c = (X.I ? X.I[f + 2] : f + 2) * 3;
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, s = Math.sqrt(nx * nx + ny * ny + nz * nz) * 0.5;
+        if (ny > s) { up.push(P[a], P[a + 2], P[b], P[b + 2], P[c], P[c + 2]); aUp += ny; }
+        else if (ny < -s && Math.min(P[a + 1], P[b + 1], P[c + 1]) - seat < CANOPY_LEAST && Math.max(P[a + 1], P[b + 1], P[c + 1]) - seat < CANOPY_CLEAR) { down.push(P[a], P[a + 2], P[b], P[b + 2], P[c], P[c + 2]); aDown -= ny; }
+      }
+    }
+    return new Float64Array(aDown > aUp * 0.5 ? down : up);
+  }
+  // The streets that building i of a tile cuts off: → the cells to open along them, or null. w: a window over the model
+  // (tile coordinates, see js/cutout.js), own: its cells there, G: what the map has in them, at(cell): height of the model.
   // The carriageway of every street near the model is sampled as a grid (every 0.5 m along it, at most 0.75 m apart
   // across). The street is cut off where cells of the model link its two edges without a gap. Of the stretch where
   // it is crossed most directly (not a strip of the model that merely runs along one edge), the part is a way through
-  //  - where the map has no building and the model is lower than CANOPY_CUT_H over the street, and
+  //  - where the model is lower than CANOPY_CUT_H over the street and the map has no building there (for a public street:
+  //    whatever the map has there, a footprint that is a little off must not close it), and
   //  - where the map itself has a building over the street and the street is a public one: the map draws it through
   //    the building.
   // A service road or driveway counts only in the first case and only under a model that is lower than CANOPY_CUT_H
@@ -1443,19 +1581,19 @@ export class Plateau {
   // does not tell apart from a road on the ground. The mere end of a street reaching less than CANOPY_CUT_RUN into
   // the model is no way through.
   // Opened are the cells of the model along that part of the street, sidewalks included, that hang together with it.
-  _passages(t, i, ways, lim) {
-    const world = this.G.world, B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
-    const h = t.hm, d = h.data, nx = h.nx, nz = h.nz, res = h.res, STEP = 0.5, dip = t.dip ? t.dip[i] : 0, lowModel = B[o + 4] - dip < CANOPY_CUT_H;
+  // A model that leaves an edge of the street free does not cut it off, but where the middle of a street of two lanes
+  // or more runs lengthwise under it (CANOPY_LONG), and the map has a building there too, the street runs under the
+  // building: an elevated station over an avenue. It is opened along the street in the same way.
+  _passages(t, i, ways, w, own, G, at) {
+    const B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
+    const x0 = w.x0 + t.ox, z0 = w.z0 + t.oz, nx = w.nx, nz = w.nz, res = w.res, STEP = 0.5, dip = t.dip ? t.dip[i] : 0, lowModel = B[o + 4] - dip < CANOPY_CUT_H;
     const cell = (x, z) => {   // the cell of the model under (x,z), or -1
-      if (x < bx0 || x > bx1 || z < bz0 || z > bz1) return -1;
-      const c = Math.floor((x - h.x0) / res), r = Math.floor((z - h.z0) / res);
-      if (c < 0 || r < 0 || c >= nx || r >= nz) return -1;
-      const v = d[r * nx + c] & 32767;
-      return v > 0 && v <= lim ? r * nx + c : -1;
+      const c = Math.floor((x - x0) / res), r = Math.floor((z - z0) / res);
+      return c >= 0 && r >= 0 && c < nx && r < nz && own[r * nx + c] ? r * nx + c : -1;
     };
     let out = null;
-    for (let w = 0; w < ways.lines.length; w++) {
-      const L = ways.lines[w], p = L[0], tg = L[1], hw = L[2], street = L[4];
+    for (const L of ways.lines) {
+      const p = L[0], tg = L[1], hw = L[2], street = L[4];
       let hit = false;
       for (let k = 0; k + 3 < p.length && !hit; k += 2) hit = Math.max(p[k], p[k + 2]) >= bx0 - tg && Math.min(p[k], p[k + 2]) <= bx1 + tg && Math.max(p[k + 1], p[k + 3]) >= bz0 - tg && Math.min(p[k + 1], p[k + 3]) <= bz1 + tg;
       if (!hit) continue;
@@ -1480,30 +1618,71 @@ export class Plateau {
       aLo = Math.max(0, aLo - 1); aHi = Math.min(nAll - 1, aHi + 1);
       const ns = aHi - aLo + 1, S = ST.subarray(aLo * 4, (aHi + 1) * 4);
       const nl = Math.max(5, 2 * Math.ceil(tg / 0.75) + 1), dl = 2 * tg / (nl - 1);
-      const G = new Int32Array(ns * nl).fill(-1);   // the cell of the model under every sample
+      const M = new Int32Array(ns * nl).fill(-1);   // the cell of the model under every sample
       let any = false;
       for (let a = 0; a < ns; a++) {
         const x = S[a * 4], z = S[a * 4 + 1];
         if (x < bx0 - tg || x > bx1 + tg || z < bz0 - tg || z > bz1 + tg) continue;
-        for (let l = 0; l < nl; l++) { const f = -tg + l * dl, q = cell(x - S[a * 4 + 3] * f, z + S[a * 4 + 2] * f); if (q >= 0) { G[a * nl + l] = q; any = true; } }
+        for (let l = 0; l < nl; l++) { const f = -tg + l * dl, q = cell(x - S[a * 4 + 3] * f, z + S[a * 4 + 2] * f); if (q >= 0) { M[a * nl + l] = q; any = true; } }
       }
       if (!any) continue;
       // steps from either edge of the carriageway through covered samples (8 neighbours)
       const flood = (l0) => {
         const D = new Int32Array(ns * nl).fill(-1), Q = [];
-        for (let a = 0; a < ns; a++) if (G[a * nl + l0] >= 0) { D[a * nl + l0] = 0; Q.push(a * nl + l0); }
+        for (let a = 0; a < ns; a++) if (M[a * nl + l0] >= 0) { D[a * nl + l0] = 0; Q.push(a * nl + l0); }
         for (let u = 0; u < Q.length; u++) {
           const k = Q[u], a = (k / nl) | 0, l = k - a * nl;
           for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) {
             const a2 = a + da, l2 = l + db;
             if (a2 < 0 || l2 < 0 || a2 >= ns || l2 >= nl) continue;
             const k2 = a2 * nl + l2;
-            if (D[k2] >= 0 || G[k2] < 0) continue;
+            if (D[k2] >= 0 || M[k2] < 0) continue;
             D[k2] = D[k] + 1; Q.push(k2);
           }
         }
         return D;
       };
+      const along = (x, z, s1, s2) => {   // is (x,z) within hw of the line, on the stretch s1..s2 of it?
+        let bd = hw * hw, bs = NaN, s = 0;
+        for (let k = 0; k + 3 < p.length; k += 2) {
+          const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], l2 = ex * ex + ez * ez;
+          if (l2 < 1e-12) continue;
+          const len = Math.sqrt(l2);
+          let u = ((x - p[k]) * ex + (z - p[k + 1]) * ez) / l2; u = u < 0 ? 0 : u > 1 ? 1 : u;
+          const dx = x - p[k] - ex * u, dz = z - p[k + 1] - ez * u, d2 = dx * dx + dz * dz;
+          if (d2 < bd) { bd = d2; bs = s + u * len; }
+          s += len;
+        }
+        return bs >= s1 && bs <= s2;
+      };
+      // opens the cells of the model along the stations b1..b2 of the street that hang together with some samples there
+      const open = (from, b1, b2) => {
+        const s1 = (aLo + b1 - 1.5) * STEP, s2 = (aLo + b2 + 1.5) * STEP, Q = [], seen = new Set();
+        for (let u = 0; u < from.length; u++) { const k = from[u], a = (k / nl) | 0; if (a >= b1 && a <= b2 && !seen.has(M[k])) { seen.add(M[k]); Q.push(M[k]); } }
+        for (let u = 0; u < Q.length; u++) {
+          const q = Q[u], r = (q / nx) | 0, c = q - r * nx;
+          for (let e = 0; e < 4; e++) {
+            const c2 = c + (e === 0 ? 1 : e === 1 ? -1 : 0), r2b = r + (e === 2 ? 1 : e === 3 ? -1 : 0);
+            if (c2 < 0 || r2b < 0 || c2 >= nx || r2b >= nz) continue;
+            const q2 = r2b * nx + c2;
+            if (seen.has(q2) || !own[q2] || !along(x0 + (c2 + 0.5) * res, z0 + (r2b + 0.5) * res, s1, s2)) continue;
+            seen.add(q2); Q.push(q2);
+          }
+        }
+        if (!out) out = [];
+        for (let u = 0; u < Q.length; u++) out.push(Q[u]);
+      };
+      // a street with two lanes or more whose middle runs lengthwise under the model, and under a building of the map
+      if (street && tg >= CANOPY_LONG_W) {
+        const mid = nl >> 1;
+        for (let a = 0, b1 = -1; a <= ns; a++) {
+          const q = a < ns ? M[a * nl + mid] : -1, in1 = q >= 0 && (G[q] & HOUSE) > 0;
+          if (in1 && b1 < 0) b1 = a;
+          if (in1 || b1 < 0) continue;
+          if ((a - b1) * STEP >= CANOPY_LONG) { const from = []; for (let u = b1; u < a; u++) from.push(u * nl + mid); open(from, b1, a - 1); }
+          b1 = -1;
+        }
+      }
       const DL = flood(0), DR = flood(nl - 1), done = new Uint8Array(ns);
       for (let a0 = 0; a0 < ns; a0++) {
         if (done[a0] || DL[a0 * nl + nl - 1] < 0) continue;
@@ -1518,7 +1697,7 @@ export class Plateau {
             const a2 = a + da, l2 = l + db;
             if (a2 < 0 || l2 < 0 || a2 >= ns || l2 >= nl) continue;
             const k2 = a2 * nl + l2;
-            if (inC[k2] || G[k2] < 0) continue;
+            if (inC[k2] || M[k2] < 0) continue;
             inC[k2] = 1; comp.push(k2);
           }
         }
@@ -1538,13 +1717,11 @@ export class Plateau {
         // 1: no building on the map and the model is low there, 2: the map draws this public street through a building
         const kind = new Uint8Array(a2 - a1 + 1);
         for (const [a, e] of per) {
-          const hs = e.map((k) => d[G[k]] & 32767).sort((x, y) => x - y);
-          let nm = 0, nc = 0;
-          for (let u = 0, every = Math.max(1, Math.round(e.length / 5)); u < e.length; u += every) {
-            const f = -tg + (e[u] - a * nl) * dl;
-            nc++; if (world.inFootprint(S[a * 4] - S[a * 4 + 3] * f, S[a * 4 + 1] + S[a * 4 + 2] * f, 0)) nm++;
-          }
-          kind[a - a1] = nm >= nc * 0.66 ? (street ? 2 : 0) : nm <= nc * 0.34 && (street || lowModel) && (hs[hs.length >> 1] - 1) / 10 - dip < CANOPY_CUT_H ? 1 : 0;
+          const hs = e.map((k) => at(M[k])).sort((x, y) => x - y), nc = e.length;
+          let nm = 0;
+          for (const k of e) if (G[M[k]] & HOUSE) nm++;
+          const lowHere = (hs[hs.length >> 1] - 1) / 10 - dip < CANOPY_CUT_H;
+          kind[a - a1] = street ? (nm >= nc * 0.66 ? 2 : lowHere ? 1 : 0) : nm <= nc * 0.34 && lowModel && lowHere ? 1 : 0;
         }
         // (up to 3 m that are neither, between two stretches that are, do not close the way)
         for (let a = 1, last = kind[0] ? 0 : -1; a < kind.length; a++) {
@@ -1552,19 +1729,6 @@ export class Plateau {
           if (last >= 0 && a - last > 1 && a - last <= 7) for (let q = last + 1; q < a; q++) kind[q] = 1;
           last = a;
         }
-        const along = (x, z, s1, s2) => {   // is (x,z) within hw of the line, on the stretch s1..s2 of it?
-          let bd = hw * hw, bs = NaN, s = 0;
-          for (let k = 0; k + 3 < p.length; k += 2) {
-            const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], l2 = ex * ex + ez * ez;
-            if (l2 < 1e-12) continue;
-            const len = Math.sqrt(l2);
-            let u = ((x - p[k]) * ex + (z - p[k + 1]) * ez) / l2; u = u < 0 ? 0 : u > 1 ? 1 : u;
-            const dx = x - p[k] - ex * u, dz = z - p[k + 1] - ez * u, d2 = dx * dx + dz * dz;
-            if (d2 < bd) { bd = d2; bs = s + u * len; }
-            s += len;
-          }
-          return bs >= s1 && bs <= s2;
-        };
         for (let r1 = 0; r1 < kind.length; r1++) {
           if (!kind[r1]) continue;
           let r2 = r1;
@@ -1572,315 +1736,235 @@ export class Plateau {
           const b1 = a1 + r1, b2 = a1 + r2;   // one way through: the stations b1..b2
           r1 = r2;
           if ((aLo + b1 === 0 || aLo + b2 === nAll - 1) && (b2 - b1 + 1) * STEP < CANOPY_CUT_RUN) continue;
-          // the cells of the model along that stretch of the street that hang together with the barrier
-          const s1 = (aLo + b1 - 1.5) * STEP, s2 = (aLo + b2 + 1.5) * STEP, Q = [], seen = new Set();
-          for (let u = 0; u < comp.length; u++) { const k = comp[u], a = (k / nl) | 0; if (a >= b1 && a <= b2 && !seen.has(G[k])) { seen.add(G[k]); Q.push(G[k]); } }
-          for (let u = 0; u < Q.length; u++) {
-            const q = Q[u], r = (q / nx) | 0, c = q - r * nx;
-            for (let e = 0; e < 4; e++) {
-              const c2 = c + (e === 0 ? 1 : e === 1 ? -1 : 0), r2b = r + (e === 2 ? 1 : e === 3 ? -1 : 0);
-              if (c2 < 0 || r2b < 0 || c2 >= nx || r2b >= nz) continue;
-              const q2 = r2b * nx + c2, x = h.x0 + (c2 + 0.5) * res, z = h.z0 + (r2b + 0.5) * res;
-              if (seen.has(q2) || cell(x, z) < 0 || !along(x, z, s1, s2)) continue;
-              seen.add(q2); Q.push(q2);
-            }
-          }
-          if (!out) out = [];
-          for (let u = 0; u < Q.length; u++) out.push(Q[u]);
+          open(comp, b1, b2);
         }
       }
     }
     return out;
   }
-  // open building i of a tile below: its vertices under the clearance height are lifted up to it (cv 2: everywhere,
-  // cv 3: where t.open says); a building that a street passes through (cv 4) gets the way through cut out of its walls.
-  // The clearance is measured from the ground under what is opened, not from the floor of the model (t.y0: the height
-  // it was opened to, t.yg: the lowest ground there, both world y). What is changed is remembered (t.undo: per
-  // building the vertices lifted with their heights above the floor, and the triangles of a building as they were
-  // before a way was cut through it), so that it is done again when the ground changes (see _seat).
-  _raise(t, i) {
-    const B = t.bld, o = i * BST, top = B[o + 4], whole = t.cv[i] === 2, seat = t.seat ? t.seat[i] : 0;
-    const g = this._openGround(t, i, whole), y0 = clearance(seat, top, whole, g.hi);
-    if (!t.y0) { t.y0 = new Float32Array(t.cv.length); t.yg = new Float32Array(t.cv.length); }
-    t.y0[i] = y0; t.yg[i] = g.lo;
-    const U = t.undo || (t.undo = new Map());
-    let und = U.get(i);
-    if (!und) U.set(i, und = { lifts: [], tris: new Map(), n0: new Map() });
-    if (t.cv[i] === 4) { this._cutWalls(t, i, y0, und); return; }
-    const h = t.hm, open = t.open, nx = h.nx, nz = h.nz;
-    for (let k = 0; k < t.meshes.length; k++) {
-      const bid = t.bids[k], pos = t.meshes[k].geometry.attributes.position, P = pos.array;
-      if (!bid) continue;
-      let ids = null;
-      for (let v = 0; v < bid.length; v++) {
-        if (bid[v] !== i || P[v * 3 + 1] >= y0) continue;
-        if (!whole) { // is the vertex on (or right beside) an open cell?
-          const c = Math.floor((P[v * 3] + t.ox - h.x0) / h.res), r = Math.floor((P[v * 3 + 2] + t.oz - h.z0) / h.res);
-          let on = false;
-          for (let b = -1; b <= 1 && !on; b++) for (let a = -1; a <= 1; a++) { const cc = c + a, rr = r + b; if (cc >= 0 && rr >= 0 && cc < nx && rr < nz && open[rr * nx + cc]) { on = true; break; } }
-          if (!on) continue;
-        }
-        (ids || (ids = [])).push(v, P[v * 3 + 1] - seat);
-        P[v * 3 + 1] = y0;
+  // How high building i of a tile is opened below. For a model that is cut, per way through it: the lowest and the highest
+  // ground in it (lo, hi), and the height y0 up to which the model is taken away; for a roof that is opened as a whole the
+  // same in C.lo, C.hi, C.y0. The clearance is measured from the ground, not from the floor of the model.
+  // → true when anything has changed.
+  _levels(t, i, C) {
+    const h = t.hm, d = h.data, res = h.res, seat = t.seat ? t.seat[i] : 0, top = t.bld[i * BST + 4], H = [], out = { lo: 0, hi: 0 };
+    let changed = false;
+    this._gc = null;
+    const look = (n, at) => {   // the ground under n cells (or 400 of them), and the heights of the model there
+      let lo = Infinity, hi = -Infinity;
+      H.length = 0;
+      for (let j = 0, every = Math.max(1, Math.floor(n / 400)); j < n; j += every) {
+        const p = at(j), c = p % h.nx, y = this._ground(h.x0 + (c + 0.5) * res, h.z0 + ((p - c) / h.nx + 0.5) * res), v = d[p] & 32767;
+        if (y === y) { if (y < lo) lo = y; if (y > hi) hi = y; }
+        if (v && v <= C.lim) H.push(v);
       }
-      if (ids) { pos.needsUpdate = true; und.lifts.push(k, ids); }
+      out.lo = lo < Infinity ? lo : seat; out.hi = hi > -Infinity ? hi : seat;
+    };
+    const set = (W, y0) => { if (!(Math.abs(y0 - W.y0) < 0.01 && Math.abs(out.lo - W.lo) < 0.01)) { W.y0 = y0; W.lo = out.lo; W.hi = out.hi; changed = true; } };
+    if (!C.plan) {
+      look(C.cells.length, (j) => C.cells[j]);
+      set(C, clearance(seat + top - CANOPY_SLAB, out.hi, seat + top - out.hi < CANOPY_SHED_H));
+      return changed;
+    }
+    const w = C.w, dx = w.x0 + t.ox - h.x0, dz = w.z0 + t.oz - h.z0;
+    for (const W of C.plan.ways) {
+      look(W.cells.length, (j) => { const q = W.cells[j], c = q % w.nx; return Math.min(h.nz - 1, Math.floor((dz + ((q - c) / w.nx + 0.5) * w.res) / res)) * h.nx + Math.min(h.nx - 1, Math.floor((dx + (c + 0.5) * w.res) / res)); });
+      H.sort((a, b) => a - b);
+      set(W, clearance(seat + (H.length ? (H[Math.floor(H.length * 0.1)] - 1) / 10 : top) - CANOPY_SLAB, out.hi, false));   // (its lower roofs there, but for odd corners)
+    }
+    return changed;
+  }
+  // opens building i of a tile below as a whole: its corners under the clearance height are raised to it (C.lifts: per mesh
+  // the corners raised, with their heights above the floor of the model)
+  _raise(t, i, C) {
+    if (C.lifts) this._lower(t, i, C);
+    const seat = t.seat ? t.seat[i] : 0, y0 = C.y0;
+    C.lifts = [];
+    for (let k = 0; k < t.meshes.length; k++) {
+      const X = this._tris(t, k), pos = t.meshes[k].geometry.attributes.position, P = pos.array, ids = [];
+      for (let u = X.off[i] * 3, e = X.off[i + 1] * 3; u < e; u++) {
+        const f = X.list[(u / 3) | 0] * 3 + u % 3, v = X.I ? X.I[f] : f;
+        if (P[v * 3 + 1] < y0) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = y0; }
+      }
+      if (ids.length) { pos.needsUpdate = true; C.lifts.push(k, ids); }
     }
   }
-  // building i of a tile as it was before it was opened below, as far as its heights go (the way through a building is
-  // cut again from the triangles kept in t.undo, see _cutWalls)
-  _restore(t, i) {
-    const und = t.undo && t.undo.get(i);
-    if (!und) return;
-    const seat = t.seat[i], L = und.lifts;
+  _lower(t, i, C) {
+    const seat = t.seat ? t.seat[i] : 0, L = C.lifts;
     for (let q = 0; q < L.length; q += 2) {
       const pos = t.meshes[L[q]].geometry.attributes.position, P = pos.array, ids = L[q + 1];
       for (let j = 0; j < ids.length; j += 2) P[ids[j] * 3 + 1] = seat + ids[j + 1];
       pos.needsUpdate = true;
     }
-    L.length = 0;
-    if (t.mouths) for (const [key, m] of t.mouths) if (m[9] === i) t.mouths.delete(key);
+    C.lifts = null;
   }
-  // lowest and highest drawn ground under what is opened below of building i (whole: under all of it) → { lo, hi }
-  _openGround(t, i, whole) {
-    const B = t.bld, o = i * BST, h = t.hm, d = h.data, open = t.open, res = h.res, out = this._og || (this._og = { lo: 0, hi: 0 });
-    const c0 = Math.max(0, Math.floor((B[o] - h.x0) / res)), c1 = Math.min(h.nx - 1, Math.floor((B[o + 2] - h.x0) / res));
-    const r0 = Math.max(0, Math.floor((B[o + 1] - h.z0) / res)), r1 = Math.min(h.nz - 1, Math.floor((B[o + 3] - h.z0) / res));
-    const lim = Math.round((B[o + 4] + 0.3) * 10) + 1, every = Math.max(1, Math.round(Math.sqrt((c1 - c0 + 1) * (r1 - r0 + 1) / 600)));
-    let lo = Infinity, hi = -Infinity, n = 0;
-    this._gc = null;
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-      const q = r * h.nx + c, v = d[q] & 32767;
-      if (whole ? !v || v > lim : !(open && open[q])) continue;
-      if (n++ && ((r - r0) % every || (c - c0) % every)) continue;   // (the first one always, then a grid)
-      const y = this._ground(h.x0 + (c + 0.5) * res, h.z0 + (r + 0.5) * res);
-      if (y === y) { if (y < lo) lo = y; if (y > hi) hi = y; }
-    }
-    const seat = t.seat ? t.seat[i] : 0;
-    out.lo = lo < Infinity ? lo : seat; out.hi = hi > -Infinity ? hi : seat;
-    return out;
-  }
-  // The way through a building that a street passes through (cv 4). Every wall triangle that reaches below the
-  // clearance height y0 loses what is below y0 along the stretch where the model behind it has been opened (see
-  // t.open); the new vertices on the cut carry interpolated photo coordinates and the other attributes. A wall that
-  // merely runs along an opened strip, with the solid model right behind it, is left whole. Each stretch cut is
-  // remembered as a mouth (t.mouths) for the lining. The triangles of the building as they came are kept (und.tris,
-  // per mesh): cutting again, at another height, starts from them.
-  _cutWalls(t, i, y0, und) {
-    const h = t.hm, d = h.data, open = t.open, nx = h.nx, nz = h.nz, res = h.res, step = res * 0.5, ox = t.ox - h.x0, oz = t.oz - h.z0;
-    const lim = Math.round((t.bld[i * BST + 4] + 0.3) * 10) + 1, mouths = t.mouths || (t.mouths = new Map());
-    // tile-local point → 2 = on a way through, 3 = opened below otherwise, 1 = this model (or a lower one) stands here
-    // unopened, 0 = none of these
-    const at = (x, z) => {
-      const c = Math.floor((x + ox) / res), r = Math.floor((z + oz) / res);
-      if (c < 0 || r < 0 || c >= nx || r >= nz) return 0;
-      const q = r * nx + c, v = d[q] & 32767;
-      return open[q] === 2 ? 2 : open[q] ? 3 : v > 0 && v <= lim ? 1 : 0;
-    };
-    const near = (x, z) => { for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (at(x + a * res, z + b * res) === 2) return true; return false; };
-    const lerp = (p, q, f) => ({ s: p.s + (q.s - p.s) * f, y: p.y + (q.y - p.y) * f, w: [p.w[0] + (q.w[0] - p.w[0]) * f, p.w[1] + (q.w[1] - p.w[1]) * f, p.w[2] + (q.w[2] - p.w[2]) * f] });
-    const clip = (poly, key, bound, sign) => {   // the part of a convex polygon where sign × (p[key] − bound) ≥ 0
-      const out = [];
-      for (let j = 0; j < poly.length; j++) {
-        const p = poly[j], q = poly[(j + 1) % poly.length], dp = sign * (p[key] - bound), dq = sign * (q[key] - bound);
-        if (dp >= 0) out.push(p);
-        if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) out.push(lerp(p, q, dp / (dp - dq)));
-      }
-      return out;
-    };
-    const seat = t.seat ? t.seat[i] : 0;
+  // Cuts the ways through building i of a tile: whatever of its triangles lies inside a way (C.plan) and below its
+  // clearance height is taken away. Works on the triangles as they came; the result (C.res: per mesh the triangles of
+  // the building as they are now, and the new corners as mixtures of three old ones, so that photo coordinates and the
+  // other attributes fit) goes into the meshes in _compile. What is over a way gets a ceiling (C.ceil: polygon, way),
+  // what stands beside it a wall (C.close: [ax, az, bx, bz, bottom, top]×n), see _line.
+  _cut(t, i, C) {
+    const ways = C.plan.ways, seat = t.seat ? t.seat[i] : 0, res = new Map(), ceil = C.ceil = [], NONE = [];
+    let top = -Infinity, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const W of ways) { const b = W.box; if (W.y0 > top) top = W.y0; if (b[0] < x0) x0 = b[0]; if (b[1] < z0) z0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > z1) z1 = b[3]; }
+    // a corner: its place, and its share of the first two corners of the triangle it lies in
+    const mix = (p, q, f) => ({ x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, z: p.z + (q.z - p.z) * f, a: p.a + (q.a - p.a) * f, b: p.b + (q.b - p.b) * f });
     for (let k = 0; k < t.meshes.length; k++) {
-      const bid = t.bids[k], mesh = t.meshes[k], geo = mesh.geometry;
-      let pri = und.tris.get(k);
-      const again = !!pri;
-      if (!bid || (!again && bid.indexOf(i) < 0)) continue;
-      const pos = geo.attributes.position, P = pos.array, idx = geo.index ? geo.index.array : null, nOld = bid.length, nTri = (idx ? idx.length : nOld) / 3;
-      if (!pri) {
-        const L = [];
-        for (let f = 0; f < nTri; f++) { const ia = idx ? idx[f * 3] : f * 3; if (bid[ia] === i) L.push(ia, idx ? idx[f * 3 + 1] : f * 3 + 1, idx ? idx[f * 3 + 2] : f * 3 + 2); }
-        pri = new Uint32Array(L);
-      }
-      const fresh = [], tris = [];   // new vertices [ia, ib, ic, wa, wb, wc]; the triangles of the building: those left whole and the new ones
-      // the vertices an earlier cut of this building added (no triangle uses them any more) are taken first
-      const spare = [], n0 = und.n0.has(k) ? und.n0.get(k) : nOld;
-      for (let v = n0; v < nOld; v++) if (bid[v] === i) spare.push(v);
-      const slot = (j) => (j < spare.length ? spare[j] : nOld + j - spare.length);
-      let ids = null, cut = false;
-      for (let f = 0; f < pri.length; f += 3) {
-        const ia = pri[f], ib = pri[f + 1], ic = pri[f + 2];
+      const X = this._tris(t, k), P = t.meshes[k].geometry.attributes.position.array, tris = [], fresh = [];
+      let cut = false;
+      for (let u = X.off[i]; u < X.off[i + 1]; u++) {
+        const f = X.list[u] * 3, ia = X.I ? X.I[f] : f, ib = X.I ? X.I[f + 1] : f + 1, ic = X.I ? X.I[f + 2] : f + 2;
         const ax = P[ia * 3], ay = P[ia * 3 + 1], az = P[ia * 3 + 2], bx = P[ib * 3], by = P[ib * 3 + 1], bz = P[ib * 3 + 2], cx = P[ic * 3], cy = P[ic * 3 + 1], cz = P[ic * 3 + 2];
-        if (ay >= y0 && by >= y0 && cy >= y0) { tris.push(ia, ib, ic); continue; }
-        const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-        const nxx = uy * vz - uz * vy, nyy = uz * vx - ux * vz, nzz = ux * vy - uy * vx, nh = Math.sqrt(nxx * nxx + nzz * nzz), nl = Math.sqrt(nh * nh + nyy * nyy);
-        if (nl < 1e-9) { tris.push(ia, ib, ic); continue; }
-        if (Math.abs(nyy) > nl * 0.35) {   // flat: a low roof over the way through is lifted; the ground face stays (it is never seen from above)
-          if (nyy > 0) for (const v of [ia, ib, ic]) if (P[v * 3 + 1] < y0 && near(P[v * 3], P[v * 3 + 2])) { (ids || (ids = [])).push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = y0; }
-          tris.push(ia, ib, ic);
-          continue;
-        }
-        // a wall: s runs along it (on one lattice for all triangles of a wall, so their cuts meet), (ex,ez) points into the model
-        const ex = -nxx / nh, ez = -nzz / nh, flip = ez < 0 || (ez === 0 && ex < 0) ? -1 : 1, tx = -ez * flip, tz = ex * flip;
-        const sa = ax * tx + az * tz, sb = bx * tx + bz * tz, sc = cx * tx + cz * tz, pm = ((ax + bx + cx) * ex + (az + bz + cz) * ez) / 3;
-        const k0 = Math.floor(Math.min(sa, sb, sc) / step), k1 = Math.ceil(Math.max(sa, sb, sc) / step);
-        let cuts = null, from = null;
-        for (let q = k0; q <= k1 + 1; q++) {
-          let on = false;
-          if (q <= k1) {
-            const s = q * step, x = tx * s + ex * pm, z = tz * s + ez * pm;
-            // opened right behind the wall, and no solid model 2.5 m and 4 m further in: a way through, not a strip along the wall
-            on = (at(x + ex * res * 0.75, z + ez * res * 0.75) === 2 || at(x + ex * res * 1.5, z + ez * res * 1.5) === 2) && at(x + ex * 2.5, z + ez * 2.5) !== 1 && at(x + ex * 4, z + ez * 4) !== 1;
+        const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay), ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az), nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        const nh = Math.sqrt(nx * nx + nz * nz), nl = Math.sqrt(nh * nh + ny * ny), wall = Math.abs(ny) <= nl * 0.35, y1 = Math.min(ay, by, cy), y2 = Math.max(ay, by, cy);
+        let parts = null;
+        if (nl > 1e-9 && Math.max(ax, bx, cx) > x0 && Math.min(ax, bx, cx) < x1 && Math.max(az, bz, cz) > z0 && Math.min(az, bz, cz) < z1 && (y1 < top || (!wall && ny > 0))) {
+          const poly = [{ x: ax, y: ay, z: az, a: 1, b: 0 }, { x: bx, y: by, z: bz, a: 0, b: 1 }, { x: cx, y: cy, z: cz, a: 0, b: 0 }];
+          if (wall) {
+            const mx = (ax + bx + cx) / 3, mz = (az + bz + cz) / 3, line = this._wallAt(C, nx / nh, nz / nh, mx, mz), ux = line ? line.nx : nx / nh, uz = line ? line.nz : nz / nh;
+            const at = (p) => p.z * ux - p.x * uz, s0 = Math.min(at(poly[0]), at(poly[1]), at(poly[2])), s1 = Math.max(at(poly[0]), at(poly[1]), at(poly[2]));
+            let rest = poly;
+            for (const [from, to, q] of line ? line.cuts : this._cutsOf(C, ux, uz, mx * ux + mz * uz)) {
+              const y0 = ways[q].y0;
+              if (to <= s0 + 0.005 || from >= s1 - 0.005 || y1 >= y0) continue;
+              if (!parts) parts = [];
+              if (from > s0) parts.push(clip(rest, (p) => from - at(p), mix));
+              if (y2 > y0) parts.push(clip(clip(clip(rest, (p) => at(p) - from, mix), (p) => to - at(p), mix), (p) => p.y - y0, mix));
+              rest = clip(rest, (p) => at(p) - to, mix);
+            }
+            if (parts) parts.push(rest);
+          } else {
+            let left = [poly], hit = false;
+            for (let q = 0; q < ways.length; q++) {
+              const W = ways[q], y0 = W.y0;
+              if (y1 >= y0) { if (ny > 0) for (const p of left) split(W, p, (s) => ceil.push(s, q), null, mix); continue; }
+              if (ny < 0 && y2 <= W.lo + 0.02) continue;   // its floor, in the ground
+              let some = false;
+              for (const p of left) if (split(W, p, () => {}, null, mix)) some = true;
+              if (!some) continue;
+              const next = [];
+              for (const p of left) split(W, p, (s) => { const o = y2 > y0 ? clip(s, (v) => v.y - y0, mix) : NONE; if (o.length > 2) { (parts || (parts = [])).push(o); if (ny > 0) ceil.push(o, q); } }, (s) => next.push(s), mix);
+              left = next; hit = true;
+            }
+            if (hit) parts = parts ? parts.concat(left) : left;
           }
-          if (on && from === null) from = (q - 0.5) * step;
-          else if (!on && from !== null) { (cuts || (cuts = [])).push(from, (q - 0.5) * step); from = null; }
         }
-        if (!cuts) { tris.push(ia, ib, ic); continue; }
-        for (let q = 0; q < cuts.length; q += 2) {   // the mouths (see _line): once per stretch of wall
-          const key = Math.round(ex * 50) + ',' + Math.round(ez * 50) + ',' + Math.round(pm * 4) + ',' + Math.round(cuts[q] / step) + ',' + Math.round(cuts[q + 1] / step);
-          if (!mouths.has(key)) mouths.set(key, [ex, ez, pm, tx, tz, cuts[q], cuts[q + 1], y0, t.yg[i] - LINER_DEEP, i]);
-        }
-        let rest = [{ s: sa, y: ay, w: [1, 0, 0] }, { s: sb, y: by, w: [0, 1, 0] }, { s: sc, y: cy, w: [0, 0, 1] }];
-        const parts = [];
-        for (let q = 0; q < cuts.length; q += 2) {
-          parts.push(clip(rest, 's', cuts[q], -1));
-          parts.push(clip(clip(clip(rest, 's', cuts[q], 1), 's', cuts[q + 1], -1), 'y', y0, 1));
-          rest = clip(rest, 's', cuts[q + 1], 1);
-        }
-        parts.push(rest);
+        if (!parts) { tris.push(ia, ib, ic); continue; }
         cut = true;
-        const src = [ia, ib, ic];
         for (const poly of parts) {
           if (poly.length < 3) continue;
-          const id = poly.map((p) => {
-            for (let j = 0; j < 3; j++) if (p.w[j] > 0.99999) return src[j];
-            fresh.push([ia, ib, ic, p.w[0], p.w[1], p.w[2]]); return slot(fresh.length - 1);
-          });
+          let s = 0;   // (nothing of slivers)
+          for (let j = 1; j + 1 < poly.length; j++) { const e = poly[0], g = poly[j], o = poly[j + 1]; s += Math.abs((g.y - e.y) * (o.z - e.z) - (g.z - e.z) * (o.y - e.y)) + Math.abs((g.z - e.z) * (o.x - e.x) - (g.x - e.x) * (o.z - e.z)) + Math.abs((g.x - e.x) * (o.y - e.y) - (g.y - e.y) * (o.x - e.x)); }
+          if (s < 0.002) continue;
+          const id = poly.map((p) => { if (p.a > 0.99999) return ia; if (p.b > 0.99999) return ib; if (p.a + p.b < 0.00001) return ic; fresh.push(ia, ib, ic, p.a, p.b); return -fresh.length / 5; });
           for (let j = 1; j + 1 < id.length; j++) tris.push(id[0], id[j], id[j + 1]);
         }
       }
-      if (ids) { pos.needsUpdate = true; und.lifts.push(k, ids); }
-      if (!cut && !again) continue;
-      und.tris.set(k, pri); und.n0.set(k, n0);
-      // the geometry again, with the new vertices and the building's triangles in place of those it had (the old buffers are released)
-      const n = nOld + Math.max(0, fresh.length - spare.length), g2 = new THREE.BufferGeometry();
+      if (cut) res.set(k, { tris, fresh });
+    }
+    const st = t.stale || (t.stale = new Set());
+    if (C.res) for (const k of C.res.keys()) st.add(k);
+    for (const k of res.keys()) st.add(k);
+    C.res = res;
+    // the walls along the ways, up to the ceiling or the roof of what stands behind them
+    const h = t.hm, d = h.data, shut = C.shut, close = C.close = [];
+    for (let j = 0; j < shut.length; j += 5) {
+      const ax = shut[j], az = shut[j + 1], bx = shut[j + 2], bz = shut[j + 3], W = ways[shut[j + 4]], l = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) || 1;
+      let v = 0;
+      for (let q = 1; q < 6; q += 2) {
+        const c = Math.floor((ax + (bx - ax) * q / 6 - (bz - az) / l * h.res * 0.8 + t.ox - h.x0) / h.res), r = Math.floor((az + (bz - az) * q / 6 - (ax - bx) / l * h.res * 0.8 + t.oz - h.z0) / h.res);
+        if (c >= 0 && r >= 0 && c < h.nx && r < h.nz) { const o = d[r * h.nx + c] & 32767; if (o > v && o <= C.lim) v = o; }
+      }
+      const y = v ? Math.min(W.y0, seat + (v - 1) / 10) : W.y0;
+      if (y > W.lo) close.push(ax, az, bx, bz, W.lo - LINER_DEEP, y);
+    }
+  }
+  // the meshes of a tile whose cuts have changed (t.stale) again: the corners as they came, the new ones, and in place of
+  // the triangles of the buildings that are cut those that _cut has left (the old buffers are released)
+  _compile(t) {
+    if (!t.stale) return;
+    for (const k of t.stale) {
+      const mesh = t.meshes[k], geo = mesh.geometry, X = this._tris(t, k), n0 = X.bid.length, nb = t.bld.length / BST, R = [], gone = new Uint8Array(nb);
+      let nNew = 0, nIdx = (X.I ? X.I.length : n0);
+      if (t.cut) for (const [i, C] of t.cut) { const r = C.res && C.res.get(k); if (r) { R.push(i, r); gone[i] = 1; nNew += r.fresh.length / 5; nIdx += r.tris.length - (X.off[i + 1] - X.off[i]) * 3; } }
+      const n = n0 + nNew, g2 = new THREE.BufferGeometry(), bid = new Uint16Array(n);
       for (const name in geo.attributes) {
         const a = geo.attributes[name], A = a.array, m = a.itemSize, N = new A.constructor(n * m), int = !(A instanceof Float32Array);
-        N.set(A);
-        for (let j = 0; j < fresh.length; j++) {
-          const [va, vb, vc, wa, wb, wc] = fresh[j];
-          for (let c = 0, to = slot(j) * m; c < m; c++) { const v = A[va * m + c] * wa + A[vb * m + c] * wb + A[vc * m + c] * wc; N[to + c] = int ? Math.round(v) : v; }
+        N.set(A.subarray(0, n0 * m));
+        for (let j = 1, to = n0 * m; j < R.length; j += 2) for (let F = R[j].fresh, u = 0; u < F.length; u += 5) {
+          const va = F[u] * m, vb = F[u + 1] * m, vc = F[u + 2] * m, wa = F[u + 3], wb = F[u + 4], wc = 1 - wa - wb;
+          for (let c = 0; c < m; c++) { const v = A[va + c] * wa + A[vb + c] * wb + A[vc + c] * wc; N[to++] = int ? Math.round(v) : v; }
         }
         g2.setAttribute(name, new THREE.BufferAttribute(N, m, a.normalized));
       }
-      let keep = 0;
-      for (let f = 0; f < nTri; f++) if (bid[idx ? idx[f * 3] : f * 3] !== i) keep++;
-      const I = new (n > 65535 ? Uint32Array : Uint16Array)(keep * 3 + tris.length);
-      let w = 0;
-      for (let f = 0; f < nTri; f++) { if (bid[idx ? idx[f * 3] : f * 3] === i) continue; if (idx) { I[w++] = idx[f * 3]; I[w++] = idx[f * 3 + 1]; I[w++] = idx[f * 3 + 2]; } else { I[w++] = f * 3; I[w++] = f * 3 + 1; I[w++] = f * 3 + 2; } }
-      I.set(tris, w);
-      g2.setIndex(new THREE.BufferAttribute(I, 1));
+      bid.set(X.bid);
+      if (R.length || X.I) {
+        const I = new (n > 65535 ? Uint32Array : Uint16Array)(nIdx);
+        let q = 0, v = n0;
+        for (let f = 0, e = X.I ? X.I.length : n0; f < e; f += 3) {
+          const a = X.I ? X.I[f] : f, b = X.bid[a];
+          if (b < nb && gone[b]) continue;
+          I[q++] = a; I[q++] = X.I ? X.I[f + 1] : f + 1; I[q++] = X.I ? X.I[f + 2] : f + 2;
+        }
+        for (let j = 0; j < R.length; j += 2) {
+          const T = R[j + 1].tris, c = R[j + 1].fresh.length / 5;
+          for (let u = 0; u < T.length; u++) I[q++] = T[u] >= 0 ? T[u] : v - 1 - T[u];
+          bid.fill(R[j], v, v + c); v += c;
+        }
+        g2.setIndex(new THREE.BufferAttribute(I, 1));
+      }
       g2.boundingBox = geo.boundingBox; g2.boundingSphere = geo.boundingSphere;
       g2.setDrawRange(geo.drawRange.start, geo.drawRange.count);   // (room for foundation walls at the start of a plain mesh, see _skirt)
-      const b2 = new Uint16Array(n); b2.set(bid); b2.fill(i, nOld);
-      geo.dispose(); mesh.geometry = g2; t.bids[k] = b2;
+      geo.dispose(); mesh.geometry = g2; t.bids[k] = bid;
     }
+    t.stale = null;
   }
-  // The inside of the ways cut through the buildings of a tile (cv 4; the models are hollow shells): a ceiling at the
-  // clearance height over the opened cells, a wall wherever the way runs along what is left of the model, and behind
-  // every mouth cut into a wall (t.mouths) a soffit and two jambs. It stays half a cell inside the outline of the
-  // model except at the mouths, where it is cut back to the wall. Its walls begin LINER_DEEP under the lowest ground
-  // of the way. Unlit (it is in the shade) and seen from inside only, so a camera above the ceiling still looks down
-  // into the way.
+  // The inside of the ways cut through the buildings of a tile (the models are hollow shells): a ceiling at the clearance
+  // height under all roofs over them, and the walls that close the models again beside them, plain and in the colour of the
+  // foundation walls (what is really there is not in the data).
   _line(t) {
     if (t.liner) { t.liner.geometry.dispose(); if (t.liner.parent) t.liner.parent.remove(t.liner); t.liner = null; }
-    if (!t.open || !t.cv || !t.group || !t.y0 || t.cv.indexOf(4) < 0) return;
-    const h = t.hm, d = h.data, open = t.open, nx = h.nx, nz = h.nz, res = h.res, B = t.bld, pos = [], seen = new Uint8Array(nx * nz);
-    const M = t.mouths ? Array.from(t.mouths.values()) : [];
-    // the cells within two cells of a mouth: what is built there is cut back to the inner side of the wall
-    const edge = new Uint8Array(nx * nz);
-    for (const m of M) {
-      for (let q = m[5] - res; q <= m[6] + res; q += res * 0.5) {
-        const c = Math.floor((m[3] * q + m[0] * m[2] + t.ox - h.x0) / res), r = Math.floor((m[4] * q + m[1] * m[2] + t.oz - h.z0) / res);
-        for (let b = Math.max(0, r - 2); b <= Math.min(nz - 1, r + 2); b++) for (let a = Math.max(0, c - 2); a <= Math.min(nx - 1, c + 2); a++) edge[b * nx + a] = 1;
-      }
-    }
-    // a flat polygon [x, y, z]×n that faces (fx, fy, fz); cut: it may reach across a mouth
-    const put = (poly, fx, fy, fz, cut) => {
-      const a = poly[0], b = poly[1], c = poly[2];
-      const rev = ((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])) * fx + ((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])) * fy + ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * fz < 0;
-      if (cut) {
-        let cx = 0, cz = 0;
-        for (const p of poly) { cx += p[0]; cz += p[2]; }
-        cx /= poly.length; cz /= poly.length;
-        for (const m of M) {
-          const sc = cx * m[3] + cz * m[4], pc = cx * m[0] + cz * m[1] - m[2];
-          if (sc < m[5] - res || sc > m[6] + res || pc < -1.5 * res || pc > 1.5 * res) continue;
-          const out = [];
-          for (let j = 0; j < poly.length; j++) {
-            const p = poly[j], q = poly[(j + 1) % poly.length], dp = p[0] * m[0] + p[2] * m[1] - m[2], dq = q[0] * m[0] + q[2] * m[1] - m[2];
-            if (dp >= 0) out.push(p);
-            if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) { const f = dp / (dp - dq); out.push([p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f]); }
-          }
-          poly = out;
-          if (poly.length < 3) return;
-        }
-      }
-      for (let j = 1; j + 1 < poly.length; j++) { const u = poly[rev ? j + 1 : j], v = poly[rev ? j : j + 1]; pos.push(poly[0][0], poly[0][1], poly[0][2], u[0], u[1], u[2], v[0], v[1], v[2]); }
+    if (!t.cut || !t.group) return;
+    let n = 0;
+    for (const C of t.cut.values()) if (C.plan) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; }
+    if (!n) return;
+    const pos = new Float32Array(n * 3), nrm = new Int8Array(n * 3), rgb = new Uint8Array(n * 3), fuv = new Float32Array(n * 3), soffit = facadeSpec().soffit, PP = facadeSpec().plain;
+    let v = 0;
+    const put = (x, y, z, nx, ny, nz, r, g, b, fu, fv) => {
+      const o = v++ * 3;
+      pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = nz; rgb[o] = r; rgb[o + 1] = g; rgb[o + 2] = b; fuv[o] = fu / PP; fuv[o + 1] = fv / PP; fuv[o + 2] = -1;
     };
-    for (let i = 0; i < t.cv.length; i++) {
-      if (t.cv[i] !== 4) continue;
-      const o = i * BST, lim = Math.round((B[o + 4] + 0.3) * 10) + 1, y = t.y0[i] - 0.03, yb = t.yg[i] - LINER_DEEP;
-      const c0 = Math.max(0, Math.floor((B[o] - h.x0) / res)), c1 = Math.min(nx - 1, Math.floor((B[o + 2] - h.x0) / res));
-      const r0 = Math.max(0, Math.floor((B[o + 1] - h.z0) / res)), r1 = Math.min(nz - 1, Math.floor((B[o + 3] - h.z0) / res));
-      const own = (r, c) => { if (c < 0 || r < 0 || c >= nx || r >= nz) return false; const v = d[r * nx + c] & 32767; return v > 0 && v <= lim; };
-      const solid = (r, c) => own(r, c) && !open[r * nx + c];
-      // lined: an opened cell of this model at a mouth, or with the model all around it
-      const lined = (r, c) => {
-        if (!own(r, c) || open[r * nx + c] !== 2) return false;
-        return edge[r * nx + c] === 1 || (own(r - 1, c - 1) && own(r - 1, c) && own(r - 1, c + 1) && own(r, c - 1) && own(r, c + 1) && own(r + 1, c - 1) && own(r + 1, c) && own(r + 1, c + 1));
-      };
-      for (let r = r0; r <= r1; r++) {
-        const z0 = h.z0 + r * res - t.oz, z1 = z0 + res;
-        for (let c = c0, run = -1; c <= c1 + 1; c++) {
-          const q = r * nx + c, on = c <= c1 && !seen[q] && lined(r, c), cut = on && edge[q] === 1;
-          if (run >= 0 && (!on || cut)) {   // the ceiling over a run of cells away from any mouth, in one piece
-            const xa = h.x0 + run * res - t.ox, xb = h.x0 + c * res - t.ox;
-            put([[xa, y, z0], [xb, y, z0], [xb, y, z1], [xa, y, z1]], 0, -1, 0, false); run = -1;
-          }
-          if (!on) continue;
-          seen[q] = 1;
-          const x0 = h.x0 + c * res - t.ox, x1 = x0 + res;
-          if (cut) put([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], 0, -1, 0, true);
-          else if (run < 0) run = c;
-          // at a mouth a wall only against the solid model (the mouth itself stays open), elsewhere against all that is not lined
-          if (cut ? solid(r, c - 1) : !lined(r, c - 1)) put([[x0, yb, z0], [x0, yb, z1], [x0, y, z1], [x0, y, z0]], 1, 0, 0, cut);
-          if (cut ? solid(r, c + 1) : !lined(r, c + 1)) put([[x1, yb, z0], [x1, yb, z1], [x1, y, z1], [x1, y, z0]], -1, 0, 0, cut);
-          if (cut ? solid(r - 1, c) : !lined(r - 1, c)) put([[x0, yb, z0], [x1, yb, z0], [x1, y, z0], [x0, y, z0]], 0, 0, 1, cut);
-          if (cut ? solid(r + 1, c) : !lined(r + 1, c)) put([[x0, yb, z1], [x1, yb, z1], [x1, y, z1], [x0, y, z1]], 0, 0, -1, cut);
+    for (const [i, C] of t.cut) {
+      if (!C.plan) continue;
+      for (let j = 0; j < C.ceil.length; j += 2) {
+        const p = C.ceil[j], y = C.plan.ways[C.ceil[j + 1]].y0;
+        for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q + 1], p[q]]) put(e.x, y, e.z, 0, -127, 0, soffit[0], soffit[1], soffit[2], e.x, e.z);
+      }
+      const r = t.skc[i * 3], g = t.skc[i * 3 + 1], b = t.skc[i * 3 + 2];
+      for (let j = 0, S = C.close; j < S.length; j += 6) {
+        const ax = S[j], az = S[j + 1], bx = S[j + 2], bz = S[j + 3], lo = S[j + 4], hi = S[j + 5], l = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) || 1;
+        const nx = Math.round((bz - az) / l * 127), nz = Math.round((ax - bx) / l * 127);
+        for (let q = 0; q < 6; q++) {   // (b, bottom) (a, bottom) (a, top) · (b, bottom) (a, top) (b, top)
+          const atA = q === 1 || q === 2 || q === 4, y = q === 2 || q >= 4 ? hi : lo;
+          put(atA ? ax : bx, y, atA ? az : bz, nx, 0, nz, r, g, b, atA ? 0 : l, y);
         }
       }
     }
-    const D = res * 1.5 + 0.3;   // the reveals reach this far in: past the ragged edge of the cells behind the wall
-    for (const m of M) {
-      const [ex, ez, pm, tx, tz, s0, s1, y0, yb] = m, y = y0 - 0.03, P = (s, p, v) => [tx * s + ex * p, v, tz * s + ez * p];
-      put([P(s0, pm, y), P(s1, pm, y), P(s1, pm + D, y), P(s0, pm + D, y)], 0, -1, 0, false);
-      put([P(s0, pm, yb), P(s0, pm + D, yb), P(s0, pm + D, y), P(s0, pm, y)], tx, 0, tz, false);
-      put([P(s1, pm, yb), P(s1, pm + D, yb), P(s1, pm + D, y), P(s1, pm, y)], -tx, 0, -tz, false);
-    }
-    if (!pos.length) return;
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3, true));
+    geo.setAttribute('color', new THREE.BufferAttribute(rgb, 3, true));
+    geo.setAttribute('fuv', new THREE.BufferAttribute(fuv, 3));
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, linerMaterial());
-    mesh.matrixAutoUpdate = false;
+    const mesh = new THREE.Mesh(geo, buildingMaterial());
+    mesh.matrixAutoUpdate = false; mesh.receiveShadow = !!(CONFIG.q && CONFIG.q.shadow);
     t.group.add(mesh); t.liner = mesh;
   }
 }
-// World height up to which a model is opened below: seat = its floor, top = its height above that, gHi = the highest
-// ground under what is opened. A roof (whole) that is no higher above that ground than a platform shed keeps its own
-// height less its slab; anything else is opened CANOPY_CLEAR above the ground, and never less than 2.4 m.
-function clearance(seat, top, whole, gHi) {
-  const roof = seat + top - CANOPY_SLAB;
-  return Math.max(gHi + 2.4, whole && seat + top - gHi < CANOPY_SHED_H ? roof : Math.min(roof, gHi + CANOPY_CLEAR));
-}
+// World height up to which a model is opened below: roof = the underside of its roof there, gHi = the highest ground under what
+// is opened. A roof that is opened as a whole and is no higher above that ground than a platform shed keeps its own height
+// (own); anything else is opened CANOPY_CLEAR above the ground, and never less than CANOPY_LEAST.
+function clearance(roof, gHi, own) { return Math.max(gHi + CANOPY_LEAST, own ? roof : Math.min(roof, gHi + CANOPY_CLEAR)); }
 // How far a model leaves its true elevation. X: drawn ground − real ground line of the wall at the n points measured
 // along its outline, F: walking surface − real ground line at the m of them at its street fronts (both sorted). See
 // SEAT_SINK.
@@ -1904,9 +1988,6 @@ function setBoxY(geo, y0, y1) {
   b.min.y = y0; b.max.y = y1; b.getBoundingSphere(geo.boundingSphere);
 }
 let PLAIN_P = 0;   // repeat of the plain wall texture (js/meshers.js)
-// the unlit inside of a way cut through a building (see _line)
-let _liner = null;
-function linerMaterial() { return _liner || (_liner = new THREE.MeshBasicMaterial({ color: 0x5a5d62 })); }
 function dirOf(url) { return url.slice(0, url.lastIndexOf('/') + 1); }
 function disposeTex(tex) {
   tex.onUpdate = null;
