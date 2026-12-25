@@ -24,7 +24,7 @@ export function fitPlace(P, B, ix) {
   for (const rd of rails) { if (rd.elev || rd.bridge) continue; const p = rd.pts;
     for (let j = 0; j + 3 < p.length; j += 2) { const ax = p[j], az = p[j + 1], bx = p[j + 2], bz = p[j + 3], l = Math.hypot(bx - ax, bz - az); if (l < 0.01) continue; const ux = (bx - ax) / l, uz = (bz - az) / l;
       for (let s = 0.5; s < l; s += 1) { const x = ax + ux * s, z = az + uz * s; if (Math.hypot(x - X, z - Z) > 255) continue;
-        const g = W.floorY(x, z); if (!(g === g)) continue; samples++;
+        const g = rd.di >= 0 ? W.floorY(x, z) : W.terrainY(x, z); if (!(g === g)) continue; samples++;   // (the deck of its bridge, or the ground: not the deck of something else that crosses above)
         let hit = null;
         for (const h of [0.4, 1.6, 2.8, 4.0]) { hit = ix.hits([x - uz * 1.45, g + h, z + ux * 1.45], [x + uz * 1.45, g + h, z - ux * 1.45]); if (hit) break; }
         if (!hit) hit = ix.hits([x, g + 0.4, z], [x, g + 4.0, z]);

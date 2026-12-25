@@ -21,6 +21,7 @@ import { stamp, fill, rasterize } from './cutout.js?v=5';
 
 export const RAIL_CLEAR = 5.8;     // m above the rail: the floor of a storey over tracks (contact wire 5.0–5.4 m + its suspension)
 export const STOREY_MIN = 2.6;     // m: what a closed storey needs between its floor and the top of its roof
+const TRAIN_CLEAR = 4.6;            // m over the rails: nothing lower over a track (the trains of the game are 3.98 m high; CANOPY_CLEAR in js/plateau.js)
 export const STOREY_H = 8.3;       // m: a model over tracks at least this high holds a storey (RAIL_CLEAR + STOREY_MIN − rounding); lower: a roof on posts
 export const SHED_MAX = 11.6;      // m: no platform shed is higher than this over its rails
 const HUT_H = 4.0, HUT_LEN = 11;   // m: lower than a train (3.98 m with what it carries on its roof) and shorter than this: not a roof over tracks but a hut beside them
@@ -28,13 +29,14 @@ const HUT_H = 4.0, HUT_LEN = 11;   // m: lower than a train (3.98 m with what it
 export const ARCADE_MAX_H = 15;    // m: an arcade (a roof along a street that the map shows no house under) is lower than this
 export const BRIDGE_H = 5.5;       // m: a long model lying ACROSS the tracks at least this high is a bridge (footbridge), whatever else
 const ZONE_REACH = 6.5;            // m: the strip between two tracks belongs to the railway when they are no more than twice this apart (edge to edge)
-const KEEP = 1, RAIL = 2, STANDS = 4, HARD = 8, BLOCK = 16, ROAD = 32;   // (HARD: inside the structure gauge of a track, or on a carriageway: nothing ever stands there; BLOCK: another building stands there; ROAD: a carriageway or the middle of a footway)
+const KEEP = 1, RAIL = 2, STANDS = 4, HARD = 8, ROAD = 32;   // (HARD: inside the structure gauge of a track, or on a carriageway: nothing ever stands there; ROAD: a carriageway or the middle of a footway)
 const WIDE = 9.5;                  // m: a strip between two tracks wider than this has two rows of posts
 const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arcade, columns of a storey
 const HALF = [0, 0.11, 0.1, 0.3];  // m: half the side of a post / column
 const BEAM_W = 0.16, BEAM_D = 0.3; // m: the beam across under a roof on posts
 const EDGE = 0.25;                 // m: a post at the edge of a roof stands this far inside it
 const ARCADE_WIDE = 14;            // m: an arcade wider than this (by its principal axes) is not one straight strip: its posts follow the streets under it
+const CELLS = 30000;               // the raster a roof is planned on has no more cells than this (0.5 m cells for a roof of 60 m × 100 m with its surroundings; coarser for a larger one)
 export const ROOF_REACH = 3.2;     // m: a post stands no farther outside the outline of its roof than this (see the edges in roofPlan) …
 export const FAR_REACH = 9;        // … but for a roof that lies over a way all the way: a portal across the way, posts beside it (the caller hands in the ways that far around the model)
 const BODY = 1.7;                  // m: the last resort between two tracks: this far from both centres at least (half a car 1.45 m + half a post + 0.14 m)
@@ -58,8 +60,12 @@ export function roofKind(f) {
   if (f.top < STOREY_H) return 1;
   return f.top < SHED_MAX && f.len >= f.wid * 4 && across < 0.35 ? 1 : 3;   // (a high shed is long and narrow and lies along the tracks)
 }
-/** The floor of a storey over tracks: was = the height the model would be opened to anyway, roof = the underside of its roof there, gHi = the ground. */
-export function overTracks(roof, gHi, was) { return Math.max(was, Math.min(gHi + RAIL_CLEAR, roof - (STOREY_MIN - 0.45))); }
+/**
+ * The floor of a storey over tracks: was = the height the model would be opened to anyway, roof = the underside of its roof there, gHi = the
+ * rails. RAIL_CLEAR over them where a storey is left above it; where the model is too low for that, less, but as long as its roof allows no
+ * less than a train needs (TRAIN_CLEAR): what is left there is a roof, not a storey.
+ */
+export function overTracks(roof, gHi, was) { return Math.max(was, Math.min(gHi + RAIL_CLEAR, roof - (STOREY_MIN - 0.45)), Math.min(gHi + TRAIN_CLEAR, roof)); }
 
 /** The platforms of the map (plats: [ring or line [x, z, …], half width (0: a ring)]×n) into a window. */
 export function platforms(G, w, plats, dx, dz, bit) {
@@ -116,7 +122,7 @@ export function roofPlan(o) {
     own = new Uint8Array(n); K = new Uint8Array(n);
     for (let q = 0; q < n; q++) { if (o.lab[q] > 0) own[q] = 1; else if (o.lab[q] < 0) K[q] = STANDS; }
   } else {
-    const b = o.box, pad = FAR_REACH + 1, res = Math.max(0.5, Math.sqrt((b[2] - b[0] + 2 * pad) * (b[3] - b[1] + 2 * pad) / 80000));   // (at most 80,000 cells)
+    const b = o.box, pad = FAR_REACH + 1, res = Math.max(0.5, Math.sqrt((b[2] - b[0] + 2 * pad) * (b[3] - b[1] + 2 * pad) / CELLS));
     w = { x0: b[0] - pad, z0: b[1] - pad, res, nx: Math.ceil((b[2] - b[0] + 2 * pad) / res), nz: Math.ceil((b[3] - b[1] + 2 * pad) / res) };
     own = new Uint8Array(w.nx * w.nz); K = new Uint8Array(w.nx * w.nz);
     rasterize(own, w, o.tris, 1);
@@ -134,7 +140,9 @@ export function roofPlan(o) {
     else stamp(K, w, ax, az, bx, bz, ways[k + 6] + 0.45 + m, KEEP | HARD | ROAD);   // a street: beside its carriageway (ways[k + 6] is 0.3 m less than half of it)
   }
   const { nx, nz, res } = w;
-  if (o.block) for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) if (o.block(w.x0 + (c + 0.5) * res, w.z0 + (r + 0.5) * res, own[q])) K[q] |= BLOCK;
+  // (another building stands in a cell: asked only where a post might go, and remembered: 1 yes, 2 no)
+  const Bk = o.block ? new Uint8Array(nx * nz) : null;
+  const blk = (q) => { if (!Bk) return false; let v = Bk[q]; if (!v) { const c = q % nx; v = Bk[q] = o.block(w.x0 + (c + 0.5) * res, w.z0 + ((q - c) / nx + 0.5) * res, own[q]) ? 1 : 2; } return v === 1; };
   let ang, wide = 0;
   if (mode !== 2 && (tx || tz)) ang = 0.5 * Math.atan2(tz, tx);
   else {   // the long axis of the roof
@@ -146,7 +154,7 @@ export function roofPlan(o) {
     wide = Math.sqrt(12 * Math.max(0.01, (pa + pc) / 2 - Math.sqrt(Math.max(0, (pa - pc) * (pa - pc) / 4 + pb * pb)))) * res;
   }
   const ux = Math.cos(ang), uz = Math.sin(ang), vx = -uz, vz = ux;
-  if (mode === 2 && wide > ARCADE_WIDE) { const A = alongStreets(o, w, own, K, ux, uz); if (A) return A; }
+  if (mode === 2 && wide > ARCADE_WIDE) { const A = alongStreets(o, w, own, K, blk, ux, uz); if (A) return A; }
   // the roof along (u) and across (v) that direction, in metres from the corner of the window
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, any = 0;
   for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) if (own[q]) {
@@ -162,7 +170,7 @@ export function roofPlan(o) {
     const u = L > 2.4 ? u0 + end + (L - 2 * end) * b / bays : u0 + L / 2;
     if (b && L <= 2.4) break;
     // the samples across: 1 roof, 2 free for a post, 4 a track is near, 8 the model stands, 16 no post may stand, 32 nothing may stand (outside the window: unknown, so nothing stands there), 64 another building, 128 a carriageway
-    for (let j = 0; j < ns; j++) { const q = cell(u, at(j)); S[j] = q < 0 ? 176 : (own[q] ? 1 | (K[q] & (KEEP | BLOCK) ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0) | (K[q] & HARD ? 32 : 0) | (K[q] & BLOCK ? 64 : 0) | (K[q] & ROAD ? 128 : 0); }
+    for (let j = 0; j < ns; j++) { const q = cell(u, at(j)), bk = q >= 0 && blk(q); S[j] = q < 0 ? 176 : (own[q] ? 1 | ((K[q] & KEEP) || bk ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0) | (K[q] & HARD ? 32 : 0) | (bk ? 64 : 0) | (K[q] & ROAD ? 128 : 0); }
     for (let j = 0; j < ns;) {
       if (!(S[j] & 1)) { j++; continue; }
       let e = j; while (e + 1 < ns && (S[e + 1] & 1)) e++;       // the roof from sample j to sample e
@@ -247,7 +255,7 @@ export function roofPlan(o) {
 // An arcade over more than one street, or over a bent one: a pair of posts at every PITCH along each street or footway
 // that runs under the roof, one at either edge of the roof (moved outwards off the way where the roof ends over it), and
 // a beam across; none where the roof goes on to the side (another street joins).
-function alongStreets(o, w, own, K, ux, uz) {
+function alongStreets(o, w, own, K, blk, ux, uz) {
   const ways = o.ways, dx = o.dx, dz = o.dz, { nx, nz, res } = w, step = res * 0.5, far = 12, pitch = PITCH[2], half = HALF[2];
   const cell = (x, z) => { const c = Math.floor((x - w.x0) / res), r = Math.floor((z - w.z0) / res); return c < 0 || r < 0 || c >= nx || r >= nz ? -1 : r * nx + c; };
   const posts = [], under = [], beams = [];
@@ -268,8 +276,8 @@ function alongStreets(o, w, own, K, ux, uz) {
       for (let e = 0; e < 2; e++) {
         const sgn = e ? 1 : -1, d = e ? d1 : d0, v0 = Math.max(0, d - EDGE), at = (v) => cell(cx + nX * sgn * v, cz + nZ * sgn * v);
         let v = v0, q = at(v);
-        while (v > 1.2 && q >= 0 && (K[q] & BLOCK)) { v -= step; q = at(v); }   // (a building reaches under the roof: the post stands in front of it)
-        if (!(v < v0 && q >= 0 && !(K[q] & (KEEP | BLOCK)))) { v = -1; for (let m = 0; m * step <= ROOF_REACH - 0.2; m++) { q = at(v0 + m * step); if (q >= 0 && !(K[q] & (KEEP | BLOCK))) { v = v0 + m * step; break; } } }
+        while (v > 1.2 && q >= 0 && blk(q)) { v -= step; q = at(v); }   // (a building reaches under the roof: the post stands in front of it)
+        if (!(v < v0 && q >= 0 && !(K[q] & KEEP) && !blk(q))) { v = -1; for (let m = 0; m * step <= ROOF_REACH - 0.2; m++) { q = at(v0 + m * step); if (q >= 0 && !(K[q] & KEEP) && !blk(q)) { v = v0 + m * step; break; } } }
         if (v >= 0) { posts.push(cx + nX * sgn * v, cz + nZ * sgn * v); under.push(cx + nX * sgn * Math.min(v, v0), cz + nZ * sgn * Math.min(v, v0)); }
       }
       const n = posts.length / 2 - first;
