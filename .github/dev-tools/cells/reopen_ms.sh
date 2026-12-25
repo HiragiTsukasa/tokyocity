@@ -1,0 +1,2 @@
+S=/tmp/claude-0/s/543019230490/scratchpad; cd $S/cw/tools
+for a in "shinjuku 35.6896 139.7006" "ueno 35.7138 139.7773" "shibuya 35.6580 139.7016" "tokyo 35.681236 139.767125"; do set -- $a; for r in snap/r1 wt; do R=$S/cw/snap/r1; [ $r = wt ] && R=$S/wt/cell-worker; echo "$1 $r $(ROOT=$R T=300 bash run.sh reopenms_$1 "autostart=1&nosave=1&q=mid&lat=$2&lon=$3" 15000 --mobile --eval "$(cat reopen_ms.txt)" | grep 'eval\|rror')"; done; done; echo end
