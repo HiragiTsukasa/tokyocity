@@ -71,6 +71,8 @@ const HEAD = 1.9;           // room somebody needs below a deck (m)
 const EDGE = 0.3;           // nobody comes nearer than this to the edge of a bank or of a deck (m)
 const CM = 4;               // js/water.js works a cell's pixels out this many beyond its border
 const PIER_H = 1.2;         // a pier that does not touch the land stands this far above the water (m)
+const lineLen = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l; };
+const THROUGH = 100;                         // a tunnel of a street that may turn out to be none is no longer than this (m; see _through)
 const DECK_T = 1, DECK_T_RAIL = 1.2, DECK_T_PATH = 0.5, DECK_T_MIN = 0.25;   // thickness of a bridge deck (m)
 const NONE = [];
 const DECK_RING = [1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866];
@@ -1351,6 +1353,8 @@ export class World {
   // gives a cell its height surface and the absolute profiles of its viaducts (in pieces: none of them is long)
   * _surface(cell) {
     let t0 = now();
+    const own = this._tiles.get(Math.floor(cell.gx / K) * KEYM + Math.floor(cell.gy / K));
+    if (own && own.state === 'ready') this._records(own, cell.gx, cell.gy).roads.forEach((r, i) => { if (r.tun) { cell.roads[i].tunnel = r.tunnel; if (r.throughAt !== Infinity) cell.settled = false; } });
     const t = this.G && this.G.terrain, gx = cell.gx, gy = cell.gy, rect = this._cellRect(gx, gy), ts = this.terrainStats;
     if (t && t.windowPx) {
       const P = t.pixelsPerCell(K), MG = margin(P), w = P + 2 * MG, h = this.hydro, N = P + 2 * CM;
@@ -1534,16 +1538,36 @@ export class World {
     const rails = this._railsBy(cell, TRACK_REACH);
     if (!rails.length) return;
     const M = 12, near = (r, m) => r.x1 + m > cell.x0 - M && r.x0 - m < cell.x1 + M && r.z1 + m > cell.z0 - M && r.z0 - m < cell.z1 + M, tw = cell.tw;
-    const ways = [], plats = [], recs = [], own = cell.areas.filter((a) => a.kind === 'platform' && a.y !== a.y && !a.over);
-    for (const a of own) plats.push(a.ring);
+    const ways = [], plats = [], recs = [];
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, t = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
       if (!t || t.state !== 'ready') continue;
       const R = this._split(t, this._records(t, gx, gy));
       recs.push(R);
       for (const r of R.ground) if (!r.tunnel && !r.elev && !(r.cls === 'rail' || r.cls === 'transit') && near(r, r.width / 2 + r.sidewalk)) ways.push({ pts: r.pts, half: r.width / 2 + r.sidewalk, road: r.cls !== 'path' ? r.width / 2 : 0, x: r.cls !== 'path' ? 2 : r.sub === 'steps' || r.sub === 'platform' || r.sub === 'corridor' ? 0 : 1 });
-      if (dx || dy) for (const a of R.areas) if (a.kind === 'platform' && near(bounds({}, a.ring), 0)) plats.push(a.ring);
     }
+    // (a platform above a street that passes below its tracks is no ground: it would stand across the street like a wall)
+    let St = null;
+    const above = (ring) => {
+      const b = bounds({}, ring);
+      for (const R of recs) for (const r of R.ground) {
+        if (r.tunnel || r.elev || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
+        for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
+          const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], n = Math.ceil(Math.sqrt(ex * ex + ez * ez) / 2);
+          for (let k = 0; k <= n; k++) {
+            const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;
+            if (!(x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) || !pointInRing(ring, x, z)) continue;
+            St = St || this.tracks._streets(cell.gx, cell.gy);
+            if (this.tracks.at(x, z, 14) - St.levelAt(x, z) > 2) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const own = cell.areas.filter((a) => a.kind === 'platform' && a.y !== a.y && !a.over && !above(a.ring));
+    for (const a of own) plats.push(a.ring);
+    for (const R of recs) if (R !== this._records(tile, cell.gx, cell.gy)) for (const a of R.areas) if (a.kind === 'platform' && near(bounds({}, a.ring), 0) && !above(a.ring)) plats.push(a.ring);
+    if (this.tracks.open) { cell.settled = false; this.tracks.open = false; }
     yield;
     for (const r of rails) {
       const w = this.hydro.of(r.tile), d = r.rd.di, s0 = r.rd.s0;
@@ -1734,6 +1758,7 @@ export class World {
     const tw = h.of(tile);
     if (!h.terrain) { R.ground = R.roads; R.walksGround = R.walks; R.flat = this._flat(null, R); return R; }
     let final = true;
+    for (const r of R.roads) if (r.tun) { this._through(r); if (r.throughAt !== Infinity) final = false; }
     const ups = [];
     const ground = (list) => {
       const out = [];
@@ -1793,6 +1818,58 @@ export class World {
     [F.plates, F.platesUp] = sort(R.railCrossings, 8, (i) => { const q = tw.crossing(R.railCrossings[i + 7], R.railCrossings[i], R.railCrossings[i + 1]); return q.apart ? 2 : q.up ? 1 : 0; });
     return F;
   }
+  // Does a street that the map has in a tunnel run on the surface? So it does where the ground goes on level from one mouth to the
+  // other: the tunnel is then the room below a railway or a building (rd: a record with tun).
+  _through(rd) {
+    const h = this.hydro;
+    if (rd.throughAt === Infinity || rd.throughAt === h.serial) return rd.through;
+    let final = true, len = rd.len0 || (rd.len0 = lineLen(rd.pts));
+    // the points of the tunnel from its end (x, z) on to where a street goes on, or null
+    const seen = new Set([rd]), on = (x, z) => {
+      const L = [];
+      for (let n = 0; n < 12 && len <= THROUGH; n++) {
+        const c = this._cellCoord(x, z), cx = c.gx, cy = c.gy;
+        let next = null, last = false;
+        for (let q = 0; q < 9; q++) {
+          const gx = cx + q % 3 - 1, gy = cy + ((q / 3) | 0) - 1, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
+          if (!tile || tile.state !== 'ready') { final = false; continue; }
+          for (const r of this._records(tile, gx, gy).roads) {
+            if (r.elev || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || seen.has(r) || x < r.x0 - 1 || x > r.x1 + 1 || z < r.z0 - 1 || z > r.z1 + 1) continue;
+            const p = r.pts, e = p.length - 2, a = Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.6;
+            if (!a && !(Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.6)) continue;
+            if (r.tun) next = [r, a]; else if (!r.tunnel) last = true;
+          }
+        }
+        if (last) return L;
+        if (!next) return null;
+        const [r, a] = next, p = r.pts;
+        seen.add(r); len += r.len0 || (r.len0 = lineLen(p));
+        for (let i = 2; i < p.length; i += 2) { const k = a ? i : p.length - 2 - i; L.push([p[k], p[k + 1]]); }
+        [x, z] = L[L.length - 1];
+      }
+      return null;
+    };
+    const p = rd.pts, e = p.length - 2, A = on(p[0], p[1]), B = A && on(p[e], p[e + 1]);
+    let yes = !!B && len <= THROUGH;
+    if (yes) {
+      const P = A.reverse();
+      for (let i = 0; i <= e; i += 2) P.push([p[i], p[i + 1]]);
+      P.push(...B);
+      const y0 = h.groundAt(P[0][0], P[0][1]), y1 = h.groundAt(P[P.length - 1][0], P[P.length - 1][1]);
+      yes = Math.abs(y1 - y0) < 1 + 0.08 * len;
+      for (let i = 0, s = 0; i + 1 < P.length; i++) {
+        const ex = P[i + 1][0] - P[i][0], ez = P[i + 1][1] - P[i][1], l = Math.sqrt(ex * ex + ez * ez), n = Math.ceil(l / 4);
+        for (let k = 0; k <= n; k++) {
+          const t = n ? k / n : 0, x = P[i][0] + ex * t, z = P[i][1] + ez * t;
+          if (!h.finalAt(x, z)) final = false;
+          if (Math.abs(h.groundAt(x, z) - y0 - (y1 - y0) * (s + l * t) / len) > 1) yes = false;
+        }
+        s += l;
+      }
+    }
+    rd.through = yes; rd.throughAt = final ? Infinity : h.serial;
+    return yes;
+  }
   // the flat-layer records of one cell of a decoded tile, with their bounds (kept with the tile)
   _records(tile, gx, gy) {
     const d = tile.data, cx = gx - tile.tx * K, cy = gy - tile.ty * K, ci = cy * K + cx;
@@ -1814,6 +1891,8 @@ export class World {
         bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: null, len: a[i + 9],
         swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, elev: a[i + 11] >= 0, di: a[i + 12], s0: a[i + 13],
       }, sub(a[i], n)));
+      const rd = R.roads[R.roads.length - 1];
+      if (rd.tunnel && !rd.elev && rd.layer >= -1 && !/^(path|rail|transit|motorway)$/.test(rd.cls)) { rd.tun = true; rd.through = false; rd.throughAt = -1; Object.defineProperty(rd, 'tunnel', { get: () => !this._through(rd) }); }
     }
     a = list(5); for (let i = 0; i < a.length; i += 3) R.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
     a = list(7); for (let i = 0; i < a.length; i += 6) { if (a[i + 3] < -1) ds.add(-2 - a[i + 3]); R.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] }); }

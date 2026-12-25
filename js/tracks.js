@@ -110,6 +110,7 @@ export class Tracks {
       for (const rd of W._records(tile, ax, ay).roads) {
         const rail = rd.cls === 'rail' || rd.cls === 'transit';
         if (rd.cls === 'path') continue;
+        if (rd.tun && (rd.tunnel, rd.throughAt !== Infinity)) whole = false;
         if (!rd.tunnel && (rd.elev || rd.bridge || rd.layer > 0)) over.push(rd);
         if (rail || rd.elev || rd.bridge || !(rd.width >= 2.5)) continue;
         (rd.tunnel ? mouths : around).push(rd);

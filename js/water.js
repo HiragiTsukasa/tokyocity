@@ -1475,15 +1475,25 @@ class TileWater {
   }
   /** How thick railway deck d can be, so that all that passes below keeps its room (js/tracks.js). */
   slab(d) {
-    const D = this.w.deck, o = d * DECK, a = D[o], n = D[o + 1], C = this.C, c = this.cum[d], T = this.h.w.tracks, P = this.deck(d);
+    const D = this.w.deck, o = d * DECK, a = D[o], e = a + D[o + 1] * 2 - 2, C = this.C, c = this.cum[d], W = this.h.w, T = W.tracks, cells = new Map();
     let r = Infinity;
-    for (let q = 0, k = 0; T && q < D[o + 12]; q++) {
-      const v = this.w.over[D[o + 11] + q];
-      k = 0;
-      while (k < n - 2 && c[k + 1] < v) k++;
-      const f = c[k + 1] > c[k] ? (v - c[k]) / (c[k + 1] - c[k]) : 0, w = T.crossed(C[a + k * 2] + (C[a + k * 2 + 2] - C[a + k * 2]) * f, C[a + k * 2 + 1] + (C[a + k * 2 + 3] - C[a + k * 2 + 1]) * f);
-      if (w && TileWater.yAt(P, v) - w.y > 1) r = Math.min(r, TileWater.yAt(P, v) - w.y - w.room + SLAB);
+    if (!T) return r;
+    for (let k = a; k < e; k += 2) for (let q = 0, n = Math.ceil((c[(k - a) / 2 + 1] - c[(k - a) / 2]) / 60); q <= n; q++) {
+      const g = W._cellCoord(C[k] + (C[k + 2] - C[k]) * q / (n || 1), C[k + 1] + (C[k + 3] - C[k + 1]) * q / (n || 1));
+      cells.set(g.gx + ',' + g.gy, [g.gx, g.gy]);
     }
+    const P = this.deck(d), had = T.open;
+    for (const [gx, gy] of cells.values()) {
+      const S = T._samples(gx, gy);
+      if (S) for (const l of S.over.values()) for (const w of l) for (let k = a; k < e; k += 2) {
+        const ex = C[k + 2] - C[k], ez = C[k + 3] - C[k + 1], l2 = ex * ex + ez * ez || 1;
+        let t = ((w.x - C[k]) * ex + (w.z - C[k + 1]) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        if (Math.abs(C[k] + ex * t - w.x) + Math.abs(C[k + 1] + ez * t - w.z) > 0.8) continue;
+        const y = TileWater.yAt(P, c[(k - a) / 2] + Math.sqrt(l2) * t) - w.y;
+        if (y > 1) r = Math.min(r, y - w.room + SLAB);
+      }
+    }
+    T.open = had;
     return r;
   }
   static yAt(P, s) {
