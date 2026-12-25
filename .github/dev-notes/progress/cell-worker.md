@@ -137,6 +137,9 @@ where there is none, on the main thread. When both branches are merged:
   - test: `.github/dev-tools/cells/reopen.txt` (an `--eval` for shot.js) lets all opened tiles come again and compares them with cuts made in one go.
 
 
+Trial of the merge (wt-roofs at 01acbf4, nothing committed): git reports conflicts in 13 files, in most of them only because the query number was raised
+beside changed imports. With one number in base, ours and theirs (`sed` over the three versions of a file, then `git merge-file`) only js/plateau.js (7 places) and js/meshers.js (1 place) are left to settle by hand.
+
 ## 7. Decisions and measurements
 
 Decisions:
