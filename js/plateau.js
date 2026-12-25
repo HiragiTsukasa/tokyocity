@@ -110,7 +110,7 @@ const DIP_STEP = 0.5;                  // m: a floor that comes to lie this much
 // whatever the height (see _passages). The height of the real underside is not in the data: the way through is
 // CANOPY_CLEAR high, or lower under a lower roof.
 const STATION_M2 = 400;            // m²: a model over this much track bed is a station: all of its railway zone is opened, platforms too
-const CANOPY_ROAD_H = 8.4 * HS, CANOPY_SHED_H = 11.6 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_LEAST = 2.4, CANOPY_PART_M2 = 60;
+const CANOPY_ROAD_H = 8.4 * HS, CANOPY_SHED_H = 11.6 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_LEAST = 2.4, CANOPY_PART_M2 = 60, CANOPY_THIN = 0.15;   // (CANOPY_THIN: m, a roof stays at least this thick, and no post reaches higher, also where the ground beside it is so high that CANOPY_LEAST would ask for more: stations in a cutting)
 const CANOPY_LONG = 6, CANOPY_LONG_W = 2.2;   // m: a street of at least twice this width that runs this far lengthwise under a model
 const CANOPY_CUT_H = 48 * HS, CANOPY_CUT_RUN = 2.25;   // (CANOPY_CUT_RUN: the end of a street reaching less than this into a model is no way through)
 const CANOPY_SIDE = 5;                 // m: a way takes in what belongs to the street this far beside its carriageway or the tracks
@@ -1969,7 +1969,7 @@ export class Plateau {
         if (up) continue;
         let any = false;
         for (const v of abc) {
-          const e = roofAt(roof(P, v)), yt = Math.max(Math.min(e, Math.max(least, e - slab)), Math.min(floor, e));
+          const e = roofAt(roof(P, v)), yt = Math.max(Math.min(e - CANOPY_THIN, Math.max(least, e - slab)), Math.min(floor, e));
           if (P[v * 3 + 1] < yt - 0.001) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = yt; any = true; }
         }
         if (any && fu && fu.array[a * 3 + 2] !== -1) { st.push(a, b, c, fu.array[a * 3 + 2]); fu.array[a * 3 + 2] = fu.array[b * 3 + 2] = fu.array[c * 3 + 2] = -1; }
@@ -2047,7 +2047,7 @@ export class Plateau {
       const y = this._foot(R.posts[k * 2] + t.ox, R.posts[k * 2 + 1] + t.oz), lx = R.under[k * 2], lz = R.under[k * 2 + 1], x = lx + t.ox - (C.slid ? C.slid[0] : 0), z = lz + t.oz - (C.slid ? C.slid[1] : 0);   // (the height is read under the roof: a post may stand beside it)
       foot[k] = y === y ? y : C.plan ? seat : C.lo;
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
-      else { const v = roofAt(x, z); top[k] = Math.max(v && v <= C.lim ? Math.min(C.y0, Math.max(C.hi + CANOPY_LEAST, seat + (v - 1) / 10 - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
+      else { const v = roofAt(x, z); const e = v && v <= C.lim ? seat + (v - 1) / 10 : NaN; top[k] = Math.max(e === e ? Math.min(C.y0, e - CANOPY_THIN, Math.max(C.hi + CANOPY_LEAST, e - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
     }
     R.geo = roofFrame(R, foot, top, C.plan ? [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]] : ROOF_POST, facadeSpec().plain, C.plan && C.bed ? this._railY(t, C.bed) : NaN);
   }
