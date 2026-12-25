@@ -752,7 +752,7 @@ function processTile(buf, tx, ty) {
   }
 
   // ------------------------------------------------------------------ buildings
-  var bf = feats('building'), known = [], blds = [], fronts = [], frontArea = [], strips = [], builtArea = 0;
+  var bf = feats('building'), blds = [], fronts = [], frontArea = [], strips = [], builtArea = 0;
   // mean width of a footprint: twice its area over the length of its outline (holes included)
   function meanWidth(po) {
     var P = 0, A = po.a;
@@ -762,25 +762,6 @@ function processTile(buf, tx, ty) {
       for (var i = 0, j = n - 1; i < n; j = i++) P += Math.sqrt((r[i * 2] - r[j * 2]) * (r[i * 2] - r[j * 2]) + (r[i * 2 + 1] - r[j * 2 + 1]) * (r[i * 2 + 1] - r[j * 2 + 1]));
     }
     return P > 0 ? 2 * A / P : 0;
-  }
-  for (fi = 0; fi < bf.length; fi++) { var hh = +bf[fi].props.render_height; if (hh && hh !== 5 && !bf[fi].props.hide_3d) known.push(hh, bf[fi].geom.length); }
-  var ctx = 1;
-  if (known.length) { // weighted median of mapped heights in this tile → density context for unmapped ones
-    var hs = [], tot = 0;
-    for (i = 0; i < known.length; i += 2) { hs.push([known[i], known[i + 1]]); tot += known[i + 1]; }
-    hs.sort(function (a, b) { return a[0] - b[0]; });
-    var acc = 0, med = 8;
-    for (i = 0; i < hs.length; i++) { acc += hs[i][1]; if (acc >= tot / 2) { med = hs[i][0]; break; } }
-    ctx = Math.min(2.6, Math.max(0.8, med / 10));
-  }
-  function estimateHeight(area, cx, cz) { // area in real m²; returns a real-world height
-    var r = hash01(cx, cz), fl;
-    if (area < 45) return 3 + r * 1.2;
-    if (area < 160) fl = r < 0.72 ? 2 : 3;
-    else if (area < 400) fl = Math.round((2 + r * 2.2) * Math.max(1, ctx * 0.8));
-    else if (area < 1500) fl = Math.round((2.6 + r * 3.4) * ctx);
-    else fl = Math.round((2.4 + r * 5) * ctx);
-    return fl * 3.2 + (area < 160 ? 0.6 + r * 0.9 : 1.0);
   }
   for (fi = 0; fi < bf.length; fi++) {
     f = bf[fi];
@@ -834,21 +815,89 @@ function processTile(buf, tx, ty) {
       var rad = 0;
       for (q = 0; q < rn; q++) { var ddx = ring[q * 2] - cx, ddz = ring[q * 2 + 1] - cz, dd = ddx * ddx + ddz * ddz; if (dd > rad) rad = dd; }
       rad = Math.sqrt(rad);
-      var h = rh, est = 0;
-      if (rh === 5 && rmin === 0) {
+      var h = rh, est = 0, thin = false;
+      if (rh === 5 && rmin === 0) { // none mapped: see guessHeights below
         est = 1;
         // long thin footprints without a mapped height are platform canopies, arcades and sheds: keep them low
-        if (area * AREAL > 150 && area < 0.11 * Math.PI * rad * rad) h = 5.2;
-        else h = estimateHeight(area * AREAL, cx, cz);
+        thin = area * AREAL > 150 && area < 0.11 * Math.PI * rad * rad;
+        if (thin) h = 5.2;
       }
       // the skyline shrinks with √scale; parts that leave headroom in reality (decks, overpasses) keep it
       var smin = rmin * HF;
       if (rmin >= 3 && smin < 2.7) smin = Math.min(rmin, 2.7);
       h = Math.max(3, h * HF, smin + (rh - rmin >= 2.5 ? 2.5 : 1));
-      blds.push({ ring: ring, holes: holes, h: h, minH: smin, cx: cx, cz: cz, rad: rad, area: area, est: est, col: fcol, src: po });
+      blds.push({ ring: ring, holes: holes, h: h, minH: smin, cx: cx, cz: cz, rad: rad, area: area, est: est, guess: est === 1 && !thin, low: false, col: fcol, src: po });
       builtArea += area;
     }
   }
+  // Heights the map does not know. The guess follows the place: the mapped heights and the built share of the land within
+  // 150 m, and the footprint itself. Fitted to the real models (PLATEAU) that stand on 7,000 such footprints in 19 districts:
+  // half of the guesses lie within a factor of 1.4 of the real height. A guess never makes a tower: 31 m at most, and one or
+  // two storeys in palace grounds, parks, gardens, woods and cemeteries, and for the hall of a temple or shrine.
+  (function guessHeights() {
+    var C = 50 * WS, nx = Math.ceil((TX1 - TX0) / C), nz = Math.ceil((TZ1 - TZ0) / C), built = new Float32Array(nx * nz), hs = [], open = [], ctx = [], a, b, m, u, v;
+    function cellOf(x, z) { return Math.max(0, Math.min(nz - 1, (z - TZ0) / C | 0)) * nx + Math.max(0, Math.min(nx - 1, (x - TX0) / C | 0)); }
+    for (a = 0; a < blds.length; a++) {
+      b = blds[a]; m = cellOf(b.cx, b.cz); built[m] += b.area;
+      if (b.guess) (open[m] || (open[m] = [])).push(b); else if (!b.est) (hs[m] || (hs[m] = [])).push(b.h / HF);
+    }
+    // the buildings without a height whose centre lies in a box of the tile
+    function each(x0, z0, x1, z1, fn) {
+      var i0 = Math.max(0, (x0 - TX0) / C | 0), i1 = Math.min(nx - 1, (x1 - TX0) / C | 0), j0 = Math.max(0, (z0 - TZ0) / C | 0), j1 = Math.min(nz - 1, (z1 - TZ0) / C | 0);
+      for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) {
+        var L = open[j * nx + i];
+        if (L) for (var q = 0; q < L.length; q++) if (L[q].cx >= x0 && L[q].cx <= x1 && L[q].cz >= z0 && L[q].cz <= z1) fn(L[q]);
+      }
+    }
+    function lowLand(layer, is) {
+      var L = feats(layer), G, sx = 4096 / (TX1 - TX0), sz = 4096 / (TZ1 - TZ0);
+      function mark(o) {
+        if (o.low) return;
+        for (var q = 0, odd = false; q < G.length; q++) if (pointInRing(G[q], G[q].length >> 1, (o.cx - TX0) * sx, (o.cz - TZ0) * sz)) odd = !odd;
+        o.low = odd;
+      }
+      for (var e = 0; e < L.length; e++) {
+        if (L[e].type !== 3 || !is(L[e].props['class'], L[e].props.subclass)) continue;
+        G = L[e].geom;
+        var x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (var q = 0; q < G.length; q++) { bbox(G[q], G[q].length >> 1, BB); x0 = Math.min(x0, BB[0]); z0 = Math.min(z0, BB[1]); x1 = Math.max(x1, BB[2]); z1 = Math.max(z1, BB[3]); }
+        each(TX0 + x0 / sx, TZ0 + z0 / sz, TX0 + x1 / sx, TZ0 + z1 / sz, mark);
+      }
+    }
+    lowLand('landuse', function (c) { return c === 'official_residence' || c === 'park' || c === 'cemetery' || c === 'zoo' || c === 'theme_park' || c === 'playground'; });
+    lowLand('landcover', function (c, sub) { return c === 'wood' || (c === 'grass' && (sub === 'park' || sub === 'garden' || sub === 'village_green' || sub === 'recreation_ground' || sub === 'golf_course')); });
+    var P = feats('poi');
+    for (a = 0; a < P.length; a++) {
+      if (P[a].type !== 1 || !P[a].geom.length || P[a].props['class'] !== 'place_of_worship' || (P[a].props.subclass !== 'buddhist' && P[a].props.subclass !== 'shinto')) continue;
+      var px = X(P[a].geom[0][0]), pz = Z(P[a].geom[0][1]);
+      each(px - 60 * WS, pz - 60 * WS, px + 60 * WS, pz + 60 * WS, function (o) { if (!o.low && pointInRing(o.ring, o.ring.length >> 1, px, pz)) o.low = true; });
+    }
+    function around(at) { // built area, land, number and median of the mapped heights within 150 m of a cell
+      var ci = at % nx, cj = (at - ci) / nx, A = 0, S = 0, L = [];
+      for (v = -3; v <= 3; v++) for (u = -3; u <= 3; u++) {
+        if (u * u + v * v > 9 || ci + u < 0 || cj + v < 0 || ci + u >= nx || cj + v >= nz) continue;
+        var q = (cj + v) * nx + ci + u;
+        A += built[q]; S += C * C;
+        if (hs[q]) for (var i = 0; i < hs[q].length; i++) L.push(hs[q][i]);
+      }
+      L.sort(function (p, q) { return p - q; });
+      return { A: A, S: S, w: L.length / (L.length + 4), med: L.length ? L[L.length >> 1] : 9 };
+    }
+    for (a = 0; a < blds.length; a++) {
+      b = blds[a];
+      if (!b.guess) continue;
+      var area = b.area * AREAL, r = hash01(b.cx, b.cz), h;
+      if (b.low) h = area < 160 ? 3.4 + r * 1.2 : area < 1000 ? 6.6 + r * 1.4 : 7.6 + r * 1.6;
+      else if (area < 16) h = 3 + r * 1.2;
+      else {
+        m = cellOf(b.cx, b.cz);
+        var t = ctx[m] || (ctx[m] = around(m));
+        h = Math.exp(1.635 + 0.256 * Math.log(Math.min(2500, Math.max(20, area)) / 100) + 0.564 * t.w * Math.log(Math.min(60, Math.max(3, t.med)) / 9) + 1.154 * Math.max(0, t.A - b.area) / t.S + (r - 0.5) * 0.3);
+        h = Math.min(31, Math.max(1, Math.round((h - 0.9) / 3.1)) * 3.1 + 0.5 + r * 0.8);
+      }
+      b.h = Math.max(3, h * HF);
+    }
+  })();
   // Mountain valleys (奥多摩, 檜原 …): hardly any buildings, mostly forest. Undivided national and prefectural roads
   // there are plain two-lane roads and the lanes between the houses are single-track, unlike the streets of the city.
   var rural = false;

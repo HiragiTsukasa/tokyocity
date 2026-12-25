@@ -311,7 +311,14 @@ export class Player {
     if (!res || !isFinite(res.x) || !isFinite(res.z)) return null;
     // never let a push-out throw the player further than the step itself plus a small margin
     const jx = res.x - x, jz = res.z - z, jl = Math.hypot(jx, jz), lim = Math.hypot(sx, sz) * 1.5 + 0.02;
-    return jl > lim && jl < 3 ? { x: x + jx / jl * lim, z: z + jz / jl * lim } : res;
+    if (jl > lim && jl < 3) res = { x: x + jx / jl * lim, z: z + jz / jl * lim };
+    // between walls that push him to and fro (a gap that gets narrower) he would get a little deeper with every step, until he
+    // is through one of them: where he touches the wall of a real building no step brings him closer to one than he was
+    if (w.wallDist && (res.x !== nx || res.z !== nz)) {
+      const d = w.wallDist(res.x, res.z, r);
+      if (d < r && d < w.wallDist(x, z, r) - 1e-4) return null;
+    }
+    return res;
   }
   // Does any walk from (x, z), feet at height y, get `far` metres away? (tried in 16 directions, the one of angle a first; the
   // steps are as short as those of a real walk, or they would leap over the edge that holds him)

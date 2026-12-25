@@ -419,6 +419,24 @@ export class World {
    * (world bounds of one building + its range in segs), segs: Float32Array [x0,z0,x1,z1]×m relative to ox/oz }; null removes.
    */
   setWalls(key, set) { if (set && set.items.length) this._walls.set(key, set); else this._walls.delete(key); }
+  /** Distance from (x, z) to the nearest wall of a real building model, at most `most`. */
+  wallDist(x, z, most) {
+    let m = most * most;
+    for (const w of this._walls.values()) {
+      if (x + most < w.x0 || x - most > w.x1 || z + most < w.z0 || z - most > w.z1) continue;
+      const it = w.items, sg = w.segs, lx = x - w.ox, lz = z - w.oz;
+      for (let i = 0; i < it.length; i += 6) {
+        if (x + most < it[i] || x - most > it[i + 2] || z + most < it[i + 1] || z - most > it[i + 3]) continue;
+        for (let k = it[i + 4] * 4, e = k + it[i + 5] * 4; k < e; k += 4) {
+          const ex = sg[k + 2] - sg[k], ez = sg[k + 3] - sg[k + 1], l2 = ex * ex + ez * ez;
+          let t = l2 > 0 ? ((lx - sg[k]) * ex + (lz - sg[k + 1]) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const ox = lx - sg[k] - ex * t, oz = lz - sg[k + 1] - ez * t, d = ox * ox + oz * oz;
+          if (d < m) m = d;
+        }
+      }
+    }
+    return Math.sqrt(m);
+  }
   // pushes a circle off the extra walls it overlaps; returns the corrected point or null (test = only report a hit)
   _wallPush(x, z, r, test) {
     const rr = r + WALL_R;

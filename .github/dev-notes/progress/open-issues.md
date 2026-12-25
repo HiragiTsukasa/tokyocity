@@ -22,3 +22,9 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 7. **Look of the small mountain streams**: FIXED. Sloping banks, grass above and stones at the water; walls higher than 3 m only at dams.
 8. (found and fixed at the end) **Water level steps between map tiles**: wide tidal rivers read 1 to 2.7 m near their mouth where the nearest shore is a high quay, with steps up to
    1.8 m at tile borders. FIXED: 19,136 border points of 110 tiles, largest step 4 cm (a pool in 小金井).
+9. (fix-models, 2026-12-25) **A few walls of real buildings are drawn but do not stop the player**: 32 of 14,500 rams from random places. Two kinds, both from the wall
+   lines js/plateauworker.js makes: a) pieces shorter than 0.2 m get no line, so a round corner or column (a quarter circle of 0.6 m in 0.08 m pieces) is open:
+   宮下公園 (−5986.9, 2128.9). Needed: chain the short pieces of one building into lines before the length is judged. b) only walls whose foot is within 1 m of the
+   building's LOWEST floor get a line; on a slope a part of the building that stands 1.5 m higher has none: 宮下公園 (−6084.1, 2067.9), (−6060.6, 2037.1). The worker does not know the
+   ground; it would have to send those walls as a second list with the height of their foot, joined per height (not with what is below, or a passage through a
+   building would be closed), and js/plateau.js takes those whose foot is not higher than 1 m above the ground there.
