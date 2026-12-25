@@ -5,7 +5,7 @@
 // canvas in workers (Chrome before 69, Firefox before 105, Safari before 16.4). Whoever asked then does it himself, in small steps.
 const SILENT = 30000;            // ms without an answer while something is asked for
 const CANVAS = typeof OffscreenCanvas !== 'undefined';
-let w = null, gone = typeof Worker === 'undefined', last = 0, timer = 0;
+let w = null, gone = typeof Worker === 'undefined', last = 0, timer = 0, due = 0;
 const slips = new Map();
 
 const settle = (s, value) => { s.done = true; s.value = value; if (s.on) s.on(value); };
@@ -17,7 +17,9 @@ function quit() {
   slips.clear();
   for (const s of all) settle(s, null);
 }
-function wait() { clearTimeout(timer); if (slips.size) timer = setTimeout(quit, SILENT); }
+// (a page that has been in the background gets its timers and the answers at once, in any order: a timer that comes late starts again)
+const silent = () => { if (Date.now() - due > 2000 || (typeof document !== 'undefined' && document.hidden)) wait(); else quit(); };
+function wait() { clearTimeout(timer); if (slips.size) { due = Date.now() + SILENT; timer = setTimeout(silent, SILENT); } }
 
 /** m: what js/helperworker.js takes; transfer: buffers in it that are handed over. */
 export function ask(m, transfer) {
