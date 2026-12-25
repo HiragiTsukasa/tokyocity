@@ -1,0 +1,13 @@
+// The floors of the station platforms (files of the stage of walls and stations). A footway of the map that lies on a platform has no body of its own: the platform carries it.
+import fs from 'fs'; import { ROOT } from './geo.mjs';
+const NEAR = new URL('../../js/stationdata.js', import.meta.url), DIR = process.env.STATIONS || ROOT + 'sd-walls/out/data/stations/'; await import(fs.existsSync(NEAR) ? NEAR.href : 'file://' + ROOT + 'sd-walls/out/js/stationdata.js');
+const LIST = [], C = 64, G = new Map(); { const seen = new Set(); if (fs.existsSync(DIR)) for (const f of fs.readdirSync(DIR)) { const m = /^(\d+)_(\d+)\.json$/.exec(f), t = m && globalThis.TWStations.decode(fs.readFileSync(DIR + f, 'utf8'), +m[1], +m[2]); if (t) for (const p of t.platforms) if (!seen.has(p.id)) { seen.add(p.id); LIST.push(p); const b = p.box(); for (let i = Math.floor(b[0] / C); i <= Math.floor(b[2] / C); i++) for (let j = Math.floor(b[1] / C); j <= Math.floor(b[3] / C); j++) { const k = i + ',' + j; if (!G.has(k)) G.set(k, []); G.get(k).push(p); } } } if (!LIST.length) console.log('no platforms found in', DIR, '(ways on platforms get bodies)'); }
+/** the platform whose floor is within tol metres of the height y at this place, or null */
+export function platformAt(x, z, y, tol = .6) { for (const p of G.get(Math.floor(x / C) + ',' + Math.floor(z / C)) || []) if (p.inside(x, z) && Math.abs(p.levelAt(x, z) - y) < tol) return p; return null; }
+/** cuts the stretches that lie on a platform out of a footway deck -> list of what is left (the deck itself when nothing was cut); a new end on the platform has no support */
+export function offPlatform(d, between, stat) {
+  const B = d.bents, n = B.length, as = b => ({ x: b.x, z: b.z, y: b.y, dx: b.dx, dz: b.dz, width: b.W, sag: b.sag || 0, tilt: b.t || 0 }), on = B.map(b => !!platformAt(b.x, b.z, b.y)); if (n < 2) return on[0] ? [] : [d];
+  const S = []; let any = false; for (let i = 0; i + 1 < n; i++) { const a = as(B[i]), b = as(B[i + 1]); let k = 0; for (const u of [.2, .5, .8]) { const g = between(a, b, u); if (platformAt(g.x, g.z, g.y)) k++; } S.push(k > 1); if (k > 1) { any = true; stat.spans++; stat.m += Math.hypot(b.x - a.x, b.z - a.z); } }
+  if (!any && !on.some((v, i) => v && B[i].cols.length)) return [d];
+  const out = []; for (let i = 0; i < n - 1;) { if (S[i]) { i++; continue; } let j = i; while (j < n - 1 && !S[j]) j++; const L = B.slice(i, j + 1).map((b, k) => { if (!on[i + k]) return b; stat.supports += b.cols.length ? 1 : 0; return { ...b, kind: 'end', cols: [], beam: undefined, cap: undefined, why: 'on a platform' }; }); if (L.length > 1) out.push({ ...d, bents: L }); i = j; }
+  return out; }

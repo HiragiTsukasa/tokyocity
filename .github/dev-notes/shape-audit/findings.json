@@ -1,0 +1,1355 @@
+{
+ "order": "frequency (1-5) x visibility (1-5), by judgement",
+ "kinds": [
+  {
+   "id": "J01",
+   "kind": "Roof plate in the air (station roof, platform shed, concourse, low arcade)",
+   "cls": "C",
+   "frequency": 4,
+   "visibility": 5,
+   "score": 20,
+   "owner": "roofs",
+   "seen": "484 plates, 217,929 m2, at 269 places (240 of 650 stations) with nothing under them; 31 more (19,466 m2) with hardly anything; by eye at 18 of 42 stations",
+   "estimate": "about 240 stations. Tracks between stations are not measured, so this is a lower bound",
+   "what": "A real roof is drawn as a slab 0.45 m thick, no posts, no beams, no walls, often black from below. This is what the owner saw at 久我山 (1,310 m2 at 9.3 m and 620 m2 at 5.5 m).",
+   "cause": "js/plateau.js `_survey` (constants in line 111: CANOPY_SHED_H 11.6, CANOPY_ROAD_H 8.4, CANOPY_SLAB 0.45, CANOPY_CLEAR 4.6): a model with tracks under 25 % of it that is lower than 11.6 m, or a low long roof over a street, is given cut kind 2 = \"whole\". Everything below the roof is dropped, `lines` stays empty: no posts, no collision; `_raise` lifts all lower vertices to one height.",
+   "data": "PLATEAU LOD2 has the outline and the true roof, nothing below it. Platforms and their roofs: `t.stations` of the structure data (937 open platforms, 153 km, 463 stations). Post spacing is in no data: rule.",
+   "real": "Platform shed: a row of steel posts every 5 to 10 m in the middle of the platform (or two rows), beams, thin roof 3 to 4.5 m over the platform. 橋上駅舎: a closed storey with windows standing on columns between the tracks, stairs down to the street.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"plate\" whole must fall to nearly 0 at the 438 places of air/plates.json. Then look from the platform and from the crossing at 久我山, 東村山, 上中里.",
+   "sources": [
+    "air 0",
+    "air 2",
+    "rail-001..017"
+   ],
+   "note": "Being worked on now: branch wt-roofs. The owner's own picture is owner_kugayama.png. The small petrol-station and shelter roofs (7 cases, 230 m2, `_passages`) belong here too.",
+   "rank": 1,
+   "places": [
+    {
+     "place": "久我山",
+     "lat": 35.68798,
+     "lon": 139.59946,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/x/x_kuga.png"
+    },
+    {
+     "place": "東村山",
+     "lat": 35.7601,
+     "lon": 139.4656,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/whole_1.png"
+    },
+    {
+     "place": "上中里",
+     "lat": 35.74715,
+     "lon": 139.74674,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/whole_4.png"
+    }
+   ]
+  },
+  {
+   "id": "J02",
+   "kind": "Ordinary houses with a flat lid",
+   "cls": "C",
+   "frequency": 5,
+   "visibility": 4,
+   "score": 20,
+   "owner": "roadmap-6",
+   "seen": "466 of 466 low buildings in 文京 関口, 67 of 69 in 永山, 46 of 46 at 明治神宮, 216 of 628 in 浅草 (city probe)",
+   "estimate": "every ward and city that PLATEAU has only as LOD1: by the places looked at the larger part of the land; share of all Tokyo not measured",
+   "what": "Small wooden houses are boxes with a horizontal lid; the roof tiles are painted on the flat lid. From above and on slopes whole districts look like a field of boxes.",
+   "cause": "data/plateau.json lists LOD1 tiles for these districts; js/plateauworker.js draws LOD1 as the outline pulled up to one height with a generated facade. The generated houses of js/meshers.js have pitched roofs, the LOD1 models do not get them.",
+   "data": "LOD1 gives outline and one height. No roof shape in PLATEAU there. Rule from outline, area, height and use (map tag; the PLATEAU attributes 用途 and 階数 of the city model would be better, not in the game data today).",
+   "real": "Gable or hip roofs of 20 to 30 degrees with eaves of 0.3 to 0.6 m; flat only for blocks of flats and shops.",
+   "check": "Count models under 11 m whose roof is one level within 300 m of 江戸川橋, 永山, 京島; look at the same three cameras.",
+   "sources": [
+    "city-25"
+   ],
+   "note": "",
+   "rank": 2,
+   "places": [
+    {
+     "place": "京島 橘銀座",
+     "lat": 35.71635,
+     "lon": 139.82162,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/kyojima.jpg"
+    },
+    {
+     "place": "文京 関口",
+     "lat": 35.71265,
+     "lon": 139.72314,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/bunkyo.jpg"
+    },
+    {
+     "place": "永山",
+     "lat": 35.62586,
+     "lon": 139.44789,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/tamanew.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J05",
+   "kind": "Track runs into the wall of a closed real building",
+   "cls": "C",
+   "frequency": 4,
+   "visibility": 4,
+   "score": 16,
+   "owner": "roofs",
+   "seen": "209 cases, 24.4 km of track: elevated 175 cases at 134 places (117 stations, 20.3 km), at ground level 34 cases at 34 places (30 stations, 4.1 km)",
+   "estimate": "about 120 to 150 stations",
+   "what": "The viaduct or the ground track ends at a facade; trains drive through windows. Largest: 葛西 1,196 m, 浮間舟渡 892 m, 高島平 824 m, 石神井公園 816 m, 青砥 595 m. At 高尾山口 and 山下 the deck cuts through a block with windows.",
+   "cause": "js/plateau.js `_survey`: the opening is planned from the ground (ground + 4.6 m) and only for tracks at ground level; tracks on a viaduct are not used, so a cut model (kind 3) stays closed at deck height. Models higher than 32 m (CANOPY_MAX_H) over ground tracks stay uncut.",
+   "data": "Height of every elevated track: `t.ways()` (kind 1, 2), edges `l`, `r`, body below: `t.shapes`. Platform level: `t.stations`.",
+   "real": "Viaduct station: platforms and roof above the deck are open at the ends, the station rooms lie under the deck; the hall roof spans both.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kinds \"eltrack/track into real\" at 葛西, 浮間舟渡, 高島平, 石神井公園, 青砥. Ride one train through each.",
+   "sources": [
+    "air 5",
+    "rail-072",
+    "rail-073",
+    "rail-019",
+    "rail-023",
+    "rail-024"
+   ],
+   "note": "wt-roofs has opened the high buildings over ground tracks (恵比寿, 立川, 大井町, 大森 …). The elevated tracks need the heights of struct-heights first: agree on the order. The \"floating equipment\" pictures of 新宿, 新宿南口 and 品川 are this error seen from inside the closed model.",
+   "rank": 3,
+   "places": [
+    {
+     "place": "葛西",
+     "lat": 35.66362,
+     "lon": 139.87292,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/eltrackreal_1.png"
+    },
+    {
+     "place": "浮間舟渡",
+     "lat": 35.79117,
+     "lon": 139.69134,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/eltrackreal_2.png"
+    },
+    {
+     "place": "高尾山口",
+     "lat": 35.63245,
+     "lon": 139.26928,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/takaosanguchi_3.png"
+    }
+   ]
+  },
+  {
+   "id": "J07",
+   "kind": "Decks and bridges without piers, girders, arches, towers",
+   "cls": "B",
+   "frequency": 4,
+   "visibility": 4,
+   "score": 16,
+   "owner": "struct-shapes",
+   "seen": "315 decks without a pier within 15 m at 163 places (140 stations), 171,479 m2; 3 of 3 big bridges (永代橋, 清洲橋, レインボーブリッジ) are flat slabs",
+   "estimate": "known item 5, counted only",
+   "what": "Railway viaducts, decks and footbridges hang as flat slabs. 永代橋 has no arch, 清洲橋 no chains, the Rainbow Bridge no towers and lies low on many short piers.",
+   "cause": "js/meshers.js (from line 2070) builds elevated ways as a slab with a pier every 28 m, moved along the deck where a street or a track is below and left out where no free place is found; bridges get a slab and railing only (line 1877 says so itself: the real structure is not known yet).",
+   "data": "`t.shapes` (bents, spans, parapets) and `data/struct/landmarks` (205 bridges).",
+   "real": "Rows of concrete columns or portals every 8 to 12 m under railways; 永代橋: steel arch of 184.7 m.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"deck without piers\". Eye: 永代橋, 清洲橋, レインボーブリッジ from the bank.",
+   "sources": [
+    "air 10",
+    "rail-079..081"
+   ],
+   "note": "",
+   "rank": 4,
+   "places": [
+    {
+     "place": "有明",
+     "lat": 35.63393,
+     "lon": 139.79385,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/deck_1.png"
+    },
+    {
+     "place": "赤羽",
+     "lat": 35.77726,
+     "lon": 139.72093,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/deck_3.png"
+    },
+    {
+     "place": "永代橋",
+     "lat": 35.6763,
+     "lon": 139.7875,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/eitai.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J08",
+   "kind": "Grass cliffs instead of retaining walls, earth bowls, tilted lots",
+   "cls": "C",
+   "frequency": 4,
+   "visibility": 4,
+   "score": 16,
+   "owner": "struct-walls",
+   "seen": "618 steps beside streets at 160 places (130 stations); tilted or bowl-shaped lots by eye at 永山, 都庁 都民広場, 新宿西口, 国立競技場, 羽田",
+   "estimate": "known item 5; all cuttings, expressway ramps and hill districts",
+   "what": "Beside streets and cuttings the ground falls as smooth steep grass. The square of 新宿西口 has grassy pits, the 都民広場 is an earthen bowl, the schoolyard of 永山 is a tilted plane.",
+   "cause": "js/terrain.js: elevation tiles with 3.9 m cells smear walls into slopes; js/tileworker.js levels only the streets; there are no walls and no levelled lots. Open issues 10e, 16, 18.",
+   "data": "`t.walls`, `TWWalls.field`, `TWWallGround` (error over 0.5 m near walls falls from 31 % to 2 % by their own measurement). Level lots behind houses: rule.",
+   "real": "Concrete or stone retaining walls with a level lot on top; 都民広場 is a paved, level, sunken court; 新宿西口 has walled openings with ramps to the underground level.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"step\". Eye: join/p_shinwest_N camera, tocho_plaza, tama_school, x_step2.",
+   "sources": [
+    "air 9",
+    "city-24",
+    "city-12 (plaza)"
+   ],
+   "note": "",
+   "rank": 5,
+   "places": [
+    {
+     "place": "新宿駅西口広場",
+     "lat": 35.6916,
+     "lon": 139.69873,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/join/p_shinwest_N.png"
+    },
+    {
+     "place": "浜離宮",
+     "lat": 35.66421,
+     "lon": 139.76458,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/x/x_step2.png"
+    },
+    {
+     "place": "永山の校庭",
+     "lat": 35.62586,
+     "lon": 139.44789,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/tama_school.png"
+    }
+   ]
+  },
+  {
+   "id": "J09",
+   "kind": "Station stairs, lifts, subway entrances and kiosks drawn as mini towers or closed huts",
+   "cls": "A",
+   "frequency": 4,
+   "visibility": 4,
+   "score": 16,
+   "owner": "struct-levels",
+   "seen": "新宿西口 17 guessed small footprints over 6 m, 汐留 4, 銀座 5, 新宿南口 1, 赤羽 shelters; probably also the row of 6 to 8 slabs at 毛利庭園; elsewhere 0 to 7 per place, many of them real small houses",
+   "estimate": "practically all of the several hundred subway entrances; towers at most big station squares",
+   "what": "Slim towers of two to four storeys with shutters and doors stand on the pavement where stairs or lifts are. Subway entrances are closed kiosks with a shop door.",
+   "cause": "js/tileworker.js guessHeights: under 16 m2 → 3 to 4.2 m, larger → height guessed from the neighbourhood (up to 26 m). The map tile has no building type. js/meshers.js then adds doors, shutters, windows.",
+   "data": "`t.shapes` stairs and lifts (place, width, steps, `covered`, `name`), the exits in the station data; OSM extract: `railway=subway_entrance`, `building=roof`. Rule: a small guessed footprint within 3 m of a stair or lift is not a house.",
+   "real": "Subway entrance: a low open roof or glass box over stairs going down, with the station name in a lit sign. Lift: a glass shaft one storey high.",
+   "check": "Count guessed footprints under 45 m2 and over 6 m within 220 m of 新宿西口, 汐留, 銀座四丁目: 0. Eye: the three cameras; an opening with stairs must be seen.",
+   "sources": [
+    "rail-038..050",
+    "city-22",
+    "city-27"
+   ],
+   "note": "I attribute the slabs at 毛利庭園 to this kind because they carry generated windows also when the photos of PLATEAU are shown; not proved. What stands there really was not checked.",
+   "rank": 6,
+   "places": [
+    {
+     "place": "新宿駅西口広場",
+     "lat": 35.69091,
+     "lon": 139.69813,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/shinjukuwest_2.png"
+    },
+    {
+     "place": "汐留駅",
+     "lat": 35.66305,
+     "lon": 139.75989,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/shiodome_0.png"
+    },
+    {
+     "place": "銀座四丁目",
+     "lat": 35.67153,
+     "lon": 139.76521,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/ginza4_0.png"
+    }
+   ]
+  },
+  {
+   "id": "J06",
+   "kind": "Track or street runs into a block invented from the map",
+   "cls": "A",
+   "frequency": 3,
+   "visibility": 5,
+   "score": 15,
+   "owner": "roofs",
+   "seen": "track: 94 cases, 9.4 km, at 43 places on viaducts and 25 at ground level; streets 21 cases, 540 m; expressway 8 cases, 833 m",
+   "estimate": "about 55 to 60 stations; expressway: 水天宮前 / 箱崎 and a few more",
+   "what": "Where PLATEAU has no model, the station outline of the map becomes a closed block of flats or offices up to 31 m high across all tracks. 中野: 1,070 m of track inside one block.",
+   "cause": "js/tileworker.js building loop with `guessHeights`: every footprint is pulled up from the ground; long thin footprints without a height are only kept low (5.2 m, line 823) and strips narrower than about 1.5 m over a street are lifted (line 1318); the rest stands closed on the ground. Nothing asks whether a track or a carriageway passes. The opening code works on PLATEAU models only.",
+   "data": "Track lines are in the same map tile; heights from `t.ways()`; `building=train_station`, `building=roof` and `layer` are in the OSM extract, not in the map tile.",
+   "real": "中野: a new 橋上駅舎 (passage opened 2026-12-06) with one storey over the tracks, open sheds below. 亀有, 八幡山, 五反野, 小菅, 神田: viaduct stations.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kinds \"into gen\". Eye: 中野 platform, 亀有 deck, 八幡山.",
+   "sources": [
+    "air 4",
+    "air 7",
+    "rail-025..034"
+   ],
+   "note": "Without PLATEAU data (network failure, plateau=0) nearly every ground station looks like this: 久我山 becomes 6-storey flats over both tracks. The same rule fixes both.",
+   "rank": 7,
+   "places": [
+    {
+     "place": "中野",
+     "lat": 35.70573,
+     "lon": 139.66443,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/trackgen_1.png"
+    },
+    {
+     "place": "亀有",
+     "lat": 35.76613,
+     "lon": 139.84682,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/c_kame_deck.png"
+    },
+    {
+     "place": "八幡山",
+     "lat": 35.66991,
+     "lon": 139.61545,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/eltrackgen_1.png"
+    }
+   ]
+  },
+  {
+   "id": "J04",
+   "kind": "Far view and skyline cut off at 425 m",
+   "cls": "B",
+   "frequency": 5,
+   "visibility": 3,
+   "score": 15,
+   "owner": "struct-dependents",
+   "seen": "3 famous views probed (東京スカイツリー from its own foot, レインボーブリッジ from お台場, 丸の内 towers)",
+   "estimate": "everywhere; the middle quality shows nothing beyond 425 m (low 325 m, high 565 m)",
+   "what": "From its own foot Skytree disappears above the first deck. From お台場 one sees empty water: no bridge, no city.",
+   "cause": "js/config.js QUALITY.mid: viewRadius 380, fogNear 225, fogFar 425; js/sky.js measures the fog in three dimensions (`length(vFogP)`), so height is fogged like distance.",
+   "data": "Landmark bridges with a show distance exist: `TWStruct.landmarks` (205 bridges, `item.show`). For towers: a light silhouette from PLATEAU roofs (height map per tile) or from the 3D map tiles; does not exist yet.",
+   "real": "On a clear day the skyline stands bluish and pale up to 10 km and more; Skytree (634 m) is seen from all of the east.",
+   "check": "Cameras skytree, od_bridge, gst_front: tower complete to the top, bridge seen from the beach. Frame time on the phone must not rise by more than the owner of the task allows.",
+   "sources": [
+    "city-17",
+    "city-18"
+   ],
+   "note": "",
+   "rank": 8,
+   "places": [
+    {
+     "place": "東京スカイツリー",
+     "lat": 35.71009,
+     "lon": 139.81051,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/skytree.jpg"
+    },
+    {
+     "place": "お台場海浜公園",
+     "lat": 35.6293,
+     "lon": 139.77531,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/od_bridge.png"
+    },
+    {
+     "place": "東京駅 丸の内",
+     "lat": 35.6808,
+     "lon": 139.765,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/gst_front.png"
+    }
+   ]
+  },
+  {
+   "id": "J12",
+   "kind": "Far buildings as sky-blue cut-outs in front of clouds",
+   "cls": "D",
+   "frequency": 5,
+   "visibility": 3,
+   "score": 15,
+   "owner": "roadmap-10",
+   "seen": "4 places in the city round; also in the rail pictures of 東京, 品川, 汐留",
+   "estimate": "wherever a tower 300 to 425 m away stands before a cloud: the whole centre",
+   "what": "Towers in the distance turn bright blue while the sky behind them is white.",
+   "cause": "js/sky.js: the fog mixes to `twSky()`, the sky WITHOUT clouds; the dome adds the clouds afterwards (line 72). Far buildings cover the clouds with clear-sky blue.",
+   "data": "None needed.",
+   "real": "Distant towers become paler and greyer toward the horizon colour, never bluer than the sky beside them.",
+   "check": "Camera zojo_tower and gst_front with a cloud behind the tower: no blue silhouette. Mix toward a haze colour, or let the far piece fade out over the finished sky.",
+   "sources": [
+    "city-16"
+   ],
+   "note": "A few lines of shader; could be pulled forward. Goes together with J04.",
+   "rank": 9,
+   "places": [
+    {
+     "place": "増上寺 → 東京タワー",
+     "lat": 35.65722,
+     "lon": 139.74974,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/zojo_tower.png"
+    },
+    {
+     "place": "東京駅 丸の内",
+     "lat": 35.6808,
+     "lon": 139.765,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/gst_front.png"
+    },
+    {
+     "place": "東京駅 ホーム",
+     "lat": 35.68126,
+     "lon": 139.7667,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/tokyo.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J03",
+   "kind": "White rectangles all over every flat roof",
+   "cls": "A",
+   "frequency": 5,
+   "visibility": 3,
+   "score": 15,
+   "owner": "roadmap-6",
+   "seen": "in every picture from above where the photo textures of PLATEAU are missing (own observation; not counted by the finders): 明治神宮, 東京ドーム, 大橋, 品川, 滝本, 京島",
+   "estimate": "all of Tokyo wherever the roof is generated",
+   "what": "The same few white units repeat every 8 m over the whole roof: on houses, on the shrine, on platform sheds, on the dome. From any higher point the city looks spotted.",
+   "cause": "js/textures.js, about line 613: layer ROOF_FLAT is an 8 m tile with four painted \"rooftop units\"; js/meshers.js and js/plateauworker.js use it for every flat roof whatever its size or use.",
+   "data": "None needed: plain waterproofing layer without units; units as separate things only on blocks of flats and offices, few and at random places.",
+   "real": "Large flat roofs are plain grey or green sheets with a parapet and some groups of machines; houses, shrines and sheds have none.",
+   "check": "Look straight down at 明治神宮 and 大橋: no repeating rectangles. The plain layer must still show no visible 8 m repeat.",
+   "sources": [
+    "own"
+   ],
+   "note": "Small change with a large effect; could be pulled forward.",
+   "rank": 10,
+   "places": [
+    {
+     "place": "明治神宮",
+     "lat": 35.67534,
+     "lon": 139.69941,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/meiji_r5.png"
+    },
+    {
+     "place": "大橋ジャンクション",
+     "lat": 35.65108,
+     "lon": 139.68797,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/join/p_ohashi.png"
+    },
+    {
+     "place": "品川駅 (above)",
+     "lat": 35.62867,
+     "lon": 139.73917,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/shinagawa.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J11",
+   "kind": "Eaves, gates and overhangs of big buildings filled down to the ground",
+   "cls": "C",
+   "frequency": 3,
+   "visibility": 4,
+   "score": 12,
+   "owner": "roadmap-9",
+   "seen": "浅草寺 宝蔵門 and 本堂, 増上寺 三解脱門 and 大殿, 大円寺, 築地本願寺, 東京ビッグサイト, 都庁 colonnade",
+   "estimate": "every temple, shrine and hall with a LOD2 model: some hundred",
+   "what": "Walls stand at the outer edge of the eaves; gates have no way through; the four inverted pyramids of ビッグサイト are one box standing on the ground.",
+   "cause": "PLATEAU LOD2 (made from the air) has no undersides: every roof edge goes straight down. js/plateau.js opens only where a street crosses.",
+   "data": "None gives the wall line below. The map outline of the ground floor (OSM) is often the wall line: compare both outlines. Known buildings by hand.",
+   "real": "Temple roofs stand out 2 to 4 m over the wall; the gates have three openings; ビッグサイト: four inverted pyramids on four legs, open hall below.",
+   "check": "Cameras senso_mon, zojo_sanmon, bigsight: one can look and walk through the gates.",
+   "sources": [
+    "city-08",
+    "city-09",
+    "city-10",
+    "city-12 (colonnade)"
+   ],
+   "note": "",
+   "rank": 11,
+   "places": [
+    {
+     "place": "浅草寺 宝蔵門",
+     "lat": 35.71386,
+     "lon": 139.79668,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/senso_mon.png"
+    },
+    {
+     "place": "増上寺 三解脱門",
+     "lat": 35.65704,
+     "lon": 139.7504,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/zojo_sanmon.png"
+    },
+    {
+     "place": "東京ビッグサイト",
+     "lat": 35.62991,
+     "lon": 139.79414,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/bigsight.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J13",
+   "kind": "Utility poles and wires where the cables lie underground",
+   "cls": "A",
+   "frequency": 3,
+   "visibility": 4,
+   "score": 12,
+   "owner": "roadmap-8",
+   "seen": "9 places: 羽田, 丸の内, 都庁, お台場, 晴海, 汐留, 天王洲, 青山霊園, 東京タワー前; doubtful 歌舞伎町",
+   "estimate": "the small streets of 千代田, 中央, 港 and the bay area: some hundred km (guess)",
+   "what": "Poles with transformers and bundles of wires stand along the airport and the new bay districts.",
+   "cause": "js/props.js about line 1427: poles for every street of class minor or tertiary, no exception.",
+   "data": "No open list of 無電柱化 streets was found by the finders. OSM `power=pole` is patchy. Rule by district: bay landfills, airport, 丸の内・大手町・有楽町, 新宿副都心, 汐留, and big parks and cemeteries: none.",
+   "real": "No poles in these districts; elsewhere they are right and typical.",
+   "check": "Pole count within 220 m of the nine places: 0; unchanged at 京島 and 久我山.",
+   "sources": [
+    "city-21"
+   ],
+   "note": "",
+   "rank": 12,
+   "places": [
+    {
+     "place": "羽田空港 第2ターミナル",
+     "lat": 35.55078,
+     "lon": 139.7862,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/haneda2.jpg"
+    },
+    {
+     "place": "お台場",
+     "lat": 35.6279,
+     "lon": 139.7717,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/odaiba.jpg"
+    },
+    {
+     "place": "天王洲",
+     "lat": 35.6224,
+     "lon": 139.749,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/tennozu.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J14",
+   "kind": "Opened station is a tunnel between blank walls",
+   "cls": "C",
+   "frequency": 3,
+   "visibility": 4,
+   "score": 12,
+   "owner": "roofs",
+   "seen": "7 of 42 stations: 町田, 下高井戸, 東京, 上野, 駒込, 国分寺, 三鷹",
+   "estimate": "50 to 100 stations",
+   "what": "Smooth concrete walls stand directly beside track and platform; one cannot look across the station. In 上野 the ceiling shows bright hairlines.",
+   "cause": "js/cutout.js `closings` / `planOpening`: the opening is cut along each track and every cut face is closed with a plain liner; platforms between the tracks stay solid.",
+   "data": "Platforms and tracks: `t.stations`. Column places: rule (between the tracks, on the platforms).",
+   "real": "One open hall under the building with rows of columns; tracks and platforms side by side.",
+   "check": "Standing on the middle platform of 東京, 上野, 下高井戸 one sees the neighbouring platforms. No bright lines in the ceiling.",
+   "sources": [
+    "rail-056..062",
+    "rail-075"
+   ],
+   "note": "",
+   "rank": 13,
+   "places": [
+    {
+     "place": "下高井戸駅",
+     "lat": 35.66614,
+     "lon": 139.6416,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/shimotakaido.jpg"
+    },
+    {
+     "place": "町田駅",
+     "lat": 35.54207,
+     "lon": 139.44543,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/machida.jpg"
+    },
+    {
+     "place": "東京駅",
+     "lat": 35.68126,
+     "lon": 139.7667,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/tokyo.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J16",
+   "kind": "Pavement roofs and raised walkways are solid walls",
+   "cls": "C",
+   "frequency": 4,
+   "visibility": 3,
+   "score": 12,
+   "owner": "struct-shapes",
+   "seen": "pavement roofs: 3 blocks probed on 雷門通り; walkways: 品川セントラルガーデン, 都庁, 天王洲",
+   "estimate": "pavement roofs in the order of a hundred streets, walkways some hundred (guesses)",
+   "what": "Black or grey blocks 4.5 m high stand on the pavement before the shops; raised walkways cut a garden in two like a wall 5 to 10 m high.",
+   "cause": "PLATEAU pulls every roof and deck down to the ground; js/plateau.js `_survey` opens a low roof only with 55 % street or footway under it. Pavements are not ways of their own in the map.",
+   "data": "`t.ways()` kind 8 and 9 with height, `t.shapes` supports. For pavement roofs: model lower than 6 m, 2 to 6 m wide, parallel to a kerb.",
+   "real": "Walkway: slim deck on columns, glass railing, people pass below. Pavement roof: thin roof on posts at the kerb, open to the street.",
+   "check": "Cameras kaminari_ar and shinagawa: free view and free way below.",
+   "sources": [
+    "city-11",
+    "city-12 (corridor)",
+    "city-13"
+   ],
+   "note": "The pavement roofs need the post builder of wt-roofs (js/roofs.js): take it from there.",
+   "rank": 14,
+   "places": [
+    {
+     "place": "浅草 雷門通り",
+     "lat": 35.71073,
+     "lon": 139.79669,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/kaminari_ar.png"
+    },
+    {
+     "place": "品川セントラルガーデン",
+     "lat": 35.62741,
+     "lon": 139.74144,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/shinagawa_r0.png"
+    },
+    {
+     "place": "都庁 都民広場",
+     "lat": 35.6901,
+     "lon": 139.69267,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/tocho.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J17",
+   "kind": "Part of a building hangs in the air over the way",
+   "cls": "C",
+   "frequency": 3,
+   "visibility": 4,
+   "score": 12,
+   "owner": "roofs",
+   "seen": "47 cases without support, 10,289 m2, at 54 places; 19 more hardly carried; small boxes over the tracks of 東京 (3)",
+   "estimate": "about 60 stations",
+   "what": "The lower part was cut away with the street or the track, the upper part stays as a block: 新橋 ゆりかもめ 868 m2, 立川南口, 有明.",
+   "cause": "js/plateau.js cut kind 3 with js/cutout.js: everything below the clearance is removed over the whole strip, no column is left at its edges.",
+   "data": "Columns of the line itself: `t.shapes`; else rule (columns at the kerbs).",
+   "real": "Such blocks stand on columns or on closed storeys beside the way.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"plate\" part. Eye at the three places.",
+   "sources": [
+    "air 1",
+    "rail-020..022"
+   ],
+   "note": "The boxes at 東京 stand over sheds that are all cut (kind 3); that they are left-over roof pieces of these is likely, not proved.",
+   "rank": 15,
+   "places": [
+    {
+     "place": "新橋",
+     "lat": 35.66555,
+     "lon": 139.75949,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/cutpart_1.png"
+    },
+    {
+     "place": "立川南口",
+     "lat": 35.69611,
+     "lon": 139.41227,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/cutpart_3.png"
+    },
+    {
+     "place": "有明",
+     "lat": 35.63454,
+     "lon": 139.79333,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/cutpart_2.png"
+    }
+   ]
+  },
+  {
+   "id": "J10",
+   "kind": "Landmarks as plain boxes",
+   "cls": "C",
+   "frequency": 2,
+   "visibility": 5,
+   "score": 10,
+   "owner": "roadmap-9",
+   "seen": "12 famous ones: 明治神宮 (and its 大鳥居 as a brick house), 東京ドーム, 安田講堂, 日本武道館, 代々木第一体育館, 江戸東京博物館, 皇居 gate, 浅草寺 五重塔, 自由の女神, 東京タワー, 国会議事堂 (top), 大橋ジャンクション (ring)",
+   "estimate": "every landmark in LOD1 districts, and every tower, torii, statue and dome also in LOD2: some hundred",
+   "what": "Office windows on a shrine, on the dome and on the budokan; the torii is a closed four-storey house on the approach; the statue is a pillar; Tokyo Tower has skin instead of lattice; the parliament ends in glass boxes.",
+   "cause": "data/plateau.json has LOD1 there, js/plateauworker.js puts a generated facade on it; LOD2 closes everything that is lattice, arch or round. 大橋: PLATEAU has no model for the ring (roof share 0.03 of 9,710 m2, measured), so js/meshers.js builds the map outline as offices 19.5 m high.",
+   "data": "PLATEAU outline and height. Form: own models built from outline, known measures and photographs (as done for 雷門); no data source gives them.",
+   "real": "明治神宮: copper roofs of 流造, wood, gates; 大鳥居 12 m of cypress; 東京ドーム: white air-supported dome; 武道館: octagon with a curved 夢殿 roof; 大橋: blank concrete ring about 35 m high with a sloping garden on top.",
+   "check": "Pictures of the same cameras beside a photograph, one by one.",
+   "sources": [
+    "city-01..07",
+    "city-19",
+    "city-26",
+    "city-28..30",
+    "rail-074"
+   ],
+   "note": "大橋 was reported as \"two buildings in one footprint\": measured, it is not.",
+   "rank": 16,
+   "places": [
+    {
+     "place": "明治神宮 大鳥居",
+     "lat": 35.67375,
+     "lon": 139.70012,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/meiji_ootorii.png"
+    },
+    {
+     "place": "東京ドーム",
+     "lat": 35.7056,
+     "lon": 139.75189,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/dome_air.png"
+    },
+    {
+     "place": "東京タワー",
+     "lat": 35.65858,
+     "lon": 139.74542,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/tower.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J15",
+   "kind": "Covered shopping streets are open to the sky",
+   "cls": "B",
+   "frequency": 2,
+   "visibility": 5,
+   "score": 10,
+   "owner": "roofs",
+   "seen": "5 of 5: 中野サンモール, ハッピーロード大山, 吉祥寺サンロード, 阿佐ヶ谷パールセンター, 武蔵小山パルム",
+   "estimate": "a few dozen arcades (from memory)",
+   "what": "The roof that makes these streets what they are is missing.",
+   "cause": "Neither PLATEAU nor the map tile holds them, and nothing builds one. Only a few exist as models (大森ミルパ 13111:263#395, 新御徒町 佐竹 13106:315#66, 蒲田 13111:64#344).",
+   "data": "OSM extract: `covered=yes`, `arcade`, `building=roof` on the street; else a list of names with start and end, width from the frontages, height 8 to 10 m.",
+   "real": "Steel frames every 5 to 8 m over the full width, a vaulted or gabled translucent roof 8 to 12 m up, round lamps, name board at the entrance.",
+   "check": "Share of the street length under a roof at the five arcades (rail measured 0 m on 1,790 to 2,810 m).",
+   "sources": [
+    "rail-051..055"
+   ],
+   "note": "アメ横 is open in reality: no error.",
+   "rank": 17,
+   "places": [
+    {
+     "place": "中野サンモール",
+     "lat": 35.707,
+     "lon": 139.66575,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/c_arc_sunmall.png"
+    },
+    {
+     "place": "ハッピーロード大山",
+     "lat": 35.74912,
+     "lon": 139.70002,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/c_arc_happy.png"
+    },
+    {
+     "place": "武蔵小山パルム",
+     "lat": 35.619,
+     "lon": 139.7065,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/c_arc_palm.png"
+    }
+   ]
+  },
+  {
+   "id": "J18",
+   "kind": "Monorail and ゆりかもめ as a ballasted railway on a slab",
+   "cls": "C",
+   "frequency": 2,
+   "visibility": 4,
+   "score": 8,
+   "owner": "struct-shapes",
+   "seen": "5 of 5 places (多摩センター, 多摩動物公園, 天王洲アイル, 汐留, 台場)",
+   "estimate": "東京モノレール, 多摩モノレール, ゆりかもめ and probably 日暮里・舎人ライナー: about 60 km",
+   "what": "Ballast, sleepers and two steel rails on a wide flat deck.",
+   "cause": "js/tileworker.js classifies every track as `rail` or `transit`; js/meshers.js `layTrack` draws the same bed for both.",
+   "data": "Class code 3 (monorail) in `t.levels`, beam width in the structure data, `deck.cls` monorail in `t.shapes`; ゆりかもめ and 舎人 are class 2.",
+   "real": "Monorail: two slim concrete beams on T-shaped piers, open between them. ゆりかもめ and 舎人ライナー: smooth concrete track with side guide rails, no ballast.",
+   "check": "Eye at the three places; no ballast texture on class 2 and 3 above ground.",
+   "sources": [
+    "rail-063..067"
+   ],
+   "note": "The trains on it belong to struct-dependents.",
+   "rank": 18,
+   "places": [
+    {
+     "place": "天王洲アイル駅",
+     "lat": 35.62274,
+     "lon": 139.75079,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/tennozu.jpg"
+    },
+    {
+     "place": "多摩センター駅",
+     "lat": 35.62394,
+     "lon": 139.42287,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/tamacenter.jpg"
+    },
+    {
+     "place": "汐留駅",
+     "lat": 35.66292,
+     "lon": 139.75998,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/shiodome.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J19",
+   "kind": "Elevated station box without columns and stairs",
+   "cls": "C",
+   "frequency": 2,
+   "visibility": 4,
+   "score": 8,
+   "owner": "struct-shapes",
+   "seen": "3 of 5 stations of these lines: 多摩センター, 台場, 汐留",
+   "estimate": "20 to 35 stations",
+   "what": "The station hangs as a box over the street.",
+   "cause": "js/plateau.js `_passages` opens the whole street strip under it; the piers of the line are not known to the game today.",
+   "data": "`t.shapes` bents under the station, stairs and lifts.",
+   "real": "Large portal columns in the median or at both kerbs, stairs and lifts to the pavement.",
+   "check": "Eye: columns under the box, none on a lane.",
+   "sources": [
+    "rail-068..070"
+   ],
+   "note": "",
+   "rank": 19,
+   "places": [
+    {
+     "place": "多摩センター駅",
+     "lat": 35.62394,
+     "lon": 139.42287,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/tamacenter.jpg"
+    },
+    {
+     "place": "台場駅",
+     "lat": 35.62589,
+     "lon": 139.77141,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/daiba.jpg"
+    },
+    {
+     "place": "汐留駅",
+     "lat": 35.66292,
+     "lon": 139.75998,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/shiodome.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J23",
+   "kind": "Shed or shelter as a block of flats or a shop",
+   "cls": "A",
+   "frequency": 2,
+   "visibility": 4,
+   "score": 8,
+   "owner": "roofs",
+   "seen": "3 seen: 福生 (five storeys on the platform), 町屋駅前 (two platforms); shelters at 赤羽; 0 of 14 other tram stops",
+   "estimate": "10 to 40 places",
+   "what": "A platform roof or tram shelter from the map becomes a house, 2 m deep and three storeys high.",
+   "cause": "js/tileworker.js guessHeights: no height and no type in the map tile, so the height of the neighbours is taken.",
+   "data": "`t.stations` platforms and roofs: an outline that lies on a platform is a roof on posts.",
+   "real": "An open roof on posts, 3 m high.",
+   "check": "No generated house whose centre lies on a platform of `t.stations`.",
+   "sources": [
+    "rail-035..037"
+   ],
+   "note": "",
+   "rank": 20,
+   "places": [
+    {
+     "place": "福生駅",
+     "lat": 35.74194,
+     "lon": 139.32769,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/fussa.jpg"
+    },
+    {
+     "place": "町屋駅前 (1)",
+     "lat": 35.74274,
+     "lon": 139.78099,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/c_machi_side.png"
+    },
+    {
+     "place": "町屋駅前 (2)",
+     "lat": 35.74283,
+     "lon": 139.78092,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/c_machi_side2.png"
+    }
+   ]
+  },
+  {
+   "id": "J24",
+   "kind": "Public street runs into a closed real building",
+   "cls": "C",
+   "frequency": 2,
+   "visibility": 4,
+   "score": 8,
+   "owner": "roofs",
+   "seen": "54 cases, 583 m, at 48 places",
+   "estimate": "about one per square kilometre of built-up area together with J06, so of the order of 1,000 (rough)",
+   "what": "A facade stands across the carriageway: 新富町 34 m, 大森海岸 23 m, 汐留 22 m, 羽田 第3 75 m.",
+   "cause": "js/plateau.js `_survey` / `_passages`: opened only where the map way passes the tests of length and share; heights of ramps are not known (some of these streets run over or under the model).",
+   "data": "`t.ways()` (kind 1, 2, 6) tells which pass above or below.",
+   "real": "The street passes under a building on columns, or over it on a deck.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"street into real\". Walk through the three.",
+   "sources": [
+    "air 6"
+   ],
+   "note": "Service roads (246 cases) are mostly real garage entrances: only the bus stations of 東京八重洲, バスタ新宿 and 上野 deserve a look.",
+   "rank": 21,
+   "places": [
+    {
+     "place": "新富町",
+     "lat": 35.67184,
+     "lon": 139.77202,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/streetreal_2.png"
+    },
+    {
+     "place": "大森海岸",
+     "lat": 35.58862,
+     "lon": 139.73584,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/streetreal_3.png"
+    },
+    {
+     "place": "汐留",
+     "lat": 35.66175,
+     "lon": 139.76153,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/streetreal_4.png"
+    }
+   ]
+  },
+  {
+   "id": "J20",
+   "kind": "Vending machines, trees, poles, signals inside real buildings",
+   "cls": "D",
+   "frequency": 4,
+   "visibility": 2,
+   "score": 8,
+   "owner": "roadmap-8",
+   "seen": "556 cases: vending machines 259 at 189 places, trees 147, poles 105, signals 33, station signs 9, lamps 3; 19 trees through a roof",
+   "estimate": "some 4 per square kilometre and kind in built-up Tokyo; mostly invisible, i.e. missing from the street",
+   "what": "Things stand inside a real model; crowns are cut by walls.",
+   "cause": "js/props.js `makeQueries` / `buildingAt` know only the outlines of the map, not the real models (which arrive later and differ by some metres).",
+   "data": "`plateau.footAt` / `solidAt` exist; ask them, and again when a model arrives (`regenerate` is there already for signs).",
+   "real": "Machines stand with their back to the wall, trees beside the building.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"prop in building\": near 0 for all six sorts.",
+   "sources": [
+    "air 11"
+   ],
+   "note": "Most cases are hidden in the walls and cannot be photographed; the picture at 桜橋 shows hardly anything.",
+   "rank": 22,
+   "places": [
+    {
+     "place": "品川",
+     "lat": 35.62876,
+     "lon": 139.74049,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/through_1.png"
+    },
+    {
+     "place": "田町",
+     "lat": 35.64489,
+     "lon": 139.74822,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/through_2.png"
+    },
+    {
+     "place": "桜橋",
+     "lat": 35.71742,
+     "lon": 139.80437,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/tree_1.png"
+    }
+   ]
+  },
+  {
+   "id": "J21",
+   "kind": "Cemeteries are empty fields",
+   "cls": "B",
+   "frequency": 2,
+   "visibility": 4,
+   "score": 8,
+   "owner": "roadmap-8",
+   "seen": "4 of 4: 青山, 谷中, 雑司ヶ谷, 多摩",
+   "estimate": "every cemetery",
+   "what": "Paved or grassy emptiness without graves, trees, walls.",
+   "cause": "js/tileworker.js LU_KINDS cemetery = 3 gives a ground surface only; js/props.js has nothing for it.",
+   "data": "Outline and inner paths from the map; graves by rule.",
+   "real": "Rows of grey granite stones 1.5 to 2 m high on plots of 2 to 6 m2 with kerbs, cherry trees along the main paths, wooden 卒塔婆.",
+   "check": "Eye at the three places; frame time in 青山霊園.",
+   "sources": [
+    "city-20"
+   ],
+   "note": "",
+   "rank": 23,
+   "places": [
+    {
+     "place": "青山霊園",
+     "lat": 35.66558,
+     "lon": 139.72204,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/aoyama.jpg"
+    },
+    {
+     "place": "谷中霊園",
+     "lat": 35.725,
+     "lon": 139.7705,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/yanaka_cem.png"
+    },
+    {
+     "place": "雑司ヶ谷霊園",
+     "lat": 35.722,
+     "lon": 139.7185,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/zoshigaya_cem.png"
+    }
+   ]
+  },
+  {
+   "id": "J22",
+   "kind": "Ceiling too low over the rails",
+   "cls": "C",
+   "frequency": 3,
+   "visibility": 2,
+   "score": 6,
+   "owner": "roofs",
+   "seen": "102 cases, 9.7 km of track, 95 places (79 stations); 4 of 9 pictures show it: upper estimate",
+   "estimate": "at most 80 stations",
+   "what": "The opened model has its underside 1.2 to 4 m above the rails; a train passes through the ceiling. 新高島平 1.2 m; the largest hit of the detector, 京急蒲田 (1.6 m, 1,185 m), is not visible in its picture.",
+   "cause": "js/plateau.js clearance = ground + CANOPY_CLEAR 4.6 m, measured from the ground, not from the rails on their viaduct or bed.",
+   "data": "`t.ways()` for the rail level.",
+   "real": "At least 4.8 to 5.5 m clear over the rail.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"low\". Ride a train through 葛西臨海公園 and 新高島平.",
+   "sources": [
+    "air 8"
+   ],
+   "note": "wt-roofs already measures from the rails for ground tracks and decks of bridges.",
+   "rank": 24,
+   "places": [
+    {
+     "place": "葛西臨海公園",
+     "lat": 35.64433,
+     "lon": 139.86169,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/low_4.png"
+    },
+    {
+     "place": "新高島平",
+     "lat": 35.79024,
+     "lon": 139.65414,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/y/y_low_5.png"
+    },
+    {
+     "place": "旗の台",
+     "lat": 35.60492,
+     "lon": 139.70236,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/y/y_low_8.png"
+    }
+   ]
+  },
+  {
+   "id": "J27",
+   "kind": "Straight bright hairlines in dark ground",
+   "cls": "D",
+   "frequency": 3,
+   "visibility": 2,
+   "score": 6,
+   "owner": "bug-now",
+   "seen": "江戸川公園, 明治神宮, 砧公園, 芝公園, 御岳 and 清滝",
+   "estimate": "most woods and hillsides",
+   "what": "Lines one pixel wide, up to 20 m long, bright green or white, visible from 40 m.",
+   "cause": "Ground mesh of js/meshers.js: the light base surface shows between two pieces of the wood surface. Probably edges that do not share their vertices (T-junctions); not proved. Where the pieces meet at a cell border it is the same.",
+   "data": "None needed.",
+   "real": "No line.",
+   "check": "Same camera (sheet _line) at 江戸川公園 and 滝本; then 20 random wood cameras: none.",
+   "sources": [
+    "city-23",
+    "rail-076"
+   ],
+   "note": "Quick help: colour the base surface like the wood on it.",
+   "rank": 25,
+   "places": [
+    {
+     "place": "江戸川公園",
+     "lat": 35.71265,
+     "lon": 139.72314,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/_line.jpg"
+    },
+    {
+     "place": "滝本",
+     "lat": 35.79608,
+     "lon": 139.16125,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/mitake_5.png"
+    },
+    {
+     "place": "江戸川公園 (second view)",
+     "lat": 35.7126,
+     "lon": 139.7232,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/bunkyo_r4.png"
+    }
+   ]
+  },
+  {
+   "id": "J25",
+   "kind": "House sunk into the slope",
+   "cls": "C",
+   "frequency": 2,
+   "visibility": 3,
+   "score": 6,
+   "owner": "struct-walls",
+   "seen": "3 places in the hills: 多摩動物公園, 滝本, 清滝",
+   "estimate": "common on slopes; not counted",
+   "what": "Ground-floor windows and doors stand half in the hillside.",
+   "cause": "js/meshers.js gives a generated house one base height; the hillside is not levelled for it.",
+   "data": "`t.walls` for walls that exist, elevation; the level lot is a rule (floor at the entrance side).",
+   "real": "A level lot cut into the hill with a retaining wall behind the house.",
+   "check": "Eye at the three places; no window sill below the ground.",
+   "sources": [
+    "rail-077",
+    "rail-078"
+   ],
+   "note": "",
+   "rank": 26,
+   "places": [
+    {
+     "place": "多摩動物公園駅",
+     "lat": 35.64911,
+     "lon": 139.4045,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/tamadobutsu_2.png"
+    },
+    {
+     "place": "滝本駅",
+     "lat": 35.79608,
+     "lon": 139.16125,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/p/takimoto_5.png"
+    },
+    {
+     "place": "清滝駅",
+     "lat": 35.63111,
+     "lon": 139.26667,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/kiyotaki2.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J29",
+   "kind": "Track or road at the wrong level: hump, viaduct at a ground station",
+   "cls": "C",
+   "frequency": 2,
+   "visibility": 3,
+   "score": 6,
+   "owner": "struct-heights",
+   "seen": "代田橋 (lane lines in zigzag), 千歳烏山 (tracks on a deck 3.5 m up, level crossing lost)",
+   "estimate": "street under the 首都高 with a hump of the deck in it: 256 places, 5.6 km by the structure data; 千歳烏山: this section of 京王線 only",
+   "what": "The road beside 代田橋 waves up and down under the expressway. At 千歳烏山 the tracks stand on a slab the sheds do not fit.",
+   "cause": "代田橋: elevation tiles contain parts of the expressway deck, js/terrain.js and the street heights follow them (open issues 10c, 16). 千歳烏山: the map marks the track as bridge, js/tracks.js lifts it by the rule of 3.5 m.",
+   "data": "`t.ways()`: kind and measured height; the rule for kind 5 and the ground under expressways.",
+   "real": "Level road under the expressway; 千歳烏山 still a ground station with its famous level crossing (高架化 under construction).",
+   "check": "Slope along the road at 代田橋 under 5 %; rails at 千歳烏山 at street level, crossing passable.",
+   "sources": [
+    "air 13",
+    "rail-071"
+   ],
+   "note": "",
+   "rank": 27,
+   "places": [
+    {
+     "place": "代田橋",
+     "lat": 35.67232,
+     "lon": 139.65994,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/y/y_warp2.png"
+    },
+    {
+     "place": "千歳烏山駅",
+     "lat": 35.66801,
+     "lon": 139.60085,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/karasuyama.jpg"
+    },
+    {
+     "place": "代田橋 (car)",
+     "lat": 35.67247,
+     "lon": 139.66013,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/x/x_carout.png"
+    }
+   ]
+  },
+  {
+   "id": "J26",
+   "kind": "Generated building hangs low over the ground",
+   "cls": "A",
+   "frequency": 1,
+   "visibility": 4,
+   "score": 4,
+   "owner": "roofs",
+   "seen": "6 cases, 2,032 m2: 梅屋敷 800 m2 at 1.6 m, 片倉 638 and 531 m2 at 3 m",
+   "estimate": "a handful of stations",
+   "what": "A long box with windows hangs at the height of the head.",
+   "cause": "js/tileworker.js lines 769 and 826: `render_min_height` of the map (at least 2.7 m) counts from the ground at the base of the building, not from the viaduct it belongs to; 1.6 m is what is left where the ground rises. Read from the code (these footprints are far too wide for the only other lifting rule, line 1318), not measured on the object.",
+   "data": "`t.ways()` deck height, `t.stations`.",
+   "real": "Side walls and roof of the platforms on the viaduct.",
+   "check": "Detector: `cd /tmp/claude-0/s/543019230490/scratchpad/audit/air; ROOT=<checkout> . ./env.sh; node sweep.js points_geo.json res/<new>.ndjson 118; python3 -I agg.py res/<new>.ndjson` (agg.py overwrites res/kinds.json and plates.json: copy them first). Kind \"plate\" gen: 0.",
+   "sources": [
+    "air 3"
+   ],
+   "note": "",
+   "rank": 28,
+   "places": [
+    {
+     "place": "梅屋敷 (from the street)",
+     "lat": 35.56714,
+     "lon": 139.7284,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/x/x_ume.png"
+    },
+    {
+     "place": "片倉",
+     "lat": 35.63953,
+     "lon": 139.34047,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/genplate_2.png"
+    },
+    {
+     "place": "梅屋敷",
+     "lat": 35.56714,
+     "lon": 139.7284,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/genplate_1.png"
+    }
+   ]
+  },
+  {
+   "id": "J28",
+   "kind": "Wood ends along a dead straight edge",
+   "cls": "D",
+   "frequency": 2,
+   "visibility": 2,
+   "score": 4,
+   "owner": "bug-now",
+   "seen": "2 places: 新宿御苑 (about 100 m), 代々木公園",
+   "estimate": "not estimated",
+   "what": "Dark wood ground stops like the edge of a sheet, light lawn beside it.",
+   "cause": "Not traced. js/tileworker.js takes `landcover` class wood as polygons; the outline there has only 30 points and ends at the border of the map tile, so either the generalised outline or the neighbouring tile without its part is the reason.",
+   "data": "Map tile of the neighbour; OSM extract has the finer outline.",
+   "real": "Trees and undergrowth end in an irregular line along paths.",
+   "check": "Print the landcover rings of both tiles at 35.6853,139.71225 (city/tools/wood.mjs), then the two cameras.",
+   "sources": [
+    "city-31"
+   ],
+   "note": "",
+   "rank": 29,
+   "places": [
+    {
+     "place": "新宿御苑",
+     "lat": 35.6853,
+     "lon": 139.71225,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/gyoen_dark.png"
+    },
+    {
+     "place": "代々木公園",
+     "lat": 35.669,
+     "lon": 139.7005,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/deep/yoyogi_out.png"
+    },
+    {
+     "place": "新宿御苑 (sheet)",
+     "lat": 35.6853,
+     "lon": 139.71,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/city/sheets/gyoen.jpg"
+    }
+   ]
+  },
+  {
+   "id": "J30",
+   "kind": "Real building ends in the air above a railway cutting",
+   "cls": "D",
+   "frequency": 1,
+   "visibility": 3,
+   "score": 3,
+   "owner": "bug-now",
+   "seen": "日暮里 clearly, 川井 partly; the detector number (120) is an upper bound and mostly not an error",
+   "estimate": "a few dozen along cuttings (guess)",
+   "what": "A shaft of 8 x 9 m stands 4 m above the bank.",
+   "cause": "Found: js/plateau.js line 895 `_ground()` reads the lattice of the cell (`c.lat.heightAt`), not `world.terrainY`, which also knows the cut beds of the tracks (`c.beds`). At 日暮里 13118:3#261 the skirt was measured on 15.6 to 16.4 m, the drawn bank lies at 10.3 to 15.6 m.",
+   "data": "None needed.",
+   "real": "The shaft stands in the bank, its wall goes down into the ground.",
+   "check": "Use `world.terrainY` for the lowest ground (runLo) and seat again when a bed changes; then camera y_nip: no air under it. Check that street fronts keep their seat.",
+   "sources": [
+    "air 12"
+   ],
+   "note": "The same reading was corrected by wt-roofs for the rails (`_railsAt`); take care to merge.",
+   "rank": 30,
+   "places": [
+    {
+     "place": "日暮里",
+     "lat": 35.72868,
+     "lon": 139.76936,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/y/y_nip.png"
+    },
+    {
+     "place": "川井",
+     "lat": 35.81328,
+     "lon": 139.16307,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/y/y_kawai.png"
+    },
+    {
+     "place": "日暮里 (from the street side)",
+     "lat": 35.72868,
+     "lon": 139.76936,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/join/p_nippori_float.png"
+    }
+   ]
+  },
+  {
+   "id": "J31",
+   "kind": "Building that has been pulled down",
+   "cls": "C",
+   "frequency": 1,
+   "visibility": 3,
+   "score": 3,
+   "owner": "roofs",
+   "seen": "1 certain: 東村山",
+   "estimate": "every rebuilt station and building since 2020 to 2023; needs a list",
+   "what": "The old 橋上駅舎 of 東村山 (closed 2019, demolished) still hangs there.",
+   "cause": "PLATEAU data of 2020 to 2023.",
+   "data": "None automatic: list of model ids to leave out.",
+   "real": "Station being raised onto a viaduct.",
+   "check": "Model ids of 東村山 left out; eye.",
+   "sources": [
+    "rail-018"
+   ],
+   "note": "",
+   "rank": 31,
+   "places": [
+    {
+     "place": "東村山駅",
+     "lat": 35.76047,
+     "lon": 139.46591,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/higashimurayama.jpg"
+    },
+    {
+     "place": "東村山 (sheds)",
+     "lat": 35.7601,
+     "lon": 139.4656,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/air/pics/all/whole_1.png"
+    },
+    {
+     "place": "東村山 (without PLATEAU)",
+     "lat": 35.76047,
+     "lon": 139.46591,
+     "picture": "/tmp/claude-0/s/543019230490/scratchpad/audit/rail/sheets/higashimurayama_p0.jpg"
+    }
+   ]
+  }
+ ],
+ "thrown_out": [
+  {
+   "what": "Floating equipment at 新宿, slab at 新宿南口, bars at 品川 (rail-019, 023, 024)",
+   "why": "Probe: the camera stood inside the outline of a closed, uncut real model (131 x 87 m, 197 x 141 m, cut kind \"uncut\"; at 品川 in a partly cut one). From inside, the walls and the roof are not drawn and only the roof fittings remain. The real error is J05: tracks run into a closed building."
+  },
+  {
+   "what": "White beams at 晴海フラッグ (city-14)",
+   "why": "Same: the camera is inside the outline of model 0 (118 x 99 m, 4 m high, uncut). The finder blamed js/cutout.js; the model is not cut. Open: whether this large low outline is right over the park."
+  },
+  {
+   "what": "Two buildings in one footprint at 大橋 (rail-074)",
+   "why": "Measured: PLATEAU covers 3 % of the ring, there is only the generated one. The wrong look stays, in J10."
+  },
+  {
+   "what": "\"Floating building\" at Cocoon Tower, 国立競技場, 歌舞伎座タワー, and generated 56 m2 at めじろ台, 西荻窪, 原宿",
+   "why": "True overhangs, and small houses on a roof. Looked at: right."
+  },
+  {
+   "what": "Detector kinds \"hole\", \"gap\", \"pedestrian in water / off\", \"car off\", \"sunk\" (赤羽, 汐留, 代々木公園)",
+   "why": "Pictures show nothing wrong or nothing visible."
+  },
+  {
+   "what": "Interior views of 江戸東京博物館 and 豊洲",
+   "why": "Camera inside a solid."
+  },
+  {
+   "what": "Service roads into real buildings (246 + 43 cases)",
+   "why": "Mostly true garage entrances; a few bus stations noted in J24."
+  },
+  {
+   "what": "Doubled houses at 檜原, 奥多摩, 青梅",
+   "why": "Only while the real models load."
+  },
+  {
+   "what": "アメ横 without a roof",
+   "why": "It is open in reality."
+  }
+ ],
+ "not_covered": [
+  "Causes were found by reading the code; measured in the running game were only J30 (日暮里), the ring of 大橋 in J10 and the cameras inside closed models (J05, 晴海).",
+  "Tracks and streets between stations: the air sweep covers 300 m squares at 650 stations and 150 other places, 56.8 km2 of about 1,000 km2 built up.",
+  "Station insides and undergrounds; night, rain; walking on decks (nobody checked where one can walk, only what one sees).",
+  "Moving things: trains, buses, people were judged only by chance. Whether they touch structures was not measured, except for cars and people off the ground.",
+  "Hills and islands: 檜原, 奥多摩, 青梅, 高尾 with 1 to 2 places each; islands not at all.",
+  "Quality of the photo walls of PLATEAU at eye level: they are smeared at almost every place with photos (銀座, 赤羽, 晴海, 青梅 green walls). No finder counted it, it is no wrong shape, but it is very visible in the ordinary picture. Belongs to item 6.",
+  "Trees as faceted balls and people as simple figures: known, not an error of shape in the sense of this audit; item 8.",
+  "\"Real\" descriptions marked by the finders as from memory were not checked again against photographs; where Wikipedia was used, the link is in rail/findings.ndjson.",
+  "Not proved: cause of J27 and J28, the origin of the boxes over the tracks at 東京 (J17), the slabs at 毛利庭園 (J09).",
+  "Estimates for all Tokyo are marked as guesses where they are. The order uses points given by eye: frequency 1 to 5 times visibility 1 to 5; it is a judgement, not a measurement."
+ ]
+}

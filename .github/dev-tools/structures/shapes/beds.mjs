@@ -1,0 +1,10 @@
+// Railway bridges whose supports stand too closely in a dry river bed (open point: bents.mjs knows only the wet part of a river and treats the flood plain like a street in town).
+//   nice -n 15 node beds.mjs        10 s; reads work/bents_rail.ndjson and the raster of the ground
+// Counted: supports set by rule within 450 m of open water under the same deck, foot less than 3.5 m above that water, no building within 34 m of the deck, less than 17 m to the next support.
+import fs from 'fs'; import { ME } from './lib/geo.mjs'; import { flagsAt, F } from './lib/raster.mjs';
+const town = b => { let n = 0; for (const side of [-1, 1]) for (let o = b.W / 2 + 4; o < b.W / 2 + 34; o += 3) for (const a of [-5, 0, 5]) if (flagsAt(b.x + b.dx * a - b.dz * o * side, b.z + b.dz * a + b.dx * o * side) & F.BLDG) n++; return n > 2; };
+const L = []; for (const l of fs.readFileSync(ME + 'work/bents_rail.ndjson', 'utf8').split('\n')) { if (!l) continue; const d = JSON.parse(l); if (d.cls !== 'rail' || !['rail', 'subway'].includes(d.sub)) continue;
+  const B = d.bents.filter(b => b.cols.length), used = new Set(); for (const w of B.filter(b => b.cols.some(c => c.wet))) { if (used.has(w)) continue; const level = Math.min(...w.cols.filter(c => c.wet).map(c => c.g)), i = B.indexOf(w), S = [w];
+    for (const dir of [-1, 1]) for (let k = i + dir; k >= 0 && k < B.length; k += dir) { const b = B[k]; if (Math.abs(b.s - w.s) > 450 || Math.min(...b.cols.map(c => c.g)) > level + 3.5 || b.kind === 'abut' || town(b)) break; if (b.cols.some(c => c.wet)) used.add(b); S.push(b); }
+    S.sort((a, b) => a.s - b.s); const close = S.filter((b, k) => b.src === 'assumed' && (S[k + 1] && S[k + 1].s - b.s < 17 || S[k - 1] && b.s - S[k - 1].s < 17)); if (close.length > 4) L.push({ deck: d.i, name: d.name || '?', x: Math.round(w.x), z: Math.round(w.z), bed: S[S.length - 1].s - S[0].s, n: close.length }); } }
+L.sort((a, b) => b.n - a.n); for (const r of L) console.log(`${r.name} (${r.x}, ${r.z}) bed ${r.bed} m, ${r.n} supports, deck ${r.deck}`); console.log(L.length, 'places,', L.reduce((a, r) => a + r.n, 0), 'supports');

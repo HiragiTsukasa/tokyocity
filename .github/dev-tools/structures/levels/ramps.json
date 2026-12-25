@@ -1,0 +1,13 @@
+{"about": "ramps of the Metropolitan Expressway whose measured line is the deck above them: x, z of the lower end, y of the street there, gradient up to the measured line; or a straight line from y to 'to' over 'length' metres",
+ "ramps": [
+  {"name": "箱崎出口", "x": 2067.9, "z": -272.7, "y": 2.9, "grade": 0.07},
+  {"name": "板橋本町出口", "x": -5468.1, "z": -8561.9, "y": 19.25, "grade": 0.07},
+  {"name": "高松入口", "x": -5827.4, "z": -6214.8, "y": 27.5, "grade": 0.07},
+  {"name": "鹿浜橋入口", "x": -1877.8, "z": -10796.2, "y": 4.0, "grade": 0.051},
+  {"name": "駒形出口", "x": 2786.5, "z": -2896.6, "y": 2.1, "grade": 0.0705},
+  {"name": "板橋本町入口 (中山道)", "x": -5593.5, "z": -8926.9, "y": 25.9, "grade": 0.07},
+  {"name": "四つ木出口", "x": 4887.7, "z": -7751.5, "y": -0.45, "grade": 0.07},
+  {"name": "箱崎ロータリー, ramp to the west", "x": 1452.6, "z": 135.7, "y": 4.1, "grade": 0.07},
+  {"name": "加平PA", "x": 5202.1, "z": -10584.6, "y": 17.06, "to": 14.2, "length": 173.6},
+  {"name": "錦糸町", "x": 4358.2, "z": -1306.2, "y": 2.95, "to": 2.94, "length": 19.0}
+ ]}

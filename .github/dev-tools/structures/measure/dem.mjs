@@ -1,0 +1,6 @@
+// The game's elevation (z15 tiles merged and void-filled like the game does) with synchronous sampling.
+//   const D = await dem(points) ; D.h(x,z) , D.wet(x,z) (true: the data has no ground there = water)
+import { createRequire } from 'module'; const require=createRequire(import.meta.url); const M=require('SCRATCH/terrain/tools/mosaic.cjs'); const L=require('SCRATCH/terrain/tools/lib.cjs'); const G=await import('REPO/js/geo.js');
+export async function dem(pts){ const T=new Map(); const P=(x,z)=>{const c=G.worldToLonLat(x,z);return [L.lonToX(c.lon,15)*256-0.5,L.latToY(c.lat,15)*256-0.5];}; const need=new Set(); for(const p of pts){const [u,v]=P(p[0],p[1]);for(const a of [Math.floor(u),Math.floor(u)+1])for(const b of [Math.floor(v),Math.floor(v)+1])need.add((a>>8)+'/'+(b>>8));}
+  let fail=0; for(const k of need){const [x,y]=k.split('/').map(Number); try{T.set(k,await M.tile(x,y));}catch(e){fail++;T.set(k,null);}} const px=(i,j)=>{const t=T.get((i>>8)+'/'+(j>>8)); if(!t)return [NaN,0]; const q=(j&255)*256+(i&255); return [t.h[q],t.flags[q]&128];};
+  return {tiles:T.size,fail,h(x,z){const [u,v]=P(x,z),i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j; return px(i,j)[0]*(1-a)*(1-b)+px(i+1,j)[0]*a*(1-b)+px(i,j+1)[0]*(1-a)*b+px(i+1,j+1)[0]*a*b;},wet(x,z){const [u,v]=P(x,z); return !!px(Math.round(u),Math.round(v))[1];}}; }
