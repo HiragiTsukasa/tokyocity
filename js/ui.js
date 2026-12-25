@@ -599,7 +599,10 @@ export class UI {
     let spot = look(LOOK - 35);                                             // (a spot is judged by what lies up to 35 m around it)
     if (spot && spot.sure) {
       G.focus = { x: spot.x, z: spot.z };
-      return (await this.waitWorld(spot.x, spot.z, wopt)) ? { spot } : null;
+      if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
+      spot = look(LOOK - 35);                                               // (the real buildings are there now, one of them perhaps on that spot)
+      if (spot && spot.sure && world.isReadyAt(spot.x, spot.z)) return { spot };
+      G.focus = { x: aim.x, z: aim.z };
     }
     if (!(await this.waitWorld(aim.x, aim.z, wopt))) return null;
     for (let i = 0; i < 3; i++) {

@@ -52,3 +52,18 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 12. (fix-loading, 2026-12-25, from review:fidelity) **Mountain forest has far too few trees**: about 14 per hectare around 奥多摩駅 (2,440 on about 178 ha), a real plantation has several hundred to more
    than a thousand. The ground of woods is now dark (no more mown hills), but the trees stand alone. For roadmap items 8 and 10: crowns as one closed instanced or impostor layer from about 40 m on,
    single trees (cedar and cypress, not only round crowns) near the player, density by land cover, and the same budget of triangles as now (js/props.js, `step` 8 m in woods).
+13. (fix-tracks, 2026-12-25, from review:fidelity) **The edge of the embankment at 上野駅公園口 is drawn about 1 m too low over 3 to 4 m** ((831,−3676) −0.98 m, (836,−3683) −1.12 m, end of the loop road
+   (813,−3639.6) −1.2 m). The track no longer pulls the plaza down; the data falls from 17.4 to 11.5 m within 5 m there and the ground has blocks of 7.8 m, so the edge becomes a slope that starts too early.
+   Needs a retaining wall at the edge (item 5). The end of the loop road also drops because the service bridge that starts there (815.4,−3638.3) begins at the foot of that slope:
+   js/water.js `abut` puts the end of a bridge back to the level of the street only if that street is at least 12 m long up to the next junction. 37 of 6,434 ends of bridges in 39 map tiles
+   have a shorter one and drop by 0.8 to 5 m, for example 目白通り (−4842,−4182) by 1.6 m and (−3936,−5750) by 2 m. Tried: level from the junction on. Right for the streets, but footbridges
+   then rise by a step of 2 m at their end, because only streets raise the ground with them; it needs the kind of the way in `abut`. Diff: scratchpad `fxt/out/abut_short_lead.diff`.
+14. (fix-tracks, 2026-12-25, from review:walk) **お台場 (770.4, 5707.4)**: steps that the map has as a bridge cross a footway on the ground, 0.7 m above it with a slab of 0.5 m; whoever walks there goes through
+   the slab with his legs. The real heights of the steps (item 5) decide whether one passes below or over them. The jump at the edge is eased.
+15. (fix-tracks, 2026-12-25) **Railways until item 5**: tracks on banks without a bridge in the map are lifted over a street by the rule of 3.5 m and may be up to 3.3 m too high there (`fix-tracks.md`, 05:34); short humps
+   of up to 18 % at 秋葉原 (636…658, −2567…−2450); railway bridges have no piers; real underpasses that the map has as tunnels (浜松町, 大崎, 蒲田 環八通り and 多摩堤通り, 両国, 吉祥寺, 北野街道) are not dug out;
+   the ground has spikes at the abutments of 駒込 (−1054.7,−6572.8) and 池袋 (−4455.9,−5915.7). Of 2,687 walks across a railway 12 on footways and service roads still end at a fence; 22 footways have less than 2.6 m below a track.
+   A passage that runs lengthwise below a railway without a bridge in the map lies on the level of the track until that is about 0.8 m higher, then on its own: at 有楽町高架下センター商店街
+   (−220.7, 573.9) that leaves a step of 0.6 m where the track begins to rise for the next street (new with the rule of 3.5 m; one gets round it within 3 m, the street bot counts it in its second mode only).
+   The pedestrians of js/traffic.js walk through the piers of the expressways (js/world.js `cell.columns` has them).
+
