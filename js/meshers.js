@@ -16,14 +16,14 @@
 // inside (patchCut). Bank walls, track beds and their slopes go into the 'elevated' mesh, in absolute heights. Any other
 // opening of the ground (stairs, an underpass) works the same way: outlines into the mask, walls and floor into that mesh.
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=4';
-import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=4';
-import { maskSteps, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=4';
-import { due } from './step.js?v=4';
-import { FACE, TAPER, deckAt, STILL, SEA, POOL } from './water.js?v=4';
-import { isTrack, SLAB } from './tracks.js?v=4';
-import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=4';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures, buildRipples } from './textures.js?v=4';
+import { CONFIG } from './config.js?v=5';
+import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=5';
+import { maskSteps, openBlocks, CUT_SIZE, CUT_RANGE } from './opening.js?v=5';
+import { due } from './step.js?v=5';
+import { FACE, TAPER, deckAt, STILL, SEA, POOL } from './water.js?v=5';
+import { isTrack, SLAB } from './tracks.js?v=5';
+import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=5';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, buildGroundTextures, buildFacadeTextures, buildRipples } from './textures.js?v=5';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
 // below, which reason about real buildings and real lane widths, stay right if the layout is ever compressed.

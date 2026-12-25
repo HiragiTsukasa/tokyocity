@@ -2,8 +2,8 @@
 // (OpenMapTiles schema, © OpenStreetMap contributors) as the 3D world, in the colours of the minimap.
 // There is no sprite sheet and no glyph server: labels are rendered on the device from its own Japanese font
 // (MapLibre draws every glyph locally when a style names no `glyphs` URL), symbols are drawn on a canvas on demand.
-import { CONFIG } from './config.js?v=4';
-import { lonLatToWorld, LON0, LAT0 } from './geo.js?v=4';
+import { CONFIG } from './config.js?v=5';
+import { lonLatToWorld, LON0, LAT0 } from './geo.js?v=5';
 
 export const SRC = 'ofm';
 const FONT = ['Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo'];

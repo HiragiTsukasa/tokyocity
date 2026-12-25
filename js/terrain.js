@@ -20,8 +20,8 @@
 //   terrain.on('update', (e) => rebuild(e.x0, e.z0, e.x1, e.z1));
 //
 // World frame: metres, +x east, −z north (js/geo.js). Every conversion goes through js/geo.js.
-import { CONFIG } from './config.js?v=4';
-import { worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat, TILE_Z } from './geo.js?v=4';
+import { CONFIG } from './config.js?v=5';
+import { worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat, TILE_Z } from './geo.js?v=5';
 
 // What heightAt() is based on at a position (qualityAt, grid().quality, ensureArea() result):
 //   FULL      every layer of the tile's chain arrived                              → final value
@@ -111,7 +111,7 @@ export class Terrain {
     let index = opts.index || null;
     if (!index) {
       try {
-        const url = this.opts.indexUrl || new URL('../data/dem.json?v=4', import.meta.url);
+        const url = this.opts.indexUrl || new URL('../data/dem.json?v=5', import.meta.url);
         const r = await fetch(url);
         if (!r.ok) throw new Error('data/dem.json (HTTP ' + r.status + ')');
         index = await r.json();
@@ -130,7 +130,7 @@ export class Terrain {
       let done = false;
       const finish = (ok) => { if (done) return; done = true; this.online = ok; resolve(); };
       try {
-        const w = this.worker = new Worker(this.opts.workerUrl || new URL('./terrainworker.js?v=4', import.meta.url));
+        const w = this.worker = new Worker(this.opts.workerUrl || new URL('./terrainworker.js?v=5', import.meta.url));
         w.onmessage = (ev) => {
           const m = ev.data;
           if (m.type === 'ready') { this.decoders = m.decoders; const late = done && !this.online; this.online = true; finish(true); if (late) this._retryDue(); }

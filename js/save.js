@@ -1,5 +1,5 @@
 // Persistent progress (localStorage): visited station / landmark ids, last position, quality, real-building switch.
-import { CONFIG, QUALITY } from './config.js?v=4';
+import { CONFIG, QUALITY } from './config.js?v=5';
 
 export class Save {
   constructor(G) {
