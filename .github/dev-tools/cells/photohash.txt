@@ -1,0 +1,6 @@
+(async()=>{const P=window.__tw.plateau,T=window.__tw;let fb=0,n=0,row=0;const R=T.renderer,g=R.getContext();const hash=[];
+for(const [k,t] of P.tiles)for(const x of t.texs){n++;if(x.isFramebufferTexture)fb++;if(x.userData.strips)row++;
+const w=x.userData.w,h=x.userData.h;const gt=R.properties.get(x).__webglTexture;if(!gt){hash.push([k,w,h,'none']);continue}
+const o={};for(const lv of [0,3]){const f=g.createFramebuffer(),pf=g.getParameter(g.READ_FRAMEBUFFER_BINDING);g.bindFramebuffer(g.READ_FRAMEBUFFER,f);g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,gt,lv);const W=Math.max(1,w>>lv),H=Math.max(1,h>>lv),b=new Uint8Array(W*H*4);g.readPixels(0,0,W,H,g.RGBA,g.UNSIGNED_BYTE,b);let c=0;for(let i=0;i<b.length;i+=4)c=(c*31+b[i]*65793+b[i+1]*257+b[i+2])>>>0;o[lv]=c;g.bindFramebuffer(g.READ_FRAMEBUFFER,pf);g.deleteFramebuffer(f)}
+hash.push([k.split('/').slice(-3).join('/'),w,h,o[0],o[3],g.getError()])}
+hash.sort();return JSON.stringify({n,fb,row,hash})})()

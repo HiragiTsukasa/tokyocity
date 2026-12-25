@@ -210,7 +210,7 @@ export class Plateau {
     w.onmessage = (e) => { const m = e.data; if (m.type === 'tile') this._onTile(m); else if (m.type === 'set') this._onSet(m); };
     w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); this._workerDied(); };
     w.postMessage({ type: 'init', draco: this.base + 'lib/draco/', ver: VER, mx: MX, mz: MZ, lon0: LON0, lat0: LAT0,
-      ws: CONFIG.WORLD_SCALE, hs: CONFIG.HEIGHT_SCALE, range: true, cacheMB: this.q.cacheMB, maxTex, fac: facadeSpec(), debug: /[?&]pldebug=1/.test(location.search) });
+      ws: CONFIG.WORLD_SCALE, hs: CONFIG.HEIGHT_SCALE, range: true, cacheMB: this.q.cacheMB, maxTex, strips: !!G.renderer.capabilities.isWebGL2, fac: facadeSpec(), debug: /[?&]pldebug=1/.test(location.search) });
   }
   // the worker itself failed (script could not be loaded, out of memory): forget what was in flight and start over later
   _workerDied() {
@@ -482,7 +482,7 @@ export class Plateau {
   _onTile(m) {
     const job = this.jobs.get(m.id);
     this.jobs.delete(m.id);
-    const drop = () => { if (m.groups) for (const g of m.groups) if (g.image && g.image.close) g.image.close(); };
+    const drop = () => { if (m.groups) for (const g of m.groups) closeImages(g); };
     if (!job) { drop(); return; }
     const t = job.tile;
     if (job.cancelled || this.tiles.get(t.key) !== t || t.job !== job.id) { drop(); return; }
@@ -533,7 +533,9 @@ export class Plateau {
     if (!p.built) { p.built = this._build(t, p.m); return true; }
     const B = p.built, r = this.G.renderer;
     if (p.k < B.texs.length) {
-      const tex = B.texs[p.k++];
+      const tex = B.texs[p.k];
+      if (tex.userData.strips) { if (!fillStrip(r, tex)) p.k++; return true; }
+      p.k++;
       try { if (r && r.initTexture) r.initTexture(tex); } catch (e) { /* uploaded at first use instead */ }
       return true;
     }
@@ -612,7 +614,7 @@ export class Plateau {
       return mesh;
     };
     let lumSum = 0, lumW = 0;
-    for (const g of m.groups) if (g.lum > 0) { const w = g.image.width * g.image.height; lumSum += g.lum * w; lumW += w; }
+    for (const g of m.groups) if (g.lum > 0) { const w = g.iw * g.ih; lumSum += g.lum * w; lumW += w; }
     const gain = lumW ? Math.max(PHOTO_GAIN_MIN, Math.min(PHOTO_GAIN_MAX, PHOTO_TARGET / (lumSum / lumW))) : 1.5;
     for (const g of m.groups) {
       const geo = new THREE.BufferGeometry();
@@ -620,14 +622,15 @@ export class Plateau {
       geo.setAttribute('normal', new THREE.BufferAttribute(g.nrm, 3, true));
       geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
       geo.setIndex(new THREE.BufferAttribute(g.index, 1));
-      const img = g.image, tex = new THREE.Texture(img);
+      const img = g.image, w = g.iw, h = g.ih, tex = img ? new THREE.Texture(img) : new THREE.FramebufferTexture(w, h);   // (the latter: room without content, filled strip by strip)
       tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = true;
       tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
       tex.wrapS = tex.wrapT = g.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
       tex.anisotropy = an; tex.needsUpdate = true;
-      texMB += img.width * img.height * TEX_BYTES / 1048576; texPx += img.width * img.height;
-      tex.userData.w = img.width; tex.userData.h = img.height;
-      tex.onUpdate = () => { tex.onUpdate = null; if (img.close) img.close(); };   // the decoded bitmap is not needed once it is on the GPU
+      texMB += w * h * TEX_BYTES / 1048576; texPx += w * h;
+      tex.userData.w = w; tex.userData.h = h;
+      if (!img) tex.userData.strips = g.strips;
+      else tex.onUpdate = () => { tex.onUpdate = null; if (img.close) img.close(); };   // the decoded bitmap is not needed once it is on the GPU
       texs.push(tex);
       const mat = photoMaterial(tex);
       // photos taken in deep shadow carry a per-vertex lift (32 = ×1) on top of the tile's exposure gain
@@ -653,7 +656,7 @@ export class Plateau {
   _discard(p) {
     if (p.next && p.next.liner) p.next.liner.geometry.dispose();
     if (p.built) this._freeMeshes(p.built.meshes);
-    else for (const g of p.m.groups) if (g.image && g.image.close) g.image.close();
+    else for (const g of p.m.groups) closeImages(g);
   }
   _freeMeshes(meshes) {
     const shared = buildingMaterial();
@@ -1800,10 +1803,23 @@ function setBoxY(geo, y0, y1) {
 }
 let PLAIN_P = 0;   // repeat of the plain wall texture (js/meshers.js)
 function dirOf(url) { return url.slice(0, url.lastIndexOf('/') + 1); }
+const closeImages = (g) => { if (g.image) g.image.close(); if (g.strips) for (const b of g.strips) b.close(); };
+// The next step of a photo that came in strips: room for all of it, then one strip per call, the smaller editions with the last one.
+// → false: it is complete
+function fillStrip(r, tex) {
+  const u = tex.userData;
+  if (u.row === undefined) { u.row = 0; r.initTexture(tex); tex.generateMipmaps = false; return true; }
+  const b = u.strips.shift(), more = u.strips.length > 0;
+  if (!more) { tex.generateMipmaps = true; u.strips = null; }
+  r.copyTextureToTexture({ x: 0, y: u.row }, { image: b }, tex);
+  u.row += b.height; b.close();
+  return more;
+}
 function disposeTex(tex) {
   tex.onUpdate = null;
   if (tex.userData.rt) { tex.userData.rt.dispose(); return; }
   if (tex.image && tex.image.close) tex.image.close();
+  if (tex.userData.strips) for (const b of tex.userData.strips) b.close();
   tex.dispose();
 }
 function inRing(r, x, z) {
