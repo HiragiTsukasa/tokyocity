@@ -104,9 +104,10 @@ A building is looked at only when more of the map under it has come in, in slice
 smaller: the outline of a way walks over the cells of that way only, a footprint is filled along its edges. Both give the same result to the
 last bit (`fm/tools/same8.mjs`, `same9.mjs`: 400 windows, 6,000 polygons, 0 different).
 東京駅, start in the browser (iphone, mid), old → new, run in turn:
-- thread time from a trace, two runs each (`fm/tools/thr.js`; not disturbed by the other programs of the machine): js/plateau.js as a whole
-  (`update`) 1,635 / 1,485 → 871 / 793 ms, longest single call 601 / 548 → 42 / 37 ms (part of that is fix-loading's work on `_applyStep`);
-  `_refreshWalls` alone 721 / 630 → 552 / 497 ms, longest 164 / 121 → 37 / 28 ms; `_survey` 1,473 / 1,558 calls → 786 / 766.
+- thread time from a trace, two runs each (`fm/tools/thr.js`; not disturbed by the other programs of the machine): `_refreshWalls` 721 / 630 →
+  552 / 497 ms, longest single call 164 / 121 → 37 / 28 ms; `_survey` 1,473 / 1,558 calls → 786 / 766; js/plateau.js as a whole (`update`) without
+  `_applyStep` 976 / 876 → 798 / 721 ms. (`_applyStep` itself went from 659 / 609 to 73 / 72 ms, but that is no saving: the shared facade textures, 0.55–0.6 s, used to be
+  made with the first real building; now that the ground is downloaded first they are made with the first map cell.)
 - the reviewer's `survey.js` (wall clock, loaded machine): examinations without a decision 950 (1,856 ms) → 566 (302 ms); 渋谷 1,160 (132 ms) → 773 (32 ms),
   `_refreshWalls` there 1,894 → 1,243 ms.
 - the reviewer's `prof.js` (wall clock, two runs each on a machine with a load of 20): js/plateau.js + js/cutout.js 1,776 / 1,674 → 1,526 / 1,945 ms of
