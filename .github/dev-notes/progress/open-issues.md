@@ -60,8 +60,8 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    then rise by a step of 2 m at their end, because only streets raise the ground with them; it needs the kind of the way in `abut`. Diff: scratchpad `fxt/out/abut_short_lead.diff`.
 14. (fix-tracks, 2026-12-25, from review:walk) **お台場 (770.4, 5707.4)**: steps that the map has as a bridge cross a footway on the ground, 0.7 m above it with a slab of 0.5 m; whoever walks there goes through
    the slab with his legs. The real heights of the steps (item 5) decide whether one passes below or over them. The jump at the edge is eased.
-15. (fix-tracks, 2026-12-25) **Railways until item 5**: tracks on banks without a bridge in the map are lifted over a street by the rule of 3.5 m and may be up to 3.3 m too high there (`fix-tracks.md`, 05:50); short humps
+15. (fix-tracks, 2026-12-25) **Railways until item 5**: tracks on banks without a bridge in the map are lifted over a street by the rule of 3.5 m and may be up to 3.3 m too high there (`fix-tracks.md`, 05:34); short humps
    of up to 18 % at 秋葉原 (636…658, −2567…−2450); railway bridges have no piers; real underpasses that the map has as tunnels (浜松町, 大崎, 蒲田 環八通り and 多摩堤通り, 両国, 吉祥寺, 北野街道) are not dug out;
-   the ground has spikes at the abutments of 駒込 (−1054.7,−6572.8) and 池袋 (−4455.9,−5915.7). Of 2,687 walks across a railway 12 on footways and service roads still end at a fence; 27 footways have less than 2.6 m below a track.
+   the ground has spikes at the abutments of 駒込 (−1054.7,−6572.8) and 池袋 (−4455.9,−5915.7). Of 2,687 walks across a railway 12 on footways and service roads still end at a fence; 22 footways have less than 2.6 m below a track.
    The pedestrians of js/traffic.js walk through the piers of the expressways (js/world.js `cell.columns` has them).
 

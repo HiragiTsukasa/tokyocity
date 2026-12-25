@@ -33,7 +33,7 @@ Files: js/beds.js, js/tracks.js, js/meshers.js (tracks, decks, piers, portals), 
 - 06:52 **Streets in "tunnels".** js/world.js `_through`: a street that the map has in a tunnel of up to 100 m but whose ground goes on level from mouth to mouth (玉川通り at 渋谷, 外堀通り at
   新橋, about 25 in the 39 tiles) is a street: drawn, walked and driven.
 - 06:52 **Survey of all crossings** (`xall.sh <root> <tag>`, `xcmp.py`), before → after: streets with less than 3.5 m between road and track 248 → 0; paths with less than
-  2.6 m 120 → 27; mapped railway bridges treated as level crossings 1,232 → 6. Gradients of 725 km of track: over 5 % 2.80 → 2.81 km, over 8 % 1,415 → 1,050 m,
+  2.6 m 120 → 22; mapped railway bridges treated as level crossings 1,232 → 6. Gradients of 725 km of track: over 5 % 2.80 → 2.81 km, over 8 % 1,415 → 1,050 m,
   over 12 % 945 → 268 m, over 20 % 445 → 27 m (over 3 %: 13.9 → 23.7 km, the price of the lift). Against the heights measured for item 5: mean error 3.97 → 2.15 m.
   The six places of the review (`clear.mjs`): 玉川通り 1.13 → 3.45 m, (719.7,−3073.7) −1.54 → 3.50, (−5765.1,2432.6) 1.03 → 5.68, (1172.5,5503.7) 1.06 → 3.53,
   明治通り (−5837.3,2466.4) 0.35 → 4.55, 中央通り 上野 (692.7,−3369.6) 0.38 → 3.60.
@@ -56,12 +56,15 @@ Files: js/beds.js, js/tracks.js, js/meshers.js (tracks, decks, piers, portals), 
 - 08:15 **Holes in the walls beside the railway bridges** (seen on the pictures of 職安通り, 大ガード and 新橋, not in the review; older than this stage, but wider since the streets lie at their own height): where the bed
   of the next track ends in the middle of a side piece of 4 m, its face was one triangle from the level of that bed down to the street, and the sky showed beside it. js/beds.js splits the side there
   (`beyond`, `alike`). `holes.mjs`, tiles 新大久保, 代々木, 有楽町, 駒込: 121 open places with 195 m² → 36 with 53 m² (before this stage 108 with 213 m²).
-- **Street bot of the review at the 8 areas** (`pass_all.sh p4`, state 2d891c2, 0 page errors): ALL PASS. Stalled streets, review → now: 丸の内 0 → 0, 銀座 0 → 0, 西新宿 4 → 0, 歌舞伎町 7 → 0, 渋谷 9 → 2,
+- **Street bot of the review at the 8 areas** (`pass_all.sh`, run on 2d891c2 and again on 2df0d40, 0 page errors): ALL PASS, both times the same. Stalled streets, review → now: 丸の内 0 → 0, 銀座 0 → 0, 西新宿 4 → 0, 歌舞伎町 7 → 0, 渋谷 9 → 2,
   世田谷 0 → 0, 八王子 2 → 0, 奥多摩 1 → 1.
 - **Survey of the pushed state** (`crossall.sh`, same 39 tiles and walks, before → after): fences across a street that passes above or below 94 → 0, across a path 60 → 1 (新大久保 (−7619.9,−2766.2));
   fences on a level track closing a street 37 → 2, a path 36 → 15; walks stopped by a fence on streets 111 → 1 (王子 (−2268,−7594)), on paths 65 → 12; streets with less than 1.9 m
   below a track 56 → 0. Fences drawn 8,715 → 12,886 pieces, 329.7 → 357.6 km (they also stand on the slabs now). No fence beside an open track is gone (`fdump.mjs`, `fcmp2.py`, 8 tiles,
   a point every 2 m): of 42,649 points of the old fences all but 180 have a fence within 6 m; those 180 moved by 6 to 13 m to the top of the side of a cutting, which is wider now.
+
+- 08:25 README.md (of fix-loading): five lines about railways, clearance and piers brought in line with the above.
+- Pictures (scratchpad `fxt/shots`): `sheet_n5.png` before / after for 新見附橋, 日本橋, 吾妻橋, 王子; `sheet_n5b.png` 上野, お台場, 玉川通り; `sheet_n6.png` 大ガード, 飯田橋, 職安通り, 新橋; `zoom_n8.png` the closed walls.
 
 ## Scratch tools (scratchpad `fxt/tools`, `ROOT=<checkout>`)
 `rig.mjs` builds the world of a map tile in Node with the real code. `cross.mjs` + `crossall.sh`, `sum.py`, `rest.py`: fences and walks. `xing.mjs` + `xall.sh`, `xcmp.py`: clearance, gradients.
