@@ -60,6 +60,7 @@ const RING = 8 * FINE;        // the raster goes on this many units (half pixels
 const END = 0, ROAD = 1, LOW = 4, OPEN = 7;    // the end of a way at a bridge; the carriageway of a street (+1 its pavement, +2 the rim); the same of a ramp or a cutting; none of them
 
 const TAIL = 12;              // a way whose height is known goes over into the elevation data on this length where the knowledge ends (m)
+const LOWEST = 4;             // no expressway or bridge leaves less room than this above a street that runs along below it (m)
 const CLOSE_UP = 2;           // (ND: 1 = this point is needed, 2 = the small block that begins here is looked at closely)
 
 // scratch for one cell (cells are built one after the other): a raster of half pixels
@@ -158,9 +159,12 @@ export class Streets {
       for (let k = 0; k < V.length; k += 2) {
         const v = V[k], L = V[k + 1], m = v.width / 2 + OVER, p = v.pts;
         if (x < v.x0 - m || x > v.x1 + m || z < v.z0 - m || z > v.z1 + m) continue;
-        for (let i = 0; i + 3 < p.length; i += 2) {
+        for (let i = 0, at = v.s0; i + 3 < p.length; i += 2) {
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l2 = ex * ex + ez * ez;
-          if (l2 < 1e-6 || Math.abs(ex * tz - ez * tx) < 0.35 * Math.sqrt(l2)) continue;           // (one that runs along the street is no gate)
+          at += Math.sqrt(l2);
+          // (one that runs along the street is no gate, unless its height is known and the ground there is as high as it: the data holds the deck)
+          if (l2 < 1e-6) continue;
+          if (Math.abs(ex * tz - ez * tx) < 0.35 * Math.sqrt(l2) && !(v.bridge && v.pr && profileY(v.pr, at) - this.demY(x, z) < LOWEST)) continue;
           let t = ((x - p[i]) * ex + (z - p[i + 1]) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
           if ((p[i] + ex * t - x) ** 2 + (p[i + 1] + ez * t - z) ** 2 < m * m && (!L || this._raisedBy(L, L.cum[i >> 1] + t * Math.sqrt(l2)))) return true;
         }
@@ -226,11 +230,13 @@ export class Streets {
   _known(W, s) {
     const P = W.pr, a = W.rd.s0 + s, L = P.s[P.s.length - 1];
     let y = profileY(P, a);
-    if (P.open & 1 && a < TAIL) { if (W.e0 !== W.e0) W.e0 = this._tail(W, -W.rd.s0, P.y[0]); y += W.e0 * (1 - Math.max(0, a) / TAIL); }
-    if (P.open & 2 && L - a < TAIL) { if (W.e1 !== W.e1) W.e1 = this._tail(W, L - W.rd.s0, P.y[P.y.length - 1]); y += W.e1 * (1 - Math.max(0, L - a) / TAIL); }
+    if (P.open & 1 && a < L) { if (W.e0 !== W.e0) W.e0 = this._tail(W, -W.rd.s0, P.y[0], W.d0); const t = this._long(W.e0, L); if (a < t) y += W.e0 * (1 - Math.max(0, a) / t); }
+    if (P.open & 2 && a > 0) { if (W.e1 !== W.e1) W.e1 = this._tail(W, L - W.rd.s0, P.y[P.y.length - 1], W.d1); const t = this._long(W.e1, L); if (L - a < t) y += W.e1 * (1 - Math.max(0, L - a) / t); }
     return y;
   }
-  _tail(W, s, y) { const d = this._centre(W, s) - y; return Math.abs(d) < 2 ? d : 0; }
+  // (what differs a lot is where a hump or a cutting of the data ends: over a longer way, but not before the mouth of a tunnel)
+  _tail(W, s, y, dive) { const d = this._centre(W, s) - y; return Math.abs(d) < 2 || dive > 1 ? d : 0; }
+  _long(d, L) { return Math.min(L, Math.max(TAIL, Math.abs(d) / 0.07)); }
   // the height of a way at its station i, and f: how much of it is that of a street beside it
   _station(W, i) {
     let y = W.y[i];

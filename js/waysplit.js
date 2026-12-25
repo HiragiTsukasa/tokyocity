@@ -15,6 +15,13 @@
   var UP = 1, GROUND = 0, DOWN = 2, NONE = 3, MODE = [GROUND, UP, UP, UP, GROUND, GROUND, GROUND, DOWN, UP, UP, DOWN];
   var STEP = 0.3;            // two heights at one place that differ by more than this (m) are two ends and not one way
   var GAP = 8;               // where the data leaves out no more than this (m) between two pieces of a kind it goes on straight
+  // Railways that the map and the data have on a viaduct that no train uses yet: [x0, z0, x1, z1, what]. They stay on the ground.
+  var NOT_YET = [[-15720, 1130, -14190, 1780, 'Keio line, Chitose-Karasuyama to Sengawa: the viaduct is being built, the station and its level crossings are at street level (July 2026)']];
+  function notYet(pts) {
+    var x = 0, z = 0, n = pts.length >> 1;
+    for (var i = 0; i < n; i++) { x += pts[i * 2] / n; z += pts[i * 2 + 1] / n; }
+    return NOT_YET.some(function (b) { return x > b[0] && x < b[2] && z > b[1] && z < b[3]; });
+  }
   var TINY = 0.6;            // no piece is shorter than this (m)
 
   /** Height of a profile { s, y } at arc length s (flat beyond its ends); null: NaN. */
@@ -127,6 +134,41 @@
     });
     return out;
   }
+  // The map draws stairs up to the middle line of the footbridge they lead to. They begin at its edge: as far as they lie on it they are
+  // level with it, and the steps take the rest of their length.
+  function landings(all, T) {
+    var at = new Map(), k;
+    function key(x, z) { return Math.round(x * 2) * 1e7 + Math.round(z * 2); }
+    function up(q) { return q.bridge && q.prof && q.ci === 7; }
+    all.forEach(function (q) {
+      if (!up(q)) return;
+      var c = null;
+      for (var i = 0; i < q.n; i++) { var h = key(q.pts[i * 2], q.pts[i * 2 + 1]), l = at.get(h); if (!l) at.set(h, l = []); c = c || T.cumLen(q.pts, q.n); l.push(q, i, c[i]); }
+    });
+    all.forEach(function (q) {
+      if (!up(q) || q.kind !== 3) return;
+      var P = q.prof, L = P.s[P.s.length - 1], room = [0, 0], n = q.n;
+      for (k = 0; k < 2; k++) {
+        var e = k ? n * 2 - 2 : 0, j = k ? e - 2 : 2, x = q.pts[e], z = q.pts[e + 1], ux = q.pts[j] - x, uz = q.pts[j + 1] - z, ul = Math.sqrt(ux * ux + uz * uz) || 1, l = at.get(key(x, z)), y = P.y[k ? P.y.length - 1 : 0], mid = P.y[k ? 0 : P.y.length - 1];
+        if (mid > y - 0.5) continue;                      // (their head, not their foot)
+        for (var i = 0; l && i < l.length; i += 3) {
+          var o = l[i], a = l[i + 1];
+          if (o === q || o.kind === 3 || Math.abs(heightAt(o.prof, l[i + 2]) - y) > 0.6) continue;
+          for (var s = -1; s <= 1; s += 2) {
+            if (a + s < 0 || a + s >= o.n) continue;
+            var vx = o.pts[(a + s) * 2] - o.pts[a * 2], vz = o.pts[(a + s) * 2 + 1] - o.pts[a * 2 + 1], vl = Math.sqrt(vx * vx + vz * vz) || 1, cr = Math.abs(ux * vz - uz * vx) / ul / vl;
+            if ((ux * vx + uz * vz) / ul / vl > -0.1) room[k] = Math.max(room[k], Math.min(5, L * 0.35, o.width / 2 / Math.max(cr, 0.2)));
+          }
+        }
+      }
+      if (!(room[0] + room[1] > 0.1)) return;
+      var f = (L - room[0] - room[1]) / L, S = [], Y = [];
+      if (room[0]) { S.push(0); Y.push(P.y[0]); }
+      for (k = 0; k < P.s.length; k++) { S.push(room[0] + P.s[k] * f); Y.push(P.y[k]); }
+      if (room[1]) { S.push(L); Y.push(P.y[P.y.length - 1]); }
+      q.prof = { s: S, y: Y, open: P.open };
+    });
+  }
   // height that the reader gives at q metres along a line of the map
   function heightOf(r, q) {
     for (var k = 0; k + 1 < r.n; k++) if (r.q[k] <= q + 1e-6 && r.q[k + 1] >= q && r.q[k + 1] > r.q[k]) return r.y[k] + (r.y[k + 1] - r.y[k]) * (q - r.q[k]) / (r.q[k + 1] - r.q[k]);
@@ -140,6 +182,7 @@
     var R = known.ways(lines), out = [];
     for (var i = 0; i < roads.length; i++) {
       var rd = roads[i], r = R[rd.line];
+      if (rd.ci >= 8 && rd.bridge && notYet(rd.pts)) { rd.bridge = false; rd.layer = 0; out.push(rd); continue; }
       if (!r || !r.parts.length) { out.push(rd); continue; }
       var pts = r.pts || rd.pts, n = pts.length >> 1, cum = T.cumLen(pts, n), L = cum[n - 1], wide = rd.ci === 0 || rd.ci >= 8 ? 1 : rd.ci === 7 ? -1 : 0, P = pieces(r, L, wide);
       for (var k = 0; k < P.length; k++) {
@@ -156,6 +199,7 @@
       }
     }
     out = passOver(out, R, T);
+    landings(out, T);
     // where the knowledge about a way ends on the ground, it goes over into the ground of the game within some metres (open: 1 its
     // first, 2 its last point); not where another way goes on at that height
     var at = new Map(), put = function (x, z, y) { var h = Math.round(x) * 1e6 + Math.round(z), l = at.get(h); if (l) l.push(x, z, y); else at.set(h, [x, z, y]); };
