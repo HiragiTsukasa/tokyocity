@@ -1,0 +1,117 @@
+// Where a raised track, expressway or street passes a real building model: the room its trains or cars need is taken out of the
+// model (js/plateau.js: _decide, _cut, _line). The way is measured (data/struct), and so is the model; but the survey draws a
+// station with everything from the ground to the platform roof as one closed block, and the roof of a shop under the tracks
+// as a flat lid at its highest point. Calculation only: no three.js, no DOM.
+//
+//   bandsOf(cells, box, y0, y1, ox, oz) → the pieces of deck that pass a model with that outline between those heights (below)
+//   cutBands(B, poly, out, mix)         → takes the bands out of a convex polygon: out gets what is left; true if anything was taken
+//   liningOf(B, at, side, lid)          → what closes the hollow model again along them: side(ax, az, bx, bz, bottom, top), lid(ring, height)
+//
+// A band: { x, z (its start), ux, uz (direction), l (length), a, b (how far it reaches to the left (−) and to the right), y0, k (height
+// of the underside at the start, its slope), h (height of the opening) }; heights are world heights, places relative to (ox, oz).
+import { clip } from './cutout.js?v=5';
+
+const UNDER = 0.25;                    // m left free below the underside of a deck
+const ROOM_RAIL = 4.4, ROOM_MOTOR = 4.6, ROOM_ROAD = 4.6, ROOM_PATH = 2.6;   // height of the opening above the way
+const JOINT = 0.4;                     // m: pieces of deck reach this far over their ends (bends)
+const RAIL_HALF = 1.65, EDGE = 0.35;   // half the width a train needs; what a model may stand over the edge of a deck when it only touches it
+const STEP = 1.5;                      // m: length of the pieces of the lining
+
+export function bandsOf(cells, box, y0, y1, ox, oz, at) {
+  const out = [];
+  for (const c of cells) for (const d of c.decks) {
+    if (d.ring || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
+    const p = d.pts, room = d.rail ? ROOM_RAIL : d.motor ? ROOM_MOTOR : d.path ? ROOM_PATH : ROOM_ROAD, w = Math.max(d.l, d.r);
+    for (let k = 0, e = 0; k + 3 < p.length; k = e) {
+      e = reach(p, d.ey, k);
+      const ax = p[k], az = p[k + 1], bx = p[e], bz = p[e + 1], ya = d.ey[k >> 1], yb = d.ey[e >> 1];
+      if (Math.max(ax, bx) + w < box[0] || Math.min(ax, bx) - w > box[2] || Math.max(az, bz) + w < box[1] || Math.min(az, bz) - w > box[3]) continue;
+      if (!(Math.max(ya, yb) + room > y0 && Math.min(ya, yb) - d.th - UNDER < y1)) continue;
+      const l = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+      if (l < 0.05) continue;
+      const ux = (bx - ax) / l, uz = (bz - az) / l;
+      // does the model stand in the middle of the way, or does it only touch its side?
+      let deep = false, inside = false;
+      for (let q = 0, n = Math.ceil(l / 2); q <= n && (d.path || !deep); q++) { const s = l * q / n, v = at(ax + ux * s, az + uz * s) - ya - (yb - ya) * q / n; deep = deep || v > -d.th - UNDER; inside = inside || v > 0.8; }
+      if (d.path && (!deep || inside)) continue;      // (only a roof that reaches a little into a footbridge; a corridor or stairs inside a station: the model stays closed)
+      let there = deep;      // (or stands at its edges at least)
+      for (let q = 0, n = Math.ceil(l / 1.5); q <= n && !there; q++) { const s = l * q / n, y = ya + (yb - ya) * q / n - d.th - UNDER, x = ax + ux * s, z = az + uz * s; for (const e of [d.l - EDGE, d.l / 2, -d.r / 2, EDGE - d.r]) if (at(x + uz * e, z - ux * e) > y) { there = true; break; } }
+      if (!there) continue;
+      const cut = (e) => deep ? e : Math.max(0.4, d.rail ? Math.min(e, RAIL_HALF) : e - EDGE);
+      out.push({ x: ax - ox, z: az - oz, ux, uz, l, a: -cut(d.r), b: cut(d.l), y0: ya - d.th - UNDER, k: (yb - ya) / l, h: d.th + UNDER + room });
+    }
+  }
+  return out;
+}
+
+// the last of the points of a deck that lie on one straight piece with point k (places and heights to 0.12 m)
+function reach(p, y, k) {
+  let e = k + 2;
+  for (let n = e + 2; n < p.length; n += 2) {
+    const ex = p[n] - p[k], ez = p[n + 1] - p[k + 1], l2 = ex * ex + ez * ez;
+    if (l2 < 1e-6) break;
+    let ok = true;
+    for (let q = k + 2; q < n && ok; q += 2) {
+      const x = p[q] - p[k], z = p[q + 1] - p[k + 1], t = (x * ex + z * ez) / l2, c = x * ez - z * ex;
+      ok = t >= 0 && t <= 1 && c * c < 0.0144 * l2 && Math.abs(y[q >> 1] - y[k >> 1] - (y[n >> 1] - y[k >> 1]) * t) < 0.12;
+    }
+    if (!ok) break;
+    e = n;
+  }
+  return e;
+}
+
+// how far a place lies along a band, and beside it
+const along = (B, x, z) => (x - B.x) * B.ux + (z - B.z) * B.uz, beside = (B, x, z) => (x - B.x) * B.uz - (z - B.z) * B.ux;
+const SIDES = [
+  (B, p) => along(B, p.x, p.z) + JOINT, (B, p) => B.l + JOINT - along(B, p.x, p.z),
+  (B, p) => beside(B, p.x, p.z) - B.a, (B, p) => B.b - beside(B, p.x, p.z),
+  (B, p) => p.y - B.y0 - B.k * along(B, p.x, p.z), (B, p) => B.y0 + B.h + B.k * along(B, p.x, p.z) - p.y,
+];
+
+export function cutBands(bands, poly, out, mix) {
+  let left = [poly], any = false;
+  for (const B of bands) {
+    const next = [];
+    for (const P of left) {
+      let miss = false;
+      for (const f of SIDES) { let m = -Infinity; for (const p of P) { const v = f(B, p); if (v > m) m = v; } if (m <= 0.01) { miss = true; break; } }
+      if (miss) { next.push(P); continue; }
+      const parts = [];
+      let rest = P;
+      for (const f of SIDES) {
+        const o = clip(rest, (p) => -f(B, p), mix);
+        if (o.length > 2) parts.push(o);
+        rest = clip(rest, (p) => f(B, p), mix);
+        if (rest.length < 3) break;
+      }
+      if (rest.length < 3) { next.push(P); continue; }      // (it passes the corner of the band)
+      any = true;
+      for (const o of parts) next.push(o);
+    }
+    left = next;
+    if (!left.length) break;
+  }
+  if (any) for (const P of left) out.push(P);
+  return any;
+}
+
+// at(x, z): height of the model's roof there (−Infinity: it is not there)
+export function liningOf(bands, at, side, lid) {
+  const within = (x, z, y, not) => { for (const B of bands) { if (B === not) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
+  for (const B of bands) {
+    const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n;
+    for (let i = 0; i < n; i++) {
+      const s = i * d, m = s + d / 2, lo = B.y0 + B.k * m, hi = lo + B.h, P = (u, e) => [B.x + B.ux * u + B.uz * e, B.z + B.uz * u - B.ux * e];
+      for (const e of [B.a, B.b]) {
+        const o = e < 0 ? -0.6 : 0.6, q = P(m, e + o), t = at(q[0], q[1]);
+        if (!(t > lo + 0.4) || within(q[0], q[1], lo + 1, B)) continue;
+        const a = P(s, e), b = P(s + d, e);
+        // (seen from the way: the outside of the wall is towards it)
+        if (e < 0) side(a[0], a[1], b[0], b[1], lo, Math.min(hi, t)); else side(b[0], b[1], a[0], a[1], lo, Math.min(hi, t));
+      }
+      const q = P(m, 0);
+      if (at(q[0], q[1]) > hi + 0.2) lid([P(s, B.a), P(s + d, B.a), P(s + d, B.b), P(s, B.b)], hi);
+    }
+  }
+}

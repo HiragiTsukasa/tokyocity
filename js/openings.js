@@ -51,13 +51,13 @@ export function surveyJob(t, ways, ask, tris) {
   for (const p of P) { pts.set(p, np); np += p.length; }
   for (const c of ways.cells) cells.push(c.x0, c.z0, c.x1, c.z1);
   return { ox: t.ox, oz: t.oz, hm: { x0: h.x0, z0: h.z0, res: h.res, nx: h.nx, nz: h.nz, data: h.data.slice() }, bld: t.bld.slice(), dip: t.dip ? t.dip.slice() : null, segs: t.segs.slice(),
-    ways: new Float64Array(ways), pts, lines, houses: new Float64Array(houses), cells, ask, tris };
+    ways: new Float64Array(ways), up: ways.up, pts, lines, houses: new Float64Array(houses), cells, ask, tris };
 }
 /** → per building asked for what survey() says. */
 export function surveyAll(job) {
   const P = job.pts, H = job.houses, Z = job.cells, ways = job.ways, out = [];
   ways.lines = job.lines.map(([at, n, tight, hw, street, covered]) => [P.subarray(at, at + n), tight, hw, null, street, covered]);
-  ways.houses = []; ways.cells = [];
+  ways.houses = []; ways.cells = []; ways.up = job.up;
   for (let k = 0; k < H.length;) {
     const b = { cx: H[k], cz: H[k + 1], rad: H[k + 2], ring: null, holes: [] }, n = H[k + 3];
     k += 4;
@@ -80,15 +80,18 @@ export function survey(t, i, ways, mapped, stands) {
   const B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
   const dip = t.dip ? t.dip[i] : 0, top = B[o + 4] - dip, low = top < CANOPY_MAX_H;   // top: the height of the model above the ground (the limits are real heights above a street)
   const near = [];   // the ways that pass this model at all
+  let high = false, flat = false;
   for (let k = 0; k < ways.length; k += 7) {
     const hw = ways[k + 4];
     if (Math.max(ways[k], ways[k + 2]) < bx0 - hw || Math.min(ways[k], ways[k + 2]) > bx1 + hw || Math.max(ways[k + 1], ways[k + 3]) < bz0 - hw || Math.min(ways[k + 1], ways[k + 3]) > bz1 + hw) continue;
+    if (ways.up && ways.up[k / 7]) { if (ways[k + 5] !== 1 || top < ways.up[k / 7] + 3) continue; high = true; }      // (raised: the model lies beside it or under it; or is a roof over it)
     near.push(k);
   }
   if (!near.length) return null;
   // what the map has over the cells of a window (dx, dz: from world coordinates to those of the window)
   const map = (F, w, dx, dz) => {
     for (const k of near) {
+      if (flat && ways.up && ways.up[k / 7]) continue;
       const ax = ways[k] + dx, az = ways[k + 1] + dz, ex = ways[k + 2] + dx, ez = ways[k + 3] + dz, kind = ways[k + 5];
       stamp(F, w, ax, az, ex, ez, ways[k + 4], kind === 1 ? TRACKS : kind === 2 ? FOOTWAY : STREET);
       if (kind === 0) stamp(F, w, ax, az, ex, ez, ways[k + 6], CARRIAGE);
@@ -124,7 +127,7 @@ export function survey(t, i, ways, mapped, stands) {
   }
   let whole = false;
   if (low && ns >= 6 && ns >= all * 0.5) {
-    if (nRail >= ns * 0.25 && (top < CANOPY_SHED_H || nMap <= ns * 0.3)) whole = true;     // platform shed, roof or deck over the tracks
+    if (nRail >= ns * 0.25 && ((top < CANOPY_SHED_H && !high) || nMap <= ns * 0.3)) whole = true;     // platform shed, roof or deck over the tracks
     else if (top < CANOPY_ROAD_H && ns >= 10 && nRoad >= ns * 0.55 && nMap <= ns * 0.3) {     // long and narrow along a street: an arcade
       const mx = sx / ns, mz = sz / ns, a = sxx / ns - mx * mx, c = szz / ns - mz * mz, b = sxz / ns - mx * mz;   // principal axes of the cells
       const m = (a + c) / 2, e = Math.sqrt(Math.max(0, (a - c) * (a - c) / 4 + b * b)), len = Math.sqrt(12 * Math.max(0, m + e)) * res, wid = Math.sqrt(12 * Math.max(0.01, m - e)) * res;
@@ -145,6 +148,7 @@ export function survey(t, i, ways, mapped, stands) {
   while (m > 1 && N * m * m > CUT_CELLS) m--;
   const s = res / m, pad = planMargin(s), W = { x0: w.x0 + dx - pad * s, z0: w.z0 + dz - pad * s, res: s, nx: w.nx * m + 2 * pad, nz: w.nz * m + 2 * pad }, n = W.nx * W.nz;
   const own = new Uint8Array(n), G = new Uint8Array(n), hit = new Uint8Array(n);
+  flat = true;      // (it is opened below for ways on the ground only: js/deckcut.js takes care of the raised ones)
   rasterize(own, W, tris, 1); map(G, W, dx, dz); houses(G, W, dx, dz);
   let area = 0;
   for (let q = 0; q < n; q++) {
