@@ -19,11 +19,15 @@ All from data the game already has when the tile is on screen: the model (outlin
 the map around it (tracks, streets, footways, platforms, houses), the ground.
 
 A model is looked at only if it lies on a way of the map (`_survey`). Then, with `top` = its height over the ground,
-`above` = its height over the ground under the rails below it (`_railY`; equal to `top` on level ground), `len`, `wid` =
+`above` = its height over the highest rail under it (`_railY`; equal to `top` on level ground), `len`, `wid` =
 the principal axes of its cells:
 
 1. Over a railway (a quarter of its cells or more on the bands of tracks), lower than 32 m, and either `above` < 11.6 m
    or the map has no house under 70 % of it: `roofKind()` in `js/roofs.js` decides
+   - **a hut** (0: not opened at all, it stays the building it is) if `above` < 4.0 m, `len` < 11 m and no track bed of
+     the map lies under it: lower than a train and shorter than a car, beside the track: a waiting room, a kiosk, a
+     relay hut. (Where the map draws a track through such a model, it is a roof on posts all the same and is raised
+     over the train: a train never runs through a building that the game could have opened.)
    - **storey over the tracks** (3) if it is a bridge: `above` ≥ 5.5 m, `len` ≥ 2.2 × `wid`, and its long axis lies
      ACROSS the tracks (|sin| of the angle > 0.7): a footbridge or a passage, whatever its height;
    - **roof on posts** (1) if `above` < 8.3 m: too low to hold a floor above the overhead line (5.8 m) and a storey (2.6 m);
@@ -39,19 +43,31 @@ the principal axes of its cells:
 3. Anything else lower than 32 m that crosses a carriageway or tracks is **cut** where they pass (kinds 3 and 4, as before:
    decks, bridges between buildings, buildings a street passes through). A model that rule 1 calls a storey goes this way
    too, but is opened over the whole railway zone (below).
+4. A building of 32 m or higher is a **storey over the tracks** as well when a track bed of the map (2.1 m to each side
+   of a track's line) passes under at least 60 m² of the model itself: a station building over the platforms (恵比寿 70 m
+   and 53 m, 立川 58 m and 36 m, 大井町 50 m, 品川 44 m, 国分寺 55 m, 北千住 51 m, 町田 57 m, 大森 40 m). A tower beside the
+   tracks that the band of a track merely touches stays as it is. Over streets such a building is opened as before, only
+   where a street passes through it.
 
 `t.cv[i]` keeps its meaning: 0 undecided, 1 building, 2 opened as a whole (now: a roof on posts), 3 cut over ways
 (storeys over tracks are among them: `C.roof.mode === 3`), 4 a building that a street passes through.
 
 What a model over tracks is depends on `above`, and the ground comes late (elevation tiles): when a tile is re-seated and
-the ground under the rails of an opened model has changed by 0.5 m or more, the model is decided anew (`_seat`).
+the level of the rails under an opened model has changed by 0.5 m or more, the model is decided anew (`_seat`).
+
+The level of the rails (`_railsAt`, `_railY` in `js/plateau.js`): points every 2 m on the lines of the tracks of the map
+where the model itself (what it stands on, and its roofs) is within 2 m of the line; at each the surface the track lies on
+(`world.terrainY`: the ground with the bed the game builds under a track, or the deck of the bridge that carries it,
+`world.floorY`). `_railY` is the highest of them.
 
 ## The constructions
 
 **Roof on posts over a railway (mode 1: platform shed, roof over depot tracks).** The roof triangles of the model are not
 touched: where the model is LOD2 the real roof form stays (gable, monitor, butterfly). Every corner of a wall or of the
 underside is raised to 0.45 m under the roof at that corner (`_raise`): what remains is the roof, as thick as an eaves
-board, drawn as a plain wall instead of a squeezed facade photo. Steel posts (0.22 m square, light grey) stand at a
+board, drawn as a plain wall instead of a squeezed facade photo. Nothing of it stays lower than 4.6 m over the highest
+rail under the model: a roof corner lower than that is raised to 5.05 m over it (a roof that low lies over the track
+only because map and model do not fit, or because the game's ground is not the ground it stands on). Steel posts (0.22 m square, light grey) stand at a
 pitch of about 7.5 m along the tracks, a beam (0.16 × 0.30 m) across under the roof at every row:
 - a strip with a track on both sides (island platform): one row down the middle, two rows (at ¼ and ¾) if the strip is
   wider than 9.5 m;
@@ -75,7 +91,8 @@ strips between tracks no more than 13 m apart (`railZone`: island platforms), an
 beside the railway (stairs, lifts, entrances, the wings of the building) stays closed down to the ground with its real
 walls. The part over the railway keeps its walls, windows and roof and gets a floor (a plain ceiling seen from below) at
 5.8 m above the rails (`RAIL_CLEAR`: contact wire at 5.0 m, standard, plus its suspension), or lower where the model is
-too low for that: at least 2.6 m of storey stay (`overTracks`). Concrete columns (0.6 m square, in the colour of the
+too low for that: at least 2.6 m of storey stay, and where even that leaves less than a train needs, the opening goes up
+to 4.6 m over the rails as far as the roof allows (`overTracks`). Concrete columns (0.6 m square, in the colour of the
 building) stand under it at about 9 m: one row in the middle of a strip between two tracks, one row at the back of a
 strip beside one track (none where the model itself stands behind it), never within 2.7 m of a track centre.
 
@@ -122,14 +139,15 @@ walking surface where the map has one (`world.groundY`: a pavement, a platform, 
 raised to their real height (roadmap item 5), `world.groundY` answers the raised surface and the posts follow without a
 change here; if the raised platforms get a surface of their own, `_foot` is the one place to ask it. The tops of posts
 come from the roof itself (the height map of the tile under the roof at that post, `R.under`) or from the floor of the
-storey. `_railY(t, bed)` is the matching function for the height of the rails under a model (today: the ground under
-the track bed); a viaduct or a cutting from item 5 has to answer there, and stations on viaducts will then become
-sheds on raised platforms by the same rule.
+storey. `_railsAt(t, bed)` (with `_railY`, its highest value) is the matching function for the height of the rails
+under a model: today the ground with the track bed of the game, or the deck of a bridge; a viaduct or a cutting from
+item 5 has to answer there, and stations on viaducts will then become sheds on raised platforms by the same rule.
 
 ## Fit with the rest
 
-- Trains: nothing of a roof on posts stays lower than 4.6 m over the rails (`_raise`: what is lower is raised, a roof
-  0.45 m more); the floor of a storey is 5.8 m over them where the model allows it; posts keep out of the bands above.
+- Trains: nothing of a roof on posts stays lower than 4.6 m over the highest rail under it (`_raise`: what is lower is
+  raised, a roof 0.45 m more); the floor of a storey is 5.8 m over the rails where the model allows it and 4.6 m where
+  it is low; posts keep out of the bands above.
 - Walking: every post and column is a collision line of the tile (`C.lines` → `world.setWalls`), posts as one short line
   along the row, columns as a cross; the boxes of such models are widened by what a post may stand beside its roof.
   The standing parts of a storey block as before. Under a roof on posts and under a storey the ground is walkable.

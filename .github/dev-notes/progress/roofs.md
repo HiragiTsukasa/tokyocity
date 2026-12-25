@@ -105,3 +105,43 @@ Remaining after that:
 3. Boots on phone and desktop at six places, `late.js` at 中野 and 久我山, a walk in the browser under ten roofs, the ride (rig).
 4. Costs: `roofs/tmp/run_cost.sh roofs/out/cost.ndjson` (done once on the code of 14:47; repeat one round at the end).
 5. Numbers into the notes, fetch/merge of origin/main, report.
+
+## 15:40 UTC
+
+Done since 15:10 (commit 89efcf4 and the one that carries this entry):
+- High buildings (32 m and more) over ground-level tracks are opened as storeys when a track bed of the map passes under
+  at least 60 m² of the model itself (`tall` in `_survey`); over streets they are opened as before (only where a street
+  passes through). 18 big stations checked in the rig (`roofs/tmp/run_tall.sh`): 恵比寿 2 models, 立川 4, 大井町, 大森, 池袋 2,
+  品川, 新宿, 国分寺, 北千住, 渋谷 2, 町田.
+- The level of the rails is no longer the lattice ground under cells of the model: `_railsAt(t, bed)` reads it on the lines of
+  the tracks (every 2 m, where the model itself, footprint or roofs, is within 2 m of the line): `world.terrainY` (with the
+  bed the game builds under a track), or `world.floorY` for a track on the deck of a bridge (`ways.decks`). `_railY` = the
+  highest of them. Reasons: 秋葉原 (lattice 2.6 m, bed 6.8 m), 上野 (a roof under a higher model: the height map holds the
+  higher one only), 錦糸町 (ramp).
+- `overTracks`: where a model is too low for a floor at 5.8 m and a storey of 2.6 m, the opening still goes up to 4.6 m over
+  the rails as far as the roof allows (上野 13106:420: trains touched the ceiling).
+- Every cut model with rails under it keeps `C.bed` (before: only those over a railway by a quarter of their cells).
+- `roofPlan`: raster capped at 30,000 cells, `block` asked only where a post might go (the survey of the big shed at 中野
+  took 11 ms warm, now 2 ms).
+- Tried and dropped: a clearance floor that follows the rails along a long roof (`floorAt`): it bent flat roofs; one floor
+  per model over its highest rail is what is in the code.
+- Rig results on the final code: touches of a train 0 at 久我山, 中野, 八王子, 東京, 恵比寿, 錦糸町, 秋葉原, 上野 (大森: 1 sample in
+  an ordinary closed building beside the track, not opened by anything here); mixed arrival (`t7.mjs`) 0 differences at
+  久我山 and 恵比寿.
+- Tools: `steps.mjs` (warm time per model for survey and open), `walk.js` (browser: runs under a roof along its posts and
+  walks at a post).
+
+Running now (started 15:27; results under `/tmp/claude-0/s/543019230490/scratchpad/roofs/out/`):
+- `roofs/tmp/run_final.sh` (ONE browser at a time): after pictures of the 20 models → `roofs/shots/after2`; walks at six
+  places → `out/final/walk.ndjson`; boots phone mid + desktop high at six places and two low lite boots →
+  `out/final/roofsF_*.log`; `late.js` at 中野 and 久我山 → `out/final/late.ndjson`; textured pictures → `shots/after2_tex_*`.
+  Progress in `out/final/queue.log`.
+- detector on the final code: `out/det_after3.ndjson` (56 places of the sample), then `out/det_audit.ndjson` (80 more
+  places from the top 110 of the audit list `audit/air/plates.json`, after only).
+
+Remaining:
+1. tables: `python3 -I roofs/tmp/dtab.py roofs/out/after_places.json roofs/out/det_before.ndjson,roofs/out/det_before2.ndjson roofs/out/det_after3.ndjson`,
+   `python3 -I .github/dev-tools/roofs/score.py .github/dev-tools/roofs/sample.json roofs/out/det_after3.ndjson`
+2. sheets before|after from `roofs/shots/before` and `roofs/shots/after2` (`sheet.py`), look at them
+3. costs on the final code: `roofs/tmp/run_cost.sh`, `steps.mjs` old against new at five stations
+4. numbers and limits into `.github/dev-notes/roofs.md`; fetch origin/main and merge if it moved; report

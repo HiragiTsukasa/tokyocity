@@ -1472,7 +1472,7 @@ export class Plateau {
       const P = [], ownW = new Uint8Array(N), win = { ...w, x0: w.x0 - t.ox, z0: w.z0 - t.oz }, near2 = Math.ceil(2 / res);
       tris = this._standsOn(t, i);
       rasterize(ownW, win, tris, 1);
-      if (this._roofs.length !== tris.length) rasterize(ownW, win, this._roofs, 1);
+      if (this._roofs.length !== tris.length) rasterize(ownW, win, this._roofs, 1);   // (tris are its roofs already where it has no ground faces)
       for (const k of near) if (ways[k + 5] === 1) {
         const ax = ways[k], az = ways[k + 1], ex = ways[k + 2] - ax, ez = ways[k + 3] - az, n = Math.max(1, Math.round(Math.hypot(ex, ez) / 2)), dk = ways.decks.has(k) ? 1 : 0;
         for (let j = 0; j < n; j++) {
@@ -1903,16 +1903,17 @@ export class Plateau {
     }
     C.lifts = null; C.plain = null;
   }
-  // the ground under the rails below a model (bed: cells of the height map over a track bed), NaN where it is not known
+  // the highest rail under a model (bed: the points of _survey; see _railsAt), NaN where it is not known
   _railY(t, bed) {
     const S = bed && bed.length ? this._railsAt(t, bed) : null;
     let y = -Infinity;
     if (S) for (let k = 2; k < S.length; k += 3) if (S[k] > y) y = S[k];
     return y > -Infinity ? y : NaN;
   }
-  // The rails under a model as [x, z (as in its meshes), height]×n (bed: the points of _survey): the ground the track lies on (with the
-  // bed that the game builds under it), or the deck of its bridge; null where nothing is known. _railY: the highest of them. A track that roadmap item 5 raises onto
-  // its viaduct or lowers into its cutting has to answer here: what is opened over tracks takes its heights from this function alone.
+  // The rails under a model as [x, z (as in its meshes), height]×n (bed: the points of _survey): the ground the track lies
+  // on (with the bed that the game builds under it), or the deck of its bridge; null where nothing is known. A track that
+  // roadmap item 5 raises onto its viaduct or lowers into its cutting has to answer here: what is opened over tracks takes
+  // its heights from this function alone.
   _railsAt(t, bed) {
     const w = this.G.world, S = new Float32Array(bed.length);
     let n = 0;
