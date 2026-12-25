@@ -177,6 +177,12 @@ export function railZone(w, G, tracks, also, reach = ZONE_REACH) {
   return Z;
 }
 
+/** how far a point (in the frame of the ways) is from the line of way k, m */
+function away(ways, k, x, z) {
+  const ax = ways[k], az = ways[k + 1], ex = ways[k + 2] - ax, ez = ways[k + 3] - az, f = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+  return Math.hypot(x - ax - ex * f, z - az - ez * f);
+}
+
 /**
  * Where the posts of a roof (mode 1, 2) or the columns of a storey (mode 3) stand.
  *   o: { mode, ways, near (see _survey in js/plateau.js: the ways around the model, and which of them pass it), dx, dz (from
@@ -257,11 +263,14 @@ export function roofPlan(o) {
       for (let v = Math.min(lo + 0.1, (lo + hi) / 2); v <= Math.max(hi - 0.1, (lo + hi) / 2) + 1e-6; v += 0.1) {
         const x = u * ux + v * vx + w.x0 - dx, z = u * uz + v * vz + w.z0 - dz;
         let d = 12;
-        for (const k of o.near) if (ways[k + 5] === 1) { const ex = ways[k + 2] - ways[k], ez = ways[k + 3] - ways[k + 1], f = Math.max(0, Math.min(1, ((x - ways[k]) * ex + (z - ways[k + 1]) * ez) / (ex * ex + ez * ez || 1))); d = Math.min(d, Math.hypot(x - ways[k] - ex * f, z - ways[k + 1] - ez * f)); }
+        for (const k of o.near) if (ways[k + 5] === 1) d = Math.min(d, away(ways, k, x, z));
         const q = cell(u, v);
         if (q >= 0 && (K[q] & ROAD)) d -= 100;   // (beside the carriageway, if any of the roof is)
         if (d > best) { best = d; bv = v; }
       }
+      // (a street that runs ACROSS the shelter is no platform: no post in it, except when the shelter would stand on nothing)
+      const px = u * ux + bv * vx + w.x0 - dx, pz = u * uz + bv * vz + w.z0 - dz;
+      if ((posts.length || b < bays) && o.near.some((k) => { const ex = ways[k + 2] - ways[k], ez = ways[k + 3] - ways[k + 1]; return !ways[k + 5] && Math.abs(ex * ux + ez * uz) < 0.7 * Math.hypot(ex, ez) && away(ways, k, px, pz) < ways[k + 6] + 0.3; })) continue;
       beams.push(u * ux + lo * vx + w.x0, u * uz + lo * vz + w.z0, u * ux + hi * vx + w.x0, u * uz + hi * vz + w.z0, posts.length / 2, 1);
       posts.push(u * ux + bv * vx + w.x0, u * uz + bv * vz + w.z0); under.push(u * ux + bv * vx + w.x0, u * uz + bv * vz + w.z0);
       continue;
@@ -345,8 +354,10 @@ export function roofPlan(o) {
           for (let a = 0; a < X.length; a += 2) {   // (few tracks: every one against its next neighbour above)
             let nb = Infinity, nc = 1;
             for (let c = 0; c < X.length; c += 2) if (X[c] > X[a] + 0.01 && X[c] < nb) { nb = X[c]; nc = X[c + 1]; }
-            const g = (nb - X[a]) / 2 * Math.min(X[a + 1], nc), mid = (X[a] + nb) / 2;
             if (nb === Infinity) continue;
+            const mid = (X[a] + nb) / 2, px = u * ux + mid * vx + w.x0 - dx, pz = u * uz + mid * vz + w.z0 - dz;
+            let g = (nb - X[a]) / 2 * Math.min(X[a + 1], nc);
+            for (const k of o.near) if (ways[k + 5] === 1) g = Math.min(g, away(ways, k, px, pz));   // (a track that ends or branches off beside this slice)
             if (mode === 1) { if (mid > lo && mid < hi && g > best) { best = g; bv = mid; } }
             else { const d = Math.max(0, lo - mid, mid - hi); if (g >= 1.5 + half && d < Math.min(off, out)) { off = d; best = g; bv = mid; } }   // (a storey: a pier between the two tracks nearest to it, clear of the cars, with a girder that reaches out to it, as the T-shaped piers of a monorail)
           }
