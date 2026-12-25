@@ -15,6 +15,7 @@ const WF = CONFIG.WIDTH_SCALE || 1;   // 1 at true scale; lane thresholds and tr
 
 // ---------------------------------------------------------------- constants
 const K_VEH = 1, K_WALK = 2, K_RAIL = 4;
+const HEAD = 1.7;             // room that a walker needs under a bridge (m)
 const HASH = 2;                 // endpoint hash cell (m)
 const JOIN_R2 = 1.5 * 1.5;      // polylines whose vertices are this close are connected
 const REBASE = 200;             // re-centre the render group when the player moved this far
@@ -363,7 +364,7 @@ export class Traffic {
     this._moreCars = 0; this._morePeds = 0; this._looks = 0;                                   // how many are above the limit; how many more places may be looked at in this frame
     // where the next one begins: a walker 0 anywhere, 1 where the player is looking, 2 in a house there; a car anywhere, or where it soon comes into view. Places tried in vain
     this._wish = 0; this._vain = 0; this._into = false; this._vainCar = 0;
-    this._burst = false; this._trainTimer = 6; this._time = 0; this._tick = 0;
+    this._burst = false; this._trainTimer = 6; this._time = 0; this._tick = 0; this._roof = Infinity;
     this._sx = 0; this._sz = 0; this._sy = 0; this._sj = 0; this._hl = 0; this._hr = 0;   // scratch outputs
     this._py = 0; this._from = null;
     this._oSeg = null; this._oDir = 1; this._oVi = 0; this._oDot = 1;
@@ -633,10 +634,12 @@ export class Traffic {
   // What carries somebody at (x, z), beside the place s on piece i of his way, where the ground is at height g: on a bridge its
   // deck, or that of another bridge that joins it there; before and behind it the ground, or the low end of a bridge on it.
   // (more: a walker on a pavement goes up onto a footway that covers it, even one that lies higher than a step)
+  // _roof: the underside of the lowest bridge above that floor.
   _floor(seg, i, s, x, z, g, more) {
-    const w = this.G.world, up = seg.on !== null && seg.on[i] === 1;
+    const w = this.G.world, up = seg.on !== null && seg.on[i] === 1; this._roof = Infinity;
     if (!up && (!w._nDecks || !this._decked(seg))) return g;
-    const h = up ? this._deck(seg, i, s) : g, t = w._decksAt(x, z, up && more ? h + more : h, 0).top;
+    const h = up ? this._deck(seg, i, s) : g, D = w._decksAt(x, z, up && more ? h + more : h, 0), t = D.top;
+    this._roof = D.roof;
     if (t > h - 1) return t >= g || w._wetAt(x, z) ? t : g;
     return !up || (Math.abs(g - h) < 1 && !w._wetAt(x, z)) ? g : h;
   }
@@ -684,6 +687,7 @@ export class Traffic {
           best = dot - up * 0.15; this._oSeg = b; this._oDir = d; this._oVi = vi; this._oDot = dot;
           continue;
         } else {
+          if (this._shut(b, vi, d, lv)) continue;
           w = (dot < -0.8 ? 0.15 : 1) * (b.pedW + 0.1);
         }
         tot += w;
@@ -693,6 +697,12 @@ export class Traffic {
     return this._oSeg !== null;
   }
 
+  // Does a way lead up or down a wall, or into the low end of a bridge, right at its point v in direction d? (y: the height there)
+  _shut(seg, v, d, y) {
+    const s = seg.cum[v] + d * 0.5, i = this._pieceAt(seg, s); this._sample(seg, i, s);
+    const f = this._floor(seg, i, s, this._sx, this._sz, this._gy(this._sx, this._sz), 0.5);
+    return this._roof < f + HEAD || Math.abs(f - y) > 1.1;
+  }
   // Is there no way on for cars at the end of `seg` in direction d, although the world goes on there?
   _deadEnd(seg, d) {
     const k = d > 0 ? 1 : 2;
@@ -1070,7 +1080,7 @@ export class Traffic {
     const x = this._sx + seg.dz[i] * off, z = this._sz - seg.dx[i] * off;
     if (!this._spawnOk(x, z, burst ? 7 : 22, burst ? 130 : 135)) return false;
     const g = this._gy(x, z), fy = this._floor(seg, i, s, x, z, g, 0.5);
-    if (this.G.world.isBlocked(x, z, 0.3, true, fy) || (fy === g && Math.abs(g - this._road(x, z)) > 0.3)) return false;      // (nor on the tracks of a railway)
+    if (this._roof < fy + HEAD || this.G.world.isBlocked(x, z, 0.3, true, fy) || (fy === g && Math.abs(g - this._road(x, z)) > 0.3)) return false;      // (nor on the tracks of a railway)
     for (let k = 0; k < this.peds.length; k++) {
       const o = this.peds[k]; if (o.st !== S_OFF && Math.abs(o.x - x) + Math.abs(o.z - z) < 1.6) return false;
     }
@@ -1115,12 +1125,11 @@ export class Traffic {
         p.kT = this._pedLayer(seg, p.x, p.z, p.fy);
         // where the pavement is narrower beside a river than the street's own width says: nearer to the street
         if (p.off && this.G.world.isWater(p.x, p.z)) p.off -= Math.sign(p.off) * Math.min(Math.abs(p.off), 0.3);
-        // the way ends at a wall or at a drop half a metre on (stairs that nobody has built yet, the mouth of a tunnel)
-        const a = p.s + p.dir * 0.5;
-        if (!(p.idle > 0) && a > 0 && a < seg.len) {
-          const i = this._pieceAt(seg, a); this._sample(seg, i, a);
-          const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off;
-          if (Math.abs(this._floor(seg, i, a, x, z, this._gy(x, z), 0.5) - p.fy) > 0.6 + len2(x - p.x, z - p.z)) this._turn(p);
+        // the way ends half a metre on, at a wall, at a drop or under the low end of a bridge (stairs that nobody has built yet, the mouth of a tunnel)
+        if (!(p.idle > 0)) {
+          const a = Math.min(seg.len, Math.max(0, p.s + p.dir * 0.5)), i = this._pieceAt(seg, a); this._sample(seg, i, a);
+          const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off, f = this._floor(seg, i, a, x, z, this._gy(x, z), 0.5);
+          if (this._roof < f + HEAD || Math.abs(f - p.fy) > 0.6 + len2(x - p.x, z - p.z)) this._turn(p);
         }
       }
       if (p.idle > 0) {                                                  // standing around

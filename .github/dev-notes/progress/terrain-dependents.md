@@ -217,6 +217,18 @@ Contact with the ground repeated on this version (11 places, 60 s): cars 0.02 �
 street, below; the next is nakameguro with 2.98), walkers 0.00 – 1.50 %, tilt per frame ≤ 1.38°; trains (9 places) 0 – 2.82 %, pitch step ≤ 0.29°. Braking for the player: 43 of 43
 cars (道玄坂, 九段坂), 4 of 4 trains (道玄坂). Rebuild under traffic: 道玄坂 28 of 28 cars, 36 of 36 walkers, 1 of 1 train went on; 日本橋 27 of 27, 36 of 36.
 
+## Walkers at the low ends of bridges (last change of this stage, taken over by the coordinator)
+
+Seen in the last test: walkers sank at the ends of footbridges, or walked through the fence there, where the stairs are not built yet (roadmap item 5).
+- js/traffic.js `_floor` also keeps the underside of the lowest bridge above the floor it found (`_roof`). With less than 1.7 m of room (`HEAD`) nobody starts
+  there, nobody walks on (`_turn`), and `_pickNext` does not choose a way that leads within half a metre into the low end of a bridge or up or down a wall
+  (`_shut`). The test for the end of a way also works at the very end of a piece now (before, only inside it).
+- Measured (copy td/stage8 against the version before): contact with the ground at 11 places, walkers 0.00 – 1.75 % more than 5 cm off, cars 0.03 – 4.01 % (高尾山口,
+  the known railway bridge just above the street); 市ケ谷 turns at walls and drops 6 → 3 in 120 s; `update()` p50 0.07 – 0.13 ms, `reset()` 3 – 46 ms, both as before;
+  comings and goings in sight while walking 500 m × 4 at 道玄坂, 多摩センター and 高尾山口: 1 of 3,491.
+- Seen on the way, not followed up: at 多摩センター (-30897, 6173) unseen guards beside a track close a footway; 76 ways beside tracks are closed for the player
+  altogether (the known list in `terrain-water.md` section 7).
+
 ## Scratch tools (…/scratchpad/td, not in the repo)
 
 `base/` frozen copy of 7f1f767 (`ROOT=…/td/base`), `stage/` newest version under test, `tools/`: lib.js, t_props.js (foot test),
