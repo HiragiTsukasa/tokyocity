@@ -517,7 +517,7 @@ export class World {
       if (cell) for (const d of cell.decks) {
         if (x < d.x0 - m || x > d.x1 + m || z < d.z0 - m || z > d.z1 + m) continue;
         let h = d.y;
-        if (d.ring) { if (!pointInRing(d.ring, x, z)) continue; }
+        if (d.ring) { if (!pointInRing(d.ring, x, z)) continue; if (d.at) h = d.at(x, z); }
         else { h = deckAt(d.pts, d.ey, x, z, O); if ((O.end && O.over > m) || O.e > (O.d >= 0 ? d.l : d.r) + m) continue; }
         if (g !== g) g = this.terrainY(x, z);
         if (h > g + 0.5) return true;
@@ -1443,23 +1443,24 @@ export class World {
     yield* tw.fill(cell, list(3), list(4));
     if (!cell.levelsFinal) cell.settled = false;
     for (const s of cell.shores) bounds(s, s.p);
-    // paved areas that reach out over the water: a pier, or what is nearly all water, is a level plate at the height of the
-    // bank it starts from; of others the part over the water goes on at the height of the ground beside it
+    // paved areas that reach out over the water (js/tileworker.js decides for the whole outline): a pier, or what is nearly all
+    // water, is a level plate at the height of the bank it starts from (flag −1); of others the part over the water goes on at
+    // the height of the ground beside it (1). A bridge that is mapped as an area lies at the height of its deck (see _decks).
     if (cell.water.length) for (const ar of cell.areas) {
-      if (ar.flag !== 1) continue;
+      if (ar.flag !== 1 && ar.flag !== -1) continue;
       const b = bounds({}, ar.ring), n = 12;
       let all = 0, wet = 0;
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const x = b.x0 + (b.x1 - b.x0) * (i + 0.5) / n, z = b.z0 + (b.z1 - b.z0) * (j + 0.5) / n;
         if (pointInRing(ar.ring, x, z)) { all++; if (this._waterRingAt(cell, x, z)) wet++; }
       }
-      if (ar.kind === 'pier' || wet > all * 0.8) {
+      if (ar.flag < 0 && (wet || ar.kind === 'pier')) {
         let y;
         if (ar.lx === ar.lx) { y = this.hydro.groundAt(ar.lx, ar.lz); if (tw._final(ar.lx, ar.lz) === false) cell.settled = false; }
         else { const q = cell.water.findIndex((r) => pointInRing(r, ar.ring[0], ar.ring[1])); y = (q >= 0 ? tw.level(cell.waterBody[q], ar.ring[0], ar.ring[1]) : cell.lat.heightAt(ar.ring[0], ar.ring[1])) + PIER_H; }
         ar.y = y;
         cell.decks.push({ ring: ar.ring, ar, y, th: DECK_T_PATH, rail: false, x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1 });
-      } else if (wet > all * 0.05) { ar.over = true; cell.covered.push(ar.ring); }
+      } else if (ar.flag > 0 && wet > all * 0.05) { ar.over = true; cell.covered.push(ar.ring); }
     }
     yield;
   }
@@ -1529,6 +1530,20 @@ export class World {
         }
       }
       d.y = d.ar.y = y;
+    }
+    // a bridge that is mapped as an area: as wide as that, at the height of the way along it (js/water.js: carried)
+    for (const ar of cell.areas) {
+      if (ar.flag > -2) continue;
+      const di = -2 - ar.flag, P = tw.deck(di), q = tw.carried(ar);
+      if (!P.final) cell.settled = false;
+      for (const s of [P.s[0], P.s[P.s.length - 1]]) cell.deckProbes.push(di, s, tw.constructor.yAt(P, s));
+      if (!q) continue;
+      let th = Math.min(DECK_T, tw.clearance(di) - HEAD - 0.1);
+      for (let i = 0; i < q.ring.length; i += 2) for (let k = 0; k < cell.water.length; k++) if (pointInRing(cell.water[k], q.ring[i], q.ring[i + 1])) { th = Math.min(th, q.at(q.ring[i], q.ring[i + 1]) - tw.level(cell.waterBody[k], q.ring[i], q.ring[i + 1]) - 0.3); break; }
+      q.th = Math.max(DECK_T_MIN, th);
+      ar.carried = q;
+      cell.decks.push(bounds({ ring: q.ring, ar, at: q.at, y: NaN, th: q.th, rail: false }, q.ring));
+      yield;
     }
     // (the outline of a bridge whose deck has left the ground: the deck is drawn from its line and width)
     for (const ar of cell.areas) if (ar.flag >= 2) { const P = tw.deck(ar.flag - 2); ar.skip = P.spans.length > 0; }
@@ -1811,7 +1826,7 @@ export class World {
       }, sub(a[i], n)));
     }
     a = list(5); for (let i = 0; i < a.length; i += 3) R.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
-    a = list(7); for (let i = 0; i < a.length; i += 6) R.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] });
+    a = list(7); for (let i = 0; i < a.length; i += 6) { if (a[i + 3] < -1) ds.add(-2 - a[i + 3]); R.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] }); }
     a = list(8);
     for (let i = 0; i < a.length; i += 7) {
       if (a[i + 5] >= 0) ds.add(a[i + 5]);
@@ -2014,7 +2029,7 @@ export class World {
     }
     a = list(5); for (i = 0; i < a.length; i += 3) cell.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
     a = list(6); for (i = 0; i < a.length; i += 3) cell.landuse.push({ ring: sub(a[i], a[i + 1]), kind: a[i + 2] });
-    a = list(7); for (i = 0; i < a.length; i += 6) cell.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]], flag: a[i + 3], lx: a[i + 4], lz: a[i + 5], y: NaN, over: false, skip: false });
+    a = list(7); for (i = 0; i < a.length; i += 6) cell.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]], flag: a[i + 3], lx: a[i + 4], lz: a[i + 5], y: NaN, over: false, skip: false, carried: null });
     a = list(8); for (i = 0; i < a.length; i += 7) cell.walks.push({ pts: sub(a[i], a[i + 1]), hw: a[i + 2], sw: a[i + 3], side: a[i + 4], di: a[i + 5], s0: a[i + 6], parts: null });
     // (fences and guards: [offset, n, deck, conditions: offset, count])
     for (const kind of [12, 14]) {
@@ -2155,7 +2170,7 @@ export class World {
         const d = D[i];
         if (x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
         let h;
-        if (d.ring) { if (!pointInRing(d.ring, x, z)) continue; h = d.y; }
+        if (d.ring) { if (!pointInRing(d.ring, x, z)) continue; h = d.at ? d.at(x, z) : d.y; }
         else {
           h = deckAt(d.pts, d.ey, x, z, O);
           if (O.over > 0.02 && O.end) continue;
@@ -2299,7 +2314,7 @@ export class World {
         if (d.rail || x < d.x0 - reach || x > d.x1 + reach || z < d.z0 - reach || z > d.z1 + reach) continue;
         let tx, tz, h;
         if (d.ring) {
-          h = d.y;
+          h = d.at ? d.at(x, z) : d.y;
           let bd = Infinity;
           const r = d.ring, n = r.length >> 1;
           for (let i = 0, j = n - 1; i < n; j = i++) {

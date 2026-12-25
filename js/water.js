@@ -885,7 +885,88 @@ class TileWater {
         if (P && P.spans.length && Math.abs(TileWater.yAt(P, c[k] + t * (c[k + 1] - c[k])) - y) < 1.2) return true;
       }
     }
-    return false;
+    return Math.abs(this.plateAt(x, z) - y) < 1.2;
+  }
+  // ------------------------------------------------------------------------------------------------ bridges mapped as an area
+  // Some wide bridges are an area on the map (夢の大橋, 和田倉橋) with a way along it: flag −2 − d of their records
+  // (js/tileworker.js). The area is level across the bridge and lies at the height of deck d, for as long as that is off the
+  // ground or the area over water. Beyond that it is paving on the ground.
+  _arc(d, x, z) {
+    const D = this.w.deck, a = D[d * DECK], n = D[d * DECK + 1], C = this.C, c = this.cum[d];
+    let best = Infinity, s = 0;
+    for (let k = 0; k + 1 < n; k++) {
+      const ax = C[a + k * 2], az = C[a + k * 2 + 1], ex = C[a + k * 2 + 2] - ax, ez = C[a + k * 2 + 3] - az, l = c[k + 1] - c[k];
+      if (l < 1e-6) continue;
+      let t = ((x - ax) * ex + (z - az) * ez) / (l * l);
+      if (k > 0 && t < 0) t = 0;
+      if (k + 2 < n && t > 1) t = 1;
+      const e = (x - ax - ex * t) ** 2 + (z - az - ez * t) ** 2;
+      if (e < best) { best = e; s = c[k] + l * t; }
+    }
+    return s;
+  }
+  // where along deck d the area is carried: [from, to]; w0, w1: where it is over water
+  _reach(d, w0, w1) {
+    const S = this.deck(d).spans;
+    let a = w0 - 0.5, b = w1 + 0.5;
+    for (let q = 0; q < S.length; q += 4) if (S[q] < b && S[q + 1] > a) { a = Math.min(a, S[q]); b = Math.max(b, S[q + 1]); }
+    return [a, b];
+  }
+  /**
+   * The carried part of such an area in a cell (ar: its record there): { ring, at(x, z): its height, arc(x, z): where along the
+   * deck, parts: [{ ring, a, b }] the same in pieces that are plane, a and b the arc lengths where one was cut from the next
+   * (±Infinity: at the end of the area) }, or null.
+   */
+  carried(ar) {
+    this._graph();
+    const d = -2 - ar.flag, P = this.deck(d), [a, b] = this._reach(d, ar.lx, ar.lz), D = this.w.deck, o = D[d * DECK], n = D[d * DECK + 1], C = this.C, c = this.cum[d];
+    // the part of a ring on one side of the line across the deck at arc length s
+    const cut = (r, s, side) => {
+      let k = 0;
+      while (k < n - 2 && c[k + 1] <= s) k++;
+      const l = c[k + 1] - c[k] || 1, ux = (C[o + k * 2 + 2] - C[o + k * 2]) / l, uz = (C[o + k * 2 + 3] - C[o + k * 2 + 1]) / l;
+      return halfRing(r, C[o + k * 2] + ux * (s - c[k]), C[o + k * 2 + 1] + uz * (s - c[k]), ux, uz, side);
+    };
+    const ring = cut(cut(ar.ring, a, 1), b, -1), parts = [];
+    if (ring.length < 6) return null;
+    const at = [];
+    for (const s of P.s) if (s > a + 0.1 && s < b - 0.1) at.push(s);
+    for (let k = 1; k + 1 < n; k++) if (c[k] > a + 0.1 && c[k] < b - 0.1) at.push(c[k]);
+    at.sort((p, q) => p - q);
+    let from = -Infinity;
+    for (const s of at.concat(Infinity)) {
+      if (s - from < 0.05) continue;
+      let r = ring;
+      if (from > -Infinity) r = cut(r, from, 1);
+      if (s < Infinity && r.length >= 6) r = cut(r, s, -1);
+      if (r.length >= 6) parts.push({ ring: r, a: from, b: s });
+      from = s;
+    }
+    return { ring, parts, arc: (x, z) => this._arc(d, x, z), at: (x, z) => TileWater.yAt(P, this._arc(d, x, z)) };
+  }
+  /** Height of a bridge that is mapped as an area at a place, NaN: there is none. */
+  plateAt(x, z) {
+    if (x < this.x0 || x > this.x1 || z < this.z0 || z > this.z1) {
+      const nt = this.h.at(this.tx + (x < this.x0 ? -1 : x > this.x1 ? 1 : 0), this.ty + (z < this.z0 ? -1 : z > this.z1 ? 1 : 0));
+      return nt && x >= nt.x0 && x <= nt.x1 && z >= nt.z0 && z <= nt.z1 ? nt.plateAt(x, z) : NaN;
+    }
+    this._graph();
+    for (const q of this.plates || (this.plates = this._plates())) {
+      if (x < q.x0 || x > q.x1 || z < q.z0 || z > q.z1 || !inRing(q.ring, x, z)) continue;
+      const s = this._arc(q.d, x, z), [a, b] = this._reach(q.d, q.w0, q.w1);
+      if (s >= a && s <= b) return TileWater.yAt(this.deck(q.d), s);
+    }
+    return NaN;
+  }
+  _plates() {
+    const d = this.data, out = [];
+    for (let i = 0; i < K * K; i++) for (let j = d.idx[(i * d.kinds + 7) * 2], e = j + d.idx[(i * d.kinds + 7) * 2 + 1]; j < e; j += 6) {
+      if (d.nums[j + 3] > -2) continue;
+      const r = this.C.subarray(d.nums[j], d.nums[j] + d.nums[j + 1] * 2), q = { ring: r, d: -2 - d.nums[j + 3], w0: d.nums[j + 4], w1: d.nums[j + 5], x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+      for (let k = 0; k < r.length; k += 2) { q.x0 = Math.min(q.x0, r[k]); q.x1 = Math.max(q.x1, r[k]); q.z0 = Math.min(q.z0, r[k + 1]); q.z1 = Math.max(q.z1, r[k + 1]); }
+      out.push(q);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------------------------------------ decks
