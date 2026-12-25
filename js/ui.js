@@ -283,10 +283,10 @@ export class UI {
         });
       } catch (e) { err = e; }
       if (quit) { world.forget(x, z); return false; }
-      // (the nearest real buildings are waited for too, unless the link has shown that they cannot be here in a few seconds)
+      // (the nearest real buildings and what stands along the streets are waited for too, unless the link has shown that they cannot be here in a few seconds)
       if (!err) {
         if (G.plateau && !opts.reach && !trip.slow) await G.plateau.whenSettled(x, z);
-        if (G.props && !opts.reach && G.noRender) await G.props.whenSettled(x, z);         // (what stands along the streets there)
+        if (G.props && !opts.reach && !trip.slow && G.noRender) await G.props.whenSettled(x, z);         // (what stands along the streets there)
         return true;
       }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
