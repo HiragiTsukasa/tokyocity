@@ -2035,11 +2035,19 @@ export class Plateau {
     const R = C.roof;
     if (!R) return;
     const n = R.posts.length / 2, foot = new Float32Array(n), top = new Float32Array(n), seat = t.seat ? t.seat[i] : 0, h = t.hm, d = h.data, w = C.w;
+    // the roof of the model over a place, in the units of the height map: that of its cell, or, where the post stands at the very edge and the
+    // cell holds nothing of this model, the lowest one beside it (0: none; without this such a post stood up to the highest roof, out into the air)
+    const mine = C.plan ? null : new Set(C.cells), roofAt = (x, z) => {
+      const c = Math.floor((x - h.x0) / h.res), r = Math.floor((z - h.z0) / h.res), q = r * h.nx + c;
+      if (mine.has(q)) return d[q] & 32767;
+      for (let e = 1; e < 3; e++) { let v = 0; for (let j = -e; j <= e; j++) for (let i = -e; i <= e; i++) { const p = q + j * h.nx + i; if (c + i >= 0 && c + i < h.nx && mine.has(p)) { const y = d[p] & 32767; if (y && (!v || y < v)) v = y; } } if (v) return v; }
+      return 0;
+    };
     for (let k = 0; k < n; k++) {
       const y = this._foot(R.posts[k * 2] + t.ox, R.posts[k * 2 + 1] + t.oz), lx = R.under[k * 2], lz = R.under[k * 2 + 1], x = lx + t.ox - (C.slid ? C.slid[0] : 0), z = lz + t.oz - (C.slid ? C.slid[1] : 0);   // (the height is read under the roof: a post may stand beside it)
       foot[k] = y === y ? y : C.plan ? seat : C.lo;
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
-      else { const c = Math.floor((x - h.x0) / h.res), r = Math.floor((z - h.z0) / h.res), v = c >= 0 && r >= 0 && c < h.nx && r < h.nz ? d[r * h.nx + c] & 32767 : 0; top[k] = Math.max(v && v <= C.lim ? Math.min(C.y0, Math.max(C.hi + CANOPY_LEAST, seat + (v - 1) / 10 - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
+      else { const v = roofAt(x, z); top[k] = Math.max(v && v <= C.lim ? Math.min(C.y0, Math.max(C.hi + CANOPY_LEAST, seat + (v - 1) / 10 - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
     }
     R.geo = roofFrame(R, foot, top, C.plan ? [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]] : ROOF_POST, facadeSpec().plain, C.plan && C.bed ? this._railY(t, C.bed) : NaN);
   }
