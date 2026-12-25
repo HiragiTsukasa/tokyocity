@@ -13,7 +13,8 @@ const shade = (side) => { let m = shades.get(side); if (!m) shades.set(side, m =
 // what else decides which program a material is drawn with
 const kindOf = (o) => 1 << ((o.isInstancedMesh ? o.instanceColor ? 2 : 1 : 0) + (o.isSkinnedMesh ? 3 : 0));
 const EMPTY = new THREE.BufferGeometry();
-let at = 0, target = null;
+const known = new WeakSet();           // programs whose variables have been looked up
+let at = 0, target = null, small = false;
 
 /** Called in every frame behind the title. coming(): materials that are not in the scene yet. */
 export function prepare(G, t, coming) {
@@ -33,12 +34,21 @@ export function prepare(G, t, coming) {
   if (!lit.length && !dark.length) { const m = coming().find((k) => once(k, 1)); if (m) lit.push(new THREE.Mesh(EMPTY, m)); }
   const all = (l) => ({ traverse: (f) => l.forEach(f), traverseVisible() {} }), R = G.renderer;
   if (lit.length) R.compile(all(lit), G.camera, G.scene);
+  const into = () => R.setRenderTarget(target || (target = new THREE.WebGLRenderTarget(1, 1)));
+  if (!lit.length && !dark.length && !small && G.plateau && G.plateau.ready) {   // what photos are drawn smaller with, into a target, too
+    small = true; const B = G.plateau.blit();
+    into(); R.compile(B.scene, B.cam); R.setRenderTarget(null);
+  }
   if (dark.length) {
     // (as the shadows are drawn: into a target, without the haze of the scene)
-    R.setRenderTarget(target || (target = new THREE.WebGLRenderTarget(1, 1)));
+    into();
     R.compile(all(dark), G.camera, { traverseVisible: (f) => G.scene.traverseVisible((o) => { if (o.isLight) f(o); }) });
     R.setRenderTarget(null);
   }
 }
-/** Has the driver made everything it was asked for? */
-export const prepared = (G) => G.renderer.info.programs.every((p) => p.isReady());
+/** Has the driver made everything it was asked for? What is asked of a program before its first use is asked here, too: a few ms each. */
+export const prepared = (G) => {
+  let all = true;
+  for (const p of G.renderer.info.programs) if (!p.isReady()) all = false; else if (!known.has(p)) { known.add(p); p.getUniforms(); p.getAttributes(); }
+  return all;
+};

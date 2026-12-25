@@ -323,7 +323,9 @@ export class Plateau {
     this._reseat(t0);
     this._apply(t0);
     const t1 = performance.now();
-    this._housekeeping(t1);
+    // (a tile that has just been put on screen was enough for this frame; but never twice in a row)
+    this._rest = !this._rest && t1 - t0 > APPLY_MS && !this.G.noRender && !this.G.paused;
+    if (!this._rest) this._housekeeping(t1);
     const t2 = performance.now(), S = this.stats;
     if (t1 - t0 > S.msApplyMax) S.msApplyMax = t1 - t0;
     if (t2 - t1 > S.msUpkeepMax) S.msUpkeepMax = t2 - t1;
@@ -418,11 +420,8 @@ export class Plateau {
     }
     this.status.loading = pending; this.status.tiles = this._shown.length;
   }
-  // Reduce the photos of a tile on screen to `bud` pixels in all (0 = to almost nothing: the tile is over the texture
-  // cap). Each texture is drawn into a smaller render target, which then takes its place.
-  _shrink(t, bud) {
-    const r = this.G.renderer, k = Math.sqrt(Math.max(bud, 64 * 64 * t.texs.length) / t.texPx);
-    if (!r || !(k < 1)) { t.bud = bud; return; }
+  // what photos are drawn smaller with (its program is prepared behind the title: js/programs.js)
+  blit() {
     if (!this._blit) {
       const mat = new THREE.ShaderMaterial({ uniforms: { map: { value: null } }, depthTest: false, depthWrite: false,
         vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -430,7 +429,14 @@ export class Plateau {
       const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false;
       this._blit = { mat, scene: new THREE.Scene().add(quad), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
     }
-    const B = this._blit, prev = r.getRenderTarget(), S = this.stats;
+    return this._blit;
+  }
+  // Reduce the photos of a tile on screen to `bud` pixels in all (0 = to almost nothing: the tile is over the texture
+  // cap). Each texture is drawn into a smaller render target, which then takes its place.
+  _shrink(t, bud) {
+    const r = this.G.renderer, k = Math.sqrt(Math.max(bud, 64 * 64 * t.texs.length) / t.texPx);
+    if (!r || !(k < 1)) { t.bud = bud; return; }
+    const B = this.blit(), prev = r.getRenderTarget(), S = this.stats;
     let texMB = 0, texPx = 0;
     for (let i = 0; i < t.meshes.length; i++) {
       const mat = t.meshes[i].material, old = mat.map;

@@ -127,3 +127,46 @@ where there is none, on the main thread. When both branches are merged:
 - what `survey` returns must be plain data; `C.tris` is not sent back (js/plateau.js gets the triangles itself, `_decide`);
 - js/roofs.js must stay free of three.js, DOM and window: it then runs in the helper worker as it is.
 
+
+## 7. Decisions and measurements
+
+Decisions:
+
+- **A second worker, not a larger tile worker.** Tile and elevation workers only download and decode; their answers go to the cell
+  worker through a MessagePort. The map tiles are only held there, the elevation tiles too; the main thread holds the finished
+  records and one patch of elevation (25.6 KB) per cell. All workers are started by the main thread, because Safari before 15.5
+  cannot start workers from workers.
+- **One packed record in both modes.** Without a cell worker the same builder runs on the main thread in slices (`import()` on
+  demand) and its cells take the same way through `packCell` / `unpack`: there is one format to keep right.
+- **A helper worker of its own** for textures, sign boards and openings: at the start the cell worker is the bottleneck.
+- **What stays on the main thread:** the generator of the props (it asks the world and the real models at every step; ≤ 4 ms per
+  frame), seating the real models, cutting their triangles (`_cut`, `_compile`), traffic. Seats and openings are worked out once per
+  tile behind the title, when the ground under it has come in, not again with every cell.
+- **Shader programs** are asked for behind the title (js/programs.js), also for the shadows, for materials that are not in the scene
+  yet and for the reduction of photos; their variables are looked up there, too.
+- **Signs of stations and rasters of the small map** are worked out in steps of a few ms.
+
+Browsers: module workers: Chrome 80, Safari 15, Firefox 114; canvas in workers: Chrome 69, Firefox 105, Safari 16.4 (before that
+the textures and boards are painted on the main thread behind the title); `modulepreload` is only a help (Safari 17, Firefox 115).
+Where there are no module workers the main thread builds as before. (From general knowledge, not tried on devices.)
+
+Main thread, 東京駅, phone profile, thread time until playable (`cw/tools/startcost.js`, two or three runs, one version after the other):
+
+| | before | after |
+|---|---|---|
+| normal | 2.66–3.71 s | 0.95–0.99 s |
+| 1.5 Mbit/s, CPU 4 × slower: thread time | 16.4 / 18.1 s | 7.8 / 7.6 s |
+| the same: playable after | 41.3 / 50.7 s | 35.4 / 38.6 s |
+| first picture | 1.7–2.4 s | 0.15 s |
+
+Walking (profile, ms per new cell, 銀座 600 m): `World._tick` 301 → 10 (all frames of the walk; taking a cell over 3.6, wrapping it 0.3).
+With the CPU 4 times slower, 300 m at 渋谷, longest stretch of world / props / ui / traffic: 81 / 97 / 36 / 50 → 27 / 33 / 43 / 32 ms.
+
+## STATE
+
+Done: everything in sections 1–7. Left: see the end of this list (kept current).
+
+- [ ] memory over 8 travels; behaviour (late elevation, change of quality, data saver, offline start); same results again; boots at 8 places; gate programs; README
+- [ ] merge origin/main once the roofs release is published (section 6)
+
+Scratch tools: `/tmp/claude-0/s/543019230490/scratchpad/cw/tools` (copies in `.github/dev-tools/cells/`).
