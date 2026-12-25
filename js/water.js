@@ -37,10 +37,10 @@
 //   lead [offset, count] of every node: points [x, z] (way) every 4 m along the street that leads up to a deck's end
 //   cross [x, z, deck, arc length, deck, arc length]  where a railway track (first) and a way meet and one of them is a
 //        bridge (deck −1: that one is not);  cond: numbers of such places, listed by the fences that depend on them
-import { CONFIG } from './config.js?v=5';
-import { BANK } from './lattice.js?v=5';
-import { due } from './step.js?v=5';
-import { SLAB } from './tracks.js?v=5';
+import { CONFIG } from './config.js?v=6';
+import { BANK } from './lattice.js?v=6';
+import { due } from './step.js?v=6';
+import { SLAB } from './tracks.js?v=6';
 
 const WS = CONFIG.WORLD_SCALE, K = CONFIG.CELLS, KEYM = 1048576;
 const BODY = 12, RUN = 8, LINE = 9, DECK = 13, NODE = 5;

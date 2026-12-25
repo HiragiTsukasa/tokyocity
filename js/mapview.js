@@ -4,11 +4,11 @@
 // closes, so its WebGL context, tile cache and workers do not stay around while walking.
 // The style module (js/mapstyle.js) is handed to MapView by the caller instead of being imported here: js/ui.js
 // fetches the two modules side by side and can ask again for exactly the one that failed to arrive.
-import { CONFIG } from './config.js?v=5';
-import { lonLatToWorld, worldToLonLat, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=5';
+import { CONFIG } from './config.js?v=6';
+import { lonLatToWorld, worldToLonLat, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=6';
 
-const LIB_JS = new URL('../lib/maplibre/maplibre-gl.js?v=5', import.meta.url).href;
-const LIB_CSS = new URL('../lib/maplibre/maplibre-gl.css?v=5', import.meta.url).href;
+const LIB_JS = new URL('../lib/maplibre/maplibre-gl.js?v=6', import.meta.url).href;
+const LIB_CSS = new URL('../lib/maplibre/maplibre-gl.css?v=6', import.meta.url).href;
 // the camera stays around Tokyo; wide enough to show the whole prefecture on a tall phone screen
 const BOUNDS = [[138.15, 34.82], [140.70, 36.56]];
 const MIN_ZOOM = 8, MAX_ZOOM = 18.5, START_ZOOM = 12.8;

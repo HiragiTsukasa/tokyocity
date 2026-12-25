@@ -33,17 +33,17 @@
 //                             is disposed and built again in the same frame; the new cell has cell.rebuilt = true
 //   cell.lat                  the surface itself (js/lattice.js: heightAt, normalAt, rangeUnder, ymin, ymax, quality)
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=5';
-import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=5';
-import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=5';
-import { latticeSteps, quadtree, flatLattice } from './lattice.js?v=5';
-import { begin, due } from './step.js?v=5';
-import { drapePolygon } from './drape.js?v=5';
-import { windowHeight } from './terrain.js?v=5';
-import { Hydro, seatDeck, deckAt } from './water.js?v=5';
-import { Tracks, isTrack } from './tracks.js?v=5';
-import { trackBeds, bedAt, fenceOn } from './beds.js?v=5';
-import { Streets, REACH } from './streets.js?v=5';
+import { CONFIG } from './config.js?v=6';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=6';
+import { initMeshers, buildCellMeshes, disposeCellMeshes, updateMaterials } from './meshers.js?v=6';
+import { latticeSteps, quadtree, flatLattice } from './lattice.js?v=6';
+import { begin, due } from './step.js?v=6';
+import { drapePolygon } from './drape.js?v=6';
+import { windowHeight } from './terrain.js?v=6';
+import { Hydro, seatDeck, deckAt } from './water.js?v=6';
+import { Tracks, isTrack } from './tracks.js?v=6';
+import { trackBeds, bedAt, fenceOn } from './beds.js?v=6';
+import { Streets, REACH } from './streets.js?v=6';
 
 const K = CONFIG.CELLS;
 const KEYM = 1048576;
@@ -2074,7 +2074,7 @@ export class World {
     if (this._workerMode !== 'none') return;
     const init = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE };
     try {
-      const w = new Worker(new URL('./tileworker.js?v=5', import.meta.url));
+      const w = new Worker(new URL('./tileworker.js?v=6', import.meta.url));
       w.onmessage = (e) => this._onTile(e.data);
       w.onerror = (e) => {
         // the worker script could not be started: run the same pipeline on the main thread instead
@@ -2096,8 +2096,8 @@ export class World {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=5', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=5'),
+      fetch(new URL('./tileworker.js?v=6', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=6'),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT;
       new Function('self', src)(fake);

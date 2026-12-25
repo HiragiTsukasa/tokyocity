@@ -13,10 +13,10 @@
 //  - every prop is listed in rec.items with its foot. When the ground there changes afterwards (a neighbouring cell arrives,
 //    a cell is built again on better elevation data) it is moved up or down by the difference
 import * as THREE from '../lib/three.module.min.js';
-import { lonLatToWorld } from './geo.js?v=5';
-import { CONFIG } from './config.js?v=5';
-import { footLine } from './drape.js?v=5';
-import { deckAt } from './water.js?v=5';
+import { lonLatToWorld } from './geo.js?v=6';
+import { CONFIG } from './config.js?v=6';
+import { footLine } from './drape.js?v=6';
+import { deckAt } from './water.js?v=6';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";

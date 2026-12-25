@@ -17,7 +17,7 @@
 // Japan (see .github/dev-notes/roofs.md for the sources and the measured rule); only the outline, the heights and the
 // roof form are real. The height of every foot comes from one function of the caller (js/plateau.js: _foot), so that
 // posts follow whatever they stand on.
-import { stamp, fill, rasterize } from './cutout.js?v=5';
+import { stamp, fill, rasterize } from './cutout.js?v=6';
 
 export const RAIL_CLEAR = 5.8;     // m above the rail: the floor of a storey over tracks (contact wire 5.0–5.4 m + its suspension)
 export const STOREY_MIN = 2.6;     // m: what a closed storey needs between its floor and the top of its roof

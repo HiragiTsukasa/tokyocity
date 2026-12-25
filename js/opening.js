@@ -14,7 +14,7 @@
 // the real edges of it, i.e. not the lines where an outline is merely cut at the border of the cell. The walls and the floor
 // are ordinary geometry in absolute heights.
 
-import { due, run } from './step.js?v=5';
+import { due, run } from './step.js?v=6';
 
 const N = 512, S = N + 1;    // intervals and points along a side of the cell (248 m: 0.48 m apart; 8 to an elevation pixel)
 const R = 1;                 // distances are kept up to this (m)

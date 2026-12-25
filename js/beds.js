@@ -21,8 +21,8 @@
 // border and reaches over it always gets a bed; the side beyond the border is made by the cell in which it lies.
 //
 // The result (cell.beds) is both the picture (js/meshers.js: buildBeds) and the ground that is walked on (bedAt).
-import { footLine } from './drape.js?v=5';
-import { Lattice } from './lattice.js?v=5';
+import { footLine } from './drape.js?v=6';
+import { Lattice } from './lattice.js?v=6';
 
 export const BED = 0, GRASS = 1, LEDGE = 2, WALL = 3, PORTAL = 4;
 const EDGE = 2.55;            // half width of a bed (m): the fence beside the track stands on it (js/tileworker.js: RAIL_OFF)

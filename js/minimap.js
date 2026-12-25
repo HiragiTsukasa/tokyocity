@@ -2,7 +2,7 @@
 // Buildings: where a real PLATEAU model is on screen its own footprint is drawn (from the model's ground-level
 // footprint raster), everywhere else the footprint of the map data. Roads are drawn at the width they have in the
 // world (carriageway + sidewalks of each block), never thinner than a legible line.
-import { CONFIG } from './config.js?v=5';
+import { CONFIG } from './config.js?v=6';
 const WF = CONFIG.WIDTH_SCALE || 1;
 const R_SMALL = Math.round(170 * WF), R_BIG = Math.round(430 * WF);   // metres from the player to the map edge
 const REAL_PX = 1.2;                                                  // metres per pixel of a real-footprint raster
