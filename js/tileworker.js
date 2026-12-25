@@ -8,8 +8,9 @@
  * lists are packed into one Float64Array `nums`, indexed by `idx` = [offset, length] per (cell, kind).
  *
  * Messages in :  {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE}
- *                {type:'load', id, tx, ty}
+ *                {type:'load', id, tx, ty} | {type:'cancel', id}
  * Messages out:  {type:'tile', id, tx, ty, ok:true, data} | {type:'tile', id, tx, ty, ok:false, error}
+ *                {type:'net', bytes}   what arrived since the last such message (at most two a second)
  */
 'use strict';
 
@@ -518,6 +519,22 @@ function processTile(buf, tx, ty) {
     bodies.push(B);
     if (cls !== 3) { WBB[0] = Math.min(WBB[0], bb[0]); WBB[1] = Math.min(WBB[1], bb[1]); WBB[2] = Math.max(WBB[2], bb[2]); WBB[3] = Math.max(WBB[3], bb[3]); }
     return B;
+  }
+  // Is an outline drawn with ruler or compasses: no more than five sides, or nearly all of it in two directions at right angles,
+  // or a circle? Then the water is a basin or a tank; ponds and garden waters wind.
+  function builtOutline(o) {
+    var n = o.length >> 1, ar = 0, len = 0, c = 0, s = 0, along = 0, i, j, dx, dz, l, t, m;
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      dx = o[i * 2] - o[j * 2]; dz = o[i * 2 + 1] - o[j * 2 + 1]; l = Math.sqrt(dx * dx + dz * dz); t = Math.atan2(dz, dx) * 4;
+      ar += o[j * 2] * o[i * 2 + 1] - o[i * 2] * o[j * 2 + 1]; len += l; c += l * Math.cos(t); s += l * Math.sin(t);
+    }
+    if (n <= 5 || Math.abs(ar) * 2 * Math.PI > 0.96 * len * len) return true;
+    m = Math.atan2(s, c);
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      dx = o[i * 2] - o[j * 2]; dz = o[i * 2 + 1] - o[j * 2 + 1];
+      if (Math.cos(Math.atan2(dz, dx) * 4 - m) > 0.91) along += Math.sqrt(dx * dx + dz * dz);          // (within 6 degrees)
+    }
+    return along > 0.8 * len;
   }
   // Joins the islands of a body to its outer ring by seams (out and back along the same line), so that one ring says it
   // all: it can be cut at cell borders and triangulated like any other.
@@ -2426,7 +2443,7 @@ function processTile(buf, tx, ty) {
   for (i = 0; i < contacts.length; i++) wt.touch.push(contacts[i].b, contacts[i].o);
   for (i = 0; i < bodies.length; i++) {
     var wb = bodies[i], wr = wb.idx.bb;
-    wt.body.push(wb.cls, wb.moat ? 1 : 0, wb.len > 0 ? 2 * wb.area / wb.len : 0, wt.key.length / 3, wb.keys.length / 3, wr[0], wr[1], wr[2], wr[3], wb.grp, wb.area, +wb.id || 0);
+    wt.body.push(wb.cls, wb.moat ? 1 : wb.cls === 1 && builtOutline(wb.o) ? 2 : 0, wb.len > 0 ? 2 * wb.area / wb.len : 0, wt.key.length / 3, wb.keys.length / 3, wr[0], wr[1], wr[2], wr[3], wb.grp, wb.area, +wb.id || 0);
     for (j = 0; j < wb.keys.length; j++) wt.key.push(wb.keys[j]);
     if (wb.pts) {
       wt.line.push(pushCoords(wb.pts, wb.pts.length), wb.pts.length >> 1, i, wb.hw, wt.lim.length, wr[0], wr[1], wr[2], wr[3]);
@@ -2517,17 +2534,43 @@ function processTile(buf, tx, ty) {
 // Networking
 // ---------------------------------------------------------------------------------------------
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-function fetchT(url, ms) {
-  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
-  return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { clearTimeout(timer); return r; }, function (e) { clearTimeout(timer); throw e; });
+// What arrives is counted here and reported to the page twice a second: whoever waits for it can tell a slow link from a dead one.
+var heard = 0, told = 0, fresh = 0;
+function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; self.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
+var packed = 0.6;                 // bytes on the wire per byte of a map tile as it arrives here, unpacked by the browser (corrected by every tile)
+// → { status, ok, data: ArrayBuffer (null unless ok) }. The body is read piece by piece. A request is given up when nothing arrives
+// for `quiet` ms, neither for it nor for another one of this worker (they may be served in turn), or nothing for it alone for three
+// times as long; a slow link that still delivers is left alone, however long it takes. (js/terrainworker.js loads by the same rule.)
+function fetchT(url, quiet, signal) {
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, last = Date.now(), timer = 0;
+  function stop() { if (ctl) ctl.abort(); }
+  function end() { clearInterval(timer); if (signal) signal.removeEventListener('abort', stop); }
+  if (ctl) timer = setInterval(function () { var t = Date.now(); if (t - Math.max(last, heard) > quiet || t - last > 3 * quiet) stop(); }, 1000);
+  if (signal) { if (signal.aborted) stop(); else signal.addEventListener('abort', stop); }
+  return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) {
+    last = Date.now(); news(0);
+    if (!r.ok || r.status === 204) return { status: r.status, ok: r.ok, data: null };
+    if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { news(b.byteLength * packed, true); return { status: r.status, ok: true, data: b }; });
+    var rd = r.body.getReader(), parts = [], n = 0, wire = +r.headers.get('content-length') || 0;
+    function next() {
+      return rd.read().then(function (c) {
+        if (!c.done) { parts.push(c.value); n += c.value.length; last = Date.now(); news(c.value.length * packed); return next(); }
+        news(wire ? wire - n * packed : 0, true);
+        if (wire && n > 50000) packed = Math.min(1, wire / n);
+        var u = new Uint8Array(n);
+        for (var i = 0, o = 0; i < parts.length; i++) { u.set(parts[i], o); o += parts[i].length; }
+        return { status: r.status, ok: true, data: u.buffer };
+      });
+    }
+    return next();
+  }).then(function (v) { end(); return v; }, function (e) { end(); throw e; });
 }
 function template(force) {
   if (force) tplPromise = null;
   if (!tplPromise) {
     tplPromise = fetchT(CFG.tilejson, 15000).then(function (r) {
-      if (!r.ok) throw new Error('TileJSON HTTP ' + r.status);
-      return r.json();
+      if (!r.data) throw new Error('TileJSON HTTP ' + r.status);
+      return JSON.parse(utf8.decode(r.data));
     }).then(function (j) {
       if (!j || !j.tiles || !j.tiles[0]) throw new Error('TileJSON has no tile URL');
       tplValue = j.tiles[0];
@@ -2537,12 +2580,12 @@ function template(force) {
   }
   return tplPromise;
 }
-function fetchTile(tx, ty) {
+function fetchTile(tx, ty, signal) {
   var attempt = 0, refreshed = false;
   function once() {
     return template(false).then(function (tpl) {
       var url = tpl.replace('{z}', '14').replace('{x}', String(tx)).replace('{y}', String(ty));
-      return fetchT(url, 25000).then(function (r) {
+      return fetchT(url, 25000, signal).then(function (r) {
         if (r.status === 204) return null;
         if (r.status === 404) {
           // either a genuinely empty tile, or the weekly dataset version rolled over: re-resolve once
@@ -2551,14 +2594,14 @@ function fetchTile(tx, ty) {
           return template(true).then(function (t2) { return t2 === tpl ? null : once(); });
         }
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.arrayBuffer().then(function (b) { return b.byteLength ? b : null; });
+        return r.data.byteLength ? r.data : null;
       });
     });
   }
   function loop() {
     return once().catch(function (err) {
       attempt++;
-      if (attempt >= 3) throw err;
+      if (attempt >= 3 || (signal && signal.aborted)) throw err;
       return sleep(attempt === 1 ? 700 : 1800).then(loop);
     });
   }
@@ -2570,6 +2613,7 @@ function transferList(d) {
   return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer];
 }
 
+var jobs = {};                    // id → AbortController of a tile being loaded
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling
 self.onmessage = function (e) {
   var m = e.data;
@@ -2578,11 +2622,16 @@ self.onmessage = function (e) {
     applyScale();
     return;
   }
+  if (m.type === 'cancel') { if (jobs[m.id]) jobs[m.id].abort(); return; }
   if (m.type === 'load') {
-    fetchTile(m.tx, m.ty).then(function (buf) {
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (ctl) jobs[m.id] = ctl;
+    fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
+      delete jobs[m.id];
       var data = processTile(buf, m.tx, m.ty);
       self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data }, transferList(data));
     }).catch(function (err) {
+      delete jobs[m.id];
       self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
     });
   }

@@ -325,6 +325,9 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .fade-box b { font-weight: 700; min-width: 0; }
 .fade-box .spinner { flex: none; width: 18px; height: 18px; }
 #fade.on .fade-box { opacity: 1; transition: opacity .35s ease .75s; }
+/* a long wait: what is still going on, and the way out of it (over the dark screen and over the ride) */
+#wait { position: absolute; z-index: 45; left: 24px; right: 24px; bottom: calc(100px + var(--sb)); display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; color: #b9c6d8; font-size: 13px; letter-spacing: .04em; pointer-events: none; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+#wait .btn { pointer-events: auto; min-height: 44px; padding: 0 24px; border-radius: 22px; }
 
 /* ================= title ================= */
 #title { position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; overflow: hidden; background: linear-gradient(180deg, #2f7fd1 0%, #6fb1ea 38%, #cfe6f7 72%, #f4ead9 100%); transition: opacity .7s ease, visibility .7s; }

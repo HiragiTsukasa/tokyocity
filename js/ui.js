@@ -70,7 +70,7 @@ export class UI {
       mapview: $('mapview'), travelMap: $('travel-map'), mmFull: $('minimap-full'),
       menu: $('menu'), travelFilter: $('travel-filter'), travelList: $('travel-list'), travelCount: $('travel-count'), travelClear: $('travel-clear'), qNote: $('quality-note'), plateauToggle: $('plateau-toggle'), plateauLite: $('plateau-lite'), plateauNote: $('plateau-note'),
       train: $('train'), trainTitle: $('train-title'), trainSub: $('train-sub'), trainBody: $('train-body'), trainBack: $('train-back'),
-      ride: $('ride'), rideCanvas: $('ride-canvas'), skip: $('btn-skip'), fade: $('fade'),
+      ride: $('ride'), rideCanvas: $('ride-canvas'), skip: $('btn-skip'), fade: $('fade'), wait: $('wait'), waitText: $('wait-text'), waitCancel: $('btn-wait-cancel'),
       title: $('title'), bootMsg: $('boot-msg'), bootFill: $('boot-fill'), bootStatus: $('boot-status'), startBtns: $('start-btns'),
       btnStart: $('btn-start'), btnContinue: $('btn-continue'), btnTokyo: $('btn-fromtokyo'), contWhere: $('continue-where'),
       error: $('error'), errTitle: $('error-title'), errMsg: $('error-msg'), errDetail: $('error-detail'), errRetry: $('btn-error-retry'), errCancel: $('btn-error-cancel'),
@@ -226,38 +226,66 @@ export class UI {
   }
 
   /**
-   * Wait until the world is built at (x,z). Shows a retry dialog on failure.
-   * Resolves true when ready, false when the user gave up (only possible with opts.cancel).
+   * What a long wait is about, over the dark screen of a trip or over the ride (on the title screen in the line below the
+   * bar), with a button to call it off. null: not a long wait (any more).
+   */
+  _waitNote(text, onCancel, label) {
+    const d = this.d;
+    if (!this.started) { if (text) d.bootMsg.textContent = text; return; }
+    d.wait.classList.toggle('hidden', !text);
+    if (!text) return;
+    if (d.waitText.textContent !== text) d.waitText.textContent = text;
+    d.waitCancel.classList.toggle('hidden', !onCancel);
+    d.waitCancel.textContent = label || 'やめる';
+    d.waitCancel.onclick = onCancel;
+  }
+
+  /**
+   * Wait until the world is built at (x,z). As long as data keeps arriving and cells get finished it goes on, however slow the
+   * link: after ten seconds it says so and can be called off. Shows a retry dialog on failure, or when nothing has happened for
+   * 75 s. Resolves true when ready, false when the user gave up (only possible with opts.cancel).
    */
   async waitWorld(x, z, opts = {}) {
-    const G = this.G, world = G.world;
+    const G = this.G, world = G.world, bytes = () => world.netBytes + (G.terrain ? G.terrain.netBytes : 0);
+    const trip = opts.trip || (opts.trip = { t: performance.now(), b: bytes() });      // (one trip may wait more than once)
     for (;;) {
-      let err = null;
+      let err = null, quit = false;
       try {
         await new Promise((resolve, reject) => {
-          let fin = false;
-          const t0 = performance.now();
-          const ok = () => { if (!fin) { fin = true; clearInterval(iv); resolve(); } };
-          const ng = (e) => { if (!fin) { fin = true; clearInterval(iv); reject(e instanceof Error ? e : new Error(String(e || 'load failed'))); } };
+          let fin = false, seen = -1, news = performance.now();
+          const end = (f, v) => { if (!fin) { fin = true; clearInterval(iv); this._waitNote(null); f(v); } };
+          const ok = () => end(resolve), ng = (e) => end(reject, e instanceof Error ? e : new Error(String(e || 'load failed')));
           const iv = setInterval(() => {
             let ready = false;
             try { ready = world.isReadyAt(x, z); } catch (e) { /* not ready */ }
-            if (ready) ok();
-            else if (world.status && world.status.failed) ng(new Error(world.status.error || 'tile fetch failed'));
-            else if (performance.now() - t0 > 75000) ng(new Error('timeout'));
+            if (ready) { ok(); return; }
+            if (world.status && world.status.failed) { ng(new Error(world.status.error || 'tile fetch failed')); return; }
+            const t = performance.now(), n = world.stats.cellsBuilt;
+            if (n !== seen) { seen = n; news = t; }
+            news = Math.max(news, world.netAt, G.terrain ? G.terrain.newsAt : 0);
+            if (t - news > 75000) ng(new Error('timeout'));
+            else if (t - trip.t > 10000) {
+              const c = world._progress(x, z), load = world.groundFirst();
+              if (load) trip.slow = true;
+              this._waitNote(load && t - news > 10000 ? 'サーバーの応答を待っています'
+                : load ? `地図データを受信しています（${((bytes() - trip.b) / 1e6).toFixed(1)} MB）` : `街を組み立てています（${c[0]} / ${c[1]}）`,
+              opts.cancel ? () => { quit = true; ok(); } : null, opts.cancelLabel);
+            }
           }, 200);
           let p;
           try { p = world.whenReadyAt(x, z); } catch (e) { ng(e); return; }
           if (p && p.then) p.then(ok, ng);
         });
       } catch (e) { err = e; }
-      if (!err) { if (G.plateau && !opts.noSettle) await G.plateau.whenSettled(x, z); return true; }
+      if (quit) { world.forget(x, z); return false; }
+      // (the nearest real buildings are waited for too, unless the link has shown that they cannot be here in a few seconds)
+      if (!err) { if (G.plateau && !opts.noSettle && !trip.slow) await G.plateau.whenSettled(x, z); return true; }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const choice = await this.showError(
         offline ? 'インターネットに接続されていないようです。接続を確認して、もう一度お試しください。'
           : '地図データを取得できませんでした。通信環境を確認して、もう一度お試しください。',
         { title: '地図データの取得に失敗しました', detail: err.message || '', cancel: !!opts.cancel, cancelLabel: opts.cancelLabel });
-      if (choice === 'cancel') { if (world.retry) world.retry(); return false; }
+      if (choice === 'cancel') { world.forget(x, z); if (world.retry) world.retry(); return false; }
       if (world.retry) world.retry();
     }
   }

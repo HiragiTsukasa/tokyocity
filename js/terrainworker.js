@@ -17,7 +17,7 @@
  *   'auto'     stream when available, else inflate; bitmap only for PNG flavours the parser does not handle
  *
  * Messages in:
- *   { type:'init', url:'https://…/{layer}/{z}/{x}/{y}.png', timeout (ms), retries, decoder, sea (m) }
+ *   { type:'init', url:'https://…/{layer}/{z}/{x}/{y}.png', timeout (ms without any data), retries, decoder, sea (m) }
  *   { type:'load', id, z, x, y, use:[{layer,z}], fallback:[{layer,z}] }
  *        use       layers to fetch and merge, best first (a later layer only fills pixels the earlier ones lack)
  *        fallback  layers to try, in order, when a `use` layer is missing (404) or cannot be fetched; a layer of a
@@ -34,6 +34,7 @@
  *                 bit 3 (8): the value comes from a fallback layer;  bit 7 (128): void = no layer has a value here
  *        quality  2 = every `use` layer arrived; 1 = degraded (a fallback stood in, or a `use` layer failed)
  *   { type:'tile', id, z, x, y, ok:false, error, status, aborted, missing:[…], bytes, requests }
+ *   { type:'net', bytes }                                     what arrived since the last such message (at most two a second)
  *   { type:'decoded', id, ok, w, h, rgb:Uint8Array, decoder, ms }
  *   { type:'selftest', id, results:{ inflate:{ok,exact}, stream:{ok,exact}, bitmap:{ok,exact} } }
  */
@@ -58,22 +59,37 @@ function sleep(ms, signal) {
     if (signal) { if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true }); }
   });
 }
+// What arrives is counted here and reported to the page twice a second ({ type:'net', bytes }): whoever waits for it can tell a
+// slow link from a dead one.
+var heard = 0, told = 0, fresh = 0;
+function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; self.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
 // → { status: 200, data: Uint8Array } | { status: 404 }.  Throws { aborted } | { timeout } | { status } | network error.
+// The body is read piece by piece. A request is given up when nothing arrives for CFG.timeout ms, neither for it nor for another
+// one of this worker (they may be served in turn), or nothing for it alone for three times as long. A slow link that still
+// delivers is left alone, however long it takes. (js/tileworker.js and js/plateauworker.js load by the same rule.)
 async function fetchOnce(url, signal) {
-  var ac = new AbortController(), timedOut = false;
-  var timer = setTimeout(function () { timedOut = true; ac.abort(); }, CFG.timeout);
+  var ac = new AbortController(), timedOut = false, last = Date.now();
+  var timer = setInterval(function () { var t = Date.now(); if (t - Math.max(last, heard) > CFG.timeout || t - last > 3 * CFG.timeout) { timedOut = true; ac.abort(); } }, Math.min(1000, CFG.timeout / 4));
   function onAbort() { ac.abort(); }
   if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', onAbort); }
   try {
     var r = await fetch(url, { signal: ac.signal, mode: 'cors', credentials: 'omit' });
+    last = Date.now(); news(0);
     if (r.status === 404) { try { await r.arrayBuffer(); } catch (e) { /* body not needed */ } return { status: 404 }; }
     if (!r.ok) { var he = new Error('HTTP ' + r.status); he.status = r.status; throw he; }
-    return { status: 200, data: new Uint8Array(await r.arrayBuffer()) };
+    if (!r.body || !r.body.getReader) { var all = new Uint8Array(await r.arrayBuffer()); news(all.length, true); return { status: 200, data: all }; }
+    var rd = r.body.getReader(), parts = [], n = 0;
+    for (;;) { var c = await rd.read(); if (c.done) break; parts.push(c.value); n += c.value.length; last = Date.now(); news(c.value.length); }
+    news(0, true);
+    if (parts.length === 1) return { status: 200, data: parts[0] };
+    var data = new Uint8Array(n);
+    for (var i = 0, o = 0; i < parts.length; i++) { data.set(parts[i], o); o += parts[i].length; }
+    return { status: 200, data: data };
   } catch (e) {
     if (signal && signal.aborted) { var ae = new Error('aborted'); ae.aborted = true; throw ae; }
     if (timedOut) { var te = new Error('timeout'); te.timeout = true; throw te; }
     throw e;
-  } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); }
+  } finally { clearInterval(timer); if (signal) signal.removeEventListener('abort', onAbort); }
 }
 // retries network errors, time-outs, 429 and 5xx with a growing pause; a 404 or another 4xx is final
 async function fetchTileBytes(url, signal, stat) {
