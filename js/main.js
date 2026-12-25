@@ -16,7 +16,8 @@ import { Rail } from './rail.js?v=5';
 import { Places } from './places.js?v=5';
 import { Save } from './save.js?v=5';
 import { Plateau, meteredConnection } from './plateau.js?v=5';
-import { texturesReady } from './meshers.js?v=5';
+import { texturesReady, cellMaterials } from './meshers.js?v=5';
+import { prepare, prepared } from './programs.js?v=5';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -142,38 +143,21 @@ function frame(now) {
     guard('sky', () => G.sky.update(dt));
   } else {
     if (G.props) guard('props', () => G.props.work(f ? f.x : player.pos.x, f ? f.z : player.pos.z, ui.asking));
-    if (world.hurry) guard('warm', () => warm(now));
+    if (world.hurry) guard('programs', () => prepare(G, now, coming));
   }
   guard('ui', () => ui.update(dt));
   if (!G.noRender) G.renderer.render(G.scene, G.camera);
   watchFrameRate(real);
 }
-// Behind the title the shader programs of the first picture go to the graphics driver as soon as something has come in that is drawn
-// with them. It works on them while the rest is being loaded; asked for together with the picture, each would hold up this thread
-// until it is ready.
-const warmed = new WeakMap();   // material → the kinds of objects it has been prepared for (bits)
-let warmAt = 0;
-function warm(t) {
-  if (t < warmAt) return;
-  warmAt = t + 150;
-  const list = [];
-  G.scene.traverse((o) => {
-    const m = o.material;
-    if (!m) return;
-    const kind = 1 << ((o.isInstancedMesh ? o.instanceColor ? 2 : 1 : 0) + (o.isSkinnedMesh ? 3 : 0)), M = Array.isArray(m) ? m : [m];
-    if (M.every((k) => warmed.get(k) & kind)) return;
-    for (const k of M) warmed.set(k, warmed.get(k) | kind);
-    list.push(o);
-  });
-  if (list.length) G.renderer.compile({ traverse: (f) => list.forEach(f), traverseVisible() {} }, G.camera, G.scene);
-}
+// what a cell, or the things standing in it, may be drawn with, whether there is any at the start or not (js/programs.js)
+const coming = () => cellMaterials().concat(G.props && G.props.mats ? Object.values(G.props.mats) : []);
 // everything the first picture is drawn with is there: the painted textures, the programs (after READY_MS it starts without)
 const READY_MS = 8000;
 async function drawable() {
   const end = performance.now() + READY_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await Promise.race([texturesReady(), sleep(READY_MS)]);
-  warm(Infinity);
-  while (performance.now() < end && G.renderer.info.programs.some((p) => !p.isReady())) await sleep(20);
+  prepare(G, Infinity, coming);
+  while (performance.now() < end && !prepared(G)) await sleep(20);
 }
 function startLoop() { if (running) return; running = true; last = performance.now(); rafId = requestAnimationFrame(frame); }
 function stopLoop() { running = false; cancelAnimationFrame(rafId); }

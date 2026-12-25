@@ -271,6 +271,12 @@ export class World {
 
   /** The built cell containing (x,z), or null. */
   cellAt(x, z) { return this._cellAt(x, z); }
+  /** Do all the map cells stand that reach into a rectangle? */
+  covers(x0, z0, x1, z1) {
+    const a = cellCoord(x0, z0, {}), b = cellCoord(x1, z1, {});
+    for (let gx = a.gx; gx <= b.gx; gx++) for (let gy = a.gy; gy <= b.gy; gy++) if (!this.cells.has(gx * KEYM + gy)) return false;
+    return true;
+  }
   /** True if (x,z) lies inside a solid building footprint of the map data (shown or hidden), or within r of one of its walls. */
   inFootprint(x, z, r) {
     r = r || 0;

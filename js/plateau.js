@@ -166,11 +166,10 @@ export class Plateau {
     this._wallDirty = new Set();      // tiles whose collision walls must be re-derived
     this._seatDirty = new Set();      // tiles with buildings standing on ground that has been drawn anew (see _seat)
     this._gc = null; this._geoid = false;
-    this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _preseat)
+    this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _seat)
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0;   // tiles dissolving in
-    this._cellRev = 0;                 // counts the map cells that have come in (see _refreshWalls)
   }
 
   async init() {
@@ -191,7 +190,7 @@ export class Plateau {
     this._startWorker();
     if (G.world && !this._hooked) {
       this._hooked = true;
-      G.world.onCellBuilt((cell) => { this._cellRev++; this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) this._wallDirty.add(t); this._groundChanged(cell); });
+      G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) { t.came = (t.came | 0) + 1; this._wallDirty.add(t); } this._groundChanged(cell); });
       G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
       if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z));
     }
@@ -502,6 +501,7 @@ export class Plateau {
     lf.fails = 0; lf.tris = m.stats.tris;
     if (!m.stats.geomOnly) lf.srcPx = m.stats.texSrcPx;
     if (t.state === LOADING) t.state = PREPARING;
+    m.hm.x1 = m.hm.x0 + m.hm.nx * m.hm.res; m.hm.z1 = m.hm.z0 + m.hm.nz * m.hm.res;
     this._queue.push({ t, m, job, built: null, k: 0 });
   }
 
@@ -509,25 +509,36 @@ export class Plateau {
   // the meshes, upload the textures one at a time, work out where the buildings stand, then swap the tile in.
   _apply(t0) {
     this._applyEnd = t0 + (this.G.noRender ? DARK_MS : APPLY_MS);
-    if (this._queue.length) do this._applyStep(this._queue[0]); while (this._queue.length && performance.now() < this._applyEnd);
+    for (let k = 0; k < this._queue.length; ) {
+      if (!this._applyStep(this._queue[k])) k++;       // (its ground is still to come: the next one)
+      if (performance.now() >= this._applyEnd) break;
+    }
   }
+  // Somebody is on his way, sees nothing yet, and some of the map cells under this rectangle do not stand: whatever is worked out from
+  // the ground there is worked out once, when they do.
+  _groundToCome(r) {
+    const W = this.G.world, P = SEAT_PAD;
+    return !!(this.G.noRender && W && W.awaited && !W.covers(r.x0 - P, r.z0 - P, r.x1 + P, r.z1 + P));
+  }
+  // → false: nothing can be done for this tile now
   _applyStep(p) {
-    const t = p.t;
-    if (this.tiles.get(t.key) !== t || t.job !== p.job.id) { this._queue.shift(); this._discard(p); return; }
-    if (!p.built) { p.built = this._build(t, p.m); return; }
+    const t = p.t, drop = () => this._queue.splice(this._queue.indexOf(p), 1);
+    if (this.tiles.get(t.key) !== t || t.job !== p.job.id) { drop(); this._discard(p); return true; }
+    if (!p.built) { p.built = this._build(t, p.m); return true; }
     const B = p.built, r = this.G.renderer;
     if (p.k < B.texs.length) {
       const tex = B.texs[p.k++];
       try { if (r && r.initTexture) r.initTexture(tex); } catch (e) { /* uploaded at first use instead */ }
-      return;
+      return true;
     }
-    if (!this._preseat(p)) return;   // where its buildings stand: a few milliseconds per call
-    this._queue.shift();
+    if (this._groundToCome(p.m.hm)) return false;
+    if (!this._preseat(p)) return true;   // where its buildings stand: a few milliseconds per call
+    drop();
     const first = t.state !== SHOWN, S = this.stats, m = p.m;
     if (!first || t.group) { this._clearMeshes(t); S.rebuilt++; }
     t.group = B.group; t.meshes = B.meshes; t.bids = B.bids; t.texs = B.texs; t.texMB = B.texMB; t.texPx = B.texPx; t.tris = m.stats.tris;
     t.bud = p.job.texBudget; t.sharp = p.job.sharp && B.texs.length > 0; t.textured = B.texs.length > 0; t.job = 0;
-    t.bld = m.bld; t.segs = m.segs; t.segb = m.segb; t.skc = m.skc; t.hm = m.hm; t.hm.x1 = m.hm.x0 + m.hm.nx * m.hm.res; t.hm.z1 = m.hm.z0 + m.hm.nz * m.hm.res;
+    t.bld = m.bld; t.segs = m.segs; t.segb = m.segb; t.skc = m.skc; t.hm = m.hm;
     t.skirt = B.skirt; t.seat = null;
     // tall models whose roofs cover little of their outline (see _covers)
     t.tall = null;
@@ -549,7 +560,7 @@ export class Plateau {
     S.darkTris = (S.darkTris || 0) + m.stats.darkTris;
     S.msFetch += m.stats.msFetch; S.msDraco += m.stats.msDraco; S.msBuild += m.stats.msBuild;
     if (m.stats.range) S.rangeTiles++;
-    if (!first) return;
+    if (!first) return true;
     // During play the photo meshes dissolve in over the generated buildings, which are hidden when the fade ends
     // (see _show). Behind a loading screen, and for tiles without photos, the swap is immediate.
     const G = this.G;
@@ -558,6 +569,7 @@ export class Plateau {
       for (const mesh of t.meshes) { const f = mesh.material.userData.fade; if (f) f.value = 0; else mesh.visible = false; }
       t.fading = true; this._fading.push(t);
     } else if (!this._fading.includes(t)) this._show(t);
+    return true;
   }
   _fade(dt) {
     const F = this._fading;
@@ -973,10 +985,8 @@ export class Plateau {
     const t = p.t, m = p.m, B = m.bld, nb = B.length / BST, world = this.G.world;
     let n = p.pre;
     if (!n) {
-      const h = m.hm;
-      h.x1 = h.x0 + h.nx * h.res; h.z1 = h.z0 + h.nz * h.res;
-      n = p.pre = { bld: B, segs: m.segs, ox: t.ox, oz: t.oz, hm: h, e: new Float32Array(nb), how: new Uint8Array(nb), glo: new Float32Array(nb).fill(Infinity),
-        runLo: new Float32Array(m.segs.length / 4).fill(Infinity), runHi: new Float32Array(m.segs.length / 4).fill(-Infinity), i: 0, rev: this._groundRev, ways: null,
+      n = p.pre = { bld: B, segs: m.segs, ox: t.ox, oz: t.oz, hm: m.hm, e: new Float32Array(nb), how: new Uint8Array(nb), glo: new Float32Array(nb).fill(Infinity),
+        runLo: new Float32Array(m.segs.length / 4).fill(Infinity), runHi: new Float32Array(m.segs.length / 4).fill(-Infinity), i: 0, stale: false, ways: null,
         y: null, k: 0, v: 0, y0: Infinity, y1: -Infinity, done: false };
       const O = t.bld;
       if (t.seat && !this._seatDirty.has(t) && O.length === B.length && t.segs.length === m.segs.length) {
@@ -1036,7 +1046,7 @@ export class Plateau {
         t.seat = pre.y; t.how = pre.how; t.glo = pre.glo; t.runLo = pre.runLo; t.runHi = pre.runHi;
         for (let i = 0; i < nb; i++) t.dip[i] = t.glo[i] < Infinity ? Math.max(0, t.glo[i] - t.seat[i]) : 0;
         // ground that arrived while the seats were worked out: looked at again, in slices
-        if (pre.rev !== this._groundRev) { t.sd.fill(1); this._seatDirty.add(t); }
+        if (pre.stale) { t.sd.fill(1); this._seatDirty.add(t); }
         this._skirt(t);
         const ms = performance.now() - tA;
         S.msSeat += ms; if (ms > S.msSeatMax) S.msSeatMax = ms; if (ms > S.msSeatFirst) S.msSeatFirst = ms;
@@ -1174,7 +1184,10 @@ export class Plateau {
   }
   // Ground has been drawn anew (a map cell arrived, or was built again on better elevation data): the buildings
   // standing on it are seated again, in the same frame where the ground was replaced or is a stand-in.
-  _groundChanged(cell) { this._groundRev++; this._reseatIn(cell, !!cell.rebuilt || cell.terrainQuality < 3); }
+  _groundChanged(cell) {
+    this._groundRev++; this._reseatIn(cell, !!cell.rebuilt || cell.terrainQuality < 3);
+    for (const p of this._queue) if (p.pre && overlap(p.pre.hm, cell, SEAT_PAD)) p.pre.stale = true;
+  }
   // the buildings in (or within SEAT_PAD of) a rectangle are seated again: now = before the next frame is drawn
   _reseatIn(r, now) {
     const P = SEAT_PAD;
@@ -1191,13 +1204,13 @@ export class Plateau {
     if (!this._geoid && tr && tr.ready) {   // the geoid grid is in (until then the true elevations came from the fitted surface)
       this._geoid = true; this._groundRev++;
       for (const t of this.tiles.values()) if (t.seat) { t.sd.fill(1); this._seatDirty.add(t); }
+      for (const p of this._queue) if (p.pre) p.pre.stale = true;
     }
     if (!this._seatDirty.size) return;
-    // (somebody is on his way and more cells are to come before he sees anything: once when all of them stand, not after every one)
-    const dark = this.G.noRender, ms = dark ? DARK_MS : SEAT_MS;
-    if (dark && this.G.world && this.G.world.awaited) return;
+    const ms = this.G.noRender ? DARK_MS : SEAT_MS;
     // (what stands on ground that has just been replaced: at once; the rest in slices)
     for (const t of this._seatDirty) {
+      if (t.seat && this._groundToCome(t.hm)) continue;
       const urgent = t.sdNow;
       if (!urgent && performance.now() - t0 > ms) continue;
       if (!t.seat || !this._seat(t, false, urgent ? 0 : t0 + ms)) this._seatDirty.delete(t);
@@ -1218,6 +1231,7 @@ export class Plateau {
     const until = t0 + (this.G.paused || this.G.noRender ? 10 : 3);
     for (const t of this._wallDirty) {
       if (performance.now() >= until) break;
+      if (t.state === SHOWN && this._groundToCome(t.hm)) continue;
       if (t.state !== SHOWN || !this._refreshWalls(t, until)) this._wallDirty.delete(t);
     }
     // generated buildings under a real model are hidden (and shown again when the model goes away)
@@ -1305,7 +1319,7 @@ export class Plateau {
     // street passes through
     if (!t.cv) { t.cv = new Uint8Array(n); t.seen = new Uint16Array(n); t.wRev = -1; }
     const cv = t.cv;
-    if ((t.look || t.wRev !== this._cellRev) && this._look(t, until)) return true;
+    if ((t.look || t.wRev !== (t.came | 0)) && this._look(t, until)) return true;
     if (t.wNew) { this._compile(t); this._markCells(t.hm); this._line(t); this._skirt(t); }
     if (t.wNew || !t.mapRev) t.mapRev = (t.mapRev | 0) + 1;      // the footprint raster changed (the minimap draws it)
     t.wNew = false;
@@ -1345,8 +1359,8 @@ export class Plateau {
         const c = this._standing(t, i);
         if (c > t.seen[i]) ask.push(i, c);
       }
-      if (!ask.length) { t.wRev = this._cellRev; return false; }
-      L = t.look = { cv: t.cv, bld: B, hm: t.hm, dip: t.dip ? t.dip.slice() : null, ask, out: null, slip: null, here: false, k: 0, rev: this._cellRev, ways: this._ways(t) };
+      if (!ask.length) { t.wRev = t.came | 0; return false; }
+      L = t.look = { cv: t.cv, bld: B, hm: t.hm, dip: t.dip ? t.dip.slice() : null, ask, out: null, slip: null, here: false, k: 0, rev: t.came | 0, ways: this._ways(t) };
       L.slip = this._survey(t, L, ask.map((c, k) => k & 1 ? +(c === ALL) : c), null);
       L.here = !L.slip;
     }
@@ -1368,7 +1382,7 @@ export class Plateau {
       this._decide(t, i, L.here && (!L.out || A === MODEL) ? survey(t, i, L.ways, c === ALL, () => this._standsOn(t, i)) : A, c === ALL);
     }
     t.look = null; t.wRev = L.rev;
-    return t.wRev !== this._cellRev;      // (map cells have come in meanwhile)
+    return t.wRev !== (t.came | 0);      // (map cells have come in meanwhile)
   }
   // asks the helper worker what some buildings of a tile are (see surveyJob in js/openings.js) → a slip, or null: there is none
   _survey(t, L, ask, tris) {

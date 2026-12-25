@@ -3,24 +3,32 @@
 Branch `wt-cell-worker` (starts at the published state of items 3-4, 29bf321, `?v=5`). Task: the heavy calculations of
 the map cells leave the main thread, with the same results. The branch is published alone as a small release.
 
-STATE is kept at the end of this file. Everything above it is the interface that the next builders rely on.
+Sections 1–6 describe the code as it is: they are the interface that the next builders rely on. Section 7: decisions and
+measurements. STATE (what is done, what is left) is kept at the end.
 
 ## 1. Which module runs where
 
 | module | runs in | what it does |
 |---|---|---|
-| `js/cellworker.js` | cell worker | thin shell: messages in, messages out, slices of 12 ms so that news and cancels are heard |
-| `js/cellbuilder.js` `class CellBuilder` | cell worker; main thread when no worker can be started | holds map tiles, elevation (`js/terrain.js`), water (`js/water.js`), tracks (`js/tracks.js`); decides what is built next, builds it step by step (`_buildGen`), looks again when better data arrives |
-| `js/cellmesh.js` | with CellBuilder | all geometry: ground, layers, roads, beds, water, banks, decks, piers, fences, buildings → typed arrays |
-| `js/water.js`, `tracks.js`, `beds.js`, `streets.js`, `opening.js`, `terrain.js` | with CellBuilder | levels and shapes, as before |
-| `js/lattice.js`, `drape.js`, `step.js`, `config.js`, `geo.js`, small functions of `beds.js` / `water.js` (`bedAt`, `deckAt`) | both sides | free of state |
+| `js/early.js` | main thread, before everything else | works out where the walk starts and starts the three map workers while the rest of the game is still being loaded |
+| `js/celllink.js` `class CellLink` | main thread | starts the workers and connects them, notices when one ends, starts them again once, after that the builder runs on the main thread |
+| `js/cellworker.js` | cell worker (module worker) | thin shell: messages in, messages out, slices of 12 ms so that news and cancels are heard |
+| `js/cellbuilder.js` `class CellBuilder` | cell worker; main thread where there is none | holds map tiles, elevation (`js/terrain.js`), water (`js/water.js`), tracks (`js/tracks.js`); decides what is built next, builds it step by step (`_buildGen`), looks again when better data arrives |
+| `js/cellmesh.js` | with CellBuilder | all geometry: ground, layers, roads, beds, water, banks, decks, piers, fences, buildings → typed arrays (`cell.meshes`) |
+| `js/meshwriter.js` | with CellBuilder | the tools every builder of geometry uses: `GB` (vertex writer), `emit` (one writer → one mesh), `fillPoly`, `triangulate`, `hash2` |
+| `js/surfaces.js` | both sides | codes and colours of the surface textures (`C`, `col`) |
+| `js/water.js`, `tracks.js`, `beds.js`, `streets.js`, `opening.js`, `drape.js`, `terrain.js` | with CellBuilder | levels and shapes, as before |
+| `js/lattice.js`, `levels.js`, `grid.js`, `step.js`, `config.js`, `geo.js` | both sides | free of state: the height surface, what lies on which level (`deckAt`, `bedAt`, …), the grid of the cells, the step clock |
+| `js/cellpack.js` | both sides | a finished cell as one message (`KEEP`: what the main thread gets) |
 | `js/world.js` `class World` | main thread | what is wanted (player, arrivals), the standing cells, all questions: heights, walls, decks, water, collision |
-| `js/meshers.js` | main thread | textures, materials, shader patches; wraps the arrays of a cell into three.js geometries |
-| `js/tileworker.js`, `js/terrainworker.js` | own workers | download and decode; their answers go straight to the cell worker through a MessagePort, not through the main thread |
+| `js/meshers.js` | main thread | textures, materials, shader patches; wraps the arrays of a cell into three.js geometries (`mountCell`) |
+| `js/elevation.js` | main thread | `G.terrain`: elevation questions, answered from what the cells brought along |
+| `js/tileworker.js`, `js/terrainworker.js` | own workers (classic) | download and decode; their answers go straight to the cell worker through a MessagePort, not through the main thread |
+| `js/helperworker.js`, `js/helper.js` | helper worker (module worker) / main thread | paints the generated textures and the sign boards, works out where real models are opened over streets and tracks (`js/openings.js`). `ask(message)` gives a slip or `null`: whoever asks does it himself then |
 
 Rules for everything that runs with CellBuilder:
 
-- no `three`, no `document`, no `window`, no canvas; data comes in as arguments (`cell`, `tile`, or the builder `B`);
+- no `three`, no `document`, no `window`, no canvas; data comes in as arguments (`cell`, `tile`) or from the builder (`this`);
 - loops that can take longer than 3 ms are generators that `yield` when `due()` (js/step.js) says so. In the worker that is
   what keeps cancelling quick, on the main thread (fallback) it is what keeps the frames short;
 - the same input gives the same output (no `Math.random()`, no clock);
@@ -31,13 +39,15 @@ Rules for everything that runs with CellBuilder:
 `CellBuilder._buildGen(cell, tile)`:
 
 `_heights` (levels of water, decks and tracks around the cell) → `_surface` (the ground: `cell.lat`) → `_openWater` → `_decks`
-→ `_levels` → `_tracks` → `cell.over` (what the neighbours lay on this cell) → `buildCellMeshes(cell)` (js/cellmesh.js)
-→ `_collision(cell)` → the record is packed and sent.
+→ `_levels` → `_tracks` → `cell.over = _overhang` (what the neighbours lay on this cell) → `buildCellMeshes(cell)` (js/cellmesh.js)
+→ `_collision(cell)` → `cell.tw.keep(cell)`. Then `_finishBuild` packs the record and sends it.
 
-A new step is `yield* myStep(B, cell, tile)` in that list, in a module of its own. It can use
+A new step is `yield* myStep(this, cell, tile)` in that list, in a module of its own. It can use
 
 - `tile.data`: what js/tileworker.js made of the map tile (flat arrays, see its head). New data (structures) is loaded by the
-  tile worker with the tile and put into `data` as typed arrays; it stays with the builder, the main thread never sees it;
+  tile worker beside the tile and put into `data` as typed arrays (js/tileworker.js: `m.type === 'load'`; name their buffers in
+  `transferList`, otherwise they are copied); it stays with the builder, the main thread never sees it. A file that is missing
+  must not hold the tile up;
 - `B._records(tile, gx, gy)`, `B._split(tile, records)`: ways, walks, areas, patches of any of the nine cells around;
 - `cell.tw` (TileWater: `level`, `deck(di)`, `lifted(di, s)`, `crossing`, `inWater` …), `B.tracks`, `B.hydro.groundAt(x, z)`;
 - `cell.lat.heightAt(x, z)` (after `_surface`), `cell.demY(x, z)` (elevation, also outside the cell), `cell.deckY`.
@@ -45,26 +55,38 @@ A new step is `yield* myStep(B, cell, tile)` in that list, in a module of its ow
 If something rests on data that has not arrived, set `cell.settled = false` and leave a probe (`cell.probes`,
 `cell.deckProbes`, `cell.railProbes`): the cell is looked at again later and built again when something has moved.
 
+`cell.mask` (what the ground opens for) is made at the start of `buildCellMeshes` from `cell.opening` and `cell.beds.cut`
+(`{ rings, quads, edges }`): add the outline of stairs or of an underpass there, and write walls and floor into the
+`elevated` mesh.
+
 ## 3. Meshes
 
-`buildCellMeshes(cell)` hands out writers (`GB`: `v(x, y, z, nx, ny, nz, …)`, `tri`, `quad`, `ribbon` … as before). What is
-written into one writer becomes one mesh = one draw call:
+What is written into one `GB` becomes one mesh = one draw call. Existing ones in `buildCellMeshes`:
 
-| writer / mesh | material (js/meshers.js) | shadows | order |
-|---|---|---|---|
-| `ground` | ground, with the mask of the openings where there are any | receives | 21 |
-| `roads` | flat layers on the ground | receives | 20 |
-| `elevated` | elevated: decks, girders, piers, walls, banks, beds, fences | receives, casts | – |
-| `buildings` | building (facade atlas) | receives, casts | – |
-| `water` | water | receives | – |
+| writer | mesh name | `mat` (js/meshers.js: `MATS`) | shadows | order |
+|---|---|---|---|---|
+| `gg` | `ground` | `ground`, or `cut` where the cell has a mask | receives | 21 |
+| `sf` → draped into `gf` | `roads` | `flat` or `cut` | receives | 20 |
+| `ge` | `elevated`: decks, girders, piers, walls, banks, beds, fences | `elevated` | receives, casts | 0 |
+| `gb` | `buildings` (facade atlas) | `building` | receives, casts | 0 |
+| `gw` | `water` | `water` | receives | 0 |
 
 - To add to an existing mesh: write into its writer from a generator called in `buildCellMeshes`, at the place where the other
-  bodies of that mesh are written: `yield* buildX(cell, E)`.
-- To add a mesh of its own (a material that does not exist yet): `emit(cell, 'name', gb, { mat: 'name', cast, receive, order })`
-  in js/cellmesh.js and an entry `name: material` in `MATS` of js/meshers.js. Nothing else: the arrays are packed, sent and
-  wrapped by the shared code. A material is always known by its name on the worker's side.
-- Colours: `col(hex)` gives the linear bytes for a vertex; surfaces of the ground family take theirs from the averages of
-  the generated textures (`setupSurfaces`), which are sent to the worker before the first cell is meshed.
+  bodies of that mesh are written: `yield* buildX(ge, cell)`. This costs no draw call; for structures (piers, stairs, walls,
+  tunnels) it is the normal case.
+- To add a mesh of its own (a material that does not exist yet):
+
+      const g = new GB(false, 1024);              // true: facade texture coordinates, as for buildings
+      buildX(g, cell);                             // positions local to the cell's centre (cell.ox, cell.oz) in x / z, absolute in y
+      emit(cell, 'stairs', g, { mat: 'stairs', receive: true, cast: true });
+
+  and an entry `stairs: M.stairs` in `MATS` of js/meshers.js. Nothing else: the arrays are packed, sent and wrapped by the
+  shared code. A material is only known by its name on the worker's side.
+- `GB`: `v(x, y, z, nx, ny, nz, r, g, b)`, `uv(i, u, v)`, `tri`, `quad`, `flatQuad`; `use(C.pillar)` before the vertices of a
+  surface (it carries the texture code), `C` from js/surfaces.js, `col(0xrrggbb)` for a colour without a surface.
+- What exists in js/cellmesh.js and can be used by a new module: `prep` + `ribbon` / `ribbonDown` / `wallStrip` (bands along a
+  way), `railPiece` (railing), `pier`, `buildDeck`, `platePiece`: export what you need. That js/cellmesh.js then imports the new
+  module, too, does no harm (nothing of either is used while they are being loaded).
 
 ## 4. Collision and walking
 
@@ -72,26 +94,36 @@ The questions stay on the main thread and are answered from what the cell brings
 
 - `cell.barriers.push({ pts, di, y })`: a line nobody passes. `y` (Float32Array, one height per point) = the height of its
   foot: who is more than 1.5 m below or 1 m above passes; without `y` it stands on the ground or on the deck `di`;
-- `cell.columns.push({ x, z, … })`: piers and columns (rotated boxes, as js/cellmesh.js `pier` makes them);
+- `cell.columns.push({ x, z, ux, uz, nx, nz, a, w, … })`: piers and columns (rotated boxes, as js/cellmesh.js: `buildDeck` makes them);
 - `cell.decks.push({ pts, ey, l, r, th, rail, path, rd } | { ring, y, th, … })`: something one stands on that is a roof for
   those below (levels: `World._decksAt`);
-- `cell.buildings[i].minH / pass`: parts that hang over a way.
+- `cell.buildings[i].minH`: parts that hang over a way (from 2.4 m up nobody bumps into them).
 
 The grids over them (`cell._col`, `_fbb`, `_cbb`) are made by the shared step `_collision` afterwards.
 
 ## 5. What goes to the main thread
 
-Only the fields named in `KEEP` (js/cellbuilder.js). To hand over something new: put it on the cell and add its name there.
+Only the fields named in `KEEP` (js/cellpack.js), without the keys in `LOCAL` of the records in them. To hand over something new:
+put it on the cell and add its name to `KEEP`.
 
-- plain data only: numbers, strings, booleans, `null`, arrays, plain objects, `Map`, typed arrays. No functions, no class
-  instances (exception: the ground surface `Lattice`, which gets its methods back on arrival);
-- typed arrays may be parts of larger ones (subarray): the packer copies them together into a few buffers and transfers those;
+- plain data only: numbers, strings, booleans, `null`, arrays, plain objects, typed arrays. No functions, no class instances
+  (exception: the height surface `Lattice`, which gets its methods back on arrival), no `Map` or `Set` (js/cellpack.js throws);
+- typed arrays may be parts of larger ones (subarray): the packer copies them into one buffer and transfers that; the arrays of
+  the meshes change hands without a copy;
 - objects that appear twice in the record are one object again on the other side (a deck and its road, a fence in two lists).
 
-Cost on the main thread, measured: 0.2–0.8 ms for the record of a cell (300–1100 objects), 5000 numbers more or less do not
+Cost on the main thread, measured: 0.1–0.8 ms for the record of a cell (300–1100 objects), 5000 numbers more or less do not
 matter, 1000 small objects cost about 0.5 ms.
 
-## STATE
+## 6. For the branch `wt-roofs` (changes js/plateau.js)
 
-2026-12-25 12:50 UTC: sections 1–5 are the design the code is being changed to; not in the code yet. Names may still change
-until the first milestone is committed (see the log of commits: the subject says so).
+What a real model is opened for is no longer worked out in js/plateau.js but in js/openings.js, which runs in the helper worker and,
+where there is none, on the main thread. When both branches are merged:
+
+- changes of `Plateau._survey(t, i, ways, mapped)` belong into `survey(t, i, ways, mapped, stands)` of js/openings.js: same names,
+  `this._standsOn(t, i)` → `stands(i)` (`null`: the triangles are not here, answer `MODEL` and they are sent), `this._stand` →
+  `stand`, `this._cutsOf` → `cutsOf`, `this._passages` → `passages`, `this.G.world.cells.values()` → `ways.cells` (rectangles);
+- everything new that `survey` reads (`ways.plats`) has to be added to `surveyJob` (packs a question) and `surveyAll` (unpacks it);
+- what `survey` returns must be plain data; `C.tris` is not sent back (js/plateau.js gets the triangles itself, `_decide`);
+- js/roofs.js must stay free of three.js, DOM and window: it then runs in the helper worker as it is.
+

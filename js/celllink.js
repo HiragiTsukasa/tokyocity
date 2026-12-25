@@ -80,8 +80,9 @@ export class CellLink {
     const make = (name) => {
       try {
         const w = new Worker(new URL(name === 'dem' ? './terrainworker.js?v=5' : './tileworker.js?v=5', import.meta.url));
-        // (it could not be loaded, or something went wrong in it: the builder does without it)
-        w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this[name] !== w) return; this[name] = null; w.terminate(); this.post({ type: 'lost', what: name }); };
+        // (it could not be loaded, or something went wrong in it. The builder then decodes map tiles itself; the elevation it can only do
+        // without, so that worker is left alone: if it runs at all, it goes on after an error, see Terrain.lost)
+        w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this[name] !== w) return; if (name === 'tiles') { this.tiles = null; w.terminate(); } this.post({ type: 'lost', what: name }); };
         return w;
       } catch (e) { return null; }
     };

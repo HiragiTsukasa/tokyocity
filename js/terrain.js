@@ -102,7 +102,7 @@ export class Terrain {
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', this._onOnline);
   }
 
-  /** The worker behind opts.port could not be started. */
+  /** The worker behind opts.port has reported an error: if it does not run yet, it never will. */
   lost(e) { this._lost = true; if (this._end) this._end(e); }
   get geoid() { return this._geoid || null; }
   /** The browser is back online: what failed is asked for again at once. */

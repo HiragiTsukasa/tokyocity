@@ -332,15 +332,21 @@ export function updateMaterials(timeSec) { waterTime.value = timeSec % 3600; app
 // ---------------------------------------------------------------------------------------------
 // The material for the ground and the roads of a cell that is open somewhere. Materials of cells that are gone are used again, so
 // the shader is compiled once.
+function newCut() {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  if (TEXTURED) patchGround(mat, M.groundTex); else patchLayers(mat, 'tw-layers');
+  patchCut(mat, M.soft);
+  if (M.low) mat.defines = { TW_LOW: '' };
+  M.cuts.push(mat);
+  return mat;
+}
+/** Everything a cell may be drawn with (for js/programs.js). */
+export function cellMaterials() {
+  if (!M.cuts.length) M.spare.push(newCut());
+  return [M.ground, M.flat, M.elevated, M.building, M.cuts[0], M.water];
+}
 function cutMaterial(mask) {
-  let mat = M.spare.pop();
-  if (!mat) {
-    mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    if (TEXTURED) patchGround(mat, M.groundTex); else patchLayers(mat, 'tw-layers');
-    patchCut(mat, M.soft);
-    if (M.low) mat.defines = { TW_LOW: '' };
-    M.cuts.push(mat);
-  }
+  const mat = M.spare.pop() || newCut();
   const tex = new THREE.DataTexture(mask.data, CUT_SIZE, CUT_SIZE, TEXTURED ? THREE.RedFormat : THREE.LuminanceFormat, THREE.UnsignedByteType);
   tex.magFilter = THREE.LinearFilter; tex.minFilter = TEXTURED ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; tex.generateMipmaps = TEXTURED;
   tex.anisotropy = M.groundTex ? M.groundTex.anisotropy : 1; tex.needsUpdate = true;
