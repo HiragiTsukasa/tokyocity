@@ -20,7 +20,7 @@ import { CONFIG } from './config.js?v=5';
 import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=5';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=5';
 import { stamp, fill, rasterize, planOpening, planMargin, wallCuts, closings, clip, split } from './cutout.js?v=5';
-import { roofKind, platformRoof, roofPlan, roofFrame, lidSlab, railZone, platforms, overTracks, grown, besideTrack, waysAlong, ARCADE_MAX_H, ARCADE_WIDE, FAR_REACH, PORTAL_REACH } from './roofs.js?v=5';
+import { roofKind, platformRoof, roofPlan, roofFrame, lidSlab, railZone, platforms, overTracks, grown, besideTrack, waysAlong, ARCADE_MAX_H, ARCADE_WIDE, FAR_REACH, PORTAL_REACH, GIRDER_CLEAR } from './roofs.js?v=5';
 
 const VER = '?v=5';
 // Per quality preset (distances in metres: the world is at true scale):
@@ -1636,7 +1636,9 @@ export class Plateau {
     let opened = 0, walls = 0;
     if (!over) { for (const Y of plan.ways) opened += Y.cells.length * s * s; for (let j = 0; j < C.shut.length; j += 5) walls += Math.hypot(C.shut[j + 2] - C.shut[j], C.shut[j + 3] - C.shut[j + 1]); }
     if ((over && part) || (opened >= CANOPY_PART_M2 && walls < Math.sqrt(opened))) C.late = () => {
-      const R = C.roof = roofPlan({ mode: 3, ways, near: around(PORTAL_REACH), dx, dz, w: W, lab: plan.lab, block });
+      // (no bed: the tracks beside it do not count for this model; is one of them so close under its ceiling that a girder would be in the way of a train?)
+      const y0 = Math.min(...plan.ways.map((W) => W.y0)), low = C.bed ? null : (x, z) => { const u = railDeck(this.G.world, x, z), g = u === u ? u : this.G.world.terrainY(x, z); return y0 > g && y0 - 0.3 < g + GIRDER_CLEAR; };
+      const R = C.roof = roofPlan({ mode: 3, ways, near: around(PORTAL_REACH), dx, dz, w: W, lab: plan.lab, block, low });
       if (!R) return;
       const L = new Float32Array(C.lines.length + R.lines.length);
       L.set(C.lines); L.set(R.lines, C.lines.length); C.lines = L;
@@ -2039,7 +2041,7 @@ export class Plateau {
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
       else { const c = Math.floor((x - h.x0) / h.res), r = Math.floor((z - h.z0) / h.res), v = c >= 0 && r >= 0 && c < h.nx && r < h.nz ? d[r * h.nx + c] & 32767 : 0; top[k] = Math.max(v && v <= C.lim ? Math.min(C.y0, Math.max(C.hi + CANOPY_LEAST, seat + (v - 1) / 10 - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
     }
-    R.geo = roofFrame(R, foot, top, C.plan ? [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]] : ROOF_POST, facadeSpec().plain);
+    R.geo = roofFrame(R, foot, top, C.plan ? [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]] : ROOF_POST, facadeSpec().plain, C.plan && C.bed ? this._railY(t, C.bed) : NaN);
   }
   // Cuts the ways through building i of a tile: whatever of its triangles lies inside a way (C.plan) and below its
   // clearance height is taken away. Works on the triangles as they came; the result (C.res: per mesh the triangles of

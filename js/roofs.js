@@ -37,6 +37,7 @@ const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arca
 const HALF = [0, 0.11, 0.1, 0.3];  // m: half the side of a post / column
 const BEAM_W = 0.16, BEAM_D = 0.3; // m: the beam across under a roof on posts
 const GIRDER_W = 0.8, GIRDER_D = 1.0;   // m: the girder of a portal under a storey
+export const GIRDER_CLEAR = 4.3;    // m: its underside stays this far over the rails (a train of the game is 3.98 m high): where there is less room the girder lies inside the storey
 const EDGE = 0.25;                 // m: a post at the edge of a roof stands this far inside it
 export const ARCADE_WIDE = 14;            // m: an arcade wider than this (by its principal axes) is not one straight strip: its posts follow the streets under it
 const CELLS = 30000;               // the raster a roof is planned on has no more cells than this (0.5 m cells for a roof of 60 m × 100 m with its surroundings; coarser for a larger one)
@@ -192,6 +193,7 @@ function away(ways, k, x, z) {
  *        far (mode 3, set by itself: the second pass, with the columns as far as PORTAL_REACH beside the model),
  *        shelter (mode 1: a low shelter beside the track; its posts stand under its own roof, as far from the tracks as it reaches,
  *        also where a street of the map reaches under it: that is the platform of a tram stop, which the map does not know),
+ *        low (mode 3, optional, (x, z) → true where a girder would be in the way of a train on the track there),
  *        block (optional, (x, z, own) → true where another building stands: no post goes there) }
  * → null (nothing to stand) or { mode, half, ux, uz (the direction of the rows), reach (m: how far a post stands beside its roof at most), posts: Float32Array [x, z]×n, under: Float32Array [x, z]×n
  *   (the place under the roof that post carries: where its height is read), beams: Float32Array
@@ -252,6 +254,12 @@ export function roofPlan(o) {
   const posts = [], under = [], beams = [], step = res * 0.5, ext = out + step, ns = Math.ceil((v1 - v0 + 2 * ext) / step) + 1, S = new Uint8Array(ns + 2);
   const cell = (u, v) => { const c = Math.floor((u * ux + v * vx) / res), r = Math.floor((u * uz + v * vz) / res); return c < 0 || r < 0 || c >= nx || r >= nz ? -1 : r * nx + c; };
   const at = (j) => v0 - ext + j * step;
+  // no girder of a storey over a track so close under the ceiling that a train would touch it (o.low: asked at the track)
+  const low = (u, v2, v3) => {
+    const gx = u * ux + w.x0 - dx, gz = u * uz + w.z0 - dz;
+    if (o.low) for (const k of o.near) if (ways[k + 5] === 1) for (let v = v2; v <= v3 + 1; v += 1) if (away(ways, k, gx + v * vx, gz + v * vz) < 2.2 && o.low(gx + v * vx, gz + v * vz)) return true;
+    return false;
+  };
   for (let b = 0; b <= bays; b++) {
     const u = L > 2.4 ? u0 + end + (L - 2 * end) * b / bays : u0 + L / 2;
     if (b && L <= 2.4) break;
@@ -337,7 +345,8 @@ export function roofPlan(o) {
             else {
               let v2 = lo, v3 = hi;
               for (let k = first; k < posts.length / 2; k++) { const v = (posts[k * 2] - w.x0) * vx + (posts[k * 2 + 1] - w.z0) * vz; if (v < v2) v2 = v; if (v > v3) v3 = v; }
-              beams.push(u * ux + v2 * vx + w.x0, u * uz + v2 * vz + w.z0, u * ux + v3 * vx + w.x0, u * uz + v3 * vz + w.z0, first, posts.length / 2 - first);
+              if (low(u, v2, v3)) { posts.length = m0; under.length = m0; }
+              else beams.push(u * ux + v2 * vx + w.x0, u * uz + v2 * vz + w.z0, u * ux + v3 * vx + w.x0, u * uz + v3 * vz + w.z0, first, posts.length / 2 - first);
             }
           }
         }
@@ -362,8 +371,9 @@ export function roofPlan(o) {
             else { const d = Math.max(0, lo - mid, mid - hi); if (g >= 1.5 + half && d < Math.min(off, out)) { off = d; best = g; bv = mid; } }   // (a storey: a pier between the two tracks nearest to it, clear of the cars, with a girder that reaches out to it, as the T-shaped piers of a monorail)
           }
           if (best >= BODY && !(S[Math.max(0, Math.min(ns - 1, Math.round((bv - v0 + ext) / step)))] & 192)) {   // (never on a street that crosses under it, nor in a building)
-            put(bv);
-            if (mode === 3) { const v2 = Math.min(lo, bv), v3 = Math.max(hi, bv); beams.push(u * ux + v2 * vx + w.x0, u * uz + v2 * vz + w.z0, u * ux + v3 * vx + w.x0, u * uz + v3 * vz + w.z0, first, 1); }
+            const v2 = Math.min(lo, bv), v3 = Math.max(hi, bv);
+            if (mode !== 3 || !low(u, v2, v3)) put(bv);
+            if (mode === 3 && posts.length / 2 > first) { beams.push(u * ux + v2 * vx + w.x0, u * uz + v2 * vz + w.z0, u * ux + v3 * vx + w.x0, u * uz + v3 * vz + w.z0, first, 1); }
           }
         }
       }
@@ -439,10 +449,11 @@ function alongStreets(o, w, own, K, blk, ux, uz) {
 
 /**
  * The posts and beams of a plan as triangles. foot[k], top[k]: where post k stands and how high it reaches (the caller knows
- * the ground and the roof); rgb: their colour; rep: metres per repeat of the wall texture.
+ * the ground and the roof); rgb: their colour; rep: metres per repeat of the wall texture;
+ * rail: the highest rail under it (for the girders of a storey), NaN where there is none.
  * → { pos, nrm (Int8), rgb (Uint8), fuv (u, v, −1 = plain wall: js/meshers.js) }, three corners per triangle.
  */
-export function roofFrame(P, foot, top, rgb, rep) {
+export function roofFrame(P, foot, top, rgb, rep, rail = NaN) {
   const np = P.posts.length / 2, nb = P.beams.length / 6, h = P.half, ux = P.ux, uz = P.uz, vx = -uz, vz = ux, { put, side, geo } = faces(np * 24 + nb * 18, rgb, rep);
   for (let k = 0; k < np; k++) {
     const x = P.posts[k * 2], z = P.posts[k * 2 + 1], y0 = foot[k], y1 = Math.max(y0, top[k]);
@@ -455,7 +466,7 @@ export function roofFrame(P, foot, top, rgb, rep) {
     for (let j = P.beams[o + 4], e = j + P.beams[o + 5]; j < e; j++) if (top[j] < y1) y1 = top[j];
     const bl = Math.hypot(bx - ax, bz - az), sx = bl > 0.05 ? (bz - az) / bl : ux, sz = bl > 0.05 ? -(bx - ax) / bl : uz;   // (the side of the beam: across its own direction)
     let y0 = y1 - BEAM_D, bw = BEAM_W;
-    if (P.mode === 3) { bw = GIRDER_W; y0 = y1 - Math.max(BEAM_D, Math.min(GIRDER_D, y1 - foot[P.beams[o + 4]] - RAIL_CLEAR + GIRDER_D)); }   // (a girder: deep where there is room over what passes below)
+    if (P.mode === 3) { bw = GIRDER_W; y0 = y1 - Math.max(BEAM_D, Math.min(GIRDER_D, y1 - foot[P.beams[o + 4]] - RAIL_CLEAR + GIRDER_D)); if (rail === rail && y0 < rail + GIRDER_CLEAR) y0 = Math.min(y1 - 0.02, rail + GIRDER_CLEAR); }   // (a girder: deep where there is room over what passes below)
     const wx = sx * bw / 2, wz = sz * bw / 2;
     side(bx - wx, bz - wz, ax - wx, az - wz, y0, y1, -sx, -sz); side(ax + wx, az + wz, bx + wx, bz + wz, y0, y1, sx, sz);
     put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(bx + wx, y0, bz + wz, 0, -127, 0, bw); put(bx - wx, y0, bz - wz, 0, -127, 0, 0);
