@@ -14,7 +14,7 @@ Files: `js/plateau.js`, `js/plateauworker.js`, `js/camera.js`, `estimateHeight` 
 |---|---|---|---|
 | 1 | slanted plates under opened station / mall models | major | fixed |
 | 2 | real walls drawn across opened streets | major | fixed |
-| 3 | invented towers in the palace and 赤坂御用地 | major | in work |
+| 3 | invented towers in the palace and 赤坂御用地 | major | fixed |
 | 4 | solid walls beside openings do not block | major | fixed |
 | 5 | camera leaps up to 7 m at abutments | major | fixed |
 | 6 | real buildings examined again and again | minor (half of a major) | in work (new code examines only when more map has come in) |
@@ -56,3 +56,19 @@ front of it, down to first person; a lifted camera stays below a bridge overhead
 the near plane instead of lifting the camera over it.
 `fm/tools/cam.mjs` (back to a ground wall, ±260 m): 宮下公園 height over the eyes median 2.82 → 0.61 m, over the cap 16 → 0,
 above the bridge 9 → 0; 御茶ノ水 median 2.93 → 0.48, largest 7.78 → 3.22 m, over the cap 92 → 0, above the bridge 16 → 2.
+
+### 3 — heights the map does not know (`guessHeights` in `js/tileworker.js`)
+What the data has: OSM gives heights only for the parts of the 宮殿 (7–17 m, used as before); 宮内庁庁舎, 伏見櫓, 坂下門, 桜田門 have
+neither height nor storeys. The laser scan of the metropolis (CC BY) is published for the city around, but the sheets over the
+palace grounds and most of 赤坂御用地 are withheld (0 MB, or no points inside the grounds). So there is no public height to follow
+and no table of heights was written: these buildings stay guesses, but low ones.
+- the guess no longer scales with the median height of the whole 2 km tile (Marunouchi's towers) but with the mapped heights and
+  the built share within 150 m and the footprint; one or two storeys in palace grounds, parks, gardens, woods, cemeteries and for
+  the hall that holds the point of a temple or shrine; never above 31 m.
+- fitted and checked against the real models that stand on 7,000 footprints of unknown height at 19 places (each place predicted
+  from the others): typical error a factor of 1.65 → 1.4, wrong by more than a factor of two 34 % → 20 %; on green land the real median
+  is 5.7 m (guess before 10.6 m).
+- guessed buildings above 20 m left on screen: palace 28 → 0, 赤坂御用地 9 → 0, 町田 9 → 0, 銀座 6 → 4.
+- tools: `fm/tools/est.mjs` (list), `estcmp.py` (against the real heights), `estfit2.py` (fit); pictures `fm/shots/{b,a}_kokyo.jpg`,
+  `ba_akasaka.jpg`.
+- not touched (roadmap 6): the facades of these guessed buildings are still those of the city (galleries of flats at 伏見櫓).
