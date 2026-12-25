@@ -162,7 +162,7 @@ export class World {
     this._hint = { x: 0, z: 0, until: 0 };   // last point a failed isReadyAt() asked about
     this._scanG = { gx: 1e9, gy: 1e9 };
     this._walls = new Map();           // extra wall lines (see setWalls)
-    this._solid = null; this._escape = null; this._open = null;   // real building models (see setSolid)
+    this._solid = null; this._escape = null;   // real building models (see setSolid)
     // terrain
     this._nCache = new Map();          // cell key → block division of its surface (kept only when derived from final elevation data)
     this._win = null;                  // scratch elevation window of the cell being built
@@ -282,7 +282,7 @@ export class World {
       }
       const f = this._fencePush(px, pz, r, y);
       if (f) { px = f.x; pz = f.z; moved = true; }
-      if (this._walls.size && !(this._open && this._open(px, pz))) { const w = this._wallPush(px, pz, r); if (w) { px = w.x; pz = w.z; moved = true; } }
+      if (this._walls.size) { const w = this._wallPush(px, pz, r); if (w) { px = w.x; pz = w.z; moved = true; } }
       if (!moved) break;
     }
     // well inside a real building model (arrived there, or the model appeared around this spot): out to open ground
@@ -319,7 +319,7 @@ export class World {
         }
       }
     }
-    if (this._walls.size && !(this._open && this._open(x, z)) && this._wallPush(x, z, r, true)) return true;
+    if (this._walls.size && this._wallPush(x, z, r, true)) return true;
     if (this._solid && this._solid(x, z)) return true;
     if (water && this.isWater(x, z)) return true;
     return false;
@@ -382,11 +382,10 @@ export class World {
   }
 
   /**
-   * Real building models: solid(x,z) → true well inside one, escape(x,z) → nearest open ground {x,z}|null,
-   * open(x,z) → true where a model is only a roof over a street or tracks (its wall lines do not count there).
+   * Real building models: solid(x,z) → true well inside one, escape(x,z) → nearest open ground {x,z}|null.
    * Used by collide / isBlocked in addition to the wall lines below.
    */
-  setSolid(solid, escape, open) { this._solid = solid || null; this._escape = escape || null; this._open = open || null; }
+  setSolid(solid, escape) { this._solid = solid || null; this._escape = escape || null; }
   /**
    * Extra walls: ground-level wall lines of the real building models on screen, so that nobody walks through them
    * (the generated buildings they replace are marked `pass` and stop blocking). set = { x0,z0,x1,z1 (world bounds), ox, oz, items: Float64Array [x0,z0,x1,z1,first,count]×n
