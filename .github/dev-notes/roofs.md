@@ -92,7 +92,8 @@ pitch of about 7.5 m along the tracks, a beam (0.16 × 0.30 m) across under the 
 over the rails. It keeps its real height and is moved square to the track until its eaves are 1.75 m from the middle of every track
 (`besideTrack()` in `js/roofs.js`, 3.2 m at most; `_slide` in `js/plateau.js` moves the corners and `_lower` moves them back); one row of
 posts about 4 m apart under its own roof, as far from the tracks as it reaches. Where the street of the map reaches under it (tram stops
-in the middle of a street) the posts stand there all the same: that is the platform, which the map does not know. The true position of the
+in the middle of a street) the posts stand there all the same: that is the platform, which the map does not know; a street that runs ACROSS
+the shelter (蒲田) gets no post. The true position of the
 shelter is the model's, not the drawn one: the notes of item 5 should put it back when the tracks lie where they really are. If there is
 no such place within 3.2 m, the roof is raised as before.
 
@@ -122,6 +123,9 @@ A model with less than a quarter of its cells on tracks is treated the same when
 Where a street, or a street with a viaduct in it, lies under more than a quarter of its length and no column finds a place (stations of the
 monorail and of the new transit lines: 万願寺, 舎人, 汐留, 台場), it stands on portals: a column on either side of the way, 14 m beside the
 model at most (`PORTAL_REACH`), and a girder across (0.8 m wide, up to 1.0 m deep) every 9 m. That is a second pass of `roofPlan` (`far`).
+Where neither side has a place, one pier stands between the two nearest tracks with a girder out to the storey. A girder stays 4.3 m over the
+rails (`GIRDER_CLEAR`; where there is less room it lies inside the storey), and none is built over a track that does not count for the model
+but passes close under its ceiling (`low`: 駒場東大前).
 The real lines have such portals or T-shaped piers in the median; which of them stands where is not in the data used here. The piers of
 roadmap item 5 (`t.shapes`) should replace them.
 
@@ -137,7 +141,8 @@ edges of the opened area, about 9 m apart, where nothing of the model stands bes
 12 m or less), is a thin roof on posts and not a house if its centre lies on a mapped platform, or if at least 60 % of its
 outline runs within 3.4 m of the centre of a surface track (`js/tileworker.js`, "shelters"; drawn by `buildShelter` in
 `js/meshers.js`). It is 2.9 to 3.2 m over the ground, or 4.7 to 5.1 m where it comes within 1.9 m of a track. No post
-stands on a track. These posts are drawn only, they do not block.
+stands on a track. These posts are drawn only, they do not block. A narrow footprint of the same kind (8 to 60 m², longer than twice its
+width) with its centre or a corner on the pedestrian area of a square is the shelter of a bus stop, 2.9 to 3.2 m high (`busStop`, 赤羽).
 
 Undersides are drawn lighter (a flat grey for real models, a factor for the generated ones): they were nearly black.
 
@@ -206,75 +211,84 @@ item 5 has to answer there, and stations on viaducts will then become sheds on r
 Measured 2026-12-25 on the code of this release.
 
 Rule: 182 models labelled by eye from the air photo, the map and OSM (`sample.json`); 119 of them have a kind that can be
-judged; 110 get the right construction (92.4 %). The rule was tuned while looking at the same sample: on new models expect a
-little less. Wrong: 恵比寿 13113:76#78, 巣鴨 13116:497#24, 西国分寺 13214:18#576, 八王子 13201:703#135, 中野 13114:29#338 and
+judged; 111 get the right construction (93.3 %). The rule was tuned while looking at the same sample: on new models expect a
+little less. Wrong: 恵比寿 13113:76#78, 西国分寺 13214:18#576, 八王子 13201:703#135, 中野 13114:29#338 and
 13114:91#321, 武蔵小山 13109:97#812, 浅草 13106:76#162, 亀有 13122:102#788.
 
 | Detector of this work (`detect.mjs`, `fit.mjs`), 56 places of the sample | v5 | now |
 |---|---|---|
-| roof parts over ways | 308 | 317 |
+| roof parts over ways | 308 | 319 |
 | without posts, columns or walls of their own | 208 (80,452 m²) | 7 (320 m²) |
 | carried by nothing at all | 117 | 0 |
 | points where a train touches a model | 621 of 108,615 | 65 of 142,621, all in closed buildings (J05) |
-| posts / inside the structure gauge / on a carriageway / not stopping a walker | 0 | 4,083 / 1 / 0 / 0 |
+| posts / inside the structure gauge / on a carriageway / not stopping a walker | 0 | 4,277 / 1 (八王子, a pier 1.83 m from the track centre: clear of the cars) / 0 / 0 |
 
 The audit's own detector (`audit/air`, 438 places that had a finding; `measure.js` changed so that posts, beams and raised slabs
 count as parts of their model):
 
 | Kind, cases / places / sum | v5 | now |
 |---|---|---|
-| model opened as a whole, nobody carries it | 484 / 269 / 217,929 m² | 17 / 14 / 4,234 m² |
-| … hardly carried | 31 / 28 / 19,466 m² | 12 / 12 / 13,789 m² |
-| part of a cut model, nobody carries it (tracks, streets) | 47 / 54 / 10,289 m² | 39 / 43 / 5,750 m² |
-| … hardly carried | 19 / 20 / 4,342 m² | 16 / 17 / 14,888 m² |
-| ceiling too low over a track | 87 / 81 / 7,512 m of track | 1 / 1 / 16 m (a generated building, 中板橋) |
+| model opened as a whole, nobody carries it | 484 / 269 / 217,929 m² | 8 / 8 / 1,236 m² |
+| … hardly carried | 31 / 28 / 19,466 m² | 5 / 4 / 2,272 m² |
+| part of a cut model, nobody carries it (tracks, streets) | 47 / 54 / 10,289 m² | 37 / 41 / 5,624 m² |
+| … hardly carried | 19 / 20 / 4,342 m² | 16 / 17 / 7,565 m² |
+| ceiling too low over a track | 87 / 81 / 7,512 m of track | 2 / 2 / 20 m (a generated building at 中板橋; 東十条, 4 m, corrected after this run) |
 | elevated track into a closed real building | 111 / 89 / 14,587 m | 2 / 2 / 42 m |
 | track on the ground into a closed real building | 33 / 33 / 4,014 m | 15 / 15 / 142 m |
-| public street into a closed real building | 32 / 32 / 330 m | 27 / 27 / 226 m |
+| public street into a closed real building | 32 / 32 / 330 m | 26 / 26 / 220 m |
 | elevated track into a generated building | 51 / 28 / 4,778 m | 49 / 25 / 4,504 m |
 | track on the ground into a generated building | 21 / 23 / 3,082 m | 15 / 18 / 2,963 m |
-| generated building in the air | 6 / 7 / 2,032 m² | 11 / 12 / 3,155 m² (see below) |
-| viaduct or bridge of the game, nobody carries it | 208 / 110 / 121,649 m² | 263 / 127 / 187,433 m² (see below) |
+| generated building in the air | 6 / 7 / 2,032 m² | 9 / 10 / 2,815 m² (see below) |
+| viaduct or bridge of the game, nobody carries it | 208 / 110 / 121,649 m² | 261 / 126 / 184,971 m² (see below) |
 
-How to read it: the detector adds all pieces of a model as soon as one small piece has no post under it. 新宿 13104:54#11 is listed
-with 2,870 m²; 4 m² of it are such a piece, the roof stands on 46 posts (seen in the picture). Counted by pieces of 8 m² and
-more, what nobody carries went from 473 pieces, 136,903 m² at 249 places to 91 pieces, 5,892 m² at 54 places. The last two rows
-got worse: a deck of the game used to touch a closed building that has now been opened (the piers of the real viaducts come with
-item 5); generated buildings with a mapped height over the ground (立川) stand free for the same reason, and three shelters of
-the map had no post beside a track (corrected after this run; 小台 and 荒川遊園地前 measured again: carried).
+How to read it: the detector looks for something that carries within a few metres of every piece. The eight cases left are ends and
+wings of roofs that do stand on posts: 高島平 (100 posts; its ends lie over the tracks), 浮間舟渡 (55), 東村山 (98), 玉川上水 (35), 緑が丘 (19), and 両国
+17 m², 秋葉原 twice 6 m². The last two rows got worse: a deck of the game used to touch a closed building that has now been opened (the
+piers of the real viaducts come with item 5), and generated buildings with a mapped height over the ground (立川) stand free for the same reason.
+The run was made on commit 01acbf4; the two later commits move or take away single posts and girders (蒲田, 玉川上水, 東十条, 駒場東大前) and were
+measured again at the places given below.
 
 Train rides at the 95 places where the audit found a ceiling too low (250,131 points on the tracks): 287 touches, 279 of them
 in closed buildings beside or around the track (J05), 8 in opened models (日暮里 13118:3 5, 羽田空港第3 13111:96 3). At
 葛西臨海公園, 新高島平 and 旗の台: none.
 
-Browser: walks under two roofs at each of 8 places (久我山, 中野, 大森, 八王子, 恵比寿, 浅草, 東京, 町田; phone): all 16 arrived, all
-were stopped by a post. 14 boots (6 places phone mid and desktop high, 久我山 and 恵比寿 low with `lite=1`): 0 errors, 0
-warnings, 0 failed requests. Late elevation at 中野 and 久我山: same result as with elevation from the start.
+Rides at 80 of the audit's worst places (241,684 points on the tracks) on the final code: 292 touches, 265 of them in closed buildings (J05);
+27 in opened models: 大崎 21 (13109:115#248), 日暮里 5, 池袋 1. Posts there: 5,865; on a carriageway of the map 4 (西永福, a shelter under which a
+narrow road of the map runs all along), 2 at 立川南口 1.80 m from a track centre (clear of the cars, 1.45 m), none lets a walker through.
+
+Browser: walks under 29 roofs at 10 places (久我山, 中野, 大森, 八王子, 恵比寿, 浅草, 東京, 町田, 駒込, 巣鴨; phone; 16 of them on commit
+e3c056f, 13 on 01acbf4): all arrived, all were stopped by a post (in the second round one walk at 大森 ran beside the roof, not under it).
+Boots on the final code: 6 places (久我山, 東京, 蒲田, 万願寺, 上野, 八王子), phone mid and desktop high: 0 errors, 0 warnings, 1 request that failed
+(八王子, phone). 久我山 low with `lite=1`: 0 errors (01acbf4). Late elevation: 久我山 the same as with elevation from the start; 駒込 the same but for
+one post more (35 instead of 34) under its long shed.
 
 | Costs, v5 → now | 久我山 | 中野 | 大森 | 八王子 | 三鷹 |
 |---|---|---|---|---|---|
 | triangles of real buildings | 109,936 → 109,958 | 121,989 → 121,850 | 106,609 → 106,552 | 110,961 → 110,997 | 151,225 → 151,152 |
 | meshes (draw calls) | 5 → 5 | 8 → 8 | 12 → 12 | 12 → 12 | 10 → 10 |
-| posts and beams, KB | 57 | 178 | 167 | 178 | 69 |
-| longest decision about one model, warm, ms | 0.4 → 1.7 | 2.2 → 2.4 | 2.0 → 4.1 | 1.7 → 2.4 | 0.9 → 2.3 |
+| posts and beams, KB | 57 | 179 | 169 | 185 | 70 |
+| longest step for one model, warm, ms | 0.5 → 1.72 | 2.6 → 2.67 | 3.93 → 5.08 | 2.02 → 3.06 | 2.73 → 2.72 |
+| longest slice, cold, busy test machine, best of two, ms | 17 → 35 | 37 → 70 | 37 → 83 | 51 → 67 | 37 → 48 |
 
-The sheds of 東京 (200 m × 47 m) are the most expensive: 6.3 → 11.3 ms (+5.0 ms), once per model when its tile arrives. Cold
-(first models after the start, code not compiled) the longest decision on the busy test machine (load 12 on 4 cores, best of
-three) went from 8 to 25 ms to 31 to 61 ms. `js/roofs.js`: 30 KB, 10 KB compressed.
+What a model is and how it is opened is one step; what stands under it (`C.late`, `_late` in `js/plateau.js`) is a step of its own, so that the
+two never add up. The sheds of 東京 (200 m × 47 m) are the most expensive: 6.5 ms in v5, 8.2 to 8.6 ms now, and 5.2 ms for their posts in
+the next slice; once per model when its tile arrives. That is a little over the 8 ms aimed at, at this one station. Cold (first models after the
+start, code not compiled) the longest slice is longer than before by a half to twice; it was measured on a test machine that other programs kept busy,
+and not on a real phone. `js/roofs.js`: 42 KB, 14 KB compressed.
 
 ## The audit list (11 kinds of errors)
 
 | Kind | State | Proof, and what is left |
 |---|---|---|
-| J01 roof plate in the air | nearly gone | audit's detector 484 → 17 cases, no large one. Left: 10 roofs of 25 to 35 m² at tram stops and small stations (熊野前, 小台, 宮ノ前, 滝野川一丁目, 西永福, 両国): model and track of the map overlap, so the low shelter is raised over the train (from 3 m to about 5 m) and its posts stand 3 to 9 m beside it at the end of a beam, which is not how a tram shelter looks; 緑が丘 19 m²; 88 m² of 東村山; edge pieces without a post of their own at roofs that do stand on posts (浮間舟渡, 高島平, 新宿, 八王子, 品川). 12 larger roofs have posts over a part of their length only (東京 13101:137#7, 高尾, 四ツ谷, 飯田橋, 船堀, 神田 …). Looked at: 久我山, 東村山 and 20 other models. 上中里 by the detector only |
+| J01 roof plate in the air | gone, but for ends of roofs | audit's detector 484 → 8 cases, 217,929 → 1,236 m²; each of the 8 is the end or a wing of a roof that stands on posts (see above). The low tram shelters (熊野前, 小台, 宮ノ前, 滝野川一丁目, 西永福, 両国) keep their real height and stand beside the track. Looked at: 久我山, 東村山, 上中里 and more than 25 other models |
 | J05 track into a closed real building | partly | audit's detector 18,601 m → 184 m of track: the models are opened over the tracks where the game draws them. But the game draws viaducts about 4 m high, so the opening is at the wrong height and the station rooms under the real deck are missing: item 5. Trains still touch closed buildings beside the track at 京王多摩川, 二子玉川, 亀戸, 上野, 自由が丘, 王子 and others (279 of 250,131 points) |
 | J06 track or street into a block invented from the map | not in this release | 72 → 64 cases (sheds beside tracks became shelters). Needs a new construction in the tile worker, see "What comes next" |
-| J14 opened station is a tunnel between blank walls | gone at the five of seven stations looked at | pictures from the middle platform before and after: 東京, 上野, 下高井戸, 国分寺, 町田: the neighbouring platforms are visible between columns. 駒込 and 三鷹 not looked at (駒込 has 2 columns only). The bright hairlines in the ceiling of 上野 were not seen in two pictures there; not examined further |
-| J17 part of a building hangs over the way | partly | 新橋, 立川南口 and 有明 stand on columns (新橋 13103:487#4, 868 m², still "hardly carried"). Left: 39 cases, 5,750 m², among them 石神井公園 1,426, 万願寺 456, 東京国際クルーズターミナル 343, 多摩センター 625, 舎人 201, 舎人公園 200 m²: a street or a wide zone of tracks lies under all of it, no column finds a place. The piers of the line (item 5) carry them |
+| J14 opened station is a tunnel between blank walls | gone at all seven | pictures from the platform or the track: 東京, 上野, 下高井戸, 国分寺, 町田, 駒込, 三鷹: neighbouring platforms visible between columns or posts. The bright hairlines in the ceiling of 上野 came from gaps between neighbouring ceiling pieces: the pieces overlap by 12 mm now (`grown`), none seen in three new pictures. Other stations of this kind (the audit expects 50 to 100) go through the same code but were not looked at one by one |
+| J17 part of a building hangs over the way | partly | 新橋, 立川南口, 有明, 万願寺, 舎人 stand on columns or portals (新橋 13103:487#4, 873 m², and 日暮里 13118:1#130, 1,213 m², still "hardly carried"). Left: 37 cases, 5,624 m²: 石神井公園 1,426, 経堂 969, 多摩センター 629, 北千住 219, 汐留 207, 舎人公園 200, 青海 179 m² and smaller ones: a street or a wide zone of tracks lies under all of it and no column finds a place within 14 m. The piers of the line (item 5) carry them |
 | J15 covered shopping streets | not in this release | not in the data the game has, see "What comes next" |
-| J23 shelter as a block of flats | gone at 福生 and 町屋駅前 | pictures: thin roof on posts. 赤羽: the audit names no coordinates; no footprint without a height lies at the surface tracks there, so nothing was changed and nothing shown; no generated house without a mapped height has its centre on a platform of the map at 12 stations checked. Not checked against `t.stations` (not in the game yet). Eight small footprints with a mapped height (5 to 9 m) at 立川 stay buildings |
-| J24 public street into a closed real building | partly | 330 m → 226 m; 27 cases left (大森海岸, 汐留, 葛西臨海公園 …): needs the heights of the streets |
-| J22 ceiling too low over the rails | gone | audit's detector 87 → 1 case (a generated building at 中板橋); no train touches an opened model at 葛西臨海公園, 新高島平, 旗の台; at the 95 places of the audit only at 日暮里 (5 points) and 羽田空港第3 (3) |
+| J23 shelter as a block of flats | gone at 福生, 町屋駅前 and 赤羽 | pictures: thin roof on posts. 赤羽: the audit names no coordinates; the bus shelters of the station square (mapped as footprints without a height) are roofs on posts now. Not checked against `t.stations` (not in the game yet). Eight small footprints with a mapped height (5 to 9 m) at 立川 stay buildings |
+| J24 public street into a closed real building | partly | 330 m → 220 m; 26 cases left (大森海岸, 汐留, 葛西臨海公園 …): needs the heights of the streets |
+| J22 ceiling too low over the rails | gone | audit's detector 87 → 1 case that is left (a generated building at 中板橋); no train touches an opened model at 葛西臨海公園, 新高島平, 旗の台; at the 95 places of the audit only at 日暮里 (5 points) and 羽田空港第3 (3) |
 | J26 generated building hangs low | not in this release | 梅屋敷, 片倉 unchanged: needs the height of the viaduct |
 | J31 building that has been pulled down | not in this release | 東村山 13213:28#1469 stands, now as a roof on posts: needs a list of model ids |
 
@@ -300,8 +314,7 @@ open where the tracks of the game pass, but at the wrong height. Needs roadmap i
 
 **J17, the rest: pieces over a street or tracks where no column finds a place.** Data: the piers of the line, `t.shapes`
 (`bents`). Code: `block` and the KEEP bands of `roofPlan` (mode 3): a pier of the line counts as a support (`stLo`/`stHi`), no
-column of its own there; where there is no pier, a portal across the carriageway (as `edge()` with `FAR_REACH` does for
-roofs) with the columns at the kerbs. Check: air sweep, kind "plate: part of a real model" at the places in the table above.
+column of its own there. The portals and piers built in this release (`far`) stay for what has no mapped pier. Check: air sweep, kind "plate: part of a real model" at the places in the table above.
 
 **J06 Track or street runs into a block invented from the map (about 55 to 60 stations; also every station without
 PLATEAU data).**
@@ -352,10 +365,16 @@ PLATEAU data).**
 - Until then the old station building of 東村山 (13213:28#1469) stands as a roof on posts.
 
 **Stations on viaducts over a wide street (日暮里・舎人ライナー: 舎人, 西新井大師西; 多摩センター monorail).** Opened at about 10 m
-over the street, but no column finds a place: everything beneath is carriageway. The piers of the line itself (`t.shapes`)
-will carry them.
+over the street; they stand on assumed portals where a column finds a place beside the street, else on nothing (舎人公園, 西新井大師西).
+The piers of the line itself (`t.shapes`) should carry them and replace the portals.
 
 ## For the release gate
+
+- Merging with wt-cell-worker (section 6 of its `progress/cell-worker.md` was written before this): a survey no longer returns the plan of the
+  posts but a function `C.late` that works it out; `_decide` puts it on `t.late` and `_late(t)` runs it (then `_frame`) in a later slice of
+  `_refreshWalls`, always before `_compile`. A function cannot be sent from a worker: there, call `late()` at the end of `survey` and delete it.
+  `low` in it asks the world for the height of a track (`railDeck`, `terrainY`): the worker needs these heights, or `low` stays with `roofPlan` on
+  the main thread. `C.slid` (how far a shelter was moved, `_slide`) has to be copied in `_preopen` as `C.roof` is.
 
 - `js/roofs.js` is a new file: it is imported as `./roofs.js?v=5` from `js/plateau.js` and imports `./cutout.js?v=5`.
   When the query version is raised, raise both.

@@ -158,3 +158,17 @@ Code is final in commit 3789f29 (after it only notes, README and tools). Done si
 - The audit's detector counted posts as nobody's; the patched copy is `roofs/air/measure.js` (triangles of `C.roof.geo` and
   `C.lid` belong to their model). `roofs/air/cmp.py` compares two sweeps on the places both have.
 - Pitfall: `gate/tools/g.js` never starts when ROOT holds `..` (every file outside "ROOT" is refused): give a clean path.
+
+## 22:00 UTC (third run; the machine restarted at 20:46 in between, nothing was lost)
+
+Code is final in commit 920e43f (after it only notes and README). main has not moved since 29bf321: nothing to merge. Not pushed.
+- 7d08db1, 01acbf4: low shelters are moved beside the track instead of raised; sheds told from arcades by the model alone; portals and T-shaped
+  piers under storeys over a whole street; planning of the posts in a slice of its own; bus shelters on squares; no hairlines in ceilings.
+- ed01c25: the last-resort post keeps clear of every track, also one that branches off (玉川上水: a post stood 0.7 m from a track); no post in a
+  street that crosses a shelter (蒲田). 920e43f: girders stay 4.3 m over the rails (東十条, 駒場東大前: trains touched them).
+- Results (scratch roofs/): sample `out/det_f10.ndjson`, 80 audit places `out/det_f10b.ndjson`, air sweep of all 438 places on 01acbf4
+  `air/res/final8.ndjson`, 66 of them again on the final code `air/res/tree10.ndjson` (same numbers), step times `out/st10.ndjson`,
+  `out/st10t.ndjson`, boots `out/final10/`, pictures `shots/v7`, `shots/v8`, `shots/v9`.
+- Tools of this run (roofs/tmp): t60.mjs = dev-tools posts.mjs (posts in the gauge or on a street), t63.mjs = plan.mjs (a model from above with posts and ways), t64.mjs, t65.mjs.
+
+Remaining: nothing of this small release. Known limits and the next pieces of work: `.github/dev-notes/roofs.md` ("The audit list", "What comes next").
