@@ -958,7 +958,7 @@ function processTile(buf, tx, ty, known) {
       });
     }
   }
-  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine });
+  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine, box: [TX0, TZ0, TX1, TZ1] });
   // Platforms of underground stations are often mapped without a layer. One that lies along a track in a tunnel, with none
   // on the surface beside it, belongs to that station and not on the street above it.
   if (platforms.length) (function () {
@@ -2312,13 +2312,14 @@ function processTile(buf, tx, ty, known) {
 
   // Heights along ways, for js/water.js, js/tracks.js and js/streets.js. A profile: where its points [arc length, height, …] begin, how
   // many, whether the heights are elevations (1) or above the ground (2: an expressway without data), its kind (js/structlevels.js),
-  // and at which ends the knowledge about the way ends (js/waysplit.js)
-  var pf = [], pfi = [];
+  // and at which ends the knowledge about the way ends (js/waysplit.js); tl: the number of the profile and one of its tails (there), row by row
+  var pf = [], pfi = [], tl = [];
   function profile(R) {
     if (R.pid !== undefined) return R.pid;
     if (!R.prof && !R.ys) return (R.pid = -1);
     R.pid = pfi.length / 5;
     pfi.push(pf.length, R.prof ? R.prof.s.length : R.n, R.prof ? 1 : 2, R.kind, R.prof ? R.prof.open : 0);
+    if (R.prof && R.prof.tails) R.prof.tails.forEach(function (t) { tl.push(R.pid); for (var a = 0; a < 7; a++) tl.push(t[a]); });
     if (R.prof) for (var a = 0; a < R.prof.s.length; a++) pf.push(R.prof.s[a], R.prof.y[a]); else for (a = 0; a < R.n; a++) pf.push(R.cum[a], R.ys[a]);
     return R.pid;
   }
@@ -2523,7 +2524,7 @@ function processTile(buf, tx, ty, known) {
     })(i < shore.length ? shore[i].p : mouths[i - shore.length].p, i < shore.length ? i : mouths[i - shore.length].id, i < shore.length ? 0 : mouths[i - shore.length].kind);
   }
   // what js/water.js needs to find the levels, the bank tops and the heights of the decks
-  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], lead: [], way: [], line: [], lim: [], cross: cross, cond: cond, rural: rural, dp: [], low: [], pf: null, pfi: null };
+  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], lead: [], way: [], line: [], lim: [], cross: cross, cond: cond, rural: rural, dp: [], low: [], pf: null, pfi: null, tl: null };
   for (i = 0; i < contacts.length; i++) wt.touch.push(contacts[i].b, contacts[i].o);
   for (i = 0; i < bodies.length; i++) {
     var wb = bodies[i], wr = wb.idx.bb;
@@ -2556,7 +2557,7 @@ function processTile(buf, tx, ty, known) {
   roads.forEach(function (R) {
     if (R.prof && !R.bridge && !R.tunnel && R.kind >= 5 && R.ci !== 0) for (var j = 0; j + 1 < R.n; j++) wt.low.push(R.pts[j * 2], R.pts[j * 2 + 1], R.pts[j * 2 + 2], R.pts[j * 2 + 3], self.TWWays.heightAt(R.prof, R.cum[j]), self.TWWays.heightAt(R.prof, R.cum[j + 1]), R.width / 2 + R.sw);
   });
-  wt.pf = pf; wt.pfi = pfi;
+  wt.pf = pf; wt.pfi = pfi; wt.tl = tl;
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
@@ -2700,7 +2701,7 @@ function fetchTile(tx, ty, signal) {
 
 function transferList(d) {
   var w = d.water;
-  return [d.coords.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer, w.dp.buffer, w.low.buffer, w.pf.buffer, w.pfi.buffer];
+  return [d.coords.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer, w.dp.buffer, w.low.buffer, w.pf.buffer, w.pfi.buffer, w.tl.buffer];
 }
 
 var jobs = {};                    // id → AbortController of a tile being loaded

@@ -82,6 +82,7 @@ export class Streets {
     this.at = { x: 0, z: 0, tx: 0, tz: 0 };
     this.F = o.P / PXMIN * FINE;                         // units (half pixels) along the cell
     this.made = new Map();
+    this.ends = new Map();     // how far the elevation data is from a street where the knowledge about it ends
     this.list = o.ways.map((rd) => this._way(rd));
     this.all = o.around.map((rd) => this._way(rd));
     this.lows = this.all.filter((W) => !W.pr && W.rd.layer < 0 && W.rd.cls !== 'motorway');
@@ -93,7 +94,7 @@ export class Streets {
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
     const len = cum[n - 1], hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, e0: NaN, e1: NaN, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null };
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, dug: false, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null };
     this.made.set(rd, W);
     return W;
   }
@@ -118,7 +119,35 @@ export class Streets {
       const e = W.hw * SIDE, a = this.demY(x + tz * e, z - tx * e), b = this.demY(x - tz * e, z + tx * e);
       y = Math.max(Math.min(a, b), Math.min(y, Math.max(a, b)));
     }
+    y = this._beneath(x, z, tx, tz, y);
     return this.rise ? this.rise(x, z, y) : y;
+  }
+  // The elevation y at a place of a street that runs along below or close beside an expressway or a railway on a viaduct whose height is
+  // known. Where that leaves no room for a street the data holds the deck as ground, however long: the street lies at the level of the
+  // ground on its other side.
+  _beneath(x, z, tx, tz, y) {
+    let w = 0, ox = 0, oz = 0, top = Infinity;
+    for (const v of this.over) {
+      const h = v.width / 2 + 9;
+      if (!v.bridge || !v.pr || (v.pr.kind !== 1 && v.pr.kind !== 3) || x < v.x0 - h || x > v.x1 + h || z < v.z0 - h || z > v.z1 + h) continue;
+      const p = v.pts;
+      for (let i = 0, at = v.s0; i + 3 < p.length; i += 2) {
+        const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), t = l > 0.01 ? ((x - p[i]) * ex + (z - p[i + 1]) * ez) / (l * l) : -1;
+        at += l;
+        if (t < 0 || t > 1 || Math.abs(ex * tz - ez * tx) > 0.35 * l) continue;
+        const dx = p[i] + ex * t - x, dz = p[i + 1] + ez * t - z, d = Math.sqrt(dx * dx + dz * dz), Y = profileY(v.pr, at - l * (1 - t));
+        const f = (1 - smooth((d - h + 6) / 6)) * (1 - smooth((Y - y - LOWEST + 0.5) / 1.5)) * smooth((Y - y + 0.8) / 0.6);
+        if (f > w) w = f;
+        if (f > 0) { ox += dx * f; oz += dz * f; top = Math.min(top, Y); }
+      }
+    }
+    if (!(w > 0)) return y;
+    // (away from the deck, or from the middle between two)
+    const side = ox * tz - oz * tx > 0 ? -1 : 1;
+    let lo = Infinity, hi = -Infinity;
+    for (let e = 4; e <= 12; e += 2) { const q = this.demY(x + tz * e * side, z - tx * e * side); if (q < lo) lo = q; if (q > hi) hi = q; }
+    const v = Math.max(lo, Math.min(hi, top - 3.5));      // (at the foot of the hump, as high as the deck lets it be)
+    return v < y && top - v > 1 ? y + (v - y) * w : y;
   }
   // The stretches of a way below bridges: [from, to, height there, height here, …]
   _under(W) {
@@ -159,12 +188,10 @@ export class Streets {
       for (let k = 0; k < V.length; k += 2) {
         const v = V[k], L = V[k + 1], m = v.width / 2 + OVER, p = v.pts;
         if (x < v.x0 - m || x > v.x1 + m || z < v.z0 - m || z > v.z1 + m) continue;
-        for (let i = 0, at = v.s0; i + 3 < p.length; i += 2) {
+        for (let i = 0; i + 3 < p.length; i += 2) {
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l2 = ex * ex + ez * ez;
-          at += Math.sqrt(l2);
-          // (one that runs along the street is no gate, unless its height is known and the ground there is as high as it: the data holds the deck)
-          if (l2 < 1e-6) continue;
-          if (Math.abs(ex * tz - ez * tx) < 0.35 * Math.sqrt(l2) && !(v.bridge && v.pr && profileY(v.pr, at) - this.demY(x, z) < LOWEST)) continue;
+          // (one that runs along the street is no gate: _beneath)
+          if (l2 < 1e-6 || Math.abs(ex * tz - ez * tx) < 0.35 * Math.sqrt(l2)) continue;
           let t = ((x - p[i]) * ex + (z - p[i + 1]) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
           if ((p[i] + ex * t - x) ** 2 + (p[i + 1] + ez * t - z) ** 2 < m * m && (!L || this._raisedBy(L, L.cum[i >> 1] + t * Math.sqrt(l2)))) return true;
         }
@@ -226,17 +253,30 @@ export class Streets {
       if (gap < most) f(V, bs, gap, bo);
     }
   }
-  // The height of a way that is known (js/waysplit.js). Where the knowledge ends it goes over into the elevation data within TAIL metres.
+  // The height of a way that is known. Where the knowledge ends (P.tails: js/waysplit.js) it goes over into the elevation data: within TAIL
+  // metres, over a longer way where they differ much.
   _known(W, s) {
-    const P = W.pr, a = W.rd.s0 + s, L = P.s[P.s.length - 1];
-    let y = profileY(P, a);
-    if (P.open & 1 && a < L) { if (W.e0 !== W.e0) W.e0 = this._tail(W, -W.rd.s0, P.y[0], W.d0); const t = this._long(W.e0, L); if (a < t) y += W.e0 * (1 - Math.max(0, a) / t); }
-    if (P.open & 2 && a > 0) { if (W.e1 !== W.e1) W.e1 = this._tail(W, L - W.rd.s0, P.y[P.y.length - 1], W.d1); const t = this._long(W.e1, L); if (L - a < t) y += W.e1 * (1 - Math.max(0, L - a) / t); }
-    return y;
+    const P = W.pr, a = W.rd.s0 + s, L = P.s[P.s.length - 1] || 1, u = Math.max(0, Math.min(1, a / L));
+    let y = profileY(P, a), up = 0, sum = 0;
+    for (const t of P.tails) {
+      const o = t[5] + (t[6] - t[5]) * u;
+      if (o > 120) continue;
+      const d = this._tail(t), w = 1 - o / Math.max(TAIL, Math.min(110, Math.abs(d) / 0.06));
+      if (w > 0) { up += d * w; sum += w; }
+    }
+    return y + (sum > 1 ? up / sum : up);
   }
-  // (what differs a lot is where a hump or a cutting of the data ends: over a longer way, but not before the mouth of a tunnel)
-  _tail(W, s, y, dive) { const d = this._centre(W, s) - y; return Math.abs(d) < 2 || dive > 1 ? d : 0; }
-  _long(d, L) { return Math.min(L, Math.max(TAIL, Math.abs(d) / 0.07)); }
+  // (a hump of the data that begins or ends there is not where the street goes: it is over some metres further on)
+  _tail(t) {
+    let d = this.ends.get(t);
+    if (d === undefined) {
+      const at = (k) => { const x = t[0] + t[2] * k, z = t[1] + t[3] * k; return this._beneath(x, z, t[2], t[3], this.demY(x, z)) - t[4]; };
+      d = at(0);
+      if (d > HUMP0) for (let k = 8; k <= 24 && d > 0; k += 8) d = Math.min(d, Math.max(0, at(k)));
+      this.ends.set(t, d);
+    }
+    return d;
+  }
   // the height of a way at its station i, and f: how much of it is that of a street beside it
   _station(W, i) {
     let y = W.y[i];
@@ -305,7 +345,7 @@ export class Streets {
     const reach = (most, n0, n1, start) => {
       const Q = [];
       // the ways that go on from (x, z) in the direction (dx, dz)
-      const on = (x, z, dx, dz, d) => {
+      const on = (x, z, dx, dz, d, open) => {
         if (!(d < most)) return;
         for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
           const l = at.get(key(x + a * 0.5, z + b * 0.5));
@@ -315,6 +355,7 @@ export class Streets {
             const ex = p[j] - p[k], ez = p[j + 1] - p[k + 1], c = (ex * dx + ez * dz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(dx, dz) || 1));
             if (c < 0.7 || !(d < W[e ? n1 : n0] - 1e-6)) continue;
             W[e ? n1 : n0] = d;
+            if (n0 === 'd0') W.dug = !!open || (W.pr !== null && W.pr.kind >= 5);
             Q.push(W, e);
           }
         }
@@ -322,7 +363,7 @@ export class Streets {
       start(Q, on);
       for (let q = 0; q < Q.length; q += 2) {
         const W = Q[q], e = Q[q + 1], p = W.p, k = e ? 0 : W.n * 2 - 2, j = e ? 2 : k - 2;
-        on(p[k], p[k + 1], p[k] - p[j], p[k + 1] - p[j + 1], W[e ? n1 : n0] + W.len);
+        on(p[k], p[k + 1], p[k] - p[j], p[k + 1] - p[j + 1], W[e ? n1 : n0] + W.len, W.dug);
       }
     };
     reach(DIVE, 'd0', 'd1', (Q, on) => {
@@ -336,7 +377,7 @@ export class Streets {
   _fill(W, s, y) {
     const f = 1 - smooth((this._dive(W, s) - DIVE0) / (DIVE - DIVE0));
     this.share = 0;
-    if (!(f > 0)) return 0;
+    if (!(f > 0) || W.dug) return 0;                       // (a ramp whose lower end is known to be open is one)
     const { x, z, tx, tz } = this._place(W, s);
     let up = 0, share = 0, most = NaN;
     this._beside(W, x, z, tx, tz, GAP, PAST, (V, at, gap, past) => {

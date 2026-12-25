@@ -18,3 +18,14 @@ Hand-over log of this step (roadmap 5). Go-ahead of the owner: `../decisions.md`
 ## Scratch tools (`/tmp/claude-0/s/543019230490/scratchpad/sh/tools`)
 `acc.mjs` drawn height against the data · `at.mjs` everything at a place · `slope.mjs` steepest places · `isect.js` models against decks (browser) · `pics.js` + `views.js`
 pictures · `xpall.sh` crossings over 110 map tiles · `h.mjs` cells in Node. Checkouts to compare: `sh/base` (before this step), `sh/prev` (a72da29).
+
+## Second run (from 20:50 UTC)
+- Room for trains and cars in real models checked again (`isect.js`: 0 models inside the band over a deck) and committed; `wt-cell-worker` as of 227c27e merged.
+- `js/waysplit.js` new: `passOver` also cuts railways that the map has on a bridge and the data on a bank (streets without a height below them); `runOut` (a dug-in street keeps its
+  level RUN metres beyond the stretch of the data, and as far as further tracks cross it); `overStreets` (no abutment in the drawn carriageway of the street below: the bridge begins
+  behind it); `openEnds` (where the knowledge about a street ends: `tails`, table `water.tl`; the street goes over into the elevation data at 6 %, over several pieces); `WRONG` (one place
+  where the scan is wrong).
+- `js/streets.js` new: `_beneath` (a street along below or beside a viaduct that the elevation data holds as ground, any length), `_tail`/`_known` use the tails, `dug` (a ramp whose lower
+  end is known to be open is not filled up to the street beside it). `js/water.js` `_under`: a viaduct whose own deck is the ground of the data takes the ground beside it.
+- Steepest 8 m of streets within 250 m, before this step → now: 錦糸町 53.0 → 8.3 % (四ツ目通り), 代田橋 44.1 → 30.4 (a service lane; 甲州街道 west-bound is level at 37 m now), 上野 64.5 → 10.8,
+  日本橋 38.7 → 18.6. 目黒 42.3 → 42.7 (10 m where the 2号線 comes down between the carriageways and the drawn widths overlap).

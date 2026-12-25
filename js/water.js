@@ -134,7 +134,9 @@ const HP = new Float64Array(40), HV = new Uint8Array(40);
 function profileIn(w, i) {
   const o = w.pfi[i * 5], n = w.pfi[i * 5 + 1], s = new Float64Array(n), y = new Float64Array(n);
   for (let k = 0; k < n; k++) { s[k] = w.pf[o + k * 2]; y[k] = w.pf[o + k * 2 + 1]; }
-  return { s, y, rel: w.pfi[i * 5 + 2] === 2, kind: w.pfi[i * 5 + 3], open: w.pfi[i * 5 + 4] };
+  const tails = [];
+  for (let k = 0; k < w.tl.length; k += 8) if (w.tl[k] === i) tails.push(w.tl.subarray(k + 1, k + 8));
+  return { s, y, tails, rel: w.pfi[i * 5 + 2] === 2, kind: w.pfi[i * 5 + 3], open: w.pfi[i * 5 + 4] };
 }
 
 class TileWater {
@@ -1256,6 +1258,13 @@ class TileWater {
       s[i] = at; h[i] = g[i] = this.h.groundAt(x, z);
       let ok = this._final(x, z);
       { const l = this._lowAt(x, z, (D[o + 4] + D[o + 5]) * 0.7); if (g[i] - l > 1.5) h[i] = g[i] = l; }
+      // (a viaduct on ground as high as itself: the data holds the deck. The ground is what lies beside it)
+      if (KN && KN.kind === 1 && !KN.rel && (D[o + 8] === 0 || D[o + 8] >= 8) && profileY(KN, at) - g[i] < 3 && at > 6 && at < L - 6) {
+        const l = c[k + 1] - c[k] || 1, nx = -(C[a + k * 2 + 3] - C[a + k * 2 + 1]) / l, nz = (C[a + k * 2 + 2] - C[a + k * 2]) / l;
+        let v = Infinity;
+        for (const e of [8, 12, 16]) for (const q of [-e, e]) { v = Math.min(v, this.h.groundAt(x + nx * q, z + nz * q)); ok = ok && this._final(x + nx * q, z + nz * q); }
+        if (profileY(KN, at) - v > 2 && v < g[i]) h[i] = g[i] = v;
+      }
       if (T) {
         T.open = false;
         const tx = (C[a + k * 2 + 2] - C[a + k * 2]) / (c[k + 1] - c[k] || 1), tz = (C[a + k * 2 + 3] - C[a + k * 2 + 1]) / (c[k + 1] - c[k] || 1), half = D[o + 4] + D[o + 5];
