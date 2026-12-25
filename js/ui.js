@@ -4,6 +4,7 @@ import { CONFIG, QUALITY, setQuality } from './config.js?v=5';
 import { worldToLonLat } from './geo.js?v=5';
 import { Minimap } from './minimap.js?v=5';
 import { TrainRide } from './trainride.js?v=5';
+import { due, run } from './step.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -328,17 +329,20 @@ export class UI {
    * `accept(x, z)` may veto spots (a freely chosen point must not end beyond the border of Tokyo).
    * known: how far around the place everything is loaded that counts; the answer says (sure) whether more could change it.
    */
-  _streetSpot(x, z, accept, known = 0) {
+  _streetSpot(x, z, accept, known = 0) { return run(this._streetSpotSteps(x, z, accept, known)); }
+  // (the same in small steps: thousands of candidates stand along the streets around a large station)
+  * _streetSpotSteps(x, z, accept, known = 0) {
     const world = this.G.world;
     if (!world || !world.cells || !world.cells.forEach) return null;
     const R = 280;
     const SIDE = { trunk: 1, primary: 1, secondary: 1, tertiary: 1 };
     const cells = [], rails = [], lanes = [], laneRoad = [], cand = [];
     try {
-      world.cells.forEach((c) => {
-        if (c.x1 < x - R - 40 || c.x0 > x + R + 40 || c.z1 < z - R - 40 || c.z0 > z + R + 40 || !c.roads) return;
+      for (const c of [...world.cells.values()]) {
+        if (c.x1 < x - R - 40 || c.x0 > x + R + 40 || c.z1 < z - R - 40 || c.z0 > z + R + 40 || !c.roads) continue;
         cells.push(c);
         for (const r of c.roads) {
+          if (due()) yield;
           if (r.tunnel || r.cls === 'pier') continue;
           const pts = r.pts, isRail = r.cls === 'rail' || r.cls === 'transit', isPath = r.cls === 'path';
           const vehicle = !isRail && !isPath && !r.elev;      // elevated expressway decks pass overhead
@@ -371,7 +375,7 @@ export class UI {
             }
           }
         }
-      });
+      }
       cand.sort((p, q) => p.s - q.s);
       // squared distance from (px,pz) to segment i of a flat [ax,az,bx,bz,...] list; the closest point goes to `near`
       const near = { x: 0, z: 0 };
@@ -383,9 +387,10 @@ export class UI {
         return (near.x - px) * (near.x - px) + (near.z - pz) * (near.z - pz);
       };
       const lim = Math.min(cand.length, 6000), side = new Float64Array(64);
-      const pick = (RAIL_CLEAR, WALL_CLEAR = 0.6) => {
+      const self = this, pick = function* (RAIL_CLEAR, WALL_CLEAR = 0.6) {
         let best = null;
         next: for (let i = 0; i < lim; i++) {
+        if ((i & 7) === 7 && due()) yield;
         const c = cand[i], own = c.road, ownMinor = own.cls === 'minor' || own.cls === 'service' || own.cls === 'path';
         if (best && c.s >= best.s + best.f) break;                         // what comes now is no better on the best of grounds
         let built = false;
@@ -418,19 +423,19 @@ export class UI {
         }
         if (world.isBlocked(c.x, c.z, WALL_CLEAR, true) || world._wetAt(c.x, c.z)) continue;
         if (accept && !accept(c.x, c.z)) continue;
-        if (c.f < 0) c.f = this._footing(c.x, c.z, true);
+        if (c.f < 0) c.f = self._footing(c.x, c.z, true);
         if (!best || c.s + c.f < best.s + best.f) best = c;
         }
         return best;
       };
       const cost = (c) => c.s + c.f, spot = (c) => ({ x: c.x, z: c.z, low: true });
       // well away from the tracks if such a spot is not much farther (passing trains, camera behind the player)
-      const tight = pick(6);
+      const tight = yield* pick(6);
       if (!tight) return null;
-      const roomy = pick(14);
+      const roomy = yield* pick(14);
       const c = roomy && cost(roomy) <= cost(tight) + 90 ? roomy : tight;
       // … and off the walls when open ground is about as near: room for the camera behind the player
-      const open = pick(c === roomy ? 14 : 6, 2.6);
+      const open = yield* pick(c === roomy ? 14 : 6, 2.6);
       // (a spot costs its distance at least: none beyond `known` can take the place of one that costs less)
       const sure = c === roomy && cost(roomy) < known && ((open && cost(open) < known) || cost(roomy) + 30 < known);
       return Object.assign(spot(open && cost(open) <= cost(c) + 30 ? open : c), { sure });

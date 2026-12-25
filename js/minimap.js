@@ -6,6 +6,7 @@ import { CONFIG } from './config.js?v=5';
 const WF = CONFIG.WIDTH_SCALE || 1;
 const R_SMALL = Math.round(170 * WF), R_BIG = Math.round(430 * WF);   // metres from the player to the map edge
 const REAL_PX = 1.2;                                                  // metres per pixel of a real-footprint raster
+const RASTER_MS = 4;                                                  // time for such rasters in one drawing
 const COL = {
   void: '#cdc8bb', land: '#ece8de', green: '#cfe4bd', wood: '#bcd8a8', water: '#a5cdea', bldg: '#d6cfc2',
   casing: '#b9b2a4', minor: '#ffffff', mid: '#fff6c9', major: '#ffd98a', motorway: '#f3a96c', path: '#f8f4ea',
@@ -125,10 +126,11 @@ export class Minimap {
   }
   // The ground-level footprint of the real models of one PLATEAU tile as a small picture (REAL_PX metres per pixel,
   // partly covered pixels are translucent). Roofs that are open below (arcades, platform sheds) are not part of it.
-  _realTile(t) {
+  _realTile(t, late) {
     const h = t.hm, rev = t.mapRev | 0;
     let e = this._real.get(t.key);
     if (e && e.rev === rev && e.hm === h) return e;
+    if (late) { this._dirty = true; return e || null; }           // (this picture has taken its time: the next one)
     const st = Math.max(1, Math.round(REAL_PX / h.res)), w = Math.ceil(h.nx / st), hg = Math.ceil(h.nz / st), d = h.data;
     const cv = e && e.cv.width === w && e.cv.height === hg ? e.cv : document.createElement('canvas');
     cv.width = w; cv.height = hg;
@@ -188,12 +190,12 @@ export class Minimap {
       });
     }
     // real models on screen
-    const real = [], shown = G.plateau && G.plateau.mapTiles ? G.plateau.mapTiles() : null;
+    const t0 = performance.now(), real = [], shown = G.plateau && G.plateau.mapTiles ? G.plateau.mapTiles() : null;
     if (shown && shown.length) {
       for (const t of shown) {
         const h = t.hm;
         if (!h || h.x0 > px + R || h.x0 + h.nx * h.res < px - R || h.z0 > pz + R || h.z0 + h.nz * h.res < pz - R) continue;
-        real.push(this._realTile(t));
+        const e = this._realTile(t, performance.now() - t0 > RASTER_MS); if (e) real.push(e);
       }
     }
     if (this._real.size > (shown ? shown.length : 0)) {          // rasters of tiles that have left the screen

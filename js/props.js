@@ -19,6 +19,7 @@ import { footLine } from './drape.js?v=5';
 import { deckAt } from './levels.js?v=5';
 import { FONT, SLOT_W, SLOT_H, fitText, setName, setDown, paintBoards } from './signs.js?v=5';
 import { ask } from './helper.js?v=5';
+import { begin, due, run } from './step.js?v=5';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -603,6 +604,7 @@ export class Props {
     this.queue = [];              // cells waiting for prop generation
     this.tabs = new Map();        // cell.key -> road clearance table
     this.stationPending = new Set();   // cells built before the rail data was available
+    this._placing = null; this._placingOf = null;     // the sign being worked on (a generator) and its station
     this.stDirty = new Map();     // station id -> station whose name sign must be (re)evaluated
     this.pylons = new Map();      // 'stationId#n' -> station name sign record
     this.sigNodes = new Map();    // signalled intersections by rounded position
@@ -720,6 +722,11 @@ export class Props {
       return;
     }
     if (!G.rail || !G.rail.stations) return;
+    if (this._placing) {                                   // a station's sign on its way, a few ms in a frame
+      begin();
+      try { if (this._placing.next().done) this._placing = null; } catch (e) { this._placing = null; console.warn('props: station sign failed', e); }
+      return;
+    }
     if (this.stationPending.size) {
       for (const key of this.stationPending) { const rec = this.recs.get(key); if (rec) this._markStations(rec.cell); }
       this.stationPending.clear();
@@ -727,7 +734,7 @@ export class Props {
     if (this.stDirty.size && (++this._tick & 3) === 0) {
       const it = this.stDirty.entries().next().value;
       this.stDirty.delete(it[0]);
-      try { this._placeStation(it[1]); } catch (e) { console.warn('props: station sign failed', e); }
+      this._placing = this._placeSteps(this._placingOf = it[1]);
     }
   }
 
@@ -1778,13 +1785,13 @@ export class Props {
   }
 
   // arrival points of a station: the shared 'station front' spot, plus the game's start position for the start station
-  _anchors(st) {
+  * _anchors(st) {
     const G = this.G, w = G.world, out = [];
     let f = null;
     try {
       if (typeof w.stationFront === 'function') f = w.stationFront(st.x, st.z);
       else if (G.ui && typeof G.ui.stationFront === 'function') f = G.ui.stationFront(st.x, st.z);
-      else if (G.ui && typeof G.ui._streetSpot === 'function') f = G.ui._streetSpot(st.x, st.z);
+      else if (G.ui && typeof G.ui._streetSpotSteps === 'function') f = yield* G.ui._streetSpotSteps(st.x, st.z);
       else f = frontSpot(w, st.x, st.z);
     } catch (e) { f = null; }
     if (!f) { try { f = w.nearestWalkable(st.x, st.z); } catch (e) { f = null; } }
@@ -1816,8 +1823,12 @@ export class Props {
   }
 
   _placeStation(st) {
+    if (this._placing) { this._placing = null; if (this._placingOf !== st) this.stDirty.set(this._placingOf.id, this._placingOf); }   // (another one on its way starts again afterwards)
+    run(this._placeSteps(st));
+  }
+  * _placeSteps(st) {
     if (!this._cellAt(st.x, st.z)) return;                 // the station's own surroundings are not loaded (yet)
-    const anchors = this._anchors(st);
+    const anchors = yield* this._anchors(st);
     for (let i = 0; i < anchors.length; i++) {
       const key = st.id + '#' + i, a = anchors[i], old = this.pylons.get(key);
       const home = a && this._cellAt(a.x, a.z);
@@ -1825,8 +1836,11 @@ export class Props {
       const Q = this._gather(a.x - 50, a.z - 50, a.x + 50, a.z + 50, null);
       if (old && Math.hypot(old.ax - a.x, old.az - a.z) < 2 && old.n === Q.n) continue;     // nothing changed around it
       if (old) { this._free(old); this.pylons.delete(key); }
+      if (due()) yield;
       const spot = this._signSpot(st, a, Q, key);
+      if (due()) yield;
       const cell = spot ? this._cellAt(spot.x, spot.z) : null;
+      if (!cell && !this._cellAt(a.x, a.z)) continue;          // (its surroundings have gone in the meantime)
       const rec = { cellKey: (cell || home).key, ax: a.x, az: a.z, n: Q.n, x: 0, y: 0, z: 0, wall: false, group: null, geos: [], mats: [], texs: [] };
       if (cell) this._makeSign(rec, cell, st, spot);
       this.pylons.set(key, rec);
