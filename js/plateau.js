@@ -323,9 +323,10 @@ export class Plateau {
     if (!this.ready) return;
     this._px = px; this._pz = pz;
     if (this.enabled && this.worker) {
-      const t = now(), moved = Math.abs(px - this._lx) + Math.abs(pz - this._lz);
+      const t = now(), moved = Math.abs(px - this._lx) + Math.abs(pz - this._lz), W = this.G.world, hold = !!(W && W.groundFirst && W.groundFirst());
+      if (hold !== this._hold) { this._hold = hold; this._dirty = true; }       // (the ground of an arrival is downloaded first)
       if (this._dirty || moved > 8 || t - this._lt > 1.5) { this._select(px, pz, t); this._lx = px; this._lz = pz; this._lt = t; this._dirty = false; }
-      this._pump();
+      if (!hold) this._pump();
       if (this._hint && this._shown.length && this.G.ui && this.G.ui.started && !this.G.paused) this._liteHint();
     }
     const t0 = performance.now();
@@ -347,7 +348,7 @@ export class Plateau {
     const q = this.q, R = q.radius, Rk = R + q.keep, want = [];
     for (const s of this.sets) {
       if (rectDist(px, pz, s) > R) continue;
-      if (s.state === 0 || (s.state === 3 && t > s.retryAt)) this._loadSet(s);
+      if (!this._hold && (s.state === 0 || (s.state === 3 && t > s.retryAt))) this._loadSet(s);
       if (s.state !== 2) continue;
       const L = s.leaves;
       for (let i = 0; i < L.length; i++) { const lf = L[i], d = rectDist(px, pz, lf); if (d <= R && t >= lf.retryAt) { lf.d = d; want.push(lf); } }

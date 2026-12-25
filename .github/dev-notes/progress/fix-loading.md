@@ -9,13 +9,13 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
 |---|---|---|
 | 8 | 夢の大橋 / 和田倉橋 under water | done (05:10) |
 | 9 | fall through a bridge after a rebuild | done (05:00) |
-| 3 | elevation cut off after 15 s on a slow link | open |
-| 5 | arrival gives up after 75 s | open |
-| 7 | stalled map tile never given up | open |
-| 6 | real buildings take bandwidth from the first ground | open |
+| 3 | elevation cut off after 15 s on a slow link | done (05:50) |
+| 5 | arrival gives up after 75 s | done (05:50) |
+| 7 | stalled map tile never given up | done (05:50) |
+| 6 | real buildings take bandwidth from the first ground | done (05:50) |
 | 4 | cost of the start | open |
-| 10 | real ground late after an outage | open |
-| 12 | stone walls at every small still water | open |
+| 10 | real ground late after an outage | done (05:55) |
+| 12 | stone walls at every small still water | done (06:05) |
 | 13 | level of a pond depends on the order of visits | open |
 | 14 | licence text of three.js | open |
 | 15 | shared gate scripts | open |
@@ -53,3 +53,46 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
   level of stacked decks (14552/6451, 14549/6453, 14553/6454): 0 wrong except points exactly on an outline.
 - Browser: 永代橋 saved game with the elevation host down at boot: y 0 → 3.85 = deck (before: −0.35 in mid-river); 両国橋 0.17 → 5.29 = deck (before
   1.91 under the bridge). Pictures fl/shots/eitai_sheet.jpg (left: before).
+
+## Findings 3, 5, 6, 7: slow and stalled links (done)
+
+One rule for downloads: a request is given up when NOTHING has arrived for N seconds, not N seconds after it was sent.
+
+- js/terrainworker.js (15 s), js/tileworker.js (25 s): the answer is read piece by piece; a request ends when neither it nor any other request of
+  the same worker has received data for N s, or when it alone got nothing for 3 N s. (Requests share the link: one that waits its turn is no dead
+  one.) Works without a readable stream too (old browsers: the clock then runs until the whole answer is there). js/plateauworker.js keeps its own
+  25 s per file (file of fix-models; its data is not needed to stand somewhere).
+- Both workers post { type: 'net', bytes } (at most twice a second): world.netAt / netBytes, terrain.newsAt / netBytes.
+- js/ui.js waitWorld: the 75 s start again with every piece of data and every finished cell. After 10 s a line under the spinner says what is
+  being waited for (地図データを受信しています（1.4 MB） / サーバーの応答を待っています / 街を組み立てています（4 / 9）), with a button やめる that goes back to
+  where the player was (world.forget: the downloads of the abandoned place are cancelled too). New element #wait in index.html and css/style.css.
+- js/world.js: a map tile keeps the id of its request; nobody needs it any more → cancelled (_drop); 再試行 drops loads that have been silent for
+  5 s and asks again. World._demState counts its 20 s of patience from the last elevation news, so no cell is built on flat ground while the data
+  is on its way.
+- js/plateau.js (file of fix-models, 4 lines in update/_select): no real-building download starts while world.groundFirst() says that somebody waits
+  for ground or that map or elevation data for the place is still loading.
+- Numbers (fl/tools/trip.js over fl/tools/slownet.js: a link that delivers the bytes one after the other at the given speed, unlike rp/tools/h.js,
+  which delivers a whole answer at its end; iPhone, mid, buildings on, 東京駅 → 渋谷):
+  300 kbit/s: 192.4 s with 2 error dialogs, 3.88 MB of elevation of which 2.67 MB thrown away, 34 cells on flat ground, 17 rebuilds, ground at half
+  resolution → 78.4 s, no dialog, 0.83 MB, nothing thrown away, 0 / 0, full resolution. 20 Mbit/s: 23.7 → 18.3 s. 1.5 Mbit/s and a CPU 4 times
+  slower: 47.9 → 29.8 s (first ground 18.4 → 14.4 s). One map tile stalled after 20 kB: never arrives, dialogs at 77 and 154 s → 47.8 s, no dialog.
+  All map tiles stalled for a minute: dialog at 81 s, 再試行 → there after 19 s. やめる after 20 s at 300 kbit/s: back at the old place.
+- Fewer elevation requests at a time (the review suggested 2) made no difference once nothing is cut off; left at 4.
+- On 1.5 Mbit/s and less no real building stands yet when the trip ends (they follow within the next seconds): the ground comes first now.
+- Test tools that deliver an answer in one piece at its end (rp/tools/h.js) look like a silent server to the new rule when one answer takes longer
+  than 15 s: use trip.js for slow links.
+
+## Finding 10: real ground after an outage of the elevation server (done)
+
+- js/terrain.js: a retry whose neighbours have already come back at full quality is repeated after 0.5 s instead of 20 s × 3^n; the timer for the next
+  retry is always set again (it kept an old, later one).
+- Numbers (fl/tools/retry_travel.js, outage of 70 s): first cell on real ground 74.9 → 4.7 s after the server is back, all cells 96.1 → 22.3 s (the
+  rest is the time this machine needs to build them again).
+
+## Finding 12: castle walls around every small still water (done)
+
+- js/tileworker.js builtOutline(): no more than five sides, or at least 80 % of the outline in two directions at right angles, or a circle → a basin or a
+  tank (water.body[…, 1] = 2). js/water.js _faceOf: basins get concrete; moats keep their stone wall; ponds in town keep the laid stones (assumed,
+  the data does not say); hills and lakes as before.
+- 海の森 (map tile 14554/6456): 2,303 m of stone wall around the basins → concrete; the ponds of 小石川後楽園, 日比谷公園, 不忍池 unchanged (fl/tools/faces.mjs, geom.mjs).
+  Pictures fl/shots/basin_sheet.jpg.

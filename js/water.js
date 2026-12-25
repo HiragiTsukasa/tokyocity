@@ -25,7 +25,7 @@
 // tile. Nothing that rests on elevation data still missing is kept: `final` tells.
 //
 // The tables come from the tile worker (data.water), as flat arrays:
-//   body [cls, moat, mean width, first key, keys, x0, z0, x1, z1, group, area, map id]   cls 0 river or canal, 1 still
+//   body [cls, moat (1; 2: a basin), mean width, first key, keys, x0, z0, x1, z1, group, area, map id]   cls 0 river or canal, 1 still
 //        water, 2 sea, 3 swimming pool, 4 waterway mapped as a line
 //   key  [x, z, ref]  points on the outlines for the level; ref ≥ 0: the level of that body
 //   run  [offset, n, body, closed, x0, z0, x1, z1]   real shores, water on the right-hand side
@@ -1932,7 +1932,11 @@ TileWater.prototype._lawns = function* (cell) {
 TileWater.prototype._faceOf = function (b, c, moat, wall, dam) {
   if (moat) return FACE.STONE;                                               // 石垣, on grass banks the low stone foot at the waterline
   if (wall && this.rural && !dam && c !== SEA) return FACE.ROCK;             // a gorge, the steep shore of a reservoir; its dam is of concrete
-  if (c === STILL) return this.rural || this.w.body[b * BODY + 10] > 60000 * WS * WS ? (wall ? FACE.CONCRETE : FACE.EARTH) : FACE.STONE;
+  if (c === STILL) {
+    if (this.w.body[b * BODY + 1] === 2) return FACE.CONCRETE;               // a basin or a tank
+    // in town the edge of a pond is laid with stones (assumed: the data does not say); in the hills, and around a lake, only steep banks are walled
+    return this.rural || this.w.body[b * BODY + 10] > 60000 * WS * WS ? (wall ? FACE.CONCRETE : FACE.EARTH) : FACE.STONE;
+  }
   if (wall || (!this.rural && c !== SEA && this.width(b) <= WIDE)) return FACE.CONCRETE;   // (a town river has its revetment where the bank above it is a green slope, too)
   if (c === SEA) return FACE.SAND;
   return this.width(b) > WIDE || this.rural ? FACE.GRAVEL : FACE.EARTH;

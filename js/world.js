@@ -137,7 +137,8 @@ export class World {
     this.lastBuildMs = 0;              // total CPU time spent meshing the most recently finished cell
     this.stats = { cellsBuilt: 0, buildMsTotal: 0, buildMsMax: 0, stepMsMax: 0 };   // stepMsMax: longest uninterrupted piece of a cell build (ms)
     this._tiles = new Map();           // key -> {key,tx,ty,state,data,error,used}
-    this._inflight = 0;
+    this._inflight = 0; this._pending = 0;   // map tiles being downloaded; needed ones that are not there yet
+    this.netAt = 0; this.netBytes = 0;   // when map data last arrived, and how much of it so far
     this._queue = [];                  // tiles waiting to be requested
     this._reqId = 0;
     this._worker = null;
@@ -220,6 +221,16 @@ export class World {
     }
     return true;
   }
+  // cells of the block around (x, z) that an arrival waits for: [standing, all]
+  _progress(x, z) {
+    const g = this._cellCoord(x, z), rad = this._viewRadius() - GATE_SLACK;
+    let n = 0, all = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if ((dx || dy) && rectDist(this._cellRect(g.gx + dx, g.gy + dy), x, z) > rad) continue;
+      all++; if (this.cells.has((g.gx + dx) * KEYM + g.gy + dy)) n++;
+    }
+    return [n, all];
+  }
   // arrival points (spawn, fast travel, train): everything inside the view radius stands, so nobody arrives in a void
   _arrived(x, z) { return this._ready(x, z, this._viewRadius()); }
 
@@ -232,8 +243,26 @@ export class World {
     });
   }
 
+  /** Nobody waits for the arrival at (x, z) any more (see whenReadyAt). */
+  forget(x, z) {
+    for (let i = this._waiters.length - 1; i >= 0; i--) { const w = this._waiters[i]; if (w.x === x && w.z === z) { this._waiters.splice(i, 1); w.reject(new Error('called off')); } }
+    this._hint.until = 0; this._dirty = true;
+  }
+  /**
+   * Somebody waits for an arrival, and map or elevation data it rests on is still on its way: other downloads (the real
+   * buildings) leave the link to it.
+   */
+  groundFirst() {
+    if (!this._waiters.length) return false;
+    const t = this.G && this.G.terrain;
+    return this._pending > 0 || !!(t && t.busy);
+  }
+  /** Asks again for the map tiles that failed, and for those that have been loading for a while without a sign of life. */
   retry() {
-    this._tiles.forEach((t, key) => { if (t.state === 'failed') this._tiles.delete(key); });
+    this._tiles.forEach((t, key) => {
+      if (t.state === 'loading' && now() - Math.max(t.since, this.netAt) > 5000) this._drop(t);
+      else if (t.state === 'failed') this._tiles.delete(key);
+    });
     this.status.failed = false; this.status.error = null;
     this._dirty = true;
     if (this._waiters.length) this._startPump();
@@ -916,6 +945,8 @@ export class World {
     this._tiles.forEach((tile, key) => {
       if (tile.state === 'queued' && !needTiles.has(key)) this._tiles.delete(key);
       else if (tile.state === 'ready') ready++;
+      // a download nobody needs any more (a trip was called off, or goes elsewhere) makes room for the others
+      else if (tile.state === 'loading') { if (needTiles.has(key)) tile.idle = 0; else if (this._queue.length || (tile.idle && t - tile.idle > 3000)) this._drop(tile); else if (!tile.idle) tile.idle = t; }
     });
     if (ready > MAX_TILES) {
       const list = [];
@@ -1047,7 +1078,8 @@ export class World {
     let w = this._demSince.get(key);
     if (!w || tnow - w[1] > 3000) { if (this._demSince.size > 2000) this._demSince.clear(); this._demSince.set(key, w = [tnow, tnow]); }
     w[1] = tnow;
-    return tnow - w[0] > DEM_WAIT ? 2 : 1;
+    // (somebody who arrives on a slow link gets the real ground, as long as it keeps coming)
+    return tnow - (this._waiters.length && t.newsAt > w[0] ? t.newsAt : w[0]) > DEM_WAIT ? 2 : 1;
   }
   // map tiles of the eight neighbours: 0 = all decoded, 1 = some still loading, 2 = some failed (and none loading)
   _neighbourTiles(gx, gy) {
@@ -1839,6 +1871,7 @@ export class World {
     });
     let pendingCells = this._builder ? 1 : 0;
     for (const w of this._wanted) { const t = this._tiles.get(w.tkey); if (t && t.state !== 'failed') pendingCells++; }
+    this._pending = pendingTiles;
     this.status.loading = pendingTiles + pendingCells;
     this.status.failed = failed;
     this.status.error = failed ? (err || '地図データを取得できませんでした') : null;
@@ -1892,7 +1925,7 @@ export class World {
       tile.state = 'loading';
       this._inflight++;
       this._ensureWorker();
-      this._post({ type: 'load', id: ++this._reqId, tx: tile.tx, ty: tile.ty });
+      this._load(tile);
     }
   }
   _ensureWorker() {
@@ -1935,14 +1968,17 @@ export class World {
       for (const m of pending) this._worker.postMessage(m);
     });
     if (resend) {
-      this._tiles.forEach((t) => { if (t.state === 'loading') this._post({ type: 'load', id: ++this._reqId, tx: t.tx, ty: t.ty }); });
+      this._tiles.forEach((t) => { if (t.state === 'loading') this._load(t); });
     }
   }
   _post(m) { this._worker.postMessage(m); }
+  _drop(tile) { this._post({ type: 'cancel', id: tile.req }); this._inflight = Math.max(0, this._inflight - 1); this._tiles.delete(tile.key); }
+  _load(tile) { tile.req = ++this._reqId; tile.since = now(); this._post({ type: 'load', id: tile.req, tx: tile.tx, ty: tile.ty }); }
   _onTile(m) {
+    if (m && m.type === 'net') { this.netAt = now(); this.netBytes += m.bytes; }
     if (!m || m.type !== 'tile') return;
     const key = m.tx * KEYM + m.ty, tile = this._tiles.get(key);
-    if (!tile || tile.state !== 'loading') return; // duplicate answer (main-thread fallback re-send)
+    if (!tile || tile.state !== 'loading' || m.id !== tile.req) return; // answer to a request that was made again (main-thread fallback, retry)
     this._inflight = Math.max(0, this._inflight - 1);
     if (m.ok) {
       tile.state = 'ready'; tile.data = m.data; tile.error = null; this._tileVersion++; this.hydro.serial++;
