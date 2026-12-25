@@ -98,7 +98,12 @@ walls. The part over the railway keeps its walls, windows and roof and gets a fl
 too low for that: at least 2.6 m of storey stay, and where even that leaves less than a train needs, the opening goes up
 to 4.6 m over the rails as far as the roof allows (`overTracks`). Concrete columns (0.6 m square, in the colour of the
 building) stand under it at about 9 m: one row in the middle of a strip between two tracks, one row at the back of a
-strip beside one track (none where the model itself stands behind it), never within 2.7 m of a track centre.
+strip beside one track (none where the model itself stands behind it), never within 2.7 m of a track centre. A strip
+counts as beside a track when the band of the track begins within 4 m (`TRACK_NEAR`), also when the mapped line of the
+platform's edge or a path along it lies between them (東京: 102 posts and columns before this, 354 after).
+
+A model with less than a quarter of its cells on tracks is treated the same when at least 400 m² of track bed run under it
+(`STATION_M2`: 上野, 町田): the whole railway zone is one open hall with columns, not one tunnel per track.
 
 Where a part of the roof of such a model is lower than its floor over the rails (a low wing over a track), that part gets
 a thin slab of its own at the height of the floor (`lidSlab`, `C.lid`), so that no train runs through a roof.
@@ -176,11 +181,85 @@ item 5 has to answer there, and stations on viaducts will then become sheds on r
   are replaced.
 - Far view: a tile shown as shapes only is treated the same (the frames are small: see the costs).
 
+## What comes next
+
+Each entry: what data there is, where in the code, what to build, how to check. "Air sweep" = the detector of the audit
+(`audit/air/sweep.js`, `agg.py` in the working folder of the audit; 438 places). Structure data: `structures-data.md` of
+roadmap item 5 (`t.ways()`, `t.shapes`, `t.stations`).
+
+**J05 Track runs into the wall of a closed real building (viaduct stations; about 120 to 150 stations).** Needs roadmap
+item 5 first: today the game draws every viaduct as a simple deck about 4 m high, the model stands where the real one is.
+- Data: height of every elevated track `t.ways()` (kinds 1 and 2, edges `l`, `r`), platforms and their roofs `t.stations`,
+  what is drawn under the deck `t.shapes`.
+- Code: `js/plateau.js`. `railDeck()` and `_railsAt` must answer the real height of the track (one place each). Then the
+  `below` test in `_survey` (`UNDER_DECK`) sorts by itself: what is higher than 4 m over the rails is no longer "beside
+  the viaduct". New: a cut that starts at the deck and not at the ground. `planOpening`/`closings` (`js/cutout.js`) know
+  one clearance per way (`way.y0`) from the ground up; they need a lower limit too (`way.yb` = underside of the deck, from
+  `t.shapes`): remove the model between `yb` and `y0` = rail + 5.8 m, close it with a floor at `yb`. The rooms under the
+  deck stay standing.
+- Columns: `roofPlan` mode 1 or 3 with `_foot` = the platform (`p.levelAt(x, z)`), not the ground.
+- Check: air sweep, kinds "eltrack/track into real" at 葛西, 浮間舟渡, 高島平, 石神井公園, 青砥; ride one train through each
+  (`fit.mjs`); look at 高尾山口 and 山下.
+
+**J06 Track or street runs into a block invented from the map (about 55 to 60 stations; also every station without
+PLATEAU data).**
+- Data: the tracks and platforms are in the same map tile; heights of elevated tracks `t.ways()`. `building=train_station`,
+  `building=roof` and `layer` are in the OSM extract only: a small list of footprints (tile, centre, kind) has to be built
+  from it. That the rule works without the list for ground tracks: a footprint with surface tracks inside its outline.
+- Code: `js/tileworker.js`, right after "shelters" (it has the grid of surface tracks, `beside()` and the removal from
+  `fronts`): a footprint wider than 12 m whose outline is crossed by a surface track. Build: length of track inside the
+  outline (≥ 20 m), then `minH` = 5.8 m and one storey (`h` = 9.5 m) for the part over the railway zone; the rest stays on
+  the ground: the footprint has to be split along the zone (`railZone` in `js/roofs.js` on a raster, or a clip by the band
+  of the tracks). `js/meshers.js` `buildBuilding` draws a raised building already (underside included); columns as in
+  `buildShelter`, 0.6 m square, from `roofPlan` mode 3. Blocking: `js/world.js` ignores buildings with `minH` ≥
+  `WALK_UNDER`; columns need lines of their own.
+- For an elevated track (亀有, 八幡山, 五反野, 小菅, 神田): after item 5, storey above the deck, rooms under it.
+- Check: air sweep, kinds "into gen"; eye at 中野 (platform), 亀有 (deck), 八幡山, and 久我山 with `plateau=0`.
+
+**J15 Covered shopping streets are open to the sky (a few dozen).** Not in PLATEAU, not in the map tile.
+- Data: OSM extract `covered=yes`, `arcade=*`, `building=roof` along a street; where these are missing a list of names with
+  start and end point (中野サンモール, ハッピーロード大山, 吉祥寺サンロード, 阿佐ヶ谷パールセンター, 武蔵小山パルム). Width: the
+  frontages (`fronts` in the tile worker). Height: assumption 8 to 10 m.
+- Code: a small data file under `data/` and a builder in `js/roofs.js` beside `alongStreets` (which already places a pair of
+  posts every 6 m along a street and leaves out junctions); new: the roof surface itself (vault or gable, translucent
+  material) and the name board. It belongs to the cell (`js/meshers.js`), not to a PLATEAU tile, and has to give way to a
+  real model where there is one (大森, 蒲田, 佐竹).
+- Check: share of the street under a roof at the five arcades (today 0 m of 1,790 to 2,810 m); eye.
+
+**J26 Generated building hangs low over the ground (6 cases: 梅屋敷, 片倉).**
+- Data: `render_min_height` of the map tile counts from the level the building belongs to; `t.ways()` gives the deck.
+- Code: `js/tileworker.js`, building loop (`render_min_height`, `rmin`): where the footprint lies along an elevated track,
+  base = deck height at that place + (`rmin` − the mapped height of the viaduct), or without data nothing below 4.5 m over a
+  street and closed down to the ground elsewhere. Not done now: the deck of the game (about 4 m) is not the real one (梅屋敷
+  about 8 m), so any number chosen today would be wrong again after item 5.
+- Check: air sweep, kind "plate: generated building" = 0.
+
+**J24 Public street runs into a closed real building (48 places).**
+- Data: `t.ways()` kinds 1, 2, 6 say which street passes above or below the model; the map tile has only bridge, tunnel, layer.
+- Code: `js/plateau.js` `_passages` (tests of length and share) and the street part of `_survey`. With heights: a street that
+  runs above the model's roof or below its floor needs no opening; one that runs through at ground level is opened whatever
+  its share. Without heights a wider test would cut holes into buildings beside ramps (tried by the first version of
+  `_passages`, dropped).
+- Check: air sweep, kind "street into real"; walk through 新富町, 大森海岸, 汐留, 羽田 第3.
+
+**J31 Building that has been pulled down (東村山; more after every rebuilt station).**
+- Data: none automatic. A list of model ids checked by eye against the newest air photo (地理院 seamlessphoto, date per
+  place), e.g. `data/gone.json` { "13213:28": [1469] }.
+- Code: `js/plateau.js` where a tile gets its list of buildings (the worker returns `bld`): a listed building is taken out
+  there (no triangles, no wall lines, no height map), so that nothing later has to know it.
+- Until then the old station building of 東村山 (13213:28#1469) stands as a roof on posts.
+
+**Stations on viaducts over a wide street (日暮里・舎人ライナー: 舎人, 西新井大師西; 多摩センター monorail).** Opened at about 10 m
+over the street, but no column finds a place: everything beneath is carriageway. The piers of the line itself (`t.shapes`)
+will carry them.
+
 ## For the release gate
 
 - `js/roofs.js` is a new file: it is imported as `./roofs.js?v=5` from `js/plateau.js` and imports `./cutout.js?v=5`.
   When the query version is raised, raise both.
-- Edits outside the new file are in `js/plateau.js` only (import line, `ROOF_POST`, `_ways` (`.plats`), `_survey`,
-  `_levels`, `_raise`/`_lower`, `_railY`, `_foot`, `_frame`, `_decide`/`_openAgain`/`_seat` calls, `_line`,
-  `_refreshWalls` box). `js/cutout.js` and `js/plateauworker.js` are untouched: the work added here runs on the main
-  thread inside the existing slices (`_refreshWalls` is time-boxed per frame, one model at a time).
+- Edits outside the new file: `js/plateau.js` (import line, constants, `railDeck`, `_ways` (`.plats`, `.decks`), `_survey`,
+  `_cut` (`C.lids`), `_levels`, `_raise`/`_lower`, `_railY`, `_foot`, `_frame`, `_decide`/`_openAgain`/`_seat` calls,
+  `_line`, `_refreshWalls` box, the grey of undersides in the photo material); `js/tileworker.js` (one block,
+  "shelters"); `js/meshers.js` (`buildShelter`, one line in `buildBuilding`, one in the shader of generated buildings).
+  `js/cutout.js` and `js/plateauworker.js` are untouched: the work added here runs on the main thread inside the existing
+  slices (`_refreshWalls` is time-boxed per frame, one model at a time).
