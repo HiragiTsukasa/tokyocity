@@ -11,7 +11,7 @@ Scratch tools: `/tmp/claude-0/s/543019230490/scratchpad/tv/tools` (mine) and tho
 |---|---|---|
 | A1 merge | ok | all four fixer branches contained, 0 conflict markers, `node --check` on 35 files |
 | A2 cache-busting | ok | `?v=4` → `?v=5`: 85 references in 23 files, 0 left; at run time each of 42 local files is asked for under one address. Without a query, unchanged since the published version: `lib/three.module.min.js`, `data/landmarks|rail|wards.json` |
-| A3 boots | ok | 30 boots with real buildings (iPhone and desktop, low / mid / high, data saver) and 12 more on the final code: 0 errors, 0 warnings, 0 failed requests |
+| A3 boots | ok | 30 boots with real buildings (iPhone and desktop, low / mid / high, data saver) and 19 more after the last ground changes: 0 errors, 0 warnings, 0 failed requests |
 | A4 street bot, stalled streets | ok | 丸の内 0 (257 streets, 16.1 km), 銀座 0 (665, 33.5), 西新宿 0 (624, 29.0), 歌舞伎町 0 (654, 28.8), 渋谷 2 (579, 26.2), 世田谷 0, 八王子 0, 奥多摩 1 (87); baseline 渋谷 3, 奥多摩 1, others 0. "No way within 12 m": 0 everywhere. Repeated on the final code at all eight: the same numbers; also 0 at 宝町, 新木場, 王子, 日の出 and 環八通り 高井戸, 1 at 目黒 (an alley against a house) |
 | A5 findings of review-3-4.md | ok | 18 of 18 critical and major findings, section 2 |
 | A6 walking | ok | touch 19 / 0 and keys 23 / 0 (pass / fail); 道玄坂 down 113 m and up again, feet never more than 0.15 m (the kerb) off the ground, no step above 0.14 m; kerb crossed; piers at 玉川通り and 吾妻橋 rammed 14 times, never inside; banks of 隅田川, 神田川, 目黒川: never in the water |
@@ -31,7 +31,7 @@ Scratch tools: `/tmp/claude-0/s/543019230490/scratchpad/tv/tools` (mine) and tho
 | 3 | fall through a bridge when the ground is rebuilt | 687 of 1,846 and 547 of 1,670 places | 0 of 1,842 and 0 of 1,666 | ok |
 | 4 | same `?v=4` as the published version | v=4 | v=5 | ok |
 | 5 | craters on main streets | cross slope over 10 / 20 / 30 %: 6,852 / 2,832 / 1,348 m; humps 1,872 m | 844 / 292 / 152 m; 56 m (of 401 km) | ok, rest open-issues 10 |
-| 6 | sawtooth scarps | false pits above 1 m 1,933, mounds 1,479 | 392, 607; mounds above 2 m unchanged 250 | ok, rest open-issues 10e |
+| 6 | sawtooth scarps | false pits above 1 m 1,933, mounds 1,479 | 368, 588; mounds above 2 m 250 → 242 | ok, rest open-issues 10e |
 | 7 | pavement beside the moats at 外堀通り | bends above 0.35 / 0.6 m: 5,592 / 3,244 m | 1,040 / 426 m | ok |
 | 8 | slanted plates of opened models | 127,006 m² in 105 models | 0 at 16 places | ok |
 | 9 | invented towers in the palace and 赤坂御用地 | 28 and 9 above 20 m | 0 and 0 | ok |
@@ -116,6 +116,9 @@ Points marked OPEN before the gate (progress/open-issues.md item 4, progress/ter
 | street bot at the baseline areas | closed: A4 |
 | boots at six places, load numbers | closed: A3, section 3 |
 | elevation host down / slow / recovering, PLATEAU host failing, memory | closed: A6, section 3 |
+
+Made before the last ground changes (4.3, 4.4) and not repeated after them: outages, travel by list, map and train, saving, memory, ramming, the pictures of the 12 places. Repeated after them: street bot,
+slopes, scarps and bends (findings 5 to 7), touch walk, crossings of ways, generated buildings, common borders of cells, 19 boots.
 
 Known, with the roadmap item that settles it (details and coordinates in progress/open-issues.md, items 9 to 17):
 
