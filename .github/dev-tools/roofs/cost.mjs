@@ -4,7 +4,8 @@
 // the liners (ceilings, walls, posts) among them, and the bytes of what js/roofs.js keeps.
 import { bench, ROOT } from './rig.mjs';
 const [lat, lon] = process.argv[2].split(',').map(Number), T = {};
-const wrap = (o, k) => { const f = o[k]; if (!f) return; const t = T[k] = { n: 0, sum: 0, max: 0 }; o[k] = function (...a) { const t0 = performance.now(), r = f.apply(this, a), d = performance.now() - t0; t.n++; t.sum += d; if (d > t.max) t.max = d; return r; }; };
+// (times are CPU time of this process, ms: the machine is shared, wall time would count the others)
+const wrap = (o, k) => { const f = o[k]; if (!f) return; const t = T[k] = { n: 0, sum: 0, max: 0 }; o[k] = function (...a) { const c0 = process.cpuUsage(), r = f.apply(this, a), c1 = process.cpuUsage(c0), d = (c1.user + c1.system) / 1000; t.n++; t.sum += d; if (d > t.max) t.max = d; return r; }; };
 const B = await bench({ lat, lon, R: 300, pr: 260, before: ({ pl }) => { for (const k of ['_survey', '_decide', '_raise', '_cut', '_frame', '_line', '_compile', '_refreshWalls', '_levels']) wrap(pl, k); } });
 const { pl } = B;
 let tris = 0, meshes = 0, liner = 0, liners = 0, frame = 0, bytes = 0, posts = 0, kinds = {};

@@ -1452,7 +1452,7 @@ export class Plateau {
     const lim = Math.round((B[o + 4] + 0.3) * 10) + 1, F = this._F && this._F.length >= N ? this._F.fill(0, 0, N) : (this._F = new Uint8Array(Math.max(N, 4096)));
     map(F, w, 0, 0);
     let all = 0, ns = 0, nRoad = 0, nRail = 0, nWay = 0;
-    const bed = [];   // its cells over a track bed (some of them)
+    let bed = [];   // its cells over a track bed (in the end 96 of them at most, spread evenly)
     for (let r = 0, q = 0; r < w.nz; r++) for (let c = 0, p = (r + r0) * h.nx + c0; c < w.nx; c++, p++, q++) {
       const v = d[p] & 32767, f = F[q];
       if (!v || v > lim) { F[q] = 0; continue; }
@@ -1460,8 +1460,9 @@ export class Plateau {
       if (!mapped && !(f & MAPPED)) { F[q] = 0; continue; }
       F[q] |= 128; ns++;   // (128: a cell of the model on the map)
       if (f & TRACKS) nRail++; if (f & (STREET | FOOTWAY)) nRoad++; if (f & CARRIAGE) nWay++;
-      if ((f & TRACKBED) && (nRail & 3) === 1 && bed.length < 96) bed.push(p);
+      if (f & TRACKBED) bed.push(p);
     }
+    if (bed.length > 96) { const pick = []; for (let k = 0; k < 96; k++) pick.push(bed[Math.floor((k + 0.5) * bed.length / 96)]); bed = pick; }
     if (!nWay && !(low && ns >= 6 && (nRail || nRoad >= ns * 0.55))) return null;   // none of the rules below can apply
     houses(F, w, 0, 0);
     let nMap = 0, nPart = 0, sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0;
@@ -1486,12 +1487,13 @@ export class Plateau {
       }
       return m;
     };
-    let whole = 0;   // what is opened as a whole: 1 a roof on posts over tracks, 2 an arcade, 3 a storey over tracks (js/roofs.js)
+    let whole = 0, hut = false;   // what is opened as a whole: 1 a roof on posts over tracks, 2 an arcade, 3 a storey over tracks (js/roofs.js)
     if (low && ns >= 6 && ns >= all * 0.5) {
-      if (nRail >= ns * 0.25 && (above < CANOPY_SHED_H || nMap <= ns * 0.3)) whole = roofKind({ rail: true, top: above / HS, len, wid, ang: 0.5 * Math.atan2(2 * pb, pa - pc), ways, near });   // platform shed, roof, deck or station building over the tracks
+      if (nRail >= ns * 0.25 && (above < CANOPY_SHED_H || nMap <= ns * 0.3)) hut = !(whole = roofKind({ rail: true, through: bed.length > 0, top: above / HS, len, wid, ang: 0.5 * Math.atan2(2 * pb, pa - pc), ways, near }));   // platform shed, roof, deck or station building over the tracks (0: a hut, which stays as it is)
       else if (ns >= 10 && len >= 10 && len >= wid * 2.5 && (top < CANOPY_ROAD_H || (top < ARCADE_MAX_H * HS && nWay <= ns * 0.3))
         && ((nRoad >= ns * 0.55 && nMap <= ns * 0.3) || (top >= CANOPY_ROAD_H && streetsUnder() >= len * 0.8))) whole = 2;   // long and narrow along a street: an arcade (a high one does not lie over a carriageway; its roof may be wider than the street of the map and reach over the houses, but then a street runs under it from end to end)
     }
+    if (hut && !nWay) return null;
     if (!whole && !nWay && !(low && nPart * res * res >= CANOPY_PART_M2)) return null;
     // the model itself (the height map does not say whose roof it holds)
     const tris = this._standsOn(t, i), dx = -t.ox, dz = -t.oz, cells = [];

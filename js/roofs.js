@@ -23,10 +23,12 @@ export const RAIL_CLEAR = 5.8;     // m above the rail: the floor of a storey ov
 export const STOREY_MIN = 2.6;     // m: what a closed storey needs between its floor and the top of its roof
 export const STOREY_H = 8.3;       // m: a model over tracks at least this high holds a storey (RAIL_CLEAR + STOREY_MIN − rounding); lower: a roof on posts
 export const SHED_MAX = 11.6;      // m: no platform shed is higher than this over its rails
+const HUT_H = 4.0, HUT_LEN = 11;   // m: lower than a train (3.98 m with what it carries on its roof) and shorter than this: not a roof over tracks but a hut beside them
+                                   // (where the map draws a track through such a hut, it is a roof on posts all the same, raised over the train: see _raise in js/plateau.js)
 export const ARCADE_MAX_H = 15;    // m: an arcade (a roof along a street that the map shows no house under) is lower than this
 export const BRIDGE_H = 5.5;       // m: a long model lying ACROSS the tracks at least this high is a bridge (footbridge), whatever else
 const ZONE_REACH = 6.5;            // m: the strip between two tracks belongs to the railway when they are no more than twice this apart (edge to edge)
-const KEEP = 1, RAIL = 2, STANDS = 4, HARD = 8, BLOCK = 16;   // (HARD: inside the structure gauge of a track, or on a carriageway: nothing ever stands there; BLOCK: another building stands there)
+const KEEP = 1, RAIL = 2, STANDS = 4, HARD = 8, BLOCK = 16, ROAD = 32;   // (HARD: inside the structure gauge of a track, or on a carriageway: nothing ever stands there; BLOCK: another building stands there; ROAD: a carriageway or the middle of a footway)
 const WIDE = 9.5;                  // m: a strip between two tracks wider than this has two rows of posts
 const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arcade, columns of a storey
 const HALF = [0, 0.11, 0.1, 0.3];  // m: half the side of a post / column
@@ -41,12 +43,14 @@ const TRACK_KEEP = 0.2, TRACK_SIDE = 1.2;   // m: posts keep (half track width +
                                             // behind the platform edge); a strip ends "at a track" when one is within half width + 1 + TRACK_SIDE
 
 /**
- * What a model that is opened as a whole is. f: { rail (it lies over tracks), top (m above the rails under it, or the ground), len, wid (principal
- * axes of its cells, m), ang (direction of the long axis), ways, near (the ways around it: _survey in js/plateau.js) }
- * → 1, 2 or 3 (see above).
+ * What a model that is opened as a whole is. f: { rail (it lies over tracks), through (a track bed of the map lies under some of it), top (m above
+ * the rails under it, or the ground), len, wid (principal axes of its cells, m), ang (direction of the long axis), ways, near (the ways around it:
+ * _survey in js/plateau.js) }
+ * → 1, 2 or 3 (see above), or 0: a hut, not opened at all.
  */
 export function roofKind(f) {
   if (!f.rail) return 2;
+  if (f.top < HUT_H && f.len < HUT_LEN && !f.through) return 0;   // lower than a train, shorter than a car, and no track of the map runs through it: a hut, a kiosk, a waiting room beside the track: no roof at all
   let tx = 0, tz = 0;
   for (const k of f.near) if (f.ways[k + 5] === 1) { const ex = f.ways[k + 2] - f.ways[k], ez = f.ways[k + 3] - f.ways[k + 1], l = Math.hypot(ex, ez) || 1; tx += (ex * ex - ez * ez) / l; tz += 2 * ex * ez / l; }
   const across = Math.abs(Math.sin(f.ang - 0.5 * Math.atan2(tz, tx)));   // the long axis against the tracks
@@ -126,8 +130,8 @@ export function roofPlan(o) {
     if (kind === 1) {
       stamp(K, w, ax, az, bx, bz, ways[k + 4] + TRACK_SIDE, RAIL); stamp(K, w, ax, az, bx, bz, ways[k + 4] - TRACK_KEEP + m, KEEP); stamp(K, w, ax, az, bx, bz, ways[k + 4] - GAUGE_IN + m, HARD);
       const l = Math.hypot(bx - ax, bz - az) || 1; tx += ((bx - ax) * (bx - ax) - (bz - az) * (bz - az)) / l; tz += 2 * (bx - ax) * (bz - az) / l;
-    } else if (kind === 2) { stamp(K, w, ax, az, bx, bz, Math.max(0.75, ways[k + 4] * 0.5) + m * 0.5, KEEP); stamp(K, w, ax, az, bx, bz, Math.max(0.5, ways[k + 4] * 0.35), HARD); }
-    else stamp(K, w, ax, az, bx, bz, ways[k + 6] + 0.45 + m, KEEP | HARD);   // a street: beside its carriageway (ways[k + 6] is 0.3 m less than half of it)
+    } else if (kind === 2) { stamp(K, w, ax, az, bx, bz, Math.max(0.75, ways[k + 4] * 0.5) + m * 0.5, KEEP); stamp(K, w, ax, az, bx, bz, Math.max(0.5, ways[k + 4] * 0.35), HARD | ROAD); }
+    else stamp(K, w, ax, az, bx, bz, ways[k + 6] + 0.45 + m, KEEP | HARD | ROAD);   // a street: beside its carriageway (ways[k + 6] is 0.3 m less than half of it)
   }
   const { nx, nz, res } = w;
   if (o.block) for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) if (o.block(w.x0 + (c + 0.5) * res, w.z0 + (r + 0.5) * res, own[q])) K[q] |= BLOCK;
@@ -157,8 +161,8 @@ export function roofPlan(o) {
   for (let b = 0; b <= bays; b++) {
     const u = L > 2.4 ? u0 + end + (L - 2 * end) * b / bays : u0 + L / 2;
     if (b && L <= 2.4) break;
-    // the samples across: 1 roof, 2 free for a post, 4 a track is near, 8 the model stands, 16 no post may stand, 32 nothing may stand (outside the window: unknown, so nothing stands there), 64 another building
-    for (let j = 0; j < ns; j++) { const q = cell(u, at(j)); S[j] = q < 0 ? 48 : (own[q] ? 1 | (K[q] & (KEEP | BLOCK) ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0) | (K[q] & HARD ? 32 : 0) | (K[q] & BLOCK ? 64 : 0); }
+    // the samples across: 1 roof, 2 free for a post, 4 a track is near, 8 the model stands, 16 no post may stand, 32 nothing may stand (outside the window: unknown, so nothing stands there), 64 another building, 128 a carriageway
+    for (let j = 0; j < ns; j++) { const q = cell(u, at(j)); S[j] = q < 0 ? 176 : (own[q] ? 1 | (K[q] & (KEEP | BLOCK) ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0) | (K[q] & HARD ? 32 : 0) | (K[q] & BLOCK ? 64 : 0) | (K[q] & ROAD ? 128 : 0); }
     for (let j = 0; j < ns;) {
       if (!(S[j] & 1)) { j++; continue; }
       let e = j; while (e + 1 < ns && (S[e + 1] & 1)) e++;       // the roof from sample j to sample e
@@ -216,7 +220,7 @@ export function roofPlan(o) {
             const g = (nb - X[a]) / 2 * Math.min(X[a + 1], nc), mid = (X[a] + nb) / 2;
             if (nb < Infinity && mid > lo && mid < hi && g > best) { best = g; bv = mid; }
           }
-          if (best >= BODY) put(bv);
+          if (best >= BODY && !(S[Math.max(0, Math.min(ns - 1, Math.round((bv - v0 + ext) / step)))] & 192)) put(bv);   // (never on a street that crosses under it, nor in a building)
         }
       }
       const n = posts.length / 2 - first;

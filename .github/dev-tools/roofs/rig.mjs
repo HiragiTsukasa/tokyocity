@@ -113,7 +113,11 @@ export async function bench(o) {
     if (!busy) { if (++quiet > 40) break; } else quiet = 0;
   }
   }
-  return { G, W, pl, geo, X, Z, THREE, CONFIG, net, frames, ms: Date.now() - t0, cells: jobs.length, Player, addCell, jobs };
+  // (the game lets a walker through a house of the map where a real model stands in its place or is opened over it: _refreshCell in
+  //  js/plateau.js. It does that only for cells that are drawn; here nothing is drawn, so the same is done by hand.)
+  let pass = 0;
+  if (o.plateau !== false && pl._shown.length) for (const c of W.cells.values()) for (const b of c.buildings) { b.pass = pl._covers(b) >= 2; if (b.pass) pass++; }
+  return { G, W, pl, geo, X, Z, THREE, CONFIG, net, frames, ms: Date.now() - t0, cells: jobs.length, Player, addCell, jobs, pass };
 }
 /**
  * All triangles of the real models on screen (and of the tiles' liners and roof parts), in world coordinates, on a grid:

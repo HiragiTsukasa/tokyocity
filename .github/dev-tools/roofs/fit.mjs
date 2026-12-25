@@ -40,7 +40,8 @@ export function fitPlace(P, B, ix) {
       if (dT + 0.8 < 0) inGauge++;   // (nearer to a track centre than half the width of the track's band: inside the structure gauge, 1.9 m on a 3.8 m band)
       let c = 99; for (const rd of roads) { const p = rd.pts; for (let j = 0; j + 3 < p.length; j += 2) { const d = seg(x, z, p[j], p[j + 1], p[j + 2], p[j + 3]) - rd.width / 2; if (d < c) c = d; } } if (c < -0.05) onWay++;   // (on a carriageway: rd.width is the carriageway without the pavements)
       if (!W.isBlocked(x, z, 0.3)) pass++;
-      if (W.isBlocked(x + R.ux * 1.2, z + R.uz * 1.2, 0.3) && W.isBlocked(x - R.ux * 1.2, z - R.uz * 1.2, 0.3)) shut++; }
+      // (walled in: no place for a walker 1.2 m before or behind it along the row, nor 0.8 m to either side: the post stands inside something)
+      if (W.isBlocked(x + R.ux * 1.2, z + R.uz * 1.2, 0.3) && W.isBlocked(x - R.ux * 1.2, z - R.uz * 1.2, 0.3) && W.isBlocked(x - R.uz * 0.8, z + R.ux * 0.8, 0.3) && W.isBlocked(x + R.uz * 0.8, z - R.ux * 0.8, 0.3)) shut++; }
     if (C.plan) continue;
     const o = i * 12, b = t.bld;
     for (let z = b[o + 1]; z < b[o + 3]; z += 1.5) for (let x = b[o]; x < b[o + 2]; x += 1.5) { const g = W.groundY(x, z); if (!(g === g)) continue; const up = ix.hits([x, g + 0.3, z], [x, g + 40, z]); if (!up || up.t !== t || up.i !== i) continue;

@@ -73,3 +73,35 @@ Scratch: /tmp/claude-0/s/543019230490/scratchpad/roofs/{out,shots,dl,tmp}.
 2. fit in the browser: lite=0/1, q low/mid/high, boots at six places (tv/tools/a3.sh with ROOT = this checkout)
 3. costs at five stations (cost.mjs alone on a quiet machine + browser triangles and draw calls)
 4. notes .github/dev-notes/roofs.md, README paragraph, merge origin/main if it moved
+
+## 15:10 UTC
+
+Done since 14:30 (commits 4bbbcf5 and the one that carries this entry):
+- `_raise`: nothing of a roof on posts stays lower than rails + 4.6 m (trains touched low roofs: 東京 655 samples, 鶯谷 289 before).
+- `roofPlan`: keep-out margins exact for the raster (0.71 × cell), streets keep-out for all modes, ways around the model as far
+  as a post may stand (`around()` in `_survey`), unknown ground forbids posts, fallback tiers (gantry posts between tracks
+  outside the structure gauge, portal up to 9 m, last resort between the two tracks farthest apart, never on a street),
+  posts keep out of other buildings (`block`), arcade posts stand in front of a building that reaches under the roof.
+- `_survey`: track-bed cells sampled evenly over the model (small models had none by a sampling fault: no clearance floor);
+  hut rule (`roofKind` → 0: lower than 4.0 m over the rails, shorter than 11 m, no track bed of the map under it: stays a building).
+- Tools: `rig.mjs` sets `pass` on the houses of the map as `_refreshCell` does (nothing is drawn in the rig); `fit.mjs` counts
+  posts inside the structure gauge, on a carriageway and walled in; `cost.mjs` measures CPU time.
+- Notes `.github/dev-notes/roofs.md` and the README paragraph are written (numbers still to be filled in / checked).
+- Browser results so far (code of 14:45): six mobile mid boots (久我山, 中野, 大森, 八王子, 浅草, 東京) 0 errors, 0 warnings.
+  `late.js` at 中野 ran while the code was being changed: to be repeated.
+- The audit list `/tmp/claude-0/s/543019230490/scratchpad/audit/air/plates.json` is complete: 438 places; 49 of my 56 are in it.
+
+Found, being worked on now: real buildings higher than 32 m over ground-level tracks stay closed (恵比寿 70 m and 53 m, 立川 47 m,
+大井町 39 m, 大森 40 m): trains run through them. The audit counts 34 places, 4,126 m². They are "other buildings over a
+railway" of the task: to be opened as storeys (cut over the railway zone, floor at 5.8 m) when a track bed of the map passes
+under at least 60 m² of the model itself.
+
+Remaining after that:
+1. Detector AFTER on the final code: `rm roofs/out/det_after3.ndjson; roofs/tmp/run_det2.sh <checkout> roofs/out/after_places.json roofs/out/det_after3.ndjson`
+   (56 places, 25 min), then `python3 -I roofs/tmp/dtab.py after_places.json det_before.ndjson,det_before2.ndjson det_after3.ndjson`
+   and `python3 -I .github/dev-tools/roofs/score.py sample.json det_after3.ndjson` (rule score); the top of the audit list as "after only".
+2. Pictures: before pictures are being taken (`roofs/shots/before`, task of 15:05); after pictures must be taken again on the final
+   code (`roofs/tmp/run_pics20.sh <checkout> roofs/shots/after2 1`); sheets with `sheet.py`, looked at.
+3. Boots on phone and desktop at six places, `late.js` at 中野 and 久我山, a walk in the browser under ten roofs, the ride (rig).
+4. Costs: `roofs/tmp/run_cost.sh roofs/out/cost.ndjson` (done once on the code of 14:47; repeat one round at the end).
+5. Numbers into the notes, fetch/merge of origin/main, report.
