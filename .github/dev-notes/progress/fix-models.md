@@ -17,7 +17,7 @@ Files: `js/plateau.js`, `js/plateauworker.js`, `js/camera.js`, `estimateHeight` 
 | 3 | invented towers in the palace and 赤坂御用地 | major | fixed |
 | 4 | solid walls beside openings do not block | major | fixed |
 | 5 | camera leaps up to 7 m at abutments | major | fixed |
-| 6 | real buildings examined again and again | minor (half of a major) | in work (new code examines only when more map has come in) |
+| 6 | real buildings examined again and again | minor (half of a major) | fixed |
 | 7 | one ramming of 17 goes 0.75 m through a wall | minor | fixed |
 | 8 | bus stop sign hides the avatar on arrival at 奥多摩湖 | minor | fixed |
 
@@ -74,8 +74,8 @@ and no table of heights was written: these buildings stay guesses, but low ones.
 - not touched (roadmap 6): the facades of these guessed buildings are still those of the city (galleries of flats at 伏見櫓).
 
 Checks of 1, 2, 4, 5 in the browser with the reviewer's own programs (copies in `fm/tools/rw/`, `openNear` → `openAt`):
-- his walks at 宮下公園, 神宮通り, 明治通り, ヒカリエ and 有楽町 (`s_steps.js`, 56 steps with the real keyboard): walls crossed 26 → 0, player
-  hidden behind a wall → 0.
+- his walks at 宮下公園, 神宮通り, 明治通り, ヒカリエ and 有楽町 (`s_steps.js`, 56 steps with the real keyboard): steps through a
+  drawn wall 26 → 0, steps with the player hidden 8 → 0 (his logs `rw/out/{miya,shibu,hika,yura}.log`, mine `fm/out/n_*.log`; sheet `fm/shots/walks_after.jpg`).
 - `s_scan.js` 宮下公園, back to a ground wall: lifted by more than 1.5 m 37 of 47 → 10 of 45 (all with a boom of 2.5–4.3 m, at steps lower
   than 2.2 m), median height over the eyes 2.84 → 0.48 m; hidden by something drawn 10 → 3 (`s_occl.js`; the three stand below a railway wall
   1.9 m high that carries a parapet: the camera looks over the ground, not over the parapet). Part B of that program asks where the old
@@ -95,5 +95,31 @@ the wall, on purpose (`collide` → `_escape`). That is unchanged.
 
 ### 8 — arrival behind a stop sign (`js/ui.js` `placePlayerNear`, `js/props.js` `standing`)
 The props of the arrival cell were often made only after the view had been chosen. `Props.standing(x, z, r)` makes those of the cells at the
-spot at once (the screen is dark then; 0–105 ms here) and returns what stands there; a direction with a post, sign or tree between camera
+spot at once (the screen is dark then; 0 ms at most places, up to 0.29 s on the loaded test machine) and returns what stands there; a direction with a post, sign or tree between camera
 and player loses against any free one.
+`fm/tools/rw/s_arr.js`, 24 arrivals (list and stations): player covered by a prop 1 (奥多摩湖, 12 of 12 rays) → 0; no other arrival got worse.
+
+### 6 — examining the buildings while the map comes in (`js/plateau.js` `_refreshWalls`, `_standing`; `js/cutout.js`)
+A building is looked at only when more of the map under it has come in, in slices of the frame's budget, and the work on one building is
+smaller: the outline of a way walks over the cells of that way only, a footprint is filled along its edges. Both give the same result to the
+last bit (`fm/tools/same8.mjs`, `same9.mjs`: 400 windows, 6,000 polygons, 0 different).
+東京駅, start in the browser (iphone, mid), old → new, run in turn:
+- thread time from a trace, two runs each (`fm/tools/thr.js`; not disturbed by the other programs of the machine): `_refreshWalls` 721 / 630 →
+  552 / 497 ms, longest single call 164 / 121 → 37 / 28 ms; `_survey` 1,473 / 1,558 calls → 786 / 766; js/plateau.js as a whole (`update`) without
+  `_applyStep` 976 / 876 → 798 / 721 ms. (`_applyStep` itself went from 659 / 609 to 73 / 72 ms, but that is no saving: the shared facade textures, 0.55–0.6 s, used to be
+  made with the first real building; now that the ground is downloaded first they are made with the first map cell.)
+- the reviewer's `survey.js` (wall clock, loaded machine): examinations without a decision 950 (1,856 ms) → 566 (302 ms); 渋谷 1,160 (132 ms) → 773 (32 ms),
+  `_refreshWalls` there 1,894 → 1,243 ms.
+- the reviewer's `prof.js` (wall clock, two runs each on a machine with a load of 20): js/plateau.js + js/cutout.js 1,776 / 1,674 → 1,526 / 1,945 ms of
+  11.7 / 12.8 → 12.7 / 15.2 s script; the second run stood under more load as a whole. Before the terrain stage it was about 0.47 s: what is left is the one
+  honest look at some twelve station models of 100 × 400 m (15–50 ms each) and the seats on the ground.
+
+### Outside my files
+`js/world.js` (`wallDist`; the unused `_open` hook and the third argument of `setSolid` are gone), `js/player.js` (`_hop`), `js/props.js` (`standing`),
+`README.md` (the sentence on opened real buildings).
+
+### For the others
+- 宮下公園 (−5943.18, 2131.35): between the abutment of the street bridge and the railway embankment the ground is a steep wedge (14.9–20.2 m) with a
+  view under the deck (`fm/shots/hole_a.png`, `hole_b.png`); not reachable on foot. (streets / tracks)
+- Drawn parapets and piers of retaining walls can stand between camera and player (the camera follows the ground only): (−5973.18, 2368.35),
+  (−5972.18, 2342.85) yaw 5.01, (−5949.18, 2043.85). 6 of 608 ordinary spots there, as before.
