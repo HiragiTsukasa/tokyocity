@@ -1213,9 +1213,8 @@ export class World {
     }
     const rails = this._railsBy(cell, TRACK_FLAT + TRACK_BLEND);
     if (!ways.length && !rails.length) return null;
-    // the elevation along a street; before a bridge the line on which it comes (js/water.js: abut)
-    const along = !ends.length ? demY : (x, z) => {
-      let y = demY(x, z);
+    // before a bridge a street stays on the line on which it comes (js/water.js: abut)
+    const rise = !ends.length ? null : (x, z, y) => {
       for (const q of ends) {
         if (Math.abs(x - q.x) > 14 || Math.abs(z - q.z) > 14) continue;
         for (let i = 0, s = 0; i + 3 < q.p.length; i += 2) {
@@ -1227,7 +1226,7 @@ export class World {
       }
       return y;
     };
-    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY: along, ways, around, mouths, over }) : null;
+    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY, rise, ways, around, mouths, over }) : null;
     return {
       divide: S ? (maps) => S.divide(maps) : null,
       adjust: function* (lat) {

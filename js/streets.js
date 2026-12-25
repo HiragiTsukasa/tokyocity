@@ -66,7 +66,7 @@ function scratch(n) {
 export class Streets {
   /**
    * o.win, o.gx, o.gy, o.P: elevation window, cell, pixels along its side; o.rect(gx, gy): world rectangle of a cell;
-   * o.demY(x, z): elevation; o.ways: the ways on the ground that come within REACH of the cell or of the first block
+   * o.demY(x, z): elevation; o.rise(x, z, y): the same on the last metres before a bridge, or null; o.ways: the ways on the ground that come within REACH of the cell or of the first block
    * beyond its border; o.around: all ways on the ground in the nine cells; o.mouths: tunnels of roads there; o.over: bridges.
    */
   constructor(o) {
@@ -100,11 +100,14 @@ export class Streets {
   // … and the elevation there (beyond its ends straight on, but not onto a bridge)
   _centre(W, s) {
     if (s < 0 && (W.cap & 1)) s = 0; else if (s > W.len && (W.cap & 2)) s = W.len;
-    const { x, z, tx, tz } = this._place(W, s), y = this.demY(x, z);
-    if (W.hw < 3.2) return y;
-    // (the edge of a cutting or an embankment that the map has drawn into the carriageway is on one side of it only)
-    const e = W.hw * SIDE, a = this.demY(x + tz * e, z - tx * e), b = this.demY(x - tz * e, z + tx * e);
-    return Math.max(Math.min(a, b), Math.min(y, Math.max(a, b)));
+    const { x, z, tx, tz } = this._place(W, s);
+    let y = this.demY(x, z);
+    if (W.hw >= 3.2) {
+      // (the edge of a cutting or an embankment that the map has drawn into the carriageway is on one side of it only)
+      const e = W.hw * SIDE, a = this.demY(x + tz * e, z - tx * e), b = this.demY(x - tz * e, z + tx * e);
+      y = Math.max(Math.min(a, b), Math.min(y, Math.max(a, b)));
+    }
+    return this.rise ? this.rise(x, z, y) : y;
   }
   // The stretches of a way below bridges: [from, to, height there, height here, …]
   _under(W) {
