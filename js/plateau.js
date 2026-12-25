@@ -1455,8 +1455,9 @@ export class Plateau {
   }
   // The meshes of a tile have been replaced: what was opened below in the old ones is opened in the new ones.
   _openAgain(t) {
-    const d = t.hm.data;
-    for (let q = 0; q < d.length; q++) if (t.open[q]) { t.open[q] = (t.open[q] & 127) | (d[q] >> 15 << 7); d[q] &= 32767; }
+    const d = t.hm.data, O = t.open;                     // (the cells of what is opened: O is 0 everywhere else)
+    for (const C of t.cut.values()) for (const q of C.cells) O[q] = (O[q] & 127) | (d[q] >> 15 << 7);
+    for (const C of t.cut.values()) for (const q of C.cells) d[q] &= 32767;
     for (const [i, C] of t.cut) { C.res = null; C.lifts = null; this._levels(t, i, C); if (C.plan) this._cut(t, i, C); else this._raise(t, i, C); }
     this._compile(t); this._line(t);
     this._wallDirty.add(t);
