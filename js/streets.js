@@ -30,6 +30,7 @@
 
 import { PXMIN, FINE, NODE_WINDOW, nodeBetween, diagonal } from './lattice.js?v=5';
 import { due } from './step.js?v=5';
+import { profileY } from './levels.js?v=5';
 
 const RIM = 2;                // the ground goes on at the level of a street this far beyond its edge at most (m): the side of the smallest block
 const EVEN = 5.5, BLEND = 8;  // … and further, over the next stretch less and less, where the data is nearly there:
@@ -58,6 +59,7 @@ const RING = 8 * FINE;        // the raster goes on this many units (half pixels
 // data decides, i.e. the level that lies nearer to it (CO), then the distance.
 const END = 0, ROAD = 1, LOW = 4, OPEN = 7;    // the end of a way at a bridge; the carriageway of a street (+1 its pavement, +2 the rim); the same of a ramp or a cutting; none of them
 
+const TAIL = 12;              // a way whose height is known goes over into the elevation data on this length where the knowledge ends (m)
 const CLOSE_UP = 2;           // (ND: 1 = this point is needed, 2 = the small block that begins here is looked at closely)
 
 // scratch for one cell (cells are built one after the other): a raster of half pixels
@@ -81,7 +83,7 @@ export class Streets {
     this.made = new Map();
     this.list = o.ways.map((rd) => this._way(rd));
     this.all = o.around.map((rd) => this._way(rd));
-    this.lows = this.all.filter((W) => W.rd.layer < 0 && W.rd.cls !== 'motorway');
+    this.lows = this.all.filter((W) => !W.pr && W.rd.layer < 0 && W.rd.cls !== 'motorway');
     this._dives();
   }
   _way(rd) {
@@ -90,7 +92,7 @@ export class Streets {
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
     const len = cum[n - 1], hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null };
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, e0: NaN, e1: NaN, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null };
     this.made.set(rd, W);
     return W;
   }
@@ -121,7 +123,7 @@ export class Streets {
   _under(W) {
     if (W.u) return W.u;
     const U = W.u = [], V = [], R = W.rd;
-    for (const v of this.over) if ((v.elev || v.layer > R.layer) && this._meet(R, v)) V.push(v, null);
+    for (const v of this.over) if ((v.layer > R.layer || (v.bridge && v.cls === 'motorway')) && this._meet(R, v)) V.push(v, null);
     // (a street comes to the mouth of a tunnel as it has come so far; behind the mouth is the ground above the tunnel)
     const mouth = (s, d) => {
       const s0 = s - d * MOUTH, y0 = (this._centre(W, s0) + this._centre(W, s0 - d * STEP)) / 2, y1 = (this._centre(W, s0 - d * 20) + this._centre(W, s0 - d * (20 + STEP))) / 2, k = Math.max(-0.1, Math.min(0.1, (y0 - y1) / 20));
@@ -220,10 +222,20 @@ export class Streets {
       if (gap < most) f(V, bs, gap, bo);
     }
   }
+  // The height of a way that is known (js/waysplit.js). Where the knowledge ends it goes over into the elevation data within TAIL metres.
+  _known(W, s) {
+    const P = W.pr, a = W.rd.s0 + s, L = P.s[P.s.length - 1];
+    let y = profileY(P, a);
+    if (P.open & 1 && a < TAIL) { if (W.e0 !== W.e0) W.e0 = this._tail(W, -W.rd.s0, P.y[0]); y += W.e0 * (1 - Math.max(0, a) / TAIL); }
+    if (P.open & 2 && L - a < TAIL) { if (W.e1 !== W.e1) W.e1 = this._tail(W, L - W.rd.s0, P.y[P.y.length - 1]); y += W.e1 * (1 - Math.max(0, L - a) / TAIL); }
+    return y;
+  }
+  _tail(W, s, y) { const d = this._centre(W, s) - y; return Math.abs(d) < 2 ? d : 0; }
   // the height of a way at its station i, and f: how much of it is that of a street beside it
   _station(W, i) {
     let y = W.y[i];
     if (y === y) return y;
+    if (W.pr) return W.y[i] = this._known(W, Math.min(i * DS, W.len));
     y = this._bare(W, i * DS);
     const s = Math.min(i * DS, W.len), up = this._fill(W, s, y);
     if (!(up > 0)) return W.y[i] = y;
@@ -247,6 +259,7 @@ export class Streets {
     const i = Math.min(W.m - 1, Math.round(s / DS)), c = W.c;
     let y = W.g[i];
     if (y === y) return y;
+    if (W.pr) return W.g[i] = this._known(W, Math.min(i * DS, W.len));
     y = 0;
     for (let q = i; q <= i + 8; q += 2) { let v = c[q]; if (v !== v) v = c[q] = this._open(W, (q - 4) * DS, true); y += v; }
     return W.g[i] = y / 5;
@@ -374,9 +387,10 @@ export class Streets {
             if (d > REACH || past > RIM) continue;
             const at = W.cum[s] + t * L, last = (W.cap & 1 && at < rim) || (W.cap & 2 && W.len - at < rim);
             let r = OPEN, c = 0;
+            // (the carriageway of a low street whose height is known is as good as that of any other: the data decides, see c)
             if (last && d <= 0) r = END;                             // (the ground reaches up to a bridge at its level, and a step below it:
             else if (past > 0) d = Math.max(d, 0) + past;            // that, and the approach built up to a bridge, go before the pavement of what passes below)
-            if (r === OPEN && d <= rim) r = (W.low || this._dive(W, at) < DIVE ? LOW : ROAD) + (past > 0 || this._raised(W, at) ? 0 : d > 0 ? 2 : Math.abs(cr) > W.hw ? 1 : 0);
+            if (r === OPEN && d <= rim) r = ((W.pr ? W.low && (d > 0 || Math.abs(cr) > W.hw) : W.low || this._dive(W, at) < DIVE) ? LOW : ROAD) + (past > 0 || this._raised(W, at) ? 0 : d > 0 ? 2 : Math.abs(cr) > W.hw ? 1 : 0);
             if (WI[k] >= 0 && r > RK[k]) continue;
             if (r > END && r < OPEN) c = Math.max(0, Math.abs(this.demY(X[i], z) - this.level(W, at)) - CLOSE);
             if (WI[k] >= 0 && r === RK[k]) {

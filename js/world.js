@@ -390,7 +390,7 @@ export class World {
     return out;
   }
 
-  // pushes a circle off the columns of viaducts it overlaps (cell.columns, see js/cellmesh.js buildDeck); returns the
+  // pushes a circle off the columns of viaducts it overlaps (cell.columns, see js/cellmesh.js buildColumns); returns the
   // corrected point or null (test = only report a hit). y: where its feet are; a column ends below its viaduct.
   _columnPush(x, z, r, y, test) {
     let hit = false, px = x, pz = z;
@@ -421,7 +421,7 @@ export class World {
     const cand = [];
     for (const cell of this.cells.values()) {
       for (const rd of cell.roads) {
-        if (rd.tunnel || rd.elev || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit' || rd.sub === 'platform') continue;
+        if (rd.tunnel || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit' || rd.sub === 'platform') continue;
         const p = rd.pts, n = p.length >> 1;
         let bd = Infinity, bx = 0, bz = 0, bux = 0, buz = 0;
         for (let i = 0; i < n - 1; i++) {
@@ -504,7 +504,7 @@ export class World {
     if (this._nDecks) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((g.gx + dx) * KEYM + g.gy + dy);
       if (cell) for (const d of cell.decks) {
-        if (d.rail || x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
+        if (d.rail || d.motor || x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
         if (d.ring) { if (pointInRing(d.ring, x, z)) H.push(plateY(d, x, z)); continue; }
         const h = deckAt(d.pts, d.ey, x, z, O);
         if (!(O.over > 0.02 && O.end) && O.e <= (O.d >= 0 ? d.l : d.r)) H.push(h);
@@ -1040,7 +1040,7 @@ export class World {
           if (O.e > (O.d >= 0 ? d.l : d.r)) continue;
         }
         if (y === undefined || h <= y + STEP_UP) {
-          if (d.rail && !rails) { if (y !== undefined && h > R.slab) R.slab = h; continue; }     // (nobody walks on the tracks of a bridge)
+          if ((d.rail || d.motor) && !rails) { if (y !== undefined && h > R.slab) R.slab = h; continue; }     // (nobody walks on the tracks of a bridge, or on an expressway)
           if (inset && !d.ring && O.e > (O.d >= 0 ? d.l : d.r) - inset) continue;
           if (h > R.top) { R.top = h; R.deck = d; }
           if (h > R.street && !d.ring && !d.path) R.street = h;
@@ -1083,7 +1083,7 @@ export class World {
   // on a street, its pavement or a path that lies on the ground there?
   _onWay(cell, x, z) {
     if (cell) for (const rd of cell.roads) {
-      if (rd.tunnel || rd.elev || rd.cls === 'rail' || rd.cls === 'transit') continue;
+      if (rd.tunnel || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit') continue;
       const p = rd.pts, r = rd.width / 2 + rd.sidewalk + 0.3;
       for (let i = 0; i + 3 < p.length; i += 2) {
         if (rd.on && rd.on[i >> 1]) continue;
@@ -1174,7 +1174,7 @@ export class World {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell) continue;
       for (const d of cell.decks) {
-        if (d.rail || x < d.x0 - reach || x > d.x1 + reach || z < d.z0 - reach || z > d.z1 + reach) continue;
+        if (d.rail || d.motor || x < d.x0 - reach || x > d.x1 + reach || z < d.z0 - reach || z > d.z1 + reach) continue;
         let tx, tz, h;
         if (d.ring) {
           h = plateY(d, x, z);

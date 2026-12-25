@@ -32,6 +32,14 @@ import { Streets, REACH } from './streets.js?v=5';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=5';
 import { setupSurfaces } from './surfaces.js?v=5';
 import { buildCellMeshes } from './cellmesh.js?v=5';
+// (the structures of the real city: ordinary scripts that put TWStruct and its readers on globalThis)
+import './structdata.js?v=5';
+import './structlevels.js?v=5';
+import './structshapes.js?v=5';
+import './walldata.js?v=5';
+import './stationdata.js?v=5';
+
+const STRUCT = new URL('../data/struct/', import.meta.url).href;      // their files
 
 const MAX_TILES = 8;
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
@@ -52,7 +60,6 @@ const lineLen = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l 
 const THROUGH = 100;                         // a tunnel of a street that may turn out to be none is no longer than this (m; see _through)
 const DECK_T = 1, DECK_T_RAIL = 1.2, DECK_T_PATH = 0.5, DECK_T_MIN = 0.25;   // thickness of a bridge deck (m)
 const NONE = [];
-const DECK_RING = [1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866];
 const GREEN_KIND = ['park', 'wood', 'grass', 'grass', 'grass'];
 const GREEN_TONE = ['park', 'wood', 'grass', 'farm', 'sand'];
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -117,6 +124,8 @@ export class CellBuilder {
     this._redo = new Map();            // cell key → when better elevation data for a built cell was last reported
     this._areaKey = '';                // what the terrain was last asked for
     this._baseSerial = 0;              // counts the arrivals of coarse stand-in data (see _startRebuild)
+    // what is known about the structures of a map tile that has come in: this.struct.tile(tx, ty), near(x, z, r), deckAt(x, z, y) (js/structdata.js)
+    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=5', marks: 12 }) : null;
     // water and decks
     this.hydro = new Hydro(this);
     this.tracks = new Tracks(this);
@@ -329,7 +338,7 @@ export class CellBuilder {
       if (!cell.lat) cell.lat = flatLattice(this._cellRect(cell.gx, cell.gy));
       try { this._collision(cell); } catch (e) { console.error('[world] cell collision failed', e); cell._col = null; }
     }
-    cell.demY = cell.deckY = cell.beyond = cell.waysBy = cell.tw = null;      // (they answer from the scratch window of this build)
+    cell.demY = cell.beyond = cell.waysBy = cell.tw = null;      // (they answer from the scratch window of this build)
     const old = this.cells.get(key), s = this._stand(cell);
     this._redo.delete(key); this._unsettled.delete(key);
     if (old) this.terrainStats.rebuilds++;
@@ -554,10 +563,10 @@ export class CellBuilder {
         if (tw) { const had = tw.open; tw.open = false; ends.push(...tw.abutments(cell.x0 - far, cell.z0 - far, cell.x1 + far, cell.z1 + far)); if (tw.open) cell.settled = false; tw.open = had; }
       }
       const all = this._split(tile, this._records(tile, gx, gy)), R = all.ground;
-      for (const rd of all.roads) if (!rd.tunnel && rd.cls !== 'path' && (rd.elev || rd.bridge || rd.layer > 0)) over.push(rd);
+      for (const rd of all.roads) if (!rd.tunnel && rd.cls !== 'path' && (rd.bridge || rd.layer > 0)) over.push(rd);
       for (let i = 0; i < R.length; i++) {
         const rd = R[i];
-        if (rd.elev || rd.cls === 'path' || !(rd.width >= 2.5) || isTrack(rd)) continue;
+        if (rd.cls === 'path' || !(rd.width >= 2.5) || isTrack(rd)) continue;
         if (rd.tunnel) { if (rd.cls !== 'rail' && rd.cls !== 'transit') mouths.push(rd); continue; }
         around.push(rd);
         const m = rd.width / 2 + rd.sidewalk + REACH + 64;           // (64: a block of the neighbour, js/streets.js: RING)
@@ -760,21 +769,9 @@ export class CellBuilder {
       cell.terrainQuality = 0; cell.demScore = Infinity;
       cell.demY = (x, z) => lat.heightAt(x, z);
     }
-    cell.deckY = (x, z, rel) => this._deckY(cell, x, z, rel);
     cell.beyond = (ring, out) => this._beyond(cell, ring, out);
     cell.waysBy = () => this._waysBy(cell);
     ts.latticeMs += now() - t0; ts.lattices++;
-    yield;
-    const roads = cell.roads;
-    let pts = 0;
-    for (let i = 0; i < roads.length; i++) {
-      const rd = roads[i], rel = rd.elev;
-      if (!rel) continue;
-      const p = rd.pts, n = Math.min(rel.length, p.length >> 1), abs = new Float32Array(n);
-      for (let k = 0; k < n; k++) abs[k] = this._deckY(cell, p[k * 2], p[k * 2 + 1], rel[k]);
-      rd.elevRel = rel; rd.elev = abs;
-      if ((pts += n) > 60) { pts = 0; yield; }
-    }
   }
   // the open water of a cell: outlines, levels, shores, what the ground opens for (js/water.js)
   * _openWater(cell, tile) {
@@ -837,7 +834,7 @@ export class CellBuilder {
           for (let q = 0; q < cell.water.length; q++) if (pointInRing(cell.water[q], x, z)) { th = Math.min(th, Math.min(p.ey[i], p.ey[i + 1]) - tw.level(cell.waterBody[q], x, z) - 0.3); break; }
         }
         p.th = Math.max(DECK_T_MIN, th);
-        const dk = bounds({ pts: p.pts, ey: p.ey, l: out, r: rd.swSide === 1 ? hw : out, th: p.th, rail, path, rd: p }, p.pts), m = out + 0.1;
+        const dk = bounds({ pts: p.pts, ey: p.ey, l: out, r: rd.swSide === 1 ? hw : out, th: p.th, rail, path, motor: rd.cls === 'motorway', rd: p }, p.pts), m = out + 0.1;
         dk.x0 -= m; dk.z0 -= m; dk.x1 += m; dk.z1 += m;
         cell.decks.push(dk);
       }
@@ -852,6 +849,9 @@ export class CellBuilder {
         k += c - 1;
       }
       rd.pts = pts; rd.ey = ey; rd.on = on;
+      // (all of it so high that things stand below it: js/props.js)
+      rd.high = true;
+      for (let i = 0; i < m && rd.high; i++) if (!(ey[i] - lat.heightAt(pts[i * 2], pts[i * 2 + 1]) > 4.5)) rd.high = false;
       if ((++n & 3) === 0) yield;
     }
     for (const wk of cell.walks) {
@@ -900,14 +900,14 @@ export class CellBuilder {
       if (!t || t.state !== 'ready') continue;
       const R = this._split(t, this._records(t, gx, gy));
       recs.push(R);
-      for (const r of R.ground) if (!r.tunnel && !r.elev && !(r.cls === 'rail' || r.cls === 'transit') && near(r, r.width / 2 + r.sidewalk)) ways.push({ pts: r.pts, half: r.width / 2 + r.sidewalk, road: r.cls !== 'path' ? r.width / 2 : 0, x: r.cls !== 'path' ? 2 : r.sub === 'steps' || r.sub === 'platform' || r.sub === 'corridor' ? 0 : 1, cap: r.cap | 0 });
+      for (const r of R.ground) if (!r.tunnel && !(r.cls === 'rail' || r.cls === 'transit') && near(r, r.width / 2 + r.sidewalk)) ways.push({ pts: r.pts, half: r.width / 2 + r.sidewalk, road: r.cls !== 'path' ? r.width / 2 : 0, x: r.cls !== 'path' ? 2 : r.sub === 'steps' || r.sub === 'platform' || r.sub === 'corridor' ? 0 : 1, cap: r.cap | 0 });
     }
     // (a platform above a street that passes below its tracks is no ground: it would stand across the street like a wall)
     let St = null;
     const above = (ring) => {
       const b = bounds({}, ring);
       for (const R of recs) for (const r of R.ground) {
-        if (r.tunnel || r.elev || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
+        if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
         for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], n = Math.ceil(Math.sqrt(ex * ex + ez * ez) / 2);
           for (let k = 0; k <= n; k++) {
@@ -1020,7 +1020,7 @@ export class CellBuilder {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, key = Math.floor(gx / K) * KEYM + Math.floor(gy / K), tile = this._tiles.get(key);
       if (!tile || tile.state !== 'ready') { this._missing(cell, key); continue; }
-      for (const rd of this._records(tile, gx, gy).roads) if (!rd.tunnel && !rd.elev) out.push(rd);
+      for (const rd of this._records(tile, gx, gy).roads) if (!rd.tunnel && !(rd.di >= 0 && rd.bridge && this.hydro.of(tile).known(rd.di))) out.push(rd);
     }
     return out;
   }
@@ -1063,20 +1063,6 @@ export class CellBuilder {
       }
     }
   }
-  // Height of a viaduct deck that the map data puts `rel` above the ground. Low down (ramps) it follows the ground it
-  // rises from; from 4 m up it stands that high above the ground averaged over a 64 m disc, so a viaduct crosses a
-  // hollow or a cutting level instead of dipping into it — but never closer than 2 m to the ground right under it.
-  // A function of the position alone (surface heights agree on cell borders), so the pieces of one viaduct meet.
-  _deckY(cell, x, z, rel) {
-    const s = cell.lat.heightAt(x, z);
-    if (!(rel > 0.05)) return s + rel;
-    const f = cell.demY;
-    let g = f(x, z);
-    for (let i = 0; i < 12; i += 2) g += f(x + DECK_RING[i] * 32, z + DECK_RING[i + 1] * 32) + f(x + DECK_RING[i] * 64, z + DECK_RING[i + 1] * 64);
-    g /= 13;
-    const y = s + rel + (rel >= 4 ? 1 : rel / 4) * (g - s), lo = s + (rel < 2 ? rel : 2);
-    return y > lo ? y : lo;
-  }
   // a neighbour's map tile the cell had to be built without (its road beds and its share of the ground layers)
   _missing(cell, tkey) {
     const m = cell.overMissing || (cell.overMissing = []);
@@ -1094,7 +1080,7 @@ export class CellBuilder {
       const o = { ctx: { ox: cell.ox, oz: cell.oz, junctionBoxes: R.junctionBoxes, areas: R.areas, green: R.green, roads: G }, src: R, roads: [], walks: [], patches: [], crossings: [], stops: [] };
       for (let i = 0; i < G.length; i++) {
         const rd = G[i];
-        if (rd.tunnel || rd.elev || (relief && isTrack(rd))) continue;      // (a track is a body of its own: its cell draws all of it)
+        if (rd.tunnel || (relief && isTrack(rd))) continue;      // (a track is a body of its own: its cell draws all of it)
         const m = rd.width / 2 + rd.sidewalk + 0.4;
         if (rd.x1 + m > x0 && rd.x0 - m < x1 && rd.z1 + m > z0 && rd.z0 - m < z1) o.roads.push(rd);
       }
@@ -1163,7 +1149,7 @@ export class CellBuilder {
       let best = 4, y = NaN;
       for (const r of R.roads) {
         const m = r.width / 2 + best;
-        if (r.tunnel || r.elev || r.cls === 'rail' || r.cls === 'transit' || r.cls === 'path' || x < r.x0 - m || x > r.x1 + m || z < r.z0 - m || z > r.z1 + m) continue;
+        if (r.tunnel || r.cls === 'rail' || r.cls === 'transit' || r.cls === 'path' || x < r.x0 - m || x > r.x1 + m || z < r.z0 - m || z > r.z1 + m) continue;
         deckAt(r.pts, NONE, x, z, O);
         const e = O.e - r.width / 2;
         if (e >= best) continue;
@@ -1205,7 +1191,7 @@ export class CellBuilder {
           const gx = cx + q % 3 - 1, gy = cy + ((q / 3) | 0) - 1, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
           if (!tile || tile.state !== 'ready') { final = false; continue; }
           for (const r of this._records(tile, gx, gy).roads) {
-            if (r.elev || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || seen.has(r) || x < r.x0 - 1 || x > r.x1 + 1 || z < r.z0 - 1 || z > r.z1 + 1) continue;
+            if (r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || seen.has(r) || x < r.x0 - 1 || x > r.x1 + 1 || z < r.z0 - 1 || z > r.z1 + 1) continue;
             const p = r.pts, e = p.length - 2, a = Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.6;
             if (!a && !(Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.6)) continue;
             if (r.tun) next = [r, a]; else if (!r.tunnel) last = true;
@@ -1260,10 +1246,10 @@ export class CellBuilder {
       R.roads.push(bounds({
         cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
         bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: null, len: a[i + 9],
-        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, elev: a[i + 11] >= 0, di: a[i + 12], s0: a[i + 13],
+        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, di: a[i + 12], s0: a[i + 13], pr: this.hydro.profileOf(tile, a[i + 11]),
       }, sub(a[i], n)));
       const rd = R.roads[R.roads.length - 1];
-      if (rd.tunnel && !rd.elev && rd.layer >= -1 && !/^(path|rail|transit|motorway)$/.test(rd.cls)) { rd.tun = true; rd.through = false; rd.throughAt = -1; Object.defineProperty(rd, 'tunnel', { get: () => !this._through(rd) }); }
+      if (rd.tunnel && rd.layer >= -1 && !/^(path|rail|transit|motorway)$/.test(rd.cls)) { rd.tun = true; rd.through = false; rd.throughAt = -1; Object.defineProperty(rd, 'tunnel', { get: () => !this._through(rd) }); }
     }
     a = list(5); for (let i = 0; i < a.length; i += 3) R.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
     a = list(7); for (let i = 0; i < a.length; i += 6) { if (a[i + 3] < -1) ds.add(-2 - a[i + 3]); R.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] }); }
@@ -1315,7 +1301,7 @@ export class CellBuilder {
   }
   _ensureWorker() {
     if (this._mode !== 'none') return;
-    this._hello = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE };
+    this._hello = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE, structBase: STRUCT };
     const w = this.o.tiles;
     if (!w) { this._startHere(false); return; }
     w.onmessage = (e) => this._onTile(e.data);
@@ -1337,9 +1323,9 @@ export class CellBuilder {
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
       fetch(new URL('./tileworker.js?v=5', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=5'),
+      import('./mvt.js?v=5'), import('./waysplit.js?v=5').catch(() => null),
     ]).then(([src, mvt]) => {
-      fake.decodeMVT = mvt.decodeMVT;
+      fake.decodeMVT = mvt.decodeMVT; fake.TWStruct = globalThis.TWStruct; fake.TWWays = globalThis.TWWays;
       new Function('self', src)(fake);
       fake.onmessage({ data: init });
       this._worker = { postMessage: (m) => fake.onmessage({ data: m }) };
@@ -1354,7 +1340,7 @@ export class CellBuilder {
     }
   }
   _post(m) { this._worker.postMessage(m); }
-  _drop(tile) { this._post({ type: 'cancel', id: tile.req }); this._inflight = Math.max(0, this._inflight - 1); this._tiles.delete(tile.key); }
+  _drop(tile) { this._post({ type: 'cancel', id: tile.req, tx: tile.tx, ty: tile.ty }); this._inflight = Math.max(0, this._inflight - 1); this._tiles.delete(tile.key); }
   _load(tile) { tile.req = ++this._reqId; tile.since = now(); this._post({ type: 'load', id: tile.req, tx: tile.tx, ty: tile.ty }); }
   _onTile(m) {
     if (m && m.type === 'net') { this._netAt = now(); this.netBytes += m.bytes; }
@@ -1364,7 +1350,7 @@ export class CellBuilder {
     if (!tile || tile.state !== 'loading' || m.id !== tile.req) return; // answer to a request that was made again (main-thread fallback, retry)
     this._inflight = Math.max(0, this._inflight - 1);
     if (m.ok) {
-      tile.state = 'ready'; tile.data = m.data; tile.error = null; this.hydro.serial++;
+      tile.state = 'ready'; tile.data = m.data; tile.error = null; if (m.struct && this.struct) this.struct.take(m.struct); this.hydro.serial++;
       this.o.send({ type: 'places', key, list: m.data.places });
       // cells that were built without this tile's share of their ground layers get it now
       for (const c of this.cells.values()) if (c.overMissing && c.overMissing.indexOf(key) >= 0) { c.overRedo = true; this._redo.set(c.key, now()); }
@@ -1408,7 +1394,7 @@ export class CellBuilder {
       meshes: null, mask: null,
       // relief (see _surface): the height surface, the elevation data under it, how good that was (terrain QUALITY 0 … 3), and
       // what the mesher needs to seat viaducts and buildings
-      lat: null, dem: null, terrainQuality: 0, demScore: 0, baseSerial: -1, demY: null, deckY: null, beyond: null, waysBy: null, over: null, overMissing: null, overRedo: false,
+      lat: null, dem: null, terrainQuality: 0, demScore: 0, baseSerial: -1, demY: null, beyond: null, waysBy: null, over: null, overMissing: null, overRedo: false,
     };
     const sub = (o, n) => C.subarray(o, o + n * 2);
     let a = list(0), i = 0;
@@ -1424,8 +1410,8 @@ export class CellBuilder {
       cell.roads.push({
         cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
         bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: a[i + 8] ? S[a[i + 8]] : null, len: a[i + 9],
-        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, elev: yo >= 0 ? d.elevY.subarray(yo, yo + n) : null,
-        di: a[i + 12], s0: a[i + 13], parts: null, ey: null, on: null, line: null, deckLine: null,   // (parts, ey, on: see _decks; line: see _tracks; deckLine: js/cellmesh.js)
+        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, pr: this.hydro.profileOf(tile, yo),
+        di: a[i + 12], s0: a[i + 13], parts: null, ey: null, on: null, high: false, line: null,                // (parts, ey, on: see _decks; line: see _tracks)
       });
     }
     a = list(2); i = 0;

@@ -5,7 +5,7 @@
 // Heights. Nothing here has a height of its own. A car stands on its four wheels: every frame the road under each of them
 // is looked up, and height, pitch and roll follow from that. A walker stands on the floor of the place he is at. Each car
 // of a train is carried by its two bogies, which run on the rails as they are drawn (rd.line: js/world.js). On a bridge the
-// height comes from the bridge the way itself leads over (rd.ey, rd.deckLine), never from another one that passes above or
+// height comes from the bridge the way itself leads over (rd.ey), never from another one that passes above or
 // below. When a cell is built anew because better elevation data has come, all that moves in it goes on where it was, at the
 // new height (_moveOver).
 import * as THREE from '../lib/three.module.min.js';
@@ -19,8 +19,6 @@ const HEAD = 1.7;             // room that a walker needs under a bridge (m)
 const HASH = 2;                 // endpoint hash cell (m)
 const JOIN_R2 = 1.5 * 1.5;      // polylines whose vertices are this close are connected
 const REBASE = 200;             // re-centre the render group when the player moved this far
-const DECK_Y = 9.0;             // an elevated motorway without a height profile
-const Y_DECK = 0.01;            // the wheels on the carriageway of a viaduct (its lines lie 3 cm above it)
 const BRAKE = 7.0, ACCEL = 2.2; // m/s²
 const T_SEDAN = 0, T_KEI = 1, T_TAXI = 2, T_TRUCK = 3, T_BUS = 4, NTYPES = 5;
 const CAR_LEN = [4.5, 3.4, 4.5, 5.4, 10.6];
@@ -492,7 +490,7 @@ export class Traffic {
       const nd = nodes[i]; if (!nd || !nd.major) continue;
       let rad = 6; if (nd.arms) for (const a of nd.arms) rad = Math.max(rad, (a.width || 0) * 0.5 + (a.sidewalk || 0) + 2.5);
       for (const s of list) {
-        if (!(s.kind & K_VEH) || s.ey || s.y > 1) continue;
+        if (!(s.kind & K_VEH) || s.cls === 'motorway') continue;
         for (let v = 0; v < s.n; v++) {
           const dx = s.px[v] - nd.x, dz = s.pz[v] - nd.z;
           if (dx * dx + dz * dz < 2.25) { (s.stops || (s.stops = [])).push(s.cum[v], nd.x, nd.z, rad); break; }
@@ -547,10 +545,10 @@ export class Traffic {
   _mkSeg(road, cell) {
     if (!road || road.tunnel || !road.pts || road.pts.length < 4) return null;
     const cls = road.cls, sub = road.sub || '';
-    let kind = 0, pedW = 0, y = 0;
+    let kind = 0, pedW = 0;
     const width = +road.width || 4, sidewalk = +road.sidewalk || 0;
     if (cls === 'rail') { if (sub === 'subway' || sub === 'platform' || sub === 'funicular') return null; kind = K_RAIL; }      // (no train climbs the line of a cable car)
-    else if (cls === 'motorway') { kind = K_VEH; if (road.bridge) y = DECK_Y; }
+    else if (cls === 'motorway') kind = K_VEH;
     else if (cls === 'trunk' || cls === 'primary' || cls === 'secondary' || cls === 'tertiary') { kind = K_VEH | K_WALK; pedW = sidewalk > 0 ? 1 : 0.25; }
     else if (cls === 'minor') { kind = width >= 3 * WF ? K_VEH | K_WALK : K_WALK; pedW = 0.5; }   // a back street narrower than 3 m takes no cars
     else if (cls === 'service') { kind = K_WALK; pedW = 0.12; }
@@ -559,14 +557,12 @@ export class Traffic {
     // compact copy without duplicate / non-finite points
     const src = road.pts, m = src.length >> 1;
     let n = 0; const px = new Float64Array(m), pz = new Float64Array(m);
-    const el = (kind & K_VEH) && road.elev && road.elev.length >= m ? road.elev : null, ey = el ? new Float32Array(m) : null;
     const bridge = road.ey && road.on && road.ey.length >= m, by = bridge ? new Float32Array(m) : null, on = bridge ? new Uint8Array(m) : null;   // deck of a bridge: height per point, 1 for a piece on it
     for (let i = 0; i < m; i++) {
       const x = src[i * 2], z = src[i * 2 + 1];
       if (!(x === x && z === z) || !isFinite(x) || !isFinite(z)) continue;
       if (n && Math.abs(x - px[n - 1]) < 1e-3 && Math.abs(z - pz[n - 1]) < 1e-3) { if (on && road.on[i]) { on[n - 1] = 1; by[n - 1] = road.ey[i]; } continue; }
       if (on) { on[n] = road.on[i]; by[n] = road.ey[i]; }
-      if (ey) ey[n] = +el[i] || 0;
       px[n] = x; pz[n] = z; n++;
     }
     if (n < 2) return null;
@@ -576,16 +572,13 @@ export class Traffic {
       dx[i] = ex / l; dz[i] = ez / l; cum[i + 1] = cum[i] + l;
     }
     const len = cum[n - 1]; if (!(len > 0.05)) return null;
-    // the carriageway of a viaduct as it is drawn, the course of the wheels on a track
+    // the course of the wheels on a track
     let ds = null, dh = null;
-    if (el) {
-      const D = road.deckLine;
-      if (D && D.y.length > 1) { dh = D.y; ds = new Float64Array(dh.length); for (let i = 1; i < dh.length; i++) ds[i] = ds[i - 1] + Math.hypot(D.pts[i * 2] - D.pts[i * 2 - 2], D.pts[i * 2 + 1] - D.pts[i * 2 - 1]); } else { ds = cum; dh = ey.subarray(0, n); }
-    } else if (kind === K_RAIL && road.line) { const C = railCourse(road.line); ds = C.p; dh = C.h; }
+    if (kind === K_RAIL && road.line) { const C = railCourse(road.line); ds = C.p; dh = C.h; }
     const ow = road.oneway === -1 || road.oneway === '-1' ? -1 : (road.oneway ? 1 : 0);
     return {
-      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, y, ey, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false,
-      ds, dh, lay: el ? Y_DECK : cls === 'path' ? Y_PATH : ROAD_Y[cls] || 0.03,          // … and how high its surface lies on the ground or on a bridge
+      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false,
+      ds, dh, lay: cls === 'path' ? Y_PATH : ROAD_Y[cls] || 0.03,          // … and how high its surface lies on the ground or on a bridge
       endRev: -1, known: 0, blind: 0,           // is the way a dead end for cars (_deadEnd)
       swSide: sidewalk > 0 && (road.swSide | 0) === 1 ? 1 : 0,   // 1: divided-road half, sidewalk on the left of the polyline only
       major: cls !== 'minor' && (kind & K_VEH) !== 0, speed: VEH_SPEED[cls] || 5.6,
@@ -638,6 +631,7 @@ export class Traffic {
   _floor(seg, i, s, x, z, g, more) {
     const w = this.G.world, up = seg.on !== null && seg.on[i] === 1; this._roof = Infinity;
     if (!up && (!w._nDecks || !this._decked(seg))) return g;
+    if (seg.cls === 'motorway') return up ? this._deck(seg, i, s) : g;                  // (nothing but its own carriageway: walkers do not count it as a floor)
     const h = up ? this._deck(seg, i, s) : g, D = w._decksAt(x, z, up && more ? h + more : h, 0), t = D.top;
     this._roof = D.roof;
     if (t > h - 1) return t >= g || w._wetAt(x, z) ? t : g;
@@ -673,7 +667,7 @@ export class Traffic {
     const lv = cn ? this._levelAt(seg, e) : 0;
     for (let k = 0; k < cn; k++) {
       const b = this._candSeg[k], vi = this._candVi[k], up = Math.abs(this._levelAt(b, vi) - lv);
-      if (up > (mode === K_RAIL ? 4 : 1.2)) continue;                     // passes above or below, with no way across
+      if (up > (mode === K_RAIL ? 2 : 1.2)) continue;                     // passes above or below, with no way across
       for (let d = 1; d >= -1; d -= 2) {
         if (d > 0 ? (vi >= b.n - 1 || b.len - b.cum[vi] < 1.5) : (vi <= 0 || b.cum[vi] < 1.5)) continue;
         const q = d > 0 ? vi : vi - 1, dot = (b.dx[q] * tx + b.dz[q] * tz) * d;

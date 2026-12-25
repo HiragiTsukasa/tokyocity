@@ -345,10 +345,10 @@ export class UI {
           if (due()) yield;
           if (r.tunnel || r.cls === 'pier') continue;
           const pts = r.pts, isRail = r.cls === 'rail' || r.cls === 'transit', isPath = r.cls === 'path';
-          const vehicle = !isRail && !isPath && !r.elev;      // elevated expressway decks pass overhead
+          const vehicle = !isRail && !isPath && !(r.cls === 'motorway' && r.bridge);      // elevated expressway decks pass overhead
           // how this road offers standing room: off = distance from the centreline, pen = preference (m)
           let off = -1, pen = 0;
-          if (r.bridge || isRail || r.elev || r.cls === 'motorway') off = -1;
+          if (r.bridge || isRail || r.cls === 'motorway') off = -1;
           else if (isPath) { if (r.sub !== 'platform' && r.sub !== 'steps') { off = 0; pen = 10; } }
           else if (r.sidewalk > 0) off = r.width / 2 + r.sidewalk / 2;
           else if (SIDE[r.cls]) { off = r.width / 2 + 0.8; pen = 8; }
@@ -486,8 +486,8 @@ export class UI {
         for (const r of c.roads) {
           if (r.tunnel) continue;
           const isRail = r.cls === 'rail' || r.cls === 'transit';
-          const lane = !isRail && !r.elev && MAIN[r.cls];                 // elevated decks pass overhead
-          const way = !isRail && !r.elev && !r.bridge && r.cls !== 'motorway' && r.cls !== 'pier' && r.sub !== 'platform';
+          const lane = !isRail && !(r.cls === 'motorway' && r.bridge) && MAIN[r.cls];                 // elevated decks pass overhead
+          const way = !isRail && !r.bridge && r.cls !== 'motorway' && r.cls !== 'pier' && r.sub !== 'platform';
           const pts = r.pts;
           for (let i = 0; i + 3 < pts.length; i += 2) {
             const ax = pts[i], az = pts[i + 1], bx = pts[i + 2], bz = pts[i + 3];

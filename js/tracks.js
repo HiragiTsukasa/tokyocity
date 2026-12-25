@@ -22,7 +22,7 @@
 import { CONFIG } from './config.js?v=5';
 import { due, run } from './step.js?v=5';
 import { Streets } from './streets.js?v=5';
-import { isTrack } from './levels.js?v=5';
+import { isTrack, profileY } from './levels.js?v=5';
 
 const K = CONFIG.CELLS, KEYM = 1048576;
 const DS = 6;                 // spacing of the samples (m)
@@ -68,12 +68,13 @@ export class Tracks {
     const R = W._records(tile, gx, gy), h = W.hydro;
     let S = R.tracks;
     if (S !== undefined && (S === null || S.final || S.serial === h.serial)) return S;
-    const t0 = performance.now(), a = [], v = this._v, ends = [], next = [], prev = [], over = new Map(), beneath = new Map(), roads = R.roads;
+    const t0 = performance.now(), a = [], v = this._v, ends = [], next = [], prev = [], made = [], arc = [], over = new Map(), beneath = new Map(), roads = R.roads;
     let final = true, n = 0, st = null;
     const streets = () => st || (st = this._streets(gx, gy));
     for (const r of roads) {
       if (!isTrack(r)) continue;
       const p = r.pts, cable = r.sub === 'funicular' ? CABLE : 0, first = n, e = p.length - 2;
+      let run = r.s0;
       for (let i = 0; i < e; i += 2) {
         const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = Math.sqrt(dx * dx + dz * dz);
         if (l < 0.05) continue;
@@ -87,14 +88,16 @@ export class Tracks {
           if (low) beneath.set(n, { low: false, ls: -1 });
           a.push(x, z, tx, tz, sh / sw, Math.max(0.02, best) * (kind === BRIDGE ? 0.2 : kind === UNDER ? 0.03 : 1) * Math.min(1, l / m / DS), kind + cable, l / m);
           next.push(n + 1); prev.push(n > first ? n - 1 : -1); n++;
+          made.push(r.pr); arc.push(run + l * u);
           if (final && !h.finalAt(x, z)) final = false;
         }
+        run += l;
       }
       if (n > first) { next[n - 1] = -1; ends.push(first, p[0], p[1], n - 1, p[e], p[e + 1]); }
       if (n > first && !cable) this._crossed(roads, r, a, first, n, over, streets);
     }
     for (const l of over.values()) for (const c of l) if (!c.final) final = false;
-    S = n ? { n, gx, gy, a: Float64Array.from(a), runs: runs(a, n), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), y3: new Float64Array(n), s3: new Int32Array(n).fill(-1), over, beneath, far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
+    S = n ? { n, gx, gy, pr: made, arc, a: Float64Array.from(a), runs: runs(a, n), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), y3: new Float64Array(n), s3: new Int32Array(n).fill(-1), over, beneath, far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
     R.tracks = S;
     this.stats.cells++; this.stats.sampleMs += performance.now() - t0;
     return S;
@@ -110,8 +113,8 @@ export class Tracks {
         const rail = rd.cls === 'rail' || rd.cls === 'transit';
         if (rd.cls === 'path') continue;
         if (rd.tun && (rd.tunnel, rd.throughAt !== Infinity)) whole = false;
-        if (!rd.tunnel && (rd.elev || rd.bridge || rd.layer > 0)) over.push(rd);
-        if (rail || rd.elev || rd.bridge || !(rd.width >= 2.5)) continue;
+        if (!rd.tunnel && (rd.bridge || rd.layer > 0)) over.push(rd);
+        if (rail || rd.bridge || !(rd.width >= 2.5)) continue;
         (rd.tunnel ? mouths : around).push(rd);
       }
     }
@@ -125,7 +128,7 @@ export class Tracks {
   _crossed(roads, r, a, first, n, over, streets) {
     const p = r.pts, h = this.w.hydro;
     for (const w of roads) {
-      if (w.tunnel || w.elev || (w.bridge && !(r.bridge && w.layer < r.layer)) || w.cls === 'rail' || w.cls === 'transit' || w.sub === 'steps' || w.sub === 'platform' || w.sub === 'corridor' || w.sub === 'pier') continue;
+      if (w.tunnel || w.cls === 'motorway' || (w.bridge && !(r.bridge && w.layer < r.layer)) || w.cls === 'rail' || w.cls === 'transit' || w.sub === 'steps' || w.sub === 'platform' || w.sub === 'corridor' || w.sub === 'pier') continue;
       if (w.x1 < r.x0 || w.x0 > r.x1 || w.z1 < r.z0 || w.z0 > r.z1) continue;
       const q = w.pts, path = w.cls === 'path';
       for (let i = 0; i + 3 < p.length; i += 2) for (let k = 0; k + 3 < q.length; k += 2) {
@@ -204,7 +207,10 @@ export class Tracks {
   }
 
   // ------------------------------------------------------------------------------------------------ step 2
+  // (a track whose height is known has that: nothing is fitted, carried along or lifted)
+  _known(S, i) { return profileY(S.pr[i], S.arc[i]); }
   _y1(S, i) {
+    if (S.pr[i]) return this._known(S, i);
     const serial = this.w.hydro.serial;
     if (S.s1[i] === FIN) return S.y1[i];
     if (S.s1[i] === serial) { this.open = true; return S.y1[i]; }
@@ -297,7 +303,7 @@ export class Tracks {
     const was = this.open;
     this.open = false;
     let near = false;
-    this._walk(S, i, LONG, (U, k) => { near = U.a[k * F + 6] === GROUND; return near; });
+    this._walk(S, i, LONG, (U, k) => { near = U.a[k * F + 6] === GROUND || !!U.pr[k]; return near; });
     S.far[i] = near ? 0 : 1; S.sf[i] = this.open ? serial : FIN;
     this.open = this.open || was;
     return !near;
@@ -305,6 +311,7 @@ export class Tracks {
   // NaN: nothing within reach knows the height. src: the samples of the connected tracks within R3 [cell, sample, distance, …], if known
   _y2(S, i, src) {
     const serial = this.w.hydro.serial;
+    if (S.pr[i]) return this._known(S, i);
     if (S.s2[i] === FIN) return S.y2[i];
     if (S.s2[i] === serial) { this.open = true; return S.y2[i]; }
     const was = this.open;
@@ -313,11 +320,11 @@ export class Tracks {
     let y;
     if (cable) y = this._y1(S, i);
     else {
-      if (!src) { src = []; this._walk(S, i, R3, (T, j, d) => { if (T.a[j * F + 6] !== UNDER) src.push(T, j, d); return false; }); }
+      if (!src) { src = []; this._walk(S, i, R3, (T, j, d) => { if (T.a[j * F + 6] !== UNDER || T.pr[j]) src.push(T, j, d); return false; }); }
       let lo = Infinity, hi = -Infinity;
       for (let q = 0; q < src.length; q += 3) {
         const T = src[q], j = src[q + 1], d = src[q + 2];
-        if (T.a[j * F + 6] === BRIDGE && !this._far(T, j)) continue;
+        if (T.a[j * F + 6] === BRIDGE && !T.pr[j] && !this._far(T, j)) continue;
         const v = this._y1(T, j);
         if (v + STEEP * d < lo) lo = v + STEEP * d;
         if (v - STEEP * d > hi) hi = v - STEEP * d;
@@ -333,6 +340,7 @@ export class Tracks {
   // It keeps its own height at a level crossing and below the bridge of another way.
   _y3(S, i) {
     const serial = this.w.hydro.serial;
+    if (S.pr[i]) return this._known(S, i);
     if (S.s3[i] === FIN) return S.y3[i];
     if (S.s3[i] === serial) { this.open = true; return S.y3[i]; }
     const was = this.open, src = this._near(S, i);
@@ -410,7 +418,7 @@ export class Tracks {
   // _y3(S, i) in small steps: what it rests on first
   * _know(S, i) {
     const now = this.w.hydro.serial, st = S.s3[i], was = this.open;
-    if (st === FIN || st === now) return;
+    if (st === FIN || st === now || S.pr[i]) return;
     yield* this._know2(S, i);
     const src = this._near(S, i);
     for (let q = 0; q < src.length; q += 4) if (!src[q + 2] || !src[q + 2].br) yield* this._know2(src[q], src[q + 1]);
@@ -420,12 +428,12 @@ export class Tracks {
   // _y2(S, i) in small steps: the samples it rests on first
   * _know2(S, i) {
     const now = this.w.hydro.serial, st = S.s2[i], was = this.open, src = [];
-    if (st === FIN || st === now) return;
+    if (st === FIN || st === now || S.pr[i]) return;
     // (the walk comes to other cells: each has to have its connections first)
     for (let n = 0, miss = S; miss && n < 60; n++) {
       if (!this._isLinked(miss)) { yield* this._linked(miss, miss.gx, miss.gy); this.open = was; }
       miss = null; src.length = 0;
-      this._walk(S, i, R3, (T, j, d) => { if (!this._isLinked(T)) { miss = T; return true; } if (T.a[j * F + 6] !== UNDER) src.push(T, j, d); return false; });
+      this._walk(S, i, R3, (T, j, d) => { if (!this._isLinked(T)) { miss = T; return true; } if (T.a[j * F + 6] !== UNDER || T.pr[j]) src.push(T, j, d); return false; });
     }
     let same = this.w.hydro.serial === now;
     for (let q = 0; q < src.length; q += 3) {
@@ -503,6 +511,7 @@ export class Tracks {
     const t0 = performance.now(), near = this._around(x, z, R2 + 1, []), S0 = this._on(x, z, tx, tz, near), i0 = this._oi;
     this.stats.levels++;
     if (!S0) return NaN;
+    if (S0.pr[i0]) { const o = i0 * F, A = S0.a; return profileY(S0.pr[i0], S0.arc[i0] + (x - A[o]) * A[o + 2] + (z - A[o + 1]) * A[o + 3]); }
     const cable = S0.a[i0 * F + 6] >= CABLE, lim = cable ? 1 : STEEP, own = [];
     this._walk(S0, i0, R2 + 6, (S, i) => { own.push(S, i); return false; });
     // (the tracks beside it are picked out now: working out a height walks along the tracks, too, and marks them anew)
@@ -564,10 +573,12 @@ export class Tracks {
     const was = this.open, p = rd.pts, m = p.length >> 1, X = [], Y = [], T = [], S = [], D = rd.di >= 0 && tw ? tw.deck(rd.di) : null, B = [];
     // (a bridge: the points where its line bends, and where it leaves the ground)
     if (D) { B.push(...D.s); for (let q = 0; q < D.spans.length; q += 4) B.push(D.spans[q], D.spans[q + 1]); }
+    const pr = D ? null : rd.pr;                           // (its height is known)
+    if (pr) for (let q = 0; q < pr.s.length; q++) B.push(pr.s[q]);
     this.open = !!D && !D.final;
     let s = 0, px = 0, pz = 0, rx = Infinity, rz = 0;
-    const far = (x, z) => !D && !((x - rx) * (x - rx) + (z - rz) * (z - rz) < R2 * R2);
-    const put = (x, z, tx, tz) => { X.push(x, z); T.push(tx, tz); S.push(s); Y.push(D ? tw.constructor.yAt(D, rd.s0 + s) : this.level(x, z, tx, tz)); };
+    const far = (x, z) => !D && !pr && !((x - rx) * (x - rx) + (z - rz) * (z - rz) < R2 * R2);
+    const put = (x, z, tx, tz) => { X.push(x, z); T.push(tx, tz); S.push(s); Y.push(D ? tw.constructor.yAt(D, rd.s0 + s) : pr ? profileY(pr, rd.s0 + s) : this.level(x, z, tx, tz)); };
     for (let i = 0; i + 1 < m; i++) {
       const dx = p[i * 2 + 2] - p[i * 2], dz = p[i * 2 + 3] - p[i * 2 + 1], l = Math.sqrt(dx * dx + dz * dz);
       if (l < 1e-3) continue;
@@ -577,7 +588,7 @@ export class Tracks {
       else { const b = Math.sqrt((tx + px) ** 2 + (tz + pz) ** 2) || 1; T[T.length - 2] = (tx + px) / b; T[T.length - 1] = (tz + pz) / b; }     // (at a bend: half way between the two)
       const s0 = s, at = [];
       for (let q = 1; q <= k; q++) at.push(q / k);
-      if (D) { for (const v of B) { const f = (v - rd.s0 - s0) / l; if (f * l > 0.05 && (1 - f) * l > 0.05) at.push(f); } at.sort((a, b) => a - b); }
+      if (D || pr) { for (const v of B) { const f = (v - rd.s0 - s0) / l; if (f * l > 0.05 && (1 - f) * l > 0.05) at.push(f); } at.sort((a, b) => a - b); }
       for (const f of at) {
         if ((s0 + l * f - s < 0.05 && f < 1) || (f < 1 && (1 - f) * l < 0.05)) continue;
         const x = p[i * 2] + dx * f, z = p[i * 2 + 1] + dz * f, o = this.open;
@@ -655,7 +666,7 @@ function off(S, i, x, z, r) { const B = S.runs, o = i / RUN * 4; return B[o] > x
 // does a bridge of another way pass over the track r there?
 function under(roads, r, x, z, tx, tz) {
   for (const b of roads) {
-    if (!b.bridge || b.tunnel || b === r || b.elev || (r.bridge && !(b.layer > r.layer))) continue;
+    if (!b.bridge || b.tunnel || b === r || b.cls === 'motorway' || (r.bridge && !(b.layer > r.layer))) continue;
     const h = b.width / 2 + b.sidewalk, m = h + 4;
     if (x < b.x0 - m || x > b.x1 + m || z < b.z0 - m || z > b.z1 + m) continue;
     const p = b.pts;

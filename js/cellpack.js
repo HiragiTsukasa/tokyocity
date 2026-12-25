@@ -14,7 +14,7 @@ const KEEP = ['key', 'id', 'tx', 'ty', 'cx', 'cy', 'gx', 'gy', 'x0', 'z0', 'x1',
   'water', 'waterBody', 'levels', 'covered', 'shores', 'decks', 'tracks', 'beds',
   'lat', 'dem', 'terrainQuality', 'demScore', 'settled', 'overMissing', '_col', '_fbb', '_cbb', 'meshes', 'mask'];
 // What stays there of the records in them: only the builder reads it (ways cut into parts, whole shore lines, drawing data of the surface).
-const LOCAL = new Set(['parts', 'elevRel', 'carried', 'P', 'room', 'nrm', 'eb', 'ebn', 'free']);
+const LOCAL = new Set(['parts', 'pr', 'carried', 'P', 'room', 'nrm', 'eb', 'ebn', 'free']);
 
 /** The record of a cell for the main thread. Its mesh arrays are the builder's own: it is done with them. */
 export function packCell(cell) {

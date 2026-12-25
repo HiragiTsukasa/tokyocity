@@ -657,7 +657,7 @@ function buildBend(g, p, e, cell) {
   const n = p.pts.length >> 1, i = e ? n - 1 : 0, k = e ? n - 2 : 1, x = p.pts[i * 2], z = p.pts[i * 2 + 1], path = p.cls === 'path', up = !p.touch[e];
   let next = null, f = 1, vx = 0, vz = 0;
   for (const rd of cell.roads) for (const q of rd.parts || [rd]) {
-    if (q === p || !q.ey === up || q.tunnel || q.elev || q.skip || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
+    if (q === p || !q.ey === up || q.tunnel || q.skip || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
     const m = q.pts.length >> 1;
     for (let s = 1; s >= -1; s -= 2) {
       const a = s > 0 ? 0 : m - 1, b = s > 0 ? 1 : m - 2;
@@ -729,7 +729,6 @@ function buildRoad(g, ge, rd, cell) {
   if (n < 2) return;
   prep(rd.pts, n, ox, oz);
   const cls = rd.cls;
-  if (rd.elev) { if (ge) buildDeck(ge, rd, n, hw, cell); return; }
   if (cls === 'rail' || cls === 'transit') { layTrack(g, n, hw); return; }
   if (cls === 'path') {
     const sub = rd.sub;
@@ -1208,7 +1207,7 @@ function onPlate(cell, p, hw) {
 /**
  * The structure of one deck part p (its surface is drawn by buildRoad / buildWalk): slab with sides, underside and ends, and
  * along its open edges a parapet or a railing — none where another deck goes on beside it (a median, a footway). Here is
- * where the real structure of a bridge belongs once it is known: girders, arches, piers under p.pts at the heights p.ey.
+ * where the real structure of a bridge belongs: girders, arches, piers under p.pts at the heights p.ey (buildColumns: simple ones).
  */
 function buildSpan(g, p, cell) {
   const n = p.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = p.width / 2, ys = p.ey, th = p.th;
@@ -1241,9 +1240,10 @@ function buildSpan(g, p, cell) {
     face(hw, b, T, tl, tl, 0, 1, 0, w);
     face(a, -hw, T, tr, tr, 0, 1, 0, w);
   }
+  if (!path) { buildColumns(g, p, cell); prep(p.pts, n, ox, oz); }
   if (rail || p.sub === 'pier' || p.sub === 'platform') return;
   const h = strHash((p.name || '') + '|' + p.cls + '|' + (p.name ? '' : p.sub)), big = p.cls === 'motorway' || p.cls === 'trunk' || p.cls === 'primary' || p.cls === 'secondary';
-  const solid = !path && h % 100 < (big ? 55 : 30), rc = RAIL_COL[(h >>> 8) % RAIL_COL.length];
+  const solid = !path && (p.cls === 'motorway' || h % 100 < (big ? 55 : 30)), rc = RAIL_COL[(h >>> 8) % RAIL_COL.length];
   let arc = p.s0;
   for (let i = 0; i < n - 1; i++) {
     const L = CUM[i + 1] - CUM[i];
@@ -1345,61 +1345,13 @@ function place(g, cell, x, z, rail, build) {
   build(g);
   for (let k = v0; k < g.nv; k++) { const y = g.p[k * 3 + 1]; g.r[k] = layerRank(y); g.p[k * 3 + 1] = y + deckAt(D.pts, D.ey, g.p[k * 3] + cell.ox, g.p[k * 3 + 2] + cell.oz, null); }
 }
-// Elevated deck. rd.elev holds the absolute height of the road surface at every vertex and rd.elevRel its height above
-// the ground (js/cellbuilder.js makes both from the map data's relative profile and the terrain). Between two vertices the
-// deck is a straight girder: where the ground under a long piece rises or falls, the piece is cut so that the girder
-// keeps its clearance.
-let DP = new Float64Array(256), DY = new Float64Array(128);
-function deckLine(rd, n, cell) {
-  const p = rd.pts, ya = rd.elev, yr = rd.elevRel, f = cell.deckY;
-  let m = 0;
-  const put = (x, z, y) => {
-    if (m * 2 + 2 > DP.length) { const a = new Float64Array(DP.length * 2); a.set(DP); DP = a; const c = new Float64Array(DY.length * 2); c.set(DY); DY = c; }
-    DP[m * 2] = x; DP[m * 2 + 1] = z; DY[m++] = y;
-  };
-  const cut = (ax, az, ay, ar, bx, bz, by, br, depth) => {
-    const dx = bx - ax, dz = bz - az;
-    if (depth < 5 && dx * dx + dz * dz > 144) {
-      const mx = (ax + bx) / 2, mz = (az + bz) / 2, mr = (ar + br) / 2, my = f(mx, mz, mr);
-      if (Math.abs(my - (ay + by) / 2) > 0.3) { cut(ax, az, ay, ar, mx, mz, my, mr, depth + 1); put(mx, mz, my); cut(mx, mz, my, mr, bx, bz, by, br, depth + 1); }
-    }
-  };
-  put(p[0], p[1], ya[0]);
-  for (let i = 1; i < n; i++) {
-    if (f && yr) cut(p[i * 2 - 2], p[i * 2 - 1], ya[i - 1], yr[i - 1], p[i * 2], p[i * 2 + 1], ya[i], yr[i], 0);
-    put(p[i * 2], p[i * 2 + 1], ya[i]);
-  }
-  return m;
-}
-function buildDeck(g, rd, n0, hw, cell) {
-  const ox = cell.ox, oz = cell.oz, lat = cell.lat;
-  const n = deckLine(rd, n0, cell), ys = DY;
-  rd.deckLine = { pts: DP.slice(0, n * 2), y: DY.slice(0, n) };       // (the road surface as it is drawn, for what drives on it)
-  prep(DP, n, ox, oz);
-  const TH = 1.1, PW = 0.28, PH = 0.95, ow = hw + PW;
-  ribbon(g, n, -hw, hw, 0, C.deckRoad, ys, 0);
-  ribbonDown(g, n, -ow, ow, C.deckUnder, ys, -TH);
-  for (let s = -1; s <= 1; s += 2) {
-    wallStrip(g, n, s * ow, 0, 0, s, C.deckSide, ys, -TH, PH);        // outer face
-    wallStrip(g, n, s * hw, 0, 0, -s, C.deckSide, ys, 0, PH);          // inner parapet face
-    if (s > 0) ribbon(g, n, hw, ow, 0, C.deck, ys, PH); else ribbon(g, n, -ow, -hw, 0, C.deck, ys, PH);
-  }
-  paint(g, n, hw - 0.4, 0.15, 6, 0, 0, C.white, null, 0, 0, ys, 0.03);
-  paint(g, n, -(hw - 0.4), 0.15, 6, 0, 0, C.white, null, 0, 0, ys, 0.03);
-  if (rd.width >= 6.4 * WF) paint(g, n, 0, 0.14, 6, 9, 0, C.white, null, 0, 0, ys, 0.03);
+// The columns under one deck part p that lies high above the ground (simple ones; prep(p.pts) has been called).
+function buildColumns(g, p, cell) {
+  const ox = cell.ox, oz = cell.oz, lat = cell.lat, n = p.pts.length >> 1, hw = p.width / 2, ys = p.ey, TH = p.th;
+  let high = false;
+  for (let i = 0; i < n && !high; i++) high = ys[i] - TH - lat.heightAt(p.pts[i * 2], p.pts[i * 2 + 1]) > 2.2;
+  if (!high) return;
   const gy = (lx, lz) => lat.heightAt(lx + ox, lz + oz);
-  // end faces: closes the girder where the viaduct stops (hidden inside the next piece where it continues)
-  for (let e = 0; e < 2; e++) {
-    const i = e ? n - 1 : 0, k = e ? n - 2 : 0, y = ys[i];
-    if (y - TH - gy(LP[i * 2], LP[i * 2 + 1]) < 1.5) continue;
-    const dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.sqrt(dx * dx + dz * dz);
-    if (L < 1e-3) continue;
-    const f = e ? 1 : -1, ux = dx / L * f, uz = dz / L * f, lx = dz / L, lz = -dx / L, x = LP[i * 2], z = LP[i * 2 + 1], c = C.deckSide;
-    g.use(c);
-    const a = g.v(x - lx * ow, y - TH, z - lz * ow, ux, 0, uz, c[0], c[1], c[2]), b = g.v(x + lx * ow, y - TH, z + lz * ow, ux, 0, uz, c[0], c[1], c[2]);
-    const t1 = g.v(x + lx * ow, y + PH, z + lz * ow, ux, 0, uz, c[0], c[1], c[2]), t0 = g.v(x - lx * ow, y + PH, z - lz * ow, ux, 0, uz, c[0], c[1], c[2]);
-    if (e) { g.tri(a, b, t1); g.tri(a, t1, t0); } else { g.tri(b, a, t0); g.tri(b, t0, t1); }
-  }
   // piers every 28 m. A pier never stands in a carriageway or on a track: it is moved along the deck, and where the
   // viaduct follows a street it becomes a portal frame (or a cantilever) with its columns beside the lanes. Of a pavement
   // or path it leaves a strip to walk on where that can be had by moving it (WALK: the first width that some place
@@ -1416,8 +1368,8 @@ function buildDeck(g, rd, n0, hw, cell) {
   };
   const foot = (lx, lz) => Math.min(fy(lx, lz), fy(lx + 1, lz), fy(lx - 1, lz), fy(lx, lz + 1), fy(lx, lz - 1),
     fy(lx + 0.8, lz + 0.8), fy(lx - 0.8, lz + 0.8), fy(lx + 0.8, lz - 0.8), fy(lx - 0.8, lz - 0.8)) - 0.6;
-  const ALONG = [0, 5, -5, 9, -9], WALK = [1.5, 0.9, 0], ways = cell.waysBy ? cell.waysBy() : cell.roads.filter((r) => !r.tunnel && !r.elev);
-  let acc = 14 - ((Math.abs(rd.pts[0] + rd.pts[1]) % 28));
+  const ALONG = [0, 5, -5, 9, -9], WALK = [1.5, 0.9, 0], ways = cell.waysBy ? cell.waysBy() : cell.roads.filter((r) => !r.tunnel && !r.bridge), low = lowerDecks(cell, p);
+  let acc = 28 - ((p.s0 + 14) % 28);                         // (at the same places of the way in every cell)
   for (let i = 0; i < n - 1; i++) {
     const ax = LP[i * 2], az = LP[i * 2 + 1], dx = LP[i * 2 + 2] - ax, dz = LP[i * 2 + 3] - az, L = Math.sqrt(dx * dx + dz * dz);
     if (L < 1e-3) continue;
@@ -1428,7 +1380,7 @@ function buildDeck(g, rd, n0, hw, cell) {
       const y = ys[i] + (ys[i + 1] - ys[i]) * (acc / L) - TH;
       if (y - gy(ax + ux * acc, az + uz * acc) > 2.2) {
         const a = 0.8, w = Math.min(2.4, hw * 0.55), cap = Math.min(hw * 0.95, w + 2.2), reach = Math.min(hw * 0.9, 3);
-        const cx = ax + ux * acc + ox, cz = az + uz * acc + oz, S = waysUnder(ways, cx, cz, 34), B = buildingsUnder(cell, cx, cz, 34);
+        const cx = ax + ux * acc + ox, cz = az + uz * acc + oz, S = waysUnder(ways, cx, cz, 34).concat(waysUnder(low, cx, cz, 34)), B = buildingsUnder(cell, cx, cz, 34);
         for (let k = 0, done = false; k < WALK.length && !done; k++) {
           for (let q = 0; q < ALONG.length && !done; q++) {
             const px = ax + ux * (acc + ALONG[q]), pz = az + uz * (acc + ALONG[q]);
@@ -1459,6 +1411,17 @@ function buildDeck(g, rd, n0, hw, cell) {
     }
     acc -= L;
   }
+}
+// the decks of a cell that pass below the deck part p, as ways (waysUnder)
+function lowerDecks(cell, p) {
+  const out = [];
+  for (const d of cell.decks) {
+    if (d.ring || d.rd === p || d.path || d.x1 < p.x0 - 20 || d.x0 > p.x1 + 20 || d.z1 < p.z0 - 20 || d.z0 > p.z1 + 20) continue;
+    const m = d.ey.length >> 1, x = d.pts[m * 2], z = d.pts[m * 2 + 1];
+    const y = deckAt(p.pts, p.ey, x, z, null);
+    if (d.ey[m] < y - 3) out.push({ pts: d.pts, width: d.rd.width, sidewalk: d.rd.sidewalk, swSide: d.rd.swSide, cls: d.rd.cls, x0: d.x0, x1: d.x1, z0: d.z0, z1: d.z1 });
+  }
+  return out;
 }
 // column (beam = false: stands in the ground) or beam (closed underneath and on top) of a viaduct
 function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, beam) {
@@ -1618,7 +1581,6 @@ function stopLine(g, st, i, ox, oz) {
  *   cell.tileRect  world rect of the parent map tile
  *   cell.lat       the cell's height surface (js/lattice.js)
  *   cell.demY      (x, z) => elevation data at a world position (identical for every cell that asks)
- *   cell.deckY     (x, z, rel) => height of a viaduct deck that is `rel` above the ground (roads carry .elev / .elevRel)
  *   cell.over      flat-layer records of the neighbouring cells that reach into this one:
  *                  [{ ctx, src, roads, walks, patches, crossings, stops }] (see CellBuilder._overhang)
  *   cell.opening, cell.shores, cell.decks, cell.tw   open water, its banks, bridges (js/water.js, CellBuilder._openWater, _decks)

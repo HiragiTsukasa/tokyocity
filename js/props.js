@@ -406,6 +406,8 @@ function cleanName(raw) {
 }
 
 // ---------------------------------------------------------------- spatial queries
+// does a way lie on a deck all along, high enough that something stands below it? (then what stands on the ground minds its columns, not its course)
+const raised = (r) => r.bridge && (r.cls === 'motorway' || r.high === true);
 // Clearance table of one cell's roads: ground-level ways (rd) and elevated decks (elv).
 function roadTable(cell) {
   const rd = [], elv = [];
@@ -415,7 +417,7 @@ function roadTable(cell) {
     const hw = kind === 2 ? 2.2 : kind === 1 ? Math.min(1.3, (r.width || 3) / 2) : (r.width || 5) / 2;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < r.pts.length; i += 2) { const x = r.pts[i], z = r.pts[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
-    ((r.elev || (r.cls === 'motorway' && r.bridge)) ? elv : rd).push({ r, kind, hw, x0, z0, x1, z1 });
+    (raised(r) ? elv : rd).push({ r, kind, hw, x0, z0, x1, z1 });
   }
   return { rd, elv };
 }
@@ -1163,15 +1165,7 @@ export class Props {
     // is something h metres high free of what passes above its foot (at height y): a bridge, an elevated road?
     const headroom = (x, z, y, h) => {
       if (w0.roofY(x, z, y) < y + h) return false;
-      for (const e of Q.ELV) {
-        const lim = e.hw + 0.5, p = e.r.pts, ys = e.r.elev;
-        if (!ys || x < e.x0 - lim || x > e.x1 + lim || z < e.z0 - lim || z > e.z1 + lim) continue;
-        for (let i = 0; i + 3 < p.length; i += 2) {
-          const ax = p[i], az = p[i + 1], dx = p[i + 2] - ax, dz = p[i + 3] - az, l2 = dx * dx + dz * dz;
-          let t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-          if ((ax + dx * t - x) ** 2 + (az + dz * t - z) ** 2 < lim * lim && ys[i >> 1] + (ys[(i >> 1) + 1] - ys[i >> 1]) * t - 1.5 < y + h) return false;
-        }
-      }
+      for (let k = 0; k < 4; k++) if (w0.roofY(x + (k & 1 ? 0.6 : -0.6), z + (k & 2 ? 0.6 : -0.6), y) < y + h) return false;
       return true;
     };
     // first free kerbside spot for a post h metres high, searching outward from (bx,bz) along (ux,uz): offset in metres or -1.

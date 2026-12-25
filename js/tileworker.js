@@ -1,4 +1,4 @@
-/* Tokyo Walk — tile worker (classic Worker, no imports).
+/* Tokyo Walk — tile worker (classic Worker).
  * Fetches OpenFreeMap z14 vector tiles (OpenMapTiles schema, © OpenStreetMap contributors),
  * decodes them, converts to absolute in-game world metres (same math as js/geo.js; WORLD_SCALE is 1 = true scale,
  * a smaller value would compress positions × WORLD_SCALE and road widths / building heights × √WORLD_SCALE), clips to
@@ -9,12 +9,18 @@
  *
  * Messages in :  {type:'port'} with a MessagePort: everything else comes in and goes out through it (js/celllink.js connects
  *                this worker to the cell worker, which builds the cells from these tiles); without it: the worker itself
- *                {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE}
+ *                {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE, structBase (address of data/struct/)}
  *                {type:'load', id, tx, ty} | {type:'cancel', id}
- * Messages out:  {type:'tile', id, tx, ty, ok:true, data} | {type:'tile', id, tx, ty, ok:false, error}
+ * Messages out:  {type:'tile', id, tx, ty, ok:true, data, struct (js/structdata.js: TWStruct.page().take)} | {type:'tile', id, tx, ty, ok:false, error}
  *                {type:'net', bytes}   what arrived since the last such message (at most two a second)
  */
 'use strict';
+
+// What is known about the structures of the real city (js/structdata.js): the heights of all ways that are not simply on the ground.
+// Without these scripts, or without the file of a map tile, the tile is made from the map alone.
+try { importScripts('structdata.js?v=5', 'structlevels.js?v=5', 'structshapes.js?v=5', 'walldata.js?v=5', 'stationdata.js?v=5', 'waysplit.js?v=5'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
+var KNOW_WAIT = 2500;             // a map tile waits this long for its structure data (ms)
+var known = null;                 // the loader of the structure data
 
 var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, WORLD_SCALE: 1, MX: 0, MZ: 0, N: 16384 };
 // WS: layout scale (in-game metres per real metre); WF: width factor for roads / tracks; HF: building height factor
@@ -258,7 +264,7 @@ var RURAL0 = [14, 7, 7, 6, 5.5, 4, 3.5];      // two-way roads in mountain valle
 var WMIN   = [6, 6, 6, 5.5, 5, 4, 3];
 var WIDTH = WIDTH0.slice(), SIDEW = SIDEW0.slice(), ONEW = ONEW0.slice(), RURAL = RURAL0.slice(), HALFMAX = HALFMAX0.slice();
 var W_ALLEY = 3.2, W_RAMP0 = 7, W_RAMP = 6, W_STEPS = 2.5, W_PED = 5, W_PIER = 4, W_PATH = 3, W_RAIL = 3.8, RAIL_OFF = 2.3;
-var ELEV_Y = 9;
+var ELEV_Y = 9;                   // an expressway on a viaduct whose height is not known lies this far above the ground (m)
 // Narrowest carriageway half-widths the corridor pass may fall back to. HC: a plain two-lane road (one lane for a
 // one-way street) that still leaves room for sidewalks. HFLOOR: the least a road of the class really is (two narrow
 // lanes; one lane where one-way; a 2.7 m back street, as narrow as 2項道路 get; a driveway; an alley a person walks
@@ -368,7 +374,7 @@ function packCells(cells) {
   return { nums: nums, idx: idx, cells: slim };
 }
 
-function processTile(buf, tx, ty) {
+function processTile(buf, tx, ty, known) {
   var N = CFG.N, K = CFG.CELLS, D2R = Math.PI / 180, i, j, k, f, g, fi;
   var bxs = 360 / N / 4096 * CFG.MX, axs = ((tx / N * 360 - 180) - CFG.LON0) * CFG.MX;
   function zOf(py) { var lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + py / 4096) / N))) / D2R; return -(lat - CFG.LAT0) * CFG.MZ; }
@@ -394,13 +400,6 @@ function processTile(buf, tx, ty) {
     if (CN + m > CB.length) { var nb = new Float64Array(Math.max(CB.length * 2, CN + m + 1024)); nb.set(CB.subarray(0, CN)); CB = nb; }
     var off = CN;
     for (var q = 0; q < m; q++) CB[CN++] = a[q];
-    return off;
-  }
-  var EY = new Float32Array(1024), EN = 0;
-  function pushY(a, m) {
-    if (EN + m > EY.length) { var nb = new Float32Array(Math.max(EY.length * 2, EN + m + 256)); nb.set(EY.subarray(0, EN)); EY = nb; }
-    var off = EN;
-    for (var q = 0; q < m; q++) EY[EN++] = a[q];
     return off;
   }
   var strs = [''], strMap = { '': 0 };
@@ -914,7 +913,7 @@ function processTile(buf, tx, ty) {
   }
 
   // ------------------------------------------------------------------ transportation
-  var tf = feats('transportation'), roads = [], areas = [], platforms = [];
+  var tf = feats('transportation'), lines = [], roads = [], areas = [], platforms = [];
   for (fi = 0; fi < tf.length; fi++) {
     f = tf[fi];
     var p = f.props;
@@ -932,6 +931,14 @@ function processTile(buf, tx, ty) {
     }
     if (f.type !== 2) continue;
     var rc = classifyRoad(p, rural);
+    var nr = [];                                   // (numbers of its lines among all of them)
+    if (known) for (j = 0; j < f.geom.length; j++) {
+      var kl = toWorld(f.geom[j], false);
+      if (kl.length < 4) continue;
+      if (+p.oneway === -1) { var kr = []; for (k = kl.length - 2; k >= 0; k -= 2) kr.push(kl[k], kl[k + 1]); kl = kr; }
+      lines.push({ pts: kl, 'class': p['class'], subclass: p.subclass, brunnel: p.brunnel, layer: p.layer, oneway: +p.oneway === 1 || +p.oneway === -1 ? 1 : 0, ramp: p.ramp });
+      nr[j] = lines.length - 1;
+    }
     if (!rc) continue;
     var layer = +p.layer || 0, bridge = p.brunnel === 'bridge', tunnel = p.brunnel === 'tunnel';
     if (rc.cls === 'path' && (layer < 0 || p.indoor)) tunnel = true;
@@ -946,10 +953,12 @@ function processTile(buf, tx, ty) {
         pts: lw, n: lw.length >> 1, cum: null, cls: rc.cls, ci: ci, sub: rc.sub, width: rc.width, hw: rc.width / 2,
         sw: tunnel ? 0 : rc.sidewalk, swSide: rc.swSide, bridge: bridge, tunnel: tunnel, oneway: oneway, layer: layer,
         name: null, ys: null, elevated: ci === 0 && bridge, surf: p.surface === 'unpaved' ? 16 : p.surface === 'paved' ? 32 : 0,
-        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null
+        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null, 
+        line: known ? nr[j] : -1, sw0: rc.sidewalk, prof: null, kind: -1        // (prof: its measured heights { s, y } along it, kind: what the data says it is; js/waysplit.js)
       });
     }
   }
+  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine });
   // Platforms of underground stations are often mapped without a layer. One that lies along a track in a tunnel, with none
   // on the surface beside it, belongs to that station and not on the street above it.
   if (platforms.length) (function () {
@@ -1066,6 +1075,7 @@ function processTile(buf, tx, ty) {
         var P = {}, pts = sliceLine(R.pts, R.cum, R.n, at[q], at[q + 1]);
         for (var key in R) P[key] = R[key];
         P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
+        if (R.prof) P.prof = self.TWWays.slice(R.prof, at[q], at[q + 1]);
         out.push(P);
       }
     }
@@ -1086,6 +1096,7 @@ function processTile(buf, tx, ty) {
       var P = {}, pts = sliceLine(R.pts, R.cum, R.n, s0, s1);
       for (var key in R) P[key] = R[key];
       P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
+      if (R.prof) P.prof = self.TWWays.slice(R.prof, s0, s1);
       return P;
     }
     // stretches [s0, s1, …] of a line over open water, as arc lengths cum
@@ -1139,11 +1150,11 @@ function processTile(buf, tx, ty) {
     }
     // the ends of the bridges as they are mapped: some lie a hand's breadth before the bank
     var ends = new Set(), R;
-    for (a = 0; a < roads.length; a++) if ((R = roads[a]).bridge && !R.tunnel && !R.elevated) { ends.add(key(R.pts[0], R.pts[1])); ends.add(key(R.pts[R.n * 2 - 2], R.pts[R.n * 2 - 1])); }
+    for (a = 0; a < roads.length; a++) if ((R = roads[a]).bridge && !R.tunnel) { ends.add(key(R.pts[0], R.pts[1])); ends.add(key(R.pts[R.n * 2 - 2], R.pts[R.n * 2 - 1])); }
     for (a = 0; a < roads.length; a++) {
       R = roads[a]; var L = R.cum[R.n - 1];
       R.deck = 0; R.di = -1; R.wet = null; R.ends = null;
-      if (R.tunnel || R.elevated || R.sub === 'platform' || L < 0.05) { out.push(R); continue; }
+      if (R.tunnel || R.sub === 'platform' || L < 0.05) { out.push(R); continue; }
       var wet = wetRuns(R), iv = [];
       if (R.bridge) iv.push(0, L);
       else {
@@ -1705,6 +1716,14 @@ function processTile(buf, tx, ty) {
         }
       }
     }
+    // two ways whose heights are known, where these pieces of them come together: does one lie above the other?
+    function apartAt(A, i, B, k) {
+      var W = self.TWWays, ax = A.pts[i * 2], az = A.pts[i * 2 + 1], ex = A.pts[i * 2 + 2] - ax, ez = A.pts[i * 2 + 3] - az, bx = B.pts[k * 2], bz = B.pts[k * 2 + 1], fx = B.pts[k * 2 + 2] - bx, fz = B.pts[k * 2 + 3] - bz;
+      var den = ex * fz - ez * fx, lim = function (t) { return t < 0 ? 0 : t > 1 ? 1 : t; }, t, u;
+      if (Math.abs(den) > 1e-6) { t = lim(((bx - ax) * fz - (bz - az) * fx) / den); u = lim(((bx - ax) * ez - (bz - az) * ex) / den); }
+      else { t = lim(((bx - ax) * ex + (bz - az) * ez) / (ex * ex + ez * ez || 1)); u = lim(((ax + ex * t - bx) * fx + (az + ez * t - bz) * fz) / (fx * fx + fz * fz || 1)); }
+      return Math.abs(W.heightAt(A.prof, A.cum[i] + (A.cum[i + 1] - A.cum[i]) * t) - W.heightAt(B.prof, B.cum[k] + (B.cum[k + 1] - B.cum[k]) * u)) > 1.5;
+    }
     function hit(x, z, ra, sa, rb, sb) { hx.push(x, x); hz.push(z, z); hf.push(ra, rb); hs.push(sa, sb); }
     function vertexOnSeg(px, pz, pr, pvi, qr, qs, same) {
       // vertex pvi of road pr against segment qs of road qr
@@ -1730,7 +1749,8 @@ function processTile(buf, tx, ty) {
         var b1x = B.pts[sb * 2], b1z = B.pts[sb * 2 + 1], b2x = B.pts[sb * 2 + 2], b2z = B.pts[sb * 2 + 3];
         if (Math.max(a1x, a2x) + TOL < Math.min(b1x, b2x) || Math.max(b1x, b2x) + TOL < Math.min(a1x, a2x) ||
             Math.max(a1z, a2z) + TOL < Math.min(b1z, b2z) || Math.max(b1z, b2z) + TOL < Math.min(a1z, a2z)) continue;
-        var same = A.bridge === B.bridge && A.layer === B.layer;
+        var same = A.bridge === B.bridge && (A.layer === B.layer || !!(A.prof && B.prof));
+        if (A.prof && B.prof && apartAt(A, sa, B, sb)) continue;       // (one passes over the other)
         if (same) {
           var d1x = a2x - a1x, d1z = a2z - a1z, d2x = b2x - b1x, d2z = b2z - b1z, den = d1x * d2z - d1z * d2x;
           if (Math.abs(den) > 1e-9) {
@@ -2095,7 +2115,7 @@ function processTile(buf, tx, ty) {
       R3.ys = new Float32Array(R3.n);
       for (var v = 0; v < R3.n; v++) {
         var d = Math.min(d0 + R3.cum[v] * s0, d1 + (L3 - R3.cum[v]) * s1), t = d >= RAMP ? 1 : d / RAMP;
-        R3.ys[v] = ELEV_Y * (t * t * (3 - 2 * t)) + 0.35 * (1 - t);
+        R3.ys[v] = ELEV_Y * (t * t * (3 - 2 * t));
       }
     }
   })();
@@ -2290,6 +2310,18 @@ function processTile(buf, tx, ty) {
     }
   })();
 
+  // Heights along ways, for js/water.js, js/tracks.js and js/streets.js. A profile: where its points [arc length, height, …] begin, how
+  // many, whether the heights are elevations (1) or above the ground (2: an expressway without data), its kind (js/structlevels.js),
+  // and at which ends the knowledge about the way ends (js/waysplit.js)
+  var pf = [], pfi = [];
+  function profile(R) {
+    if (R.pid !== undefined) return R.pid;
+    if (!R.prof && !R.ys) return (R.pid = -1);
+    R.pid = pfi.length / 5;
+    pfi.push(pf.length, R.prof ? R.prof.s.length : R.n, R.prof ? 1 : 2, R.kind, R.prof ? R.prof.open : 0);
+    if (R.prof) for (var a = 0; a < R.prof.s.length; a++) pf.push(R.prof.s[a], R.prof.y[a]); else for (a = 0; a < R.n; a++) pf.push(R.cum[a], R.ys[a]);
+    return R.pid;
+  }
   // ---- bucket roads (clipped per cell)
   var pieces = [];
   function forCells(x0, z0, x1, z1, fn) {
@@ -2301,15 +2333,15 @@ function processTile(buf, tx, ty) {
     (function (R) {
       bbox(R.pts, R.n, BB);
       var flags = (R.bridge ? 1 : 0) | (R.tunnel ? 2 : 0) | (R.oneway ? 4 : 0) | (R.elevated ? 8 : 0) | (R.surf || 0);
-      var ci = S(R.cls), si = S(R.sub), ni = R.name ? S(R.name) : 0;
+      var pid = profile(R), ci = S(R.cls), si = S(R.sub), ni = R.name ? S(R.name) : 0;
       forCells(BB[0], BB[1], BB[2], BB[3], function (c, r) {
         pieces.length = 0;
-        clipLine(R.pts, R.n, R.ys, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
+        clipLine(R.pts, R.n, null, xb[c], zb[r], xb[c + 1], zb[r + 1], pieces);
         for (var q = 0; q < pieces.length; q++) {
           var pc = pieces[q].p, m = pc.length >> 1, len = 0;
           for (var v = 1; v < m; v++) len += Math.sqrt((pc[v * 2] - pc[v * 2 - 2]) * (pc[v * 2] - pc[v * 2 - 2]) + (pc[v * 2 + 1] - pc[v * 2 - 1]) * (pc[v * 2 + 1] - pc[v * 2 - 1]));
           if (len < 0.05) continue;
-          cells[r * K + c].r.push(pushCoords(pc, m * 2), m, ci, si, R.width, R.sw, flags, R.layer, ni, len, R.swSide, pieces[q].y ? pushY(pieces[q].y, m) : -1, R.di, pieces[q].s);
+          cells[r * K + c].r.push(pushCoords(pc, m * 2), m, ci, si, R.width, R.sw, flags, R.layer, ni, len, R.swSide, pid, R.di, pieces[q].s);
         }
       });
       // sidewalk strips: centreline runs between junction cuts, one record per side
@@ -2491,7 +2523,7 @@ function processTile(buf, tx, ty) {
     })(i < shore.length ? shore[i].p : mouths[i - shore.length].p, i < shore.length ? i : mouths[i - shore.length].id, i < shore.length ? 0 : mouths[i - shore.length].kind);
   }
   // what js/water.js needs to find the levels, the bank tops and the heights of the decks
-  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], lead: [], way: [], line: [], lim: [], cross: cross, cond: cond, rural: rural };
+  var wt = { body: [], key: [], run: [], touch: [], deck: [], wet: [], over: [], node: [], lead: [], way: [], line: [], lim: [], cross: cross, cond: cond, rural: rural, dp: [], low: [], pf: null, pfi: null };
   for (i = 0; i < contacts.length; i++) wt.touch.push(contacts[i].b, contacts[i].o);
   for (i = 0; i < bodies.length; i++) {
     var wb = bodies[i], wr = wb.idx.bb;
@@ -2512,6 +2544,7 @@ function processTile(buf, tx, ty) {
     wt.deck.push(pushCoords(dk.pts, dk.n * 2), dk.n, dk.na, dk.nb, dk.hw, dk.sw, dk.swSide, dk.deck, dk.ci, wt.wet.length, dk.wet.length, wt.over.length, dk.over ? dk.over.length : 0);
     for (j = 0; j < dk.wet.length; j++) wt.wet.push(dk.wet[j]);
     if (dk.over) for (j = 0; j < dk.over.length; j++) wt.over.push(dk.over[j]);
+    wt.dp.push(profile(dk));
   }
   for (i = 0; i < dnodes.length; i++) {
     var ld = dnodes[i].lead || [];
@@ -2519,6 +2552,11 @@ function processTile(buf, tx, ty) {
     wt.lead.push(wt.way.length, ld.length >> 1);
     for (j = 0; j < ld.length; j++) wt.way.push(ld[j]);
   }
+  // (streets in cuttings and underpasses, [ax, az, bx, bz, height, height, half its width]: how far the ground below a bridge goes down)
+  roads.forEach(function (R) {
+    if (R.prof && !R.bridge && !R.tunnel && R.kind >= 5 && R.ci !== 0) for (var j = 0; j + 1 < R.n; j++) wt.low.push(R.pts[j * 2], R.pts[j * 2 + 1], R.pts[j * 2 + 2], R.pts[j * 2 + 3], self.TWWays.heightAt(R.prof, R.cum[j]), self.TWWays.heightAt(R.prof, R.cum[j + 1]), R.width / 2 + R.sw);
+  });
+  wt.pf = pf; wt.pfi = pfi;
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
@@ -2577,8 +2615,8 @@ function processTile(buf, tx, ty) {
 
   var packed = packCells(cells);
   return {
-    tx: tx, ty: ty, K: K, coords: CB.slice(0, CN), elevY: EY.slice(0, EN), strs: strs, xb: xb, zb: zb,
-    kinds: KINDS.length, nums: packed.nums, idx: packed.idx, cells: packed.cells, places: tilePlaces, water: wt
+    tx: tx, ty: ty, K: K, coords: CB.slice(0, CN), strs: strs, xb: xb, zb: zb,
+    kinds: KINDS.length, nums: packed.nums, idx: packed.idx, cells: packed.cells, places: tilePlaces, water: wt, known: !!known
   };
 }
 
@@ -2662,7 +2700,7 @@ function fetchTile(tx, ty, signal) {
 
 function transferList(d) {
   var w = d.water;
-  return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer];
+  return [d.coords.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer, w.dp.buffer, w.low.buffer, w.pf.buffer, w.pfi.buffer];
 }
 
 var jobs = {};                    // id → AbortController of a tile being loaded
@@ -2673,16 +2711,22 @@ self.onmessage = function (e) {
   if (m.type === 'init') {
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
+    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=5' });
     return;
   }
-  if (m.type === 'cancel') { if (jobs[m.id]) jobs[m.id].abort(); return; }
+  if (m.type === 'cancel') { if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); } return; }
   if (m.type === 'load') {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     if (ctl) jobs[m.id] = ctl;
+    if (known) known.begin(m.tx, m.ty);
     fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
+      return known ? known.ready(m.tx, m.ty, KNOW_WAIT).then(function (t) { return [buf, t]; }, function () { return [buf, null]; }) : [buf, null];
+    }).then(function (r) {
       delete jobs[m.id];
-      var data = processTile(buf, m.tx, m.ty);
-      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data }, transferList(data));
+      var data;
+      try { data = processTile(r[0], m.tx, m.ty, r[1]); } catch (e) { if (!r[1]) throw e; data = processTile(r[0], m.tx, m.ty, null); }      // (nothing in the structure data may cost the tile)
+      var g = r[1] ? known.give(m.tx, m.ty) : null;
+      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
     }).catch(function (err) {
       delete jobs[m.id];
       peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });

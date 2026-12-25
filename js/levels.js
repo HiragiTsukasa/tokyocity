@@ -9,8 +9,8 @@ export const Y_PATH = 0.02;
 export const Y_RAIL = 0.17;           // the bed of a track above the ground, with its rails
 export const Y_FLUSH = 0.0725;        // rails let into a carriageway
 
-/** Does this record stand for a visible track without a viaduct profile from the map data? */
-export const isTrack = (r) => (r.cls === 'rail' || r.cls === 'transit') && !r.tunnel && !r.elev;
+/** Does this record stand for a visible track? */
+export const isTrack = (r) => (r.cls === 'rail' || r.cls === 'transit') && !r.tunnel;
 
 /**
  * Height of a deck at the place of its line nearest to (x, z). p: its line [x, z, …], y: the height at every point of it. out gets
