@@ -14,11 +14,11 @@
 //   beside it has to give way (rank).
 //
 //   A street that passes below a bridge, a railway or an expressway goes on below it as it comes and goes: the data often
-//   holds the deck as ground, and the street would climb onto it (UNDER).
+//   holds the deck as ground, and the street would climb onto it (_under). So does a street that ends at a tunnel.
 //
-//   A ramp that leads down into a tunnel between or beside the carriageways of a street stays at the level of that street:
-//   tunnels are not dug out, and a trench that ends at a wall of earth would be neither what the data says nor what one sees
-//   there (FILL).
+//   A ramp that leads down into a tunnel between or beside the carriageways of a street stays at the level of that street
+//   where there is no room for a bank between the two: tunnels are not dug out, and a trench that ends at a wall of earth would
+//   be neither what the data says nor what one sees there (_fill). Elsewhere it is the cutting that the data shows.
 //
 // Such a bank needs finer blocks than those of the surface (js/lattice.js: 7.75 m). divide() finds the small blocks in which
 // the street would be tilted, or the ground beside it would miss the data, and divides them, down to half a pixel of the
@@ -68,8 +68,9 @@ function scratch(n) {
 export class Streets {
   /**
    * o.win, o.gx, o.gy, o.P: elevation window, cell, pixels along its side; o.rect(gx, gy): world rectangle of a cell;
-   * o.demY(x, z): elevation; o.rise(x, z, y): the same on the last metres before a bridge, or null; o.ways: the ways on the ground that come within REACH of the cell or of the first block
-   * beyond its border; o.around: all ways on the ground in the nine cells; o.mouths: tunnels of roads there; o.over: bridges.
+   * o.demY(x, z): elevation; o.rise(x, z, y): the same on the last metres before a bridge, or null; o.ways: the ways on the
+   * ground that come within REACH of the cell or of the first block beyond its border; o.around: all ways on the ground in the
+   * nine cells; o.mouths: tunnels of roads there; o.over: bridges.
    */
   constructor(o) {
     Object.assign(this, o);
@@ -85,11 +86,13 @@ export class Streets {
     if (W) return W;
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
-    const len = cum[n - 1], m = Math.ceil(len / DS) + 1, hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, u: null, c: new Float64Array(m + 8).fill(NaN), g: new Float64Array(m).fill(NaN), y: new Float64Array(m).fill(NaN), f: new Float64Array(m) };
+    const len = cum[n - 1], hw = rd.width / 2;
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, u: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null };
     this.made.set(rd, W);
     return W;
   }
+  // (most of the ways around a cell are never asked for their heights)
+  _room(W) { W.c = new Float64Array(W.m + 8).fill(NaN); W.g = new Float64Array(W.m).fill(NaN); W.y = new Float64Array(W.m).fill(NaN); W.f = new Float64Array(W.m); }
   // the place at the arc length s of a way, and the way's direction there (beyond its ends straight on)
   _place(W, s) {
     const p = W.p, q = this.at;
@@ -203,12 +206,14 @@ export class Streets {
   }
   /** Level of a way at the arc length s. */
   level(W, s) {
-    const u = s / DS, i = Math.min(W.y.length - 1, Math.floor(u)), a = this._station(W, i), t = u - i;
-    return t > 0 && i + 1 < W.y.length ? a + (this._station(W, i + 1) - a) * t : a;
+    if (W.g === null) this._room(W);
+    const u = s / DS, i = Math.min(W.m - 1, Math.floor(u)), a = this._station(W, i), t = u - i;
+    return t > 0 && i + 1 < W.m ? a + (this._station(W, i + 1) - a) * t : a;
   }
   // … as the elevation data has it, whatever may lie beside it
   _bare(W, s) {
-    const i = Math.min(W.g.length - 1, Math.round(s / DS)), c = W.c;
+    if (W.g === null) this._room(W);
+    const i = Math.min(W.m - 1, Math.round(s / DS)), c = W.c;
     let y = W.g[i];
     if (y === y) return y;
     y = 0;
@@ -342,7 +347,7 @@ export class Streets {
     const W = this.list[w], y = this.level(W, SS[k]);
     if (RK[k] < OPEN) v = y;
     else {
-      const r = this._raw(k), i = Math.min(W.f.length - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND);
+      const r = this._raw(k), i = Math.min(W.m - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND);
       v = r + (y - r) * e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR)));
     }
     return GV[k] = v;

@@ -879,7 +879,7 @@ export class Plateau {
   // a basement, a river bank, or simply a wrong ground height in the data: their roofs are right, so they are left
   // where they are and the ground hides what is below it).
   // The model is drawn at that true elevation. The drawn ground, however, follows the elevation data only within its
-  // own tolerance, and beside streets and tracks it is levelled to them (js/world.js: road beds), which removes the
+  // own tolerance, and beside streets and tracks it is levelled to them (js/streets.js, js/world.js), which removes the
   // retaining walls of the real city. So along the outline of every model the drawn ground g is compared with the
   // real ground line of its walls (the elevation data d, never below the floor): x = g − max(d, floor). The model
   // leaves its true elevation only as far as the rules at SEAT_SINK say (seatShift), i.e. where the ground it stands
