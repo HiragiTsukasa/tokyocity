@@ -1303,12 +1303,13 @@ function buildBeds(g, cell) {
   }
 }
 // Where a bridge ends and the way goes on in a slightly other direction a wedge stays open between the two on the outer side
-// of the bend: it is filled here, on the ground. p: the deck part, e: which of its ends.
+// of the bend: it is filled here, on the ground, or on the bridge where that goes on as another way. p: the deck part, e: which
+// of its ends.
 function buildBend(g, p, e, cell) {
-  const n = p.pts.length >> 1, i = e ? n - 1 : 0, k = e ? n - 2 : 1, x = p.pts[i * 2], z = p.pts[i * 2 + 1], path = p.cls === 'path';
+  const n = p.pts.length >> 1, i = e ? n - 1 : 0, k = e ? n - 2 : 1, x = p.pts[i * 2], z = p.pts[i * 2 + 1], path = p.cls === 'path', up = !p.touch[e];
   let next = null, f = 1, vx = 0, vz = 0;
   for (const rd of cell.roads) for (const q of rd.parts || [rd]) {
-    if (q === p || q.ey || q.tunnel || q.elev || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
+    if (q === p || !q.ey === up || q.tunnel || q.elev || q.skip || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
     const m = q.pts.length >> 1;
     for (let s = 1; s >= -1; s -= 2) {
       const a = s > 0 ? 0 : m - 1, b = s > 0 ? 1 : m - 2;
@@ -1317,29 +1318,37 @@ function buildBend(g, p, e, cell) {
       next = q; f = s; vx = q.pts[b * 2] - x; vz = q.pts[b * 2 + 1] - z;
     }
   }
-  if (!next) return;
+  if (!next || (up && (next.di < p.di || (next.di === p.di && next.s0 < p.s0)))) return;      // (on the bridge: once for the two of them)
   let ux = x - p.pts[k * 2], uz = z - p.pts[k * 2 + 1];
   const lu = Math.sqrt(ux * ux + uz * uz), lv = Math.sqrt(vx * vx + vz * vz);
   if (lu < 1e-3 || lv < 1e-3) return;
   ux /= lu; uz /= lu; vx /= lv; vz /= lv;
   const turn = vx * uz - vz * ux;                          // > 0: to the left
-  if (Math.abs(turn) < 0.01 || ux * vx + uz * vz < 0.5) return;
+  if (Math.abs(turn) < (up ? 0.01 / (p.width / 2 + p.sidewalk) : 0.01) || ux * vx + uz * vz < 0.5) return;      // (a bridge: no slit of 1 cm)
   const s = turn > 0 ? -1 : 1, own = e ? s : -s, side = s * f, hu = p.width / 2, hv = next.width / 2;
   const su = p.sidewalk && (p.swSide !== 1 || own > 0) ? p.sidewalk : 0, sv = next.sidewalk && (next.swSide !== 1 || side > 0) ? next.sidewalk : 0;
-  const at = (dx, dz, w) => [x + dz * s * w - cell.ox, z - dx * s * w - cell.oz];
-  const fill = (c, y, P) => {
+  const at = (dx, dz, w) => [x + dz * s * w - cell.ox, z - dx * s * w - cell.oz], y0 = up ? p.ey[i] : 0;
+  const fill = (c, y, P, down) => {
     const base = g.nv;
     g.use(c);
-    for (const q of P) g.v(q[0], y, q[1], 0, 1, 0, c[0], c[1], c[2]);
+    for (const q of P) g.v(q[0], y + y0, q[1], 0, down ? -1 : 1, 0, c[0], c[1], c[2]);
     for (let q = 1; q + 1 < P.length; q++) {
       const a = (P[q][0] - P[0][0]) * (P[q + 1][1] - P[0][1]) - (P[q + 1][0] - P[0][0]) * (P[q][1] - P[0][1]);
       if (Math.abs(a) < 1e-4) continue;
-      if (a < 0) g.tri(base, base + q, base + q + 1); else g.tri(base, base + q + 1, base + q);
+      if (a < 0 !== !!down) g.tri(base, base + q, base + q + 1); else g.tri(base, base + q + 1, base + q);
     }
   };
   const a0 = at(ux, uz, hu), a1 = at(vx, vz, hv);
   fill(path ? pathColour(next, cell) : roadColour(next), path ? Y_PATH : ROAD_Y[next.cls] || 0.03, [[x - cell.ox, z - cell.oz], a0, a1]);
   if (su || sv) fill(C.sidewalk, Y_SW, [a0, at(ux, uz, hu + su), at(vx, vz, hv + sv), a1]);
+  if (!up) return;
+  const lip = path ? 0.1 : 0.24, b0 = at(ux, uz, hu + su), b1 = at(vx, vz, hv + sv), c0 = at(ux, uz, hu + su + lip), c1 = at(vx, vz, hv + sv + lip);      // the edge and the underside of the slab
+  const top = su || sv ? Y_SW : path ? Y_PATH : ROAD_Y[next.cls] || 0.03, c = C.deckSide, mx = (c0[0] + c1[0]) / 2 + cell.ox - x, mz = (c0[1] + c1[1]) / 2 + cell.oz - z, m = Math.sqrt(mx * mx + mz * mz) || 1;
+  fill(C.deck, top, [b0, c0, c1, b1]);
+  fill(C.deckUnder, -p.th, [[x - cell.ox, z - cell.oz], c0, c1], true);
+  g.use(c);
+  const v = (q, h) => g.v(q[0], y0 + h, q[1], mx / m, 0, mz / m, c[0], c[1], c[2]), i0 = v(c0, -p.th), i1 = v(c1, -p.th), i2 = v(c1, top), i3 = v(c0, top);
+  if ((c1[0] - c0[0]) * mz - (c1[1] - c0[1]) * mx > 0) { g.tri(i0, i2, i1); g.tri(i0, i3, i2); } else { g.tri(i0, i1, i2); g.tri(i0, i2, i3); }
 }
 // real surface tag first; untagged hiking paths are earth, untagged footways through woods and parks fine gravel
 function pathColour(rd, cell) {
@@ -1364,7 +1373,7 @@ function buildRoad(g, ge, rd, cell) {
       buildRoad(ge, null, whole, cell);
       DECK = null;
       buildSpan(ge, p, cell);
-      if (rd.cls !== 'rail' && rd.cls !== 'transit') for (let e = 0; e < 2; e++) if (p.touch[e]) buildBend(g, p, e, cell);
+      if (rd.cls !== 'rail' && rd.cls !== 'transit') for (let e = 0; e < 2; e++) buildBend(p.touch[e] ? g : ge, p, e, cell);
     }
     return;
   }
