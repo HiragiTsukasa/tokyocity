@@ -17,10 +17,10 @@ const NEAR_CLEAR = 0.5;       // clearance needed around the camera for NEAR_FAR
 const HIDE_AT = 0.75, FADE_AT = 1.25;   // boom lengths: avatar hidden below / fully opaque above
 const RAISE = 0.42;           // extra camera height when the boom is squeezed (look over the head)
 const TERRAIN_CLEAR = 0.3;    // clearance kept between the boom and the ground along its whole run
-const SIDE = 0.45;             // … and it is kept above the ground this far to its left and right, too
+const SIDE = 0.45, SIDE_LEAST = 0.2;   // … and it is kept above the ground this far to its left and right, too (higher ground beside it: at least this far away)
 const ROOF_CLEAR = 0.3;       // clearance kept below a bridge overhead
 const RAMP = 0.25;            // a bridge the player walks down may rise this steeply behind him and still be the floor, not a roof
-const LIFT_MAX = 2.2;         // the camera is lifted over rising ground by at most this; beyond it the boom shortens
+const LIFT_MAX = 2.2, LIFT_PER = 0.9;   // the camera is lifted over rising ground by at most this, and this much per metre of boom; beyond it the boom shortens
 
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function wrapPi(a) { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; }
@@ -36,6 +36,7 @@ export class FollowCamera {
     this._idle = 0;            // seconds since the last look input
     this._fov = 0; this._aspect = 0;
     this._inited = false;
+    this._fit = { d: 0, need: 0, side: false };
   }
 
   /** Jump straight to the ideal position (after teleports). */
@@ -93,27 +94,67 @@ export class FollowCamera {
   }
 
   /**
-   * Lowest camera height at boom length d from which the straight line to the pivot clears the terrain by
-   * TERRAIN_CLEAR everywhere (and the camera itself stays CAM_MIN_Y above the ground under it).
+   * How far the ground lets the boom reach (≤ want) and how high the camera has to be there → this._fit = { d, need, side }.
+   * need: the lowest height from which the straight line to the pivot clears the ground by TERRAIN_CLEAR everywhere (and the
+   * camera itself stays CAM_MIN_Y above the ground under it, and above the ground beside it). A bank or a hillside behind
+   * the player is looked over, with a lift of at most LIFT_MAX and of no more than LIFT_PER per metre of boom; a step of the
+   * ground that would take more (an abutment, a retaining wall at his back) ends the boom in front of it, like the wall of
+   * a building, down to the first-person view. Nor is the camera lifted into a bridge overhead.
+   * side: higher ground stands close beside the camera (it is not looked over: the near plane is pulled in instead).
    */
-  _over(dx, dz, d) {
-    const w = this.G.world;
-    if (!w || typeof w.floorY !== 'function') return this._py - PIVOT_H + CAM_MIN_Y;
-    const floor = this._py - PIVOT_H;
-    let need = -Infinity;
-    try {
-      // (a sample every third of a metre: with TERRAIN_CLEAR, no crest between two samples reaches the line on slopes up to 180 %)
-      const n = Math.max(2, Math.min(48, Math.ceil(d * 3)));
-      for (let i = 1; i <= n; i++) {
-        const f = i / n, x = this._px - dx * d * f, z = this._pz - dz * d * f, up = floor + d * f * RAMP;
-        let g = w.floorY(x, z, up) + (i === n ? CAM_MIN_Y : TERRAIN_CLEAR);
-        if (i === n) for (let s = -SIDE; s < 1; s += 2 * SIDE) g = Math.max(g, w.floorY(x - dz * s, z + dx * s, up) + CAM_MIN_Y / 2);
-        // the line pivot → camera passes at pivot + f · (camera − pivot) over this sample
-        const y = this._py + (g - this._py) / f;
-        if (y > need) need = y;
+  _reach(dx, dz, want, ideal) {
+    const w = this.G.world, floor = this._py - PIVOT_H, py = this._py, out = this._fit;
+    out.d = want; out.need = floor + CAM_MIN_Y; out.side = false;
+    if (!w || typeof w.floorY !== 'function') return out;
+    // (a sample every third of a metre: with TERRAIN_CLEAR, no crest between two samples reaches the line on slopes up to 180 %)
+    const n = Math.max(2, Math.min(48, Math.ceil(want * 3)));
+    let rise = -Infinity, roof = Infinity, roofs = 0, good = 0, need = floor + CAM_MIN_Y, side = false;
+    // the camera at the length l, with the steepest rise of the ground up to there: does it fit?
+    const fits = (l, steep, i) => {
+      const x = this._px - dx * l, z = this._pz - dz * l, up = floor + l * RAMP, base = ideal(l), most = base + Math.min(LIFT_MAX, l * LIFT_PER);
+      need = Math.max(py + steep * l, w.floorY(x, z, up) + CAM_MIN_Y);
+      if (need > most) return false;
+      side = false;
+      for (let s = -1; s < 2; s += 2) {
+        const h = w.floorY(x - dz * SIDE * s, z + dx * SIDE * s, up) + CAM_MIN_Y / 2;
+        if (h <= need) continue;
+        if (h <= most) { need = h; continue; }
+        side = true;
+        if (w.floorY(x - dz * SIDE_LEAST * s, z + dx * SIDE_LEAST * s, up) + CAM_MIN_Y / 2 > most) return false;
       }
-    } catch (e) { return this._py - PIVOT_H + CAM_MIN_Y; }
-    return need;
+      if (need > base && w.roofY) {   // lifted: not into a bridge above the camera, or above the line to it
+        for (; roofs < i; roofs++) { const t = want * (roofs + 1) / n; roof = Math.min(roof, (w.roofY(this._px - dx * t, this._pz - dz * t, floor + t * RAMP) - ROOF_CLEAR - py) / t); }
+        if (need > py + roof * l) return false;
+      }
+      return true;
+    };
+    try {
+      for (let i = 1; i <= n; i++) {
+        const l = want * i / n, was = rise, g = w.floorY(this._px - dx * l, this._pz - dz * l, floor + l * RAMP);
+        rise = Math.max(rise, (g + TERRAIN_CLEAR - py) / l);
+        // (only the ends of the boom that can be the last one are looked at closely)
+        if (py + rise * l <= ideal(l) + Math.min(LIFT_MAX, l * LIFT_PER) && (i < n || fits(l, rise, i))) { good = l; continue; }
+        let lo = good, hi = l;
+        for (let k = 0; k < 5; k++) {
+          const m = (lo + hi) * 0.5, h = w.floorY(this._px - dx * m, this._pz - dz * m, floor + m * RAMP);
+          if (fits(m, Math.max(was, (h + TERRAIN_CLEAR - py) / m), i)) lo = m; else hi = m;
+        }
+        // (the place in front of the obstacle may itself be no place for the camera: closer then)
+        for (; lo > 0.02 && !fits(lo, this._rise(dx, dz, lo, floor), Math.ceil(lo / want * n)); lo = lo > 0.4 ? lo - 0.33 : 0);
+        if (lo <= 0.02) { lo = 0; need = floor + CAM_MIN_Y; side = false; }
+        out.d = lo; out.need = need; out.side = side;
+        return out;
+      }
+    } catch (e) { out.d = want; out.need = floor + CAM_MIN_Y; out.side = false; return out; }
+    out.d = want; out.need = need; out.side = side;
+    return out;
+  }
+  // the steepest rise of the line from the pivot over the ground (with TERRAIN_CLEAR) along the first l metres of the boom
+  _rise(dx, dz, l, floor) {
+    const w = this.G.world, n = Math.max(1, Math.ceil(l * 3));
+    let r = -Infinity;
+    for (let i = 1; i <= n; i++) { const t = l * i / n, g = w.floorY(this._px - dx * t, this._pz - dz * t, floor + t * RAMP); r = Math.max(r, (g + TERRAIN_CLEAR - this._py) / t); }
+    return r;
   }
 
   /** Near plane: as far as the surroundings allow so its corners never cut a wall beside the camera. */
@@ -138,17 +179,14 @@ export class FollowCamera {
     let d = this._cur;
     // squeezed boom: lift the camera so it looks over the character's head instead of into the back
     const ideal = (len) => this._py + sp * len + 0.12 + RAISE * smooth(0.15, 0.8, len) * (1 - smooth(1.0, 2.3, len));
-    let y = ideal(d), need = this._over(dx, dz, d);
-    if (need - y > LIFT_MAX && d > 1) {
-      // a bank or a hillside between the camera and the player: come closer until a modest lift clears it
-      let lo = 0.6, hi = d;
-      for (let i = 0; i < 5; i++) { const m = (lo + hi) * 0.5; if (this._over(dx, dz, m) - ideal(m) > LIFT_MAX) hi = m; else lo = m; }
-      d = lo; y = ideal(d); need = this._over(dx, dz, d);
-      if (d < this._cur) this._cur = d;
-    }
-    // the lift is eased so walking over rough ground does not shake the view; it is never less than what is needed
-    const lift = need > y ? need - y : 0;
-    this._lift = lift > (this._lift || 0) ? lift : (this._lift || 0) + (lift - (this._lift || 0)) * 0.12;
+    const fit = this._reach(dx, dz, d, ideal);
+    d = fit.d;
+    if (d < this._cur) this._cur = d;
+    let y = ideal(d);
+    // the lift is eased so walking over rough ground does not shake the view; it is never less than what is needed (and
+    // never more than the length of the boom allows)
+    const lift = fit.need > y ? fit.need - y : 0;
+    this._lift = Math.max(lift, Math.min(Math.min(LIFT_MAX, d * LIFT_PER), (this._lift || 0) + (lift - (this._lift || 0)) * 0.12));
     y += this._lift;
     const cx = this._px - dx * d, cz = this._pz - dz * d;
     cam.position.set(cx, y, cz);
@@ -156,7 +194,7 @@ export class FollowCamera {
     // a lifted camera looks down a little more, so the character stays where it was in the frame
     cam.rotation.set(-(this.pitch + Math.atan2(this._lift, Math.max(1.2, d)) * 0.7), -this.yaw, 0);
     if (cam.isPerspectiveCamera) {
-      const near = this._nearFor(cx, cz);
+      const near = fit.side ? NEAR_TIGHT : this._nearFor(cx, cz);
       if (near !== cam.near) { cam.near = near; cam.updateProjectionMatrix(); }
     }
     // the avatar fades out as the camera closes in and is hidden in first-person range
