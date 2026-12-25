@@ -101,7 +101,7 @@ function bare(g, a, b, nx, nz, f) {
  *           of this cell, rectangle of its cell, and whether it is on a bridge at arc length s
  *   ways    streets and paths on the ground around: [{ pts, half (outer edge from the centre line), road (half width of the
  *           carriageway, 0: none), x }]; x: how a track gets
- *           across: 2 a street, 1 a path, 0 never (stairs, a platform)
+ *           across: 2 a street, 1 a path, 0 never (stairs, a platform); cap: it goes over into a bridge at its first (1), last (2) point
  *   plats   outlines of platforms around, own: how many of them (the first ones) belong to this cell
  *   solids  outlines of buildings, water: outlines of the open water of the cell
  *   wet(x, z) level of the water at a place of the cell or NaN;  shore(x, z) is there water at any place in or beside the cell
@@ -125,12 +125,18 @@ export function* trackBeds(cell, o) {
   let count = 0;
   for (const r of rails) { const S = sections(r); S.i = R.length; R.push(S); if ((++count & 7) === 0) yield; }
   R.forEach((S, i) => { const P = S.P, p = P.p; for (let q = 0; q + 1 < P.n; q++) { const ax = p[q * 2], az = p[q * 2 + 1], bx = p[q * 2 + 2], bz = p[q * 2 + 3]; tg.add(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), { i, q, ax, az, ex: bx - ax, ez: bz - az }); } });
-  for (const w of ways) { const p = w.pts, h = w.half; for (let q = 0; q + 3 < p.length; q += 2) wg.add(Math.min(p[q], p[q + 2]) - h, Math.min(p[q + 1], p[q + 3]) - h, Math.max(p[q], p[q + 2]) + h, Math.max(p[q + 1], p[q + 3]) + h, { ax: p[q], az: p[q + 1], ex: p[q + 2] - p[q], ez: p[q + 3] - p[q + 1], h, x: w.x, c: w.road || 0 }); }
+  for (const w of ways) { const p = w.pts, h = w.half; for (let q = 0; q + 3 < p.length; q += 2) wg.add(Math.min(p[q], p[q + 2]) - h, Math.min(p[q + 1], p[q + 3]) - h, Math.max(p[q], p[q + 2]) + h, Math.max(p[q + 1], p[q + 3]) + h, { ax: p[q], az: p[q + 1], ex: p[q + 2] - p[q], ez: p[q + 3] - p[q + 1], h, x: w.x, c: w.road || 0, o: (q === 0 ? w.cap & 1 : 0) | (q + 5 >= p.length ? w.cap & 2 : 0) }); }
   plats.forEach((r, i) => pg.ring(r, { r, i }));
   for (const r of solids) bg.ring(r, r);
   yield;
-  const onWay = (x, z) => { const l = wg.at(x, z); if (l) for (const s of l) if (toSeg(s, x, z) < s.h) return true; return false; };
-  const across = (x, z) => { const l = wg.at(x, z); let v = 0; if (l) for (const s of l) if (s.x > v && toSeg(s, x, z) < s.h) v = s.x; return v; };
+  // (where a way goes over into a bridge it ends in a straight line: what lies beyond that is below the bridge)
+  const lies = (s, x, z) => {
+    if (toSeg(s, x, z) >= s.h) return false;
+    const t = s.o ? (x - s.ax) * s.ex + (z - s.az) * s.ez : 0;
+    return !(s.o & 1 && t < 0) && !(s.o & 2 && t > s.ex * s.ex + s.ez * s.ez);
+  };
+  const onWay = (x, z) => { const l = wg.at(x, z); if (l) for (const s of l) if (lies(s, x, z)) return true; return false; };
+  const across = (x, z) => { const l = wg.at(x, z); let v = 0; if (l) for (const s of l) if (s.x > v && lies(s, x, z)) v = s.x; return v; };
   const platAt = (x, z) => { const l = pg.at(x, z); if (l) for (const s of l) if (inRing(s.r, x, z)) return s.i; return -1; };
   const house = (x, z) => { const l = bg.at(x, z); if (l) for (const r of l) if (inRing(r, x, z)) return true; return false; };
   const watery = (x, z) => shore(x, z) || shore(x - SHORE, z) || shore(x + SHORE, z) || shore(x, z - SHORE) || shore(x, z + SHORE);
@@ -229,7 +235,7 @@ export function* trackBeds(cell, o) {
     const L = { pts: [], y: [], s: [], air: [], paved: null }, { n, x, z, y } = S;
     for (let j = 0; j < n; j++) {
       add(L, x[j], z[j], S.way[j] ? lat.heightAt(x[j], z[j]) : y[j], S.s[j], 0.005, 0.003);
-      if (j + 1 < n && S.way[j] && S.way[j + 1]) { const T = footLine(lat, x[j], z[j], x[j + 1], z[j + 1]); if (T) for (const t of T) if (t > 0.03 && t < 0.97) { const a = x[j] + (x[j + 1] - x[j]) * t, b = z[j] + (z[j + 1] - z[j]) * t; add(L, a, b, lat.heightAt(a, b), S.s[j] + (S.s[j + 1] - S.s[j]) * t, 0.005, 0.003); } }
+      if (j + 1 < n && S.way[j] && S.way[j + 1]) { const T = footLine(lat, x[j], z[j], x[j + 1], z[j + 1]); if (T) for (const t of T) if (t > 0.03 && t < 0.97) { const a = x[j] + (x[j + 1] - x[j]) * t, b = z[j] + (z[j + 1] - z[j]) * t, h = lat.heightAt(a, b); if (Math.abs(h - y[j] - (y[j + 1] - y[j]) * t) < 1 || S.r.rd.sub === 'tram') add(L, a, b, h, S.s[j] + (S.s[j + 1] - S.s[j]) * t, 0.005, 0.003); } }      // (the foot of a wall beside the crossing is none of it)
       if (S.air[j]) { const a = S.s[Math.max(0, j - 1)], b = S.s[Math.min(n - 1, j + 1)], m = L.air.length; if (m && L.air[m - 1] >= a) L.air[m - 1] = b; else L.air.push(a, b); }
     }
     L.paved = paved(S, wg);

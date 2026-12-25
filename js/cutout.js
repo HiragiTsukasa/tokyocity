@@ -40,10 +40,26 @@ export function fill(F, w, rings, dx, dz, bit) {
   const s = w.res, x0 = w.x0 + s * 0.5, z0 = w.z0 + s * 0.5, X = [];
   let za = Infinity, zb = -Infinity;
   for (const R of rings) for (let j = 1; j < R.length; j += 2) { if (R[j] < za) za = R[j]; if (R[j] > zb) zb = R[j]; }
-  for (let r = Math.max(0, Math.ceil((za + dz - z0) / s)), r1 = Math.min(w.nz - 1, Math.floor((zb + dz - z0) / s)); r <= r1; r++) {
-    const z = z0 + r * s - dz;
+  const r0 = Math.max(0, Math.ceil((za + dz - z0) / s)), r1 = Math.min(w.nz - 1, Math.floor((zb + dz - z0) / s));
+  if (r0 > r1) return;
+  // where the lines cross the rows (per row a chain: ROW → the last crossing, NEXT → the one before it, AT = where)
+  if (ROW.length <= r1 - r0) ROW = new Int32Array((r1 - r0 + 1) * 2);
+  ROW.fill(-1, 0, r1 - r0 + 1);
+  let n = 0;
+  for (const R of rings) for (let j = 0, i = R.length - 2; j < R.length; i = j, j += 2) {
+    const zi = R[i + 1], zj = R[j + 1];
+    if (zi === zj) continue;
+    const a = Math.max(r0, Math.floor(((zi < zj ? zi : zj) + dz - z0) / s)), b = Math.min(r1, Math.ceil(((zi < zj ? zj : zi) + dz - z0) / s));
+    for (let r = a; r <= b; r++) {
+      const z = z0 + r * s - dz;
+      if ((zi > z) === (zj > z)) continue;
+      if (n === NEXT.length) { const N = new Int32Array(n * 2), A = new Float64Array(n * 2); N.set(NEXT); A.set(AT); NEXT = N; AT = A; }
+      AT[n] = R[i] + (R[j] - R[i]) * (z - zi) / (zj - zi) + dx; NEXT[n] = ROW[r - r0]; ROW[r - r0] = n++;
+    }
+  }
+  for (let r = r0; r <= r1; r++) {
     X.length = 0;
-    for (const R of rings) for (let j = 0, i = R.length - 2; j < R.length; i = j, j += 2) if ((R[i + 1] > z) !== (R[j + 1] > z)) X.push(R[i] + (R[j] - R[i]) * (z - R[i + 1]) / (R[j + 1] - R[i + 1]) + dx);
+    for (let k = ROW[r - r0]; k >= 0; k = NEXT[k]) X.push(AT[k]);
     if (X.length > 2) X.sort((a, b) => a - b); else if (X[0] > X[1]) { const t = X[0]; X[0] = X[1]; X[1] = t; }
     for (let k = 0; k + 1 < X.length; k += 2) {
       const c1 = Math.min(w.nx - 1, Math.floor((X[k + 1] - x0) / s));
@@ -51,6 +67,7 @@ export function fill(F, w, rings, dx, dz, bit) {
     }
   }
 }
+let ROW = new Int32Array(1024), NEXT = new Int32Array(4096), AT = new Float64Array(4096);
 /** Marks the cells of a window under triangles [ax, az, bx, bz, cx, cz]×n. */
 export function rasterize(F, w, tri, bit) {
   const s = w.res, x0 = w.x0 + s * 0.5, z0 = w.z0 + s * 0.5;

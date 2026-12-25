@@ -20,8 +20,8 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
 | 14 | licence text of three.js | done (07:35) |
 | 15 | shared gate scripts | done (07:23) |
 | 11 | README costs, fine print | done (07:50); the release gate measures the numbers again |
-| 2 | mountain forest, dam face (simple half) | done (07:45); tree density: open-issues.md item 11 |
-| 1 | mountain brooks beside their valley | left: open-issues.md item 10 |
+| 2 | mountain forest, dam face (simple half) | done (07:45); tree density: open-issues.md item 12 |
+| 1 | mountain brooks beside their valley | left: open-issues.md item 11 |
 
 ## Finding 8: bridges mapped as a paved area (done)
 
@@ -147,4 +147,4 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
 
 ## Finding 1: brooks beside their valley (left)
 
-- Not started: more than 20 minutes. What it needs: open-issues.md item 10.
+- Not started: more than 20 minutes. What it needs: open-issues.md item 11.

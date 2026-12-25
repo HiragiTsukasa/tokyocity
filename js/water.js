@@ -40,6 +40,7 @@
 import { CONFIG } from './config.js?v=4';
 import { BANK } from './lattice.js?v=4';
 import { due } from './step.js?v=4';
+import { SLAB } from './tracks.js?v=4';
 
 const WS = CONFIG.WORLD_SCALE, K = CONFIG.CELLS, KEYM = 1048576;
 const BODY = 12, RUN = 8, LINE = 9, DECK = 13, NODE = 5;
@@ -70,7 +71,7 @@ const PATH = 7;               // class of a footway in the deck table (js/tilewo
 const MATE = 7 * WS;          // how far the deck of a footway may be moved to join that of the street beside it
 const APPROACH = 12;          // the last metres of a street before a bridge: the data may show the edge of a quay or a cutting there as a ramp …
 const MINFALL = 0.8;          // … if they fall this much below the line on which the street comes (m)
-const MINGAP = 1, HEADROOM = 2.2, ROOM = 2.6;   // a dry dip shallower than this is not bridged; from a street to the top of a deck above it, of a street and of a railway
+const MINGAP = 1, HEADROOM = 2.2;   // a dry dip shallower than this is not bridged; from a street to the top of the deck of a street above it (of a railway: js/tracks.js)
 
 /** All the water of the world: one TileWater per decoded map tile. */
 export class Hydro {
@@ -1220,10 +1221,6 @@ class TileWater {
       if (!q.final) { fin[i] = 0; final = false; }
       if (q.y > h[i]) h[i] = g[i] = q.y;
     }
-    if (rail) for (let q = 0; q < D[o + 12]; q++) {
-      const v = this.w.over[D[o + 11] + q];
-      for (let i = 0; i <= m; i++) if (Math.abs(s[i] - v) < 6 && h[i] - g[i] > 1.5 && h[i] - g[i] < ROOM) h[i] = g[i] + ROOM;
-    }
     return (U[d] = { s, g, h, wet, fin, tie, final, serial });
   }
   // the pieces along the way that leaves a border node into this tile, up to SPAN: [deck, end it is entered at, …]
@@ -1499,6 +1496,29 @@ class TileWater {
     }
     return r;
   }
+  /** How thick railway deck d can be, so that all that passes below keeps its room (js/tracks.js). */
+  slab(d) {
+    const D = this.w.deck, o = d * DECK, a = D[o], e = a + D[o + 1] * 2 - 2, C = this.C, c = this.cum[d], W = this.h.w, T = W.tracks, cells = new Map();
+    let r = Infinity;
+    if (!T) return r;
+    for (let k = a; k < e; k += 2) for (let q = 0, n = Math.ceil((c[(k - a) / 2 + 1] - c[(k - a) / 2]) / 60); q <= n; q++) {
+      const g = W._cellCoord(C[k] + (C[k + 2] - C[k]) * q / (n || 1), C[k + 1] + (C[k + 3] - C[k + 1]) * q / (n || 1));
+      cells.set(g.gx + ',' + g.gy, [g.gx, g.gy]);
+    }
+    const P = this.deck(d), had = T.open;
+    for (const [gx, gy] of cells.values()) {
+      const S = T._samples(gx, gy);
+      if (S) for (const l of S.over.values()) for (const w of l) for (let k = a; k < e; k += 2) {
+        const ex = C[k + 2] - C[k], ez = C[k + 3] - C[k + 1], l2 = ex * ex + ez * ez || 1;
+        let t = ((w.x - C[k]) * ex + (w.z - C[k + 1]) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        if (Math.abs(C[k] + ex * t - w.x) + Math.abs(C[k + 1] + ez * t - w.z) > 0.8) continue;
+        const y = TileWater.yAt(P, c[(k - a) / 2] + Math.sqrt(l2) * t) - w.y;
+        if (y > 1) r = Math.min(r, y - w.room + SLAB);
+      }
+    }
+    T.open = had;
+    return r;
+  }
   static yAt(P, s) {
     const S = P.s, Y = P.y, n = S.length;
     if (n === 1 || s <= S[0]) return Y[0];
@@ -1522,8 +1542,14 @@ class TileWater {
     const X = this.w.cross, o = c * 6, T = this.h.w.tracks;
     if (c >= 0) { x = X[o]; z = X[o + 1]; }
     let a = c < 0 || X[o + 2] < 0 ? NaN : this.lifted(X[o + 2], X[o + 3]), b = c < 0 || X[o + 4] < 0 ? NaN : this.lifted(X[o + 4], X[o + 5]);
-    const up = a === a, g = this.h.groundAt(x, z);
-    if (!up && T) { const had = T.open; T.open = false; a = T.at(x, z); if (T.open) this.open = true; T.open = had; }
+    const up = a === a;
+    let g = this.h.groundAt(x, z);
+    if (T) {
+      const had = T.open; T.open = false;
+      if (!up) a = T.at(x, z);
+      if (b !== b) { const w = T.crossed(x, z); if (w) g = w.y0; }        // (the street as it is laid below a bridge)
+      if (T.open) this.open = true; T.open = had;
+    }
     if (a !== a) a = g;
     if (b !== b) b = g;
     return { up, apart: Math.abs(a - b) > 1.5, y: a };
