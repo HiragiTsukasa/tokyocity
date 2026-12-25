@@ -181,10 +181,13 @@ against everything drawn): standing still 51 of 1,809 comings and goings were in
   false: out of range, above the limit after a change of quality, stuck, lost in a dead end — all of them wait until nobody looks. At most two
   places per kind are looked at in one frame.
 - A pavement in sight would then stay empty when the player walks on (first try: 0.1 walkers seen on 靖国通り instead of 1.4). So walkers also come out of
-  houses (`_door`: a wall within 9 m on level ground, he starts 1 m behind it, 30 m or more from the player), four in ten places are looked for
-  where the player is looking, and those left behind are given up from 150 m on (180 m before).
+  houses (`_door`: a wall within 9 m on level ground, he starts 1.4 m behind it and 0.7 m from the walls beside him, 30 m or more from the player). Half of
+  them are looked for where the player is looking (`_wish`), those behind him are given up from 100 m on, the others from 150 m (180 m before).
+- Every other car begins out of sight, straight on some seconds before a place in sight (`_into`); all begin within 220 m of the player (`CAR_R`, 300 m before)
+  and are given up 70 m farther on, so the same number of cars is where it can be seen.
+- `reset()` refreshes the camera's matrix first: the camera has been put in its new place by then, but no picture has been drawn from there.
 - Cars keep away from ways that lead nowhere (`_deadEnd`); one that has got into one stops before the end and goes when nobody sees it.
-- `reset()` fills the street at once, while the screen is still dark (2 – 10 ms, the first time 15 – 96 ms), not during the first five seconds.
+- `reset()` fills the street at once, while the screen is still dark (2 – 16 ms, the first time 18 – 96 ms), not during the first five seconds.
 - Trains: where the track ends in the open they stop 3 m before it, wait 18 – 40 s and go back (`_turnBack`); a way that is let go under a train far away
   is cut off, the rest of the train goes on (`_cut`); no two trains towards each other on one track (`_route`, `_meets`).
 - js/sky.js (outside my list): the haze of all materials now ends in the colour of the clear sky in that direction and goes by the true distance. Before, one
@@ -195,16 +198,24 @@ against everything drawn): standing still 51 of 1,809 comings and goings were in
 Measured
 | | before (d380b06) | after |
 |---|---|---|
-| standing, 6 directions × 40 s, q = high: comings and goings in sight | 51 of 1,809 (12 places) | 0 of 2,343 (14 places) |
-| of those present in sight | 8.2 % | 8.7 % |
-| walking 500 m × 4 at 9 places, phone, q = mid: comings and goings in sight | 501 of 11,570 | 3 of 10,429 |
-| cars / walkers seen while walking (mean) | 1.32 / 1.78 | 1.39 / 1.87 |
+| standing, 6 directions × 40 s, q = high (`pops.js`): comings and goings in sight | 51 of 1,809 (12 places) | 0 of 3,331 (14 places) |
+| of those present in sight | 8.2 % | 14.7 % |
+| walking 500 m × 4 at 9 places, phone, q = mid (`stroll.js`): comings and goings in sight | 573 of 11,718 | 3 of 14,166 |
+| cars / walkers seen while walking (mean; 18 cars and 22 walkers in both) | 1.22 / 1.94 | 2.33 / 4.13 |
+| share of the walk without a car / a walker in sight | 42 / 27 % | 28 / 12 % |
+| running (4.2 m/s) 1,000 m × 4 at 4 places: comings and goings in sight; cars / walkers seen | 400 of 5,990; 1.52 / 1.48 | 1 of 9,632; 2.63 / 2.75 |
+| real models on (stage before the last), standing, 10 places | – | 2 of 1,608, 5 and 13 pixels high |
 | share of the picture that comes and goes with a cell behind the haze (`haze.js`): takaosanguchi / okutamaeki | 0.203 / 0.819 % | 0.004 / 0.020 % |
-| `traffic.update()` p50 / p95, q = high: kudan · okutamaeki · dogenzaka (ms) | 0.10/0.18 · 0.09/0.16 · 0.065/0.115 | 0.09/0.185 · 0.08/0.135 · 0.065/0.13 |
+| `traffic.update()` p50 / p95, q = high (ms): kudan | 0.085 / 0.14 | 0.115 / 0.15 |
+| okutamaeki | 0.10 / 0.155 | 0.135 / 0.175 |
+| dogenzaka | 0.08 / 0.165 | 0.095 / 0.12 |
+| nihonbashi | 0.11 / 0.18 | 0.115 / 0.18 |
+| garbage per step (KB): dogenzaka / nihonbashi | 25 / 31 | 21 / 34 |
 
-(two of the three were looked at again: in one the ray of the probe ends 1 cm before the wall, in the other the camera stands within the near plane of a wall.)
-Contact with the ground repeated on this version (11 places, 60 s): cars 0.00 – 2.32 % more than 5 cm off, walkers 0.00 – 2.61 %, tilt per frame ≤ 1.38°; trains (9 places)
-0 – 2.82 %, pitch step ≤ 0.29°.
+(What is left was looked at where it could be repeated: the man was 0.2 – 0.5 m behind the wall that he came out of, or the camera of the test stood inside a wall.)
+Contact with the ground repeated on this version (11 places, 60 s): cars 0.02 – 4.33 % more than 5 cm off (takaosanguchi: the railway bridge drawn just above the
+street, below; the next is nakameguro with 2.98), walkers 0.00 – 1.50 %, tilt per frame ≤ 1.38°; trains (9 places) 0 – 2.82 %, pitch step ≤ 0.29°. Braking for the player: 43 of 43
+cars (道玄坂, 九段坂), 4 of 4 trains (道玄坂). Rebuild under traffic: 道玄坂 28 of 28 cars, 36 of 36 walkers, 1 of 1 train went on; 日本橋 27 of 27, 36 of 36.
 
 ## Scratch tools (…/scratchpad/td, not in the repo)
 

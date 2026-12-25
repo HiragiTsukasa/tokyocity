@@ -26,6 +26,7 @@ const CAR_LEN = [4.5, 3.4, 4.5, 5.4, 10.6];
 const CAR_HALF_W = [0.85, 0.74, 0.85, 0.95, 1.25];
 const CAR_TOP = [1.35, 1.5, 1.35, 2.2, 2.9];        // height that counts for being seen (a little below the roof)
 const AXLE_F = [1.4, 1.2, 1.4, 1.95, 2.75], AXLE_R = [1.38, 1.18, 1.38, 1.65, 2.9], TRACK = [0.75, 0.65, 0.75, 0.82, 1.09];   // front and rear axle from the middle, wheels from the centre line (see the models)
+const CAR_R = 220;              // cars begin at most this far from the player (m)
 const TILT = 0.033, LEAN = 0.6;   // most a body tilts from one frame to the next, and at all (rise per metre: 1.9°, 31°)
 const VEH_SPEED = { motorway: 16.7, trunk: 13.9, primary: 12.5, secondary: 11.1, tertiary: 8.6, minor: 5.6 };
 const PED_BOXES = 10, PED_HEADS = 2;
@@ -360,6 +361,8 @@ export class Traffic {
     this._px = 0; this._pz = 0; this._fx = 0; this._fz = -1;   // player position, camera forward (xz)
     this._cam = null; this._cx = 0; this._cy = 0; this._cz = 0; this._haze2 = Infinity; this._tx = 1; this._ty = 1;             // camera, where it is, how far it sees (squared), half its picture per metre of depth
     this._moreCars = 0; this._morePeds = 0; this._looks = 0;                                   // how many are above the limit; how many more places may be looked at in this frame
+    // where the next one begins: a walker 0 anywhere, 1 where the player is looking, 2 in a house there; a car anywhere, or where it soon comes into view. Places tried in vain
+    this._wish = 0; this._vain = 0; this._into = false; this._vainCar = 0;
     this._burst = false; this._trainTimer = 6; this._time = 0; this._tick = 0;
     this._sx = 0; this._sz = 0; this._sy = 0; this._sj = 0; this._hl = 0; this._hr = 0;   // scratch outputs
     this._py = 0; this._from = null;
@@ -440,6 +443,7 @@ export class Traffic {
     this.pedBox.count = 0; this.pedHead.count = 0; this.trainMesh.count = 0; this.cabMesh.count = 0;
     // the place is built and the screen still dark: everybody is there when it opens
     if (this.segs.veh.length + this.segs.ped.length === 0) return;
+    if (this.G.camera) this.G.camera.updateMatrixWorld();       // (it has been put in its new place already, but no picture has been drawn from there yet)
     this._burst = true; this._moreCars = this._morePeds = -1;
     for (let k = 0; k < 60 && (this._moreCars < 0 || this._morePeds < 0); k++) this.update(1 / 60);
     this._burst = false;
@@ -751,11 +755,11 @@ export class Traffic {
     for (let i = 0; i < this.peds.length; i++) if (this.peds[i].st !== S_OFF) np++;
     this._moreCars = nc - this.maxCars; this._morePeds = np - this.maxPeds;
     if (this.segs.veh.length) {
-      let tries = burst ? 24 : 6, add = burst ? 4 : 1; this._looks = 2;
+      let tries = burst ? 24 : 20, add = burst ? 4 : 1; this._looks = 2;
       while (nc < this.maxCars && add > 0 && this._looks > 0 && tries-- > 0) if (this._spawnCar(burst)) { nc++; add--; }
     }
     if (this.segs.ped.length) {
-      let tries = burst ? 60 : 16, add = burst ? 6 : 1; this._looks = 2;
+      let tries = burst ? 100 : 40, add = burst ? 6 : 1; this._looks = 2;
       while (np < this.maxPeds && add > 0 && this._looks > 0 && tries-- > 0) if (this._spawnPed(burst)) { np++; add--; }
     }
   }
@@ -797,10 +801,15 @@ export class Traffic {
     if (Math.random() > (seg.major ? 1 : 0.4) * Math.min(1, seg.len / 30)) return false;
     const s = Math.random() * seg.len, i = this._pieceAt(seg, s);
     this._sample(seg, i, s);
-    const x = this._sx, z = this._sz, maxR = Math.min(this._view * 0.92, 300);
-    if (!this._spawnOk(x, z, burst ? 28 : 60, maxR)) return false;
+    const x = this._sx, z = this._sz;
+    if (++this._vainCar > 200) { this._vainCar = 0; this._into = false; }
+    if (!this._spawnOk(x, z, burst ? 28 : 60, Math.min(this._view * 0.92, CAR_R))) return false;
     let dir = seg.ow ? seg.ow : (Math.random() < 0.5 ? 1 : -1);
     if (this._deadEnd(seg, dir)) { if (seg.ow || this._deadEnd(seg, -dir)) return false; dir = -dir; }
+    if (this._into && !burst) {                                  // every other one: straight on, some seconds before a place in sight
+      const l = dir * (40 + Math.random() * 60), ax = x + seg.dx[i] * l, az = z + seg.dz[i] * l;
+      if (!this._seen(ax, this._gy(ax, az) + 1.2, az)) return false;
+    }
     for (let k = 0; k < this.cars.length; k++) {
       const o = this.cars[k]; if (o.st === S_OFF) continue;
       if (Math.abs(o.x - x) + Math.abs(o.z - z) < 20) return false;
@@ -823,6 +832,7 @@ export class Traffic {
     c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.nPicked = false; c.nSeg = null;
     c.ty = NaN; this._pose(c, 0, 0);
     if (!burst) { this._looks--; if (this._seenCar(c)) { this._off(c); return false; } }
+    this._into = !this._into; this._vainCar = 0;
     c.st = burst ? S_ON : S_IN; c.scale = burst ? 1 : 0.02;
     return true;
   }
@@ -871,7 +881,7 @@ export class Traffic {
   _off(c) { c.st = S_OFF; c.seg = c.pSeg = c.nSeg = null; }
 
   _updCars(dt) {
-    const cars = this.cars, px = this._px, pz = this._pz, despR = Math.min(this._view * 0.92, 300) + 70;
+    const cars = this.cars, px = this._px, pz = this._pz, despR = Math.min(this._view * 0.92, CAR_R) + 70;
     const isRed = this._isRed, props = this.G.props;
     for (let n = 0; n < cars.length; n++) {
       const c = cars[n]; if (c.st === S_OFF) continue;
@@ -1022,8 +1032,9 @@ export class Traffic {
     for (let a = a0 + 0.5; a < a0 + 9; a += 0.5) {
       const px = x + ux * a, pz = z + uz * a;
       if (w.isBlocked(px, pz, 0.05)) {
-        this._sx = px + ux; this._sz = pz + uz;
-        return w.isBlocked(this._sx, this._sz, 0.05) && w.isBlocked(px + ux * 1.6, pz + uz * 1.6, 0.05) && Math.abs(this._gy(this._sx, this._sz) - y) < 0.9;
+        const X = this._sx = px + ux * 1.4, Z = this._sz = pz + uz * 1.4;             // (and walls on no side of him nearer than 0.7 m)
+        return Math.abs(this._gy(X, Z) - y) < 0.9 && w.isBlocked(X, Z, 0.05) && w.isBlocked(X - ux * 0.7, Z - uz * 0.7, 0.05) && w.isBlocked(X + ux * 0.7, Z + uz * 0.7, 0.05)
+          && w.isBlocked(X + uz * 0.7, Z - ux * 0.7, 0.05) && w.isBlocked(X - uz * 0.7, Z + ux * 0.7, 0.05);
       }
       const h = this._gy(px, pz); if (Math.abs(h - y) > 0.45 || w.isWater(px, pz)) return false;
       y = h;
@@ -1036,10 +1047,11 @@ export class Traffic {
     if (!seg || !seg.alive) return false;
     if (Math.random() > seg.pedW * Math.min(1, seg.len / 12)) return false;
     let s = Math.random() * seg.len, sign = seg.swSide ? 1 : (Math.random() < 0.5 ? -1 : 1);
-    // four in ten where the player is looking, the others all around him
+    // half of them where the player is looking (every other one of these out of a house), the others all around him
     this._sample(seg, this._pieceAt(seg, s), s);
-    const dx = this._sx - this._px, dz = this._sz - this._pz, d2 = dx * dx + dz * dz, ahead = Math.random() < 0.4;
-    if (d2 > 145 * 145 || (ahead && dx * this._fx + dz * this._fz < 0.88 * Math.sqrt(d2))) return false;
+    const wish = this._wish, dx = this._sx - this._px, dz = this._sz - this._pz, d2 = dx * dx + dz * dz;
+    if (++this._vain > 300) this._wish = this._vain = 0;
+    if (d2 > 145 * 145 || (wish > 0 && dx * this._fx + dz * this._fz < 0.88 * Math.sqrt(d2))) return false;
     let idle = Math.random() < 0.18;
     if (idle && seg.cell && seg.cell.pois && seg.cell.pois.length) {     // stand near a real POI entrance if one is close to this street
       const poi = seg.cell.pois[(Math.random() * seg.cell.pois.length) | 0];
@@ -1069,7 +1081,9 @@ export class Traffic {
     if (!burst) {
       this._looks--;
       if (this._seen(x, fy + 1.6, z)) { if (!this._spawnOk(x, z, 30, 135) || !this._door(seg, i, s, off, fy)) return false; door = true; idle = false; hx = this._sx; hz = this._sz; }
+      else if (wish === 2) return false;
     }
+    const r = Math.random(); this._wish = r < 0.5 ? 0 : r < 0.75 ? 1 : 2; this._vain = 0;
     p.seg = seg; p.s = s; p.i = i; p.off = off; p.rnd = rnd; p.dir = Math.random() < 0.5 ? 1 : -1;
     p.x = hx; p.z = hz; p.fy = NaN; p.tt = -9; p.tn = 0; this._stand(p, 0, 0); p.v = 1.1 + Math.random() * 0.4; p.ph = Math.random() * 6.28; p.amp = 0; p.av = 0; p.bob = 0;
     p.H = 0.88 + Math.random() * 0.2; p.wide = 0.9 + Math.random() * 0.25;
@@ -1094,7 +1108,7 @@ export class Traffic {
       if (p.st === S_IN) { p.scale += dt * 2.5; if (p.scale >= 1) { p.scale = 1; p.st = S_ON; } }
       else if (p.st === S_OUT) { p.scale -= dt * 3; if (p.scale <= 0.02) { p.st = S_OFF; p.seg = null; } continue; }
       const rpx = px - p.x, rpz = pz - p.z; let pd = len2(rpx, rpz);
-      if ((pd > 150 || this._morePeds > 0) && ((this._tick + p.id) & 7) === 0 && !this._seen(p.x, p.gy + 1.5, p.z)) { this._morePeds--; p.st = S_OUT; continue; }
+      if ((pd > (rpx * this._fx + rpz * this._fz > 0 ? 100 : 150) || this._morePeds > 0) && ((this._tick + p.id) & 7) === 0 && !this._seen(p.x, p.gy + 1.5, p.z)) { this._morePeds--; p.st = S_OUT; continue; }
       if (Math.abs(this._py - p.gy) > 2) pd = 99;                         // (the player is on a bridge above, or below one)
 
       if (((this._tick + p.id) & 3) === 0) {
