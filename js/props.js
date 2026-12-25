@@ -17,12 +17,12 @@ import { lonLatToWorld } from './geo.js?v=5';
 import { CONFIG } from './config.js?v=5';
 import { footLine } from './drape.js?v=5';
 import { deckAt } from './levels.js?v=5';
+import { FONT, SLOT_W, SLOT_H, fitText, setName, setDown, paintBoards } from './signs.js?v=5';
+import { ask } from './painter.js?v=5';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
-const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
 const CYCLE = 60, T_GREEN = 24, T_YELLOW = 27, T_HALF = 30, T_PED = 18, T_PEDBLINK = 22;
-const SLOT_W = 256, SLOT_H = 64;
 const TRI_SOFT_CAP = 34000;
 const ORDER_PAINT = 22;               // crosswalks and stop lines are drawn right after the roads they lie on (js/meshers.js)
 
@@ -66,6 +66,8 @@ const FOOT = 0.4;                     // posts go this deep into the ground
 const KERB_REACH = 16;                // a pavement of the next cell counts this far beyond its border (js/world.js: kerbAt)
 const EPS_Y = 0.004;                  // a prop is moved when the ground at its foot has changed by more than this (m)
 const PAINT_Y = 0.075;                // crosswalks and stop lines above the ground
+const WAIT = 1;                       // the generator yields this while it waits for js/painter.js
+const NEAR = 130;                     // m around the place of an arrival within which the props stand before anything is shown (see work)
 const ITEM = 11;                      // numbers per prop in rec.items: kind, x, z, height of its foot, the same again when that is on
                                       // a bridge (else NaN), and its vertices [from, to) in the solid, the lamp and the board mesh
 const RING = 9;                       // numbers per piece of paint: x, z of its corners, height of the bridge it lies on (NaN: the ground)
@@ -383,28 +385,10 @@ function signStyle(poi, h) {
   if (SHOP.has(cls)) { const s = SHOP_STY[Math.floor(h * SHOP_STY.length)]; return { bg: s[0], fg: s[1], band: s[1], pri: 2 }; }
   const s = SHOP_STY[Math.floor(h * SHOP_STY.length)]; return { bg: s[0], fg: s[1], band: s[1], pri: 4 };
 }
-const ROT_CH = new Set(['ー', '-', '－', '−', '―', '〜', '～', '(', ')', '（', '）', '「', '」', '…', '=', '＝']);
-const NO_HEAD = new Set(Array.from('ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ・、。，．）)」』】〉》ゝゞ々-'));
 const TREE_R = [2.0, 3.4, 2.2];            // canopy radius of each tree template at scale 1
 
-function fitText(g, text, maxW, minScale) {
-  let w = g.measureText(text).width, sx = 1;
-  if (w > maxW) {
-    sx = Math.max(minScale, maxW / w);
-    if (w * sx > maxW + 0.5) {
-      let chars = Array.from(text);
-      while (chars.length > 2 && g.measureText(chars.join('') + '…').width * sx > maxW) chars.pop();
-      text = chars.join('') + '…'; w = g.measureText(text).width;
-    }
-  }
-  return { text, w, sx };
-}
-let MEAS = null;
-function measureBold(text, px) {
-  if (!MEAS) MEAS = document.createElement('canvas').getContext('2d');
-  MEAS.font = `bold ${px}px ${FONT}`;
-  return MEAS.measureText(text).width;
-}
+let CTX = null;
+const context = () => CTX || (CTX = document.createElement('canvas').getContext('2d'));
 const clen = (s) => Array.from(s).length;
 // shop name as written on a sign board: no bracketed notes, no branch suffix ("… 銀座店")
 function cleanName(raw) {
@@ -418,22 +402,6 @@ function cleanName(raw) {
     if (clen(name) > 14 && parts.length > 1 && clen(parts[0]) >= 3 && /[^\x00-\x7f]/.test(parts[0])) name = parts[0];
   }
   return name;
-}
-const isAl = (c) => /[A-Za-z0-9'&.]/.test(c);
-function splitTwo(name) {
-  const ch = Array.from(name), n = ch.length;
-  let cut = -1, bd = Infinity;
-  for (let i = 1; i < n - 1; i++) if (/[\s\u3000]/.test(ch[i])) { const d = Math.abs(i - n / 2); if (d < bd && d <= n * 0.3) { bd = d; cut = i; } }
-  if (cut > 0) return [ch.slice(0, cut).join('').trim(), ch.slice(cut + 1).join('').trim()];
-  let mid = Math.ceil(n / 2);
-  if (isAl(ch[mid - 1]) && isAl(ch[mid])) {
-    for (let k = 1; k <= 4; k++) {
-      if (mid + k < n - 1 && !(isAl(ch[mid + k - 1]) && isAl(ch[mid + k]))) { mid += k; break; }
-      if (mid - k > 1 && !(isAl(ch[mid - k - 1]) && isAl(ch[mid - k]))) { mid -= k; break; }
-    }
-  }
-  while (mid < n - 1 && NO_HEAD.has(ch[mid])) mid++;
-  return [ch.slice(0, mid).join(''), ch.slice(mid).join('')];
 }
 
 // ---------------------------------------------------------------- spatial queries
@@ -638,7 +606,7 @@ export class Props {
     this.stDirty = new Map();     // station id -> station whose name sign must be (re)evaluated
     this.pylons = new Map();      // 'stationId#n' -> station name sign record
     this.sigNodes = new Map();    // signalled intersections by rounded position
-    this._lastUpdate = -1e9; this._tick = 0; this._job = null; this._fresh = false; this._skips = 0;
+    this._tick = 0; this._job = null; this._fresh = false; this._skips = 0; this._waited = false;
     this.S = new MB(); this.P = new MB(); this.L = new MB(); this.T = new MB(); this.W = new LineB();
     this.SP = new MB(); this.TP = new MB(); this.RP = new MB();
     this._seats = [];             // [record, cell]…: props of the record beside a cell that has just arrived
@@ -729,7 +697,6 @@ export class Props {
   // ------------------------------------------------------------ lifecycle
   update() {
     const G = this.G;
-    this._lastUpdate = nowMs();
     if (this.mats) this.mats.lamp.uniforms.uTime.value = (G.time || 0) % 3600;
     const fresh = this._fresh; this._fresh = false;        // the world delivered (and uploads) a new cell this frame
     if (this._seats.length) this._seatSome(2);
@@ -765,15 +732,16 @@ export class Props {
   }
 
   _start(cell) {
-    const job = { cell, rec: null, ms: 0, dens: this._density(), gen: null, fresh: false, late: [] };   // (late: cells that arrive meanwhile)
+    const job = { cell, rec: null, ms: 0, dens: this._density(), gen: null, fresh: false, late: [], now: false };   // (late: cells that arrive meanwhile; now: it has to be there before this step ends)
     job.gen = this._gen(cell, job);
     this._job = job;
   }
   _step(budget) {
     const job = this._job, t0 = nowMs();
-    let done = false;
+    let done = false, r = null;
     BASE = NaN;
-    try { do { done = job.gen.next().done; } while (!done && nowMs() - t0 < budget); }
+    if (budget === Infinity) job.now = true;
+    try { do { r = job.gen.next(); done = r.done; } while (!done && nowMs() - t0 < budget && (r.value !== WAIT || job.now)); }
     catch (e) { console.warn('props: build failed for cell', job.cell && job.cell.key, e); done = true; if (job.rec && this.recs.get(job.cell.key) !== job.rec) this._free(job.rec); }
     BASE = NaN;
     const ms = nowMs() - t0;
@@ -791,12 +759,40 @@ export class Props {
     this._job = null;
     if (job.rec && this.recs.get(job.cell.key) !== job.rec) this._free(job.rec);
   }
-  // finish whatever is in progress, then generate this cell in one go (used while the frame loop is not running)
-  _buildNow(cell) {
-    while (this._job) this._step(Infinity);
-    this._start(cell);
-    while (this._job) this._step(Infinity);
-    while (this.queue.length) { this._start(this.queue.pop()); while (this._job) this._step(Infinity); }
+  /**
+   * Behind a loading screen, where nobody sees a frame that takes a little longer: the props of the cells around the place (x, z)
+   * where the player will find himself, once the real buildings there are up (what hangs on their walls is put up with them); those
+   * of the other cells too if there is time (all). The rest follows in update().
+   */
+  work(x, z, all) {
+    const t0 = nowMs(), pl = this.G.plateau, until = this.G.world.hurry ? 8 : 4;       // (the train ride is drawn meanwhile)
+    this._fresh = false; this._skips = 0;
+    if (this._seats.length) this._seatSome(until / 2);
+    while (nowMs() - t0 < until) {
+      if (!this._job) {
+        let bi = -1, bd = Infinity;
+        for (let i = 0; i < this.queue.length; i++) {
+          const c = this.queue[i], d = Math.hypot(Math.max(c.x0 - x, 0, x - c.x1), Math.max(c.z0 - z, 0, z - c.z1));
+          if (d < bd && (d < NEAR || all) && (this._waited || !pl || !pl.comingTo || !pl.comingTo(c))) { bd = d; bi = i; }
+        }
+        if (bi < 0) return;
+        this._start(this.queue.splice(bi, 1)[0]);
+      }
+      const job = this._job;
+      this._step(until - (nowMs() - t0));
+      if (this._job === job) return;                   // (out of time, or it waits for the painter)
+    }
+  }
+  /** Resolves when the props around (x, z) stand, or after `ms` at the latest. */
+  whenSettled(x, z, ms) {
+    const t0 = nowMs(), near = (c) => Math.hypot(Math.max(c.x0 - x, 0, x - c.x1), Math.max(c.z0 - z, 0, z - c.z1)) < NEAR;
+    this._waited = true;
+    return new Promise((resolve) => {
+      const iv = setInterval(() => {
+        if (nowMs() - t0 < (ms || 5000) && (this._job && near(this._job.cell) || this.queue.some(near))) return;
+        clearInterval(iv); this._waited = false; resolve();
+      }, 50);
+    });
   }
 
   /**
@@ -823,15 +819,15 @@ export class Props {
 
   _onBuilt(cell) {
     if (!cell) return;
-    const kept = this.recs.get(cell.key), idle = nowMs() - this._lastUpdate > 600;   // (update() is not being driven, e.g. loading screen: everything right away)
+    const kept = this.recs.get(cell.key);
     if (kept ? !kept.moved : this.queue.indexOf(cell) >= 0 || (this._job && this._job.cell === cell)) return;
     this._ensureMats();
     this._fresh = true;
     try { this._markSignals(cell); } catch (e) { console.warn('props: signal marking failed', e); }
     // the cell has been built again: its props stay, on the new ground from this frame on, until they have been made again
     if (kept) { kept.moved = false; try { this._reseat(kept, null); this._repaint(kept, true); } catch (e) { console.warn('props: moving to the new ground failed', e); } }
-    try { this._groundChanged(cell, idle || !!cell.rebuilt); } catch (e) { console.warn('props: moving to the new ground failed', e); }
-    if (idle) this._buildNow(cell); else this.queue.push(cell);
+    try { this._groundChanged(cell, !!this.G.noRender || !!cell.rebuilt); } catch (e) { console.warn('props: moving to the new ground failed', e); }
+    this.queue.push(cell);
   }
 
   _free(o) {
@@ -1535,17 +1531,17 @@ export class Props {
     }
     cand.sort((a, b) => a.key - b.key);
     if (cand.length > maxSigns) cand.length = maxSigns;
+    // how the names are set on boards, and further down the picture of all boards: worked out by js/painter.js if it can, else here
+    if (cand.length) {
+      const s = ask({ names: cand.map((c) => [c.name, c.big]) });
+      while (s && !s.done && !job.now) yield WAIT;
+      for (let i = 0; i < cand.length; i++) { if (s && s.value) cand[i].set = s.value[i]; else { cand[i].set = setName(context(), cand[i].name, cand[i].big); yield; } }
+    }
     // texture atlas: 256x64 slots; names too long for one slot reserve a pair (512 px) at the top of the atlas
     let nWide = 0;
-    for (const c of cand) { c.pxW = measureBold(c.name, c.big); c.wide = c.pxW > 228; if (c.wide) c.slot = nWide++; }
-    const nSlots = nWide * 2 + (cand.length - nWide) + buses.length;
-    let cv = null, g2 = null, CW = cols * SLOT_W, CH = 0, slotI = nWide * 2, sx = 0, sy = 0;
-    if (nSlots > 0) {
-      CH = Math.ceil(nSlots / cols) * SLOT_H;
-      cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
-      g2 = cv.getContext('2d'); g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, CW, CH);
-      g2.textAlign = 'center'; g2.textBaseline = 'middle';
-    }
+    for (const c of cand) { c.pxW = c.set.w; c.wide = !!c.set.two; if (c.wide) c.slot = nWide++; }
+    const nSlots = nWide * 2 + (cand.length - nWide) + buses.length, boards = [];
+    let CW = cols * SLOT_W, CH = nSlots > 0 ? Math.ceil(nSlots / cols) * SLOT_H : 0, slotI = nWide * 2, sx = 0, sy = 0;
     const takeSlot = (c) => {
       const s = c && c.wide ? c.slot * 2 : slotI++;
       sx = (s % cols) * SLOT_W; sy = Math.floor(s / cols) * SLOT_H;
@@ -1554,48 +1550,16 @@ export class Props {
     // horizontal board, at most maxPx wide; long names use a double-width board or two lines. Returns the used pixel width.
     const drawH = (c, maxPx) => {
       takeSlot(c);
-      const st = c.st, avail = maxPx - 28;
-      let lines, font = c.big;
-      g2.font = `bold ${font}px ${FONT}`;
-      if (c.pxW * 0.84 <= avail) lines = [fitText(g2, c.name, avail, 0.84)];
-      else {
-        font = Math.round(c.big * 0.66); g2.font = `bold ${font}px ${FONT}`;
-        const two = splitTwo(c.name);
-        lines = [fitText(g2, two[0], avail, 0.72), fitText(g2, two[1], avail, 0.72)];
-      }
-      let lw = 0; for (const f of lines) lw = Math.max(lw, f.w * f.sx);
-      const wpx = Math.min(maxPx, Math.max(112, Math.ceil(lw) + 30));
-      g2.fillStyle = st.bg; g2.fillRect(sx, sy, wpx, SLOT_H);
-      if (st.stripes) {
-        g2.fillStyle = st.stripes[0]; g2.fillRect(sx, sy, wpx, 6); g2.fillStyle = st.stripes[1]; g2.fillRect(sx, sy + 6, wpx, 4); g2.fillStyle = st.stripes[2]; g2.fillRect(sx, sy + 10, wpx, 4);
-        g2.fillStyle = st.stripes[0]; g2.fillRect(sx, sy + SLOT_H - 8, wpx, 8);
-      } else { g2.fillStyle = st.band; g2.globalAlpha = 0.85; g2.fillRect(sx + 5, sy + SLOT_H - 9, wpx - 10, 3); g2.globalAlpha = 1; }
-      const cy = st.stripes ? 35 : 29, gap = font + 2;
-      g2.fillStyle = st.fg;
-      for (let i = 0; i < lines.length; i++) {
-        const f = lines[i], y = cy + (lines.length === 2 ? (i - 0.5) * gap : 0);
-        g2.save(); g2.translate(sx + wpx / 2, sy + y); g2.scale(f.sx, 1); g2.fillText(f.text, 0, 0); g2.restore();
-      }
-      g2.strokeStyle = 'rgba(0,0,0,.28)'; g2.lineWidth = 2; g2.strokeRect(sx + 1, sy + 1, wpx - 2, SLOT_H - 2);
+      const st = c.st, across = maxPx > SLOT_W ? c.set.two : c.set.one, wpx = across.px;
+      boards.push({ sx, sy, across, bg: st.bg, fg: st.fg, band: st.band, stripes: st.stripes || null });
       const u0 = (sx + 0.5) / CW, u1 = (sx + wpx - 0.5) / CW, v0 = 1 - (sy + 0.5) / CH, v1 = 1 - (sy + SLOT_H - 0.5) / CH;
       UV[0] = u0; UV[1] = v0; UV[2] = u1; UV[3] = v0; UV[4] = u0; UV[5] = v1; UV[6] = u1; UV[7] = v1;
       return wpx;
     };
     const drawV = (c, name, bg, fg, band) => {         // vertical board (袖看板); returns used pixel length
       takeSlot(c);
-      let ch = Array.from(name); if (ch.length > 12) { ch.length = 11; ch.push('…'); }
-      const n = ch.length, fs = Math.min(44, Math.floor(228 / n)), stp = fs + 3, Lp = Math.min(SLOT_W, Math.max(104, n * stp + 26));
-      g2.save(); g2.translate(sx, sy + SLOT_H); g2.rotate(-Math.PI / 2);
-      g2.fillStyle = bg; g2.fillRect(0, 0, SLOT_H, Lp);
-      g2.fillStyle = band; g2.fillRect(0, 0, SLOT_H, 6); g2.fillRect(0, Lp - 6, SLOT_H, 6);
-      g2.fillStyle = fg; g2.font = `bold ${fs}px ${FONT}`;
-      const y0 = (Lp - n * stp) / 2 + stp / 2;
-      for (let i = 0; i < n; i++) {
-        if (ROT_CH.has(ch[i])) { g2.save(); g2.translate(SLOT_H / 2, y0 + i * stp); g2.rotate(Math.PI / 2); g2.fillText(ch[i], 0, 0); g2.restore(); }
-        else g2.fillText(ch[i], SLOT_H / 2, y0 + i * stp);
-      }
-      g2.strokeStyle = 'rgba(0,0,0,.28)'; g2.lineWidth = 2; g2.strokeRect(1, 1, SLOT_H - 2, Lp - 2);
-      g2.restore();
+      const down = setDown(name), Lp = down.len;
+      boards.push({ sx, sy, down, bg, fg, band });
       const ua = (sx + 0.5) / CW, ub = (sx + Lp - 0.5) / CW, vt = 1 - (sy + 0.5) / CH, vb = 1 - (sy + SLOT_H - 0.5) / CH;
       UV[0] = ua; UV[1] = vb; UV[2] = ua; UV[3] = vt; UV[4] = ub; UV[5] = vb; UV[6] = ub; UV[7] = vt;
       return Lp;
@@ -1703,7 +1667,7 @@ export class Props {
       S.c(col); S.box(x, 2.5, z, nx * 0.26, 0, nz * 0.26, 0, 0.26, 0, tx * 0.025, 0, tz * 0.025);
       S.c(0xf5f5f2); S.box(x, 2.5, z, nx * 0.17, 0, nz * 0.17, 0, 0.09, 0, tx * 0.03, 0, tz * 0.03);
       S.c(0xeeeeea); S.box(x, 1.45, z, nx * 0.23, 0, nz * 0.23, 0, 0.72, 0, tx * 0.03, 0, tz * 0.03);
-      if (bs.name && g2) {
+      if (bs.name) {
         const Lp = drawV(null, bs.name, '#f7f7f2', '#1d2f55', col === 0x1f66c1 ? '#1f66c1' : '#e8731e'), bw = 0.4, hgt = Math.min(1.36, Lp / SLOT_H * bw), w2 = hgt / (Lp / SLOT_H);
         T.panel(x + tx * 0.034, 1.45, z + tz * 0.034, tx, tz, w2, hgt, UV);
         T.panel(x - tx * 0.034, 1.45, z - tz * 0.034, -tx, -tz, w2, hgt, UV);
@@ -1771,12 +1735,23 @@ export class Props {
       ln.matrixAutoUpdate = false; ln.updateMatrix(); rec.geos.push(geo); rec.group.add(ln);
     }
     rec.items = Float64Array.from(items); rec.wires = Int32Array.from(wires);
-    if (T.ni && cv) {
-      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    if (T.ni) {
+      let tex = null;
+      const s = ask({ boards, w: CW, h: CH });
+      while (s && !s.done && !job.now) yield WAIT;
+      if (s && s.value) {
+        tex = new THREE.DataTexture(s.value, CW, CH); tex.flipY = true; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
+        tex.onUpdate = () => { tex.image.data = null; };         // (once it is on the graphics card nobody needs it here)
+      } else {
+        const cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
+        for (const q = paintBoards(cv.getContext('2d'), CW, CH, boards); !q.next().done;) yield;
+        tex = new THREE.CanvasTexture(cv);
+      }
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
       const mat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.22 });
       rec.texs.push(tex); rec.mats.push(mat);
       rec.boards = this._addMesh(rec, T.geometry(true), mat, false);
-    } else if (cv) { cv.width = 1; cv.height = 1; }
+    }
     this.stats.lastTris = (P.ni + S.ni + L.ni + T.ni) / 3;
     rec.occ = occ.slice(occOwn); rec.signs = placed; rec.seen = Q.keys;
     const old = this.recs.get(cell.key);          // regeneration (quality change / new neighbour data): swap in one step

@@ -5,10 +5,11 @@
 //   ground    the height surface with the land-use and green areas on it      flat      roads, paving, paint, tracks: what lies on it
 //   cut       both of them in a cell whose ground is open somewhere (mask)    elevated  banks, bridges, viaducts, slopes: rigid things
 //   water     the surface of open water                                       building  walls and roofs of the generated buildings
-// The textures of the first four (js/textures.js: ground set) and of the buildings (facade set) are painted in a worker of their own
-// while the title is shown. Until they are there every layer is drawn in its average colour.
+// The textures of the first four (js/textures.js: ground set) and of the buildings (facade set) are painted while the title is shown
+// (js/painter.js). Until they are there every layer is drawn in its average colour.
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=5';
+import { asked } from './painter.js?v=5';
 import { GROUND, GROUND_PERIOD, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, GROUND_AVG, BAND_AVG, CUT_SIZE, CUT_RANGE,
   TEXTURED, ALIGNED, MT_BASE, C, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, STYLE_TINTS, setupSurfaces } from './surfaces.js?v=5';
 
@@ -256,38 +257,21 @@ function hang(t, set, renderer) {
   t.needsUpdate = true;
   try { renderer.initTexture(t); } catch (e) { /* (then with the first picture) */ }
 }
-// Paints the three sets and hands them over one by one: on('ground' | 'ripples' | 'facade', set). In a worker where a canvas can be
-// had there (Chrome 69, Firefox 105, Safari 16.4), else in small steps on this thread. Resolves when all are there.
-function paint(names, on) {
-  const left = new Set(names);
-  const here = async () => {
-    const T = await import('./textures.js?v=5'), rest = () => new Promise((r) => setTimeout(r, 0));
-    for (const n of Array.from(left)) {
-      const g = T.SETS[n]();
-      let r, t0 = performance.now();
-      while (!(r = g.next()).done) if (performance.now() - t0 > 6) { await rest(); t0 = performance.now(); }
-      left.delete(n); on(n, r.value);
-      await rest();
-    }
-  };
-  if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') return here();
-  return new Promise((resolve, reject) => {
-    let w = null, timer = 0;
-    const fail = () => { if (!w) return; clearTimeout(timer); w.terminate(); w = null; here().then(resolve, reject); };
-    const wait = () => { clearTimeout(timer); timer = setTimeout(fail, 30000); };      // (it has gone silent)
-    try {
-      w = new Worker(new URL('./textureworker.js?v=5', import.meta.url), { type: 'module' });
-      w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); fail(); };
-      w.onmessage = (e) => {
-        if (!w) return;
-        const m = e.data;
-        if (m.error) { fail(); return; }
-        left.delete(m.name); on(m.name, m.set);
-        if (left.size) wait(); else { clearTimeout(timer); w.terminate(); w = null; resolve(); }
-      };
-      w.postMessage({ names }); wait();
-    } catch (e) { w = null; here().then(resolve, reject); }
-  });
+// Paints the sets and hands them over one by one: on('ground' | 'ripples' | 'facade', set); in the worker of js/painter.js where there
+// is one, else in small steps on this thread. Resolves when all are there.
+async function paint(names, on) {
+  const rest = () => new Promise((r) => setTimeout(r, 0)), left = [];
+  const there = names.map((name) => asked({ set: name }).then((set) => { if (set) on(name, set); else left.push(name); }));
+  await Promise.all(there);
+  if (!left.length) return;
+  const T = await import('./textures.js?v=5');
+  for (const name of left) {
+    const g = T.SETS[name]();
+    let r, t0 = performance.now();
+    while (!(r = g.next()).done) if (performance.now() - t0 > 6) { await rest(); t0 = performance.now(); }
+    on(name, r.value);
+    await rest();
+  }
 }
 let painted = null;
 /** Resolves when the textures are on the graphics card. It never rejects: without them everything keeps its average colour. */

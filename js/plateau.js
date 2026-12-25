@@ -161,7 +161,7 @@ export class Plateau {
     this.status = { loading: 0, tiles: 0, failed: false, error: null };
     this.stats = { bytes: 0, netBytes: 0, canopies: 0, tris: 0, texMB: 0, drawCalls: 0, loaded: 0, rebuilt: 0, cancelled: 0, failed: 0, disposed: 0, hidden: 0, walls: 0, rangeTiles: 0, msFetch: 0, msDraco: 0, msBuild: 0, msApplyMax: 0, msUpkeepMax: 0,
       seats: 0, seatsKept: 0, reseats: 0, moved: 0, reopened: 0, skirts: 0, skirtCut: 0, skirtWrites: 0, msSeat: 0, msSeatMax: 0, msSeatFirst: 0, msSeatSlice: 0, msSeatNow: 0 };
-    this.worker = null; this.enabled = opts.enabled !== false; this.ready = false;
+    this.worker = null; this.enabled = opts.enabled !== false; this.ready = false; this.failed = false;
     this.attribution = '国土交通省 PLATEAU'; this.resolver = null;
     this._lx = Infinity; this._lz = Infinity; this._lt = -1; this._want = []; this._dirty = true;
     this._px = 0; this._pz = 0;
@@ -845,6 +845,15 @@ export class Plateau {
         if (!this.enabled || !this.worker || performance.now() - t0 > limit || this._settledAt(x, z)) { clearInterval(iv); resolve(); }
       }, 120);
     });
+  }
+  /** Are real buildings that belong into this map cell still on their way, or not yet compared with those of the map? */
+  comingTo(cell) {
+    if (!this.enabled || this.failed) return false;
+    if (!this.ready) return true;
+    if (!this.worker) return false;
+    if (this._cellDirty.has(cell.key) || !this._want.length) return true;
+    for (const lf of this._want) { const t = this.tiles.get(lf.key); if ((!t || t.state !== SHOWN) && overlap(lf, cell, 2)) return true; }
+    return false;
   }
   _settledAt(x, z) {
     const t = now();

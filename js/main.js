@@ -138,7 +138,7 @@ function frame(now) {
     if (G.props && G.props.update) guard('props', () => G.props.update(dt));
     if (!G.paused && G.traffic) guard('traffic', () => G.traffic.update(dt));
     guard('sky', () => G.sky.update(dt));
-  }
+  } else if (G.props) guard('props', () => G.props.work(f ? f.x : player.pos.x, f ? f.z : player.pos.z, ui.asking));
   guard('ui', () => ui.update(dt));
   if (!G.noRender) G.renderer.render(G.scene, G.camera);
   watchFrameRate(real);
@@ -239,7 +239,7 @@ async function boot() {
   // (the data saver follows the saved choice; without one it is on for metered connections; ?lite=1 / ?lite=0 force it)
   const lite = qs.has('lite') ? qs.get('lite') !== '0' : save.plateauLite != null ? save.plateauLite : meteredConnection();
   G.plateau = new Plateau(G, { enabled: save.plateau !== false && qs.get('plateau') !== '0', lite });
-  G.plateau.init().catch(() => { /* index unavailable: generated buildings only */ });
+  G.plateau.init().catch(() => { G.plateau.failed = true; /* index unavailable: generated buildings only */ });
   ui.onPlateau = (on) => { G.plateau.setEnabled(on); };
   applyQuality();
 

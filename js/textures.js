@@ -1,4 +1,4 @@
-// Procedural surface textures, painted once at start-up (no image files), in js/textureworker.js or, where a worker has no canvas,
+// Procedural surface textures, painted once at start-up (no image files), in js/paintworker.js or, where a worker has no canvas,
 // in small steps on the main thread (js/meshers.js: paint). Every set is a generator that hands back every few milliseconds.
 //   ground set : 9 tileable 512² layers  (asphalt, concrete, interlocking pavers, stone paving, soil, grass,
 //                rail track bed, kerb / steps / tactile blocks / planks strip, road paint)

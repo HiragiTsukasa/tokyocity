@@ -855,9 +855,9 @@ export class World {
   _take(m) {
     const cell = m.cell, t0 = now(), old = this.cells.get(cell.key);
     if (!old && !this._near(cell)) { this._gone.push(cell.key, cell.id); return; }      // (whoever wanted it is somewhere else by now)
+    mountCell(cell, this.G.renderer);
     // (next: what stands or moves on it can tell from that that its cell goes on: js/props.js, js/traffic.js)
     if (old) { if (this.beforeSwap) this.beforeSwap(cell); old.next = cell; this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
-    mountCell(cell, this.G.renderer);
     this.cells.set(cell.key, cell);
     this._nDecks += cell.decks.length;
     const scene = this.G.scene, st = this.stats;
