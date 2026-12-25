@@ -103,6 +103,9 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
   nothing farther away could beat it (`sure`), only the block of cells around that place is waited for. Before, a whole block around the
   destination and then another around the place were built. js/world.js: the cells somebody waits for come before all others. 12 – 15 → 9 – 10
   cells. fl/tools/spots.js: 11 trips (stations and points) end to the centimetre where they would with everything loaded.
+  The place is looked for once more when the block around it and the real buildings stand (gate/tools/t_ride.js had caught an arrival inside a real building at
+  新宿駅; now 24 PASS, 0 FAIL, and spots.js with PL=1: nobody has to be pushed out of anything at 8 stations). The first look leaves nothing behind (no
+  half minute of keeping its cells: 9 – 14 cells after an arrival, as before).
 - Behind the dark screen of a trip nothing is drawn any more (js/ui.js travel: G.noRender, as during a train ride; drawing took 18 of 45 ms per frame
   on the slow device), and cells are built in larger portions while nobody sees the 3D view (World.hurry: title, dark screen; 24 instead of 8 ms).
 - js/terrain.js waterAt(): reads the elevation tiles directly instead of copying a window of up to 480 × 480 pixels for every reading, and gives up at
@@ -110,7 +113,8 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
   times faster; at 東京駅 1.45 → 0.17 s of the cold build of 18 cells. windowWater() is gone, nothing used it any more.
 - js/tracks.js: the walk along the connected tracks is done once per sample instead of twice, samples are looked through in runs of 8 (a run too far off
   is skipped as a whole). Same results: fl/tools/bench.mjs, checksum of all heights and meshes at 東京, 渋谷, 新宿, 上野, 奥多摩 unchanged.
-- Numbers: trip 東京駅 → 渋谷, CPU 4 times slower, 1.5 Mbit/s, one after the other on the same loaded machine: 129.2 → 38.5 s, first ground 37.1 → 16.2 s.
+- Numbers: trip 東京駅 → 渋谷, CPU 4 times slower, 1.5 Mbit/s, before and after one after the other: 129.2 → 38.5 s on the machine under full load (first ground
+  37.1 → 16.2 s), 24.2 → 20.6 s on the calmer machine at 08:22 (playable after the start 24.7 → 17.5 s).
   Main-thread time until the game can be played at 東京駅 (fl/tools/startcost.js, thread clock): 4.35 → 3.80 s; the stage before items 3–4
   (8a3aff3) takes 1.38 s there. What is left is spread thin (shader programs 10 %, real buildings and their openings 18 %, tracks 10 %, textures 8 %,
   props 8 %, water 5 %, beds 4 %): nothing single to take away. The next real step would be to move the levels of water and tracks into a worker.
@@ -148,3 +152,9 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
 ## Finding 1: brooks beside their valley (left)
 
 - Not started: more than 20 minutes. What it needs: open-issues.md item 11.
+
+## Checks at the end (08:20)
+
+- gate/tools with ROOT = this checkout: t_map mobile 81 PASS, 0 FAIL (corrected copy, finding 15); t_ride mobile 24 / 0; t_fail mobile all sections pass. (Two times t_fail said
+  "browser has been closed" in the section maplib: that was the time limit of my own shell command, which closes the browser of the moment while the program goes on; the
+  same case alone passes.)
