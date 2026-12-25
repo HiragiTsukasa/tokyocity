@@ -33,6 +33,7 @@ const FLAT = 0.07;            // ground tilted this much across the line counts 
 const OFF = [2.6, 2, 1.6, 1.6];   // samples further than this from the gradient do not count (m, one fit after the other)
 const DP = 8;                 // spacing of the points of a profile (m)
 const JOIN = 3.6;             // an end of a track belongs to the track whose nearest sample is this close (m)
+const RUN = 8;                // samples are looked through in runs of so many: a run that lies too far off is skipped as a whole
 const F = 8;                  // fields of a sample: x, z, direction (2), height, weight, kind, length it stands for
 const GROUND = 0, BRIDGE = 1, UNDER = 2, CABLE = 4;   // kind: on the ground, on a bridge, under one; + cable car
 const FIN = 2147483647;
@@ -83,7 +84,7 @@ export class Tracks {
       }
       if (n > first) { next[n - 1] = -1; ends.push(first, p[0], p[1], n - 1, p[e], p[e + 1]); }
     }
-    S = n ? { n, gx, gy, a: Float64Array.from(a), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
+    S = n ? { n, gx, gy, a: Float64Array.from(a), runs: runs(a, n), next, prev, ends, links: null, y1: new Float64Array(n), s1: new Int32Array(n).fill(-1), y2: new Float64Array(n), s2: new Int32Array(n).fill(-1), far: new Uint8Array(n), sf: new Int32Array(n).fill(-1), mark: new Int32Array(n), final, serial: h.serial } : null;
     R.tracks = S;
     this.stats.cells++; this.stats.sampleMs += performance.now() - t0;
     return S;
@@ -155,6 +156,7 @@ export class Tracks {
     for (const S of near) {
       const A = S.a;
       for (let i = 0; i < S.n; i++) {
+        if (i % RUN === 0 && off(S, i, x, z, R1 + SIDE)) { i += RUN - 1; continue; }        // (sideways a sample may lie SIDE + R1 / 3 away)
         const o = i * F, dx = A[o] - x, dz = A[o + 1] - z, a = dx * tx + dz * tz;
         if (a > R1 || a < -R1) continue;
         let c = A[o + 2] * tx + A[o + 3] * tz, s = A[o + 3] * tx - A[o + 2] * tz;
@@ -203,19 +205,21 @@ export class Tracks {
     for (let q = 0; q < Q.length; q++) {
       const T = Q[q], j = I[q], d = D[q];
       if (f(T, j, d)) return;
-      const put = (U, k, e) => {
-        if (e > reach || U.mark[k] === mark) return;
-        U.mark[k] = mark;
-        let p = Q.length;                         // (kept in the order of the distance)
-        Q.push(U); I.push(k); D.push(e);
-        while (p > q + 1 && D[p - 1] > e) { Q[p] = Q[p - 1]; I[p] = I[p - 1]; D[p] = D[p - 1]; p--; }
-        Q[p] = U; I[p] = k; D[p] = e;
-      };
       const l = T.a[j * F + 7] / 2, a = T.next[j], b = T.prev[j];
-      if (a >= 0) put(T, a, d + l + T.a[a * F + 7] / 2);
-      if (b >= 0) put(T, b, d + l + T.a[b * F + 7] / 2);
-      if (a < 0 || b < 0 || T.links === null || T.links.size) { const L = this._links(T).get(j); if (L) for (let k = 0; k < L.length; k += 3) put(L[k], L[k + 1], d + L[k + 2]); }
+      if (a >= 0 && T.mark[a] !== mark) this._put(q, T, a, d + l + T.a[a * F + 7] / 2, reach);
+      if (b >= 0 && T.mark[b] !== mark) this._put(q, T, b, d + l + T.a[b * F + 7] / 2, reach);
+      if (a < 0 || b < 0 || T.links === null || T.links.size) { const L = this._links(T).get(j); if (L) for (let k = 0; k < L.length; k += 3) if (L[k].mark[L[k + 1]] !== mark) this._put(q, L[k], L[k + 1], d + L[k + 2], reach); }
     }
+  }
+  // (what is still to come behind place q is kept in the order of the distance)
+  _put(q, U, k, e, reach) {
+    if (e > reach) return;
+    const Q = this._qs, I = this._qi, D = this._qd;
+    let p = Q.length;
+    U.mark[k] = this._mark;
+    Q.push(U); I.push(k); D.push(e);
+    while (p > q + 1 && D[p - 1] > e) { Q[p] = Q[p - 1]; I[p] = I[p - 1]; D[p] = D[p - 1]; p--; }
+    Q[p] = U; I[p] = k; D[p] = e;
   }
   // is there no track on the ground within LONG of a sample on a bridge?
   _far(S, i) {
@@ -230,8 +234,8 @@ export class Tracks {
     this.open = this.open || was;
     return !near;
   }
-  // NaN: nothing within reach knows the height
-  _y2(S, i) {
+  // NaN: nothing within reach knows the height. src: the samples of the connected tracks within R3 [cell, sample, distance, …], if known
+  _y2(S, i, src) {
     const serial = this.w.hydro.serial;
     if (S.s2[i] === FIN) return S.y2[i];
     if (S.s2[i] === serial) { this.open = true; return S.y2[i]; }
@@ -241,8 +245,7 @@ export class Tracks {
     let y;
     if (cable) y = this._y1(S, i);
     else {
-      const src = [];
-      this._walk(S, i, R3, (T, j, d) => { if (T.a[j * F + 6] !== UNDER) src.push(T, j, d); return false; });
+      if (!src) { src = []; this._walk(S, i, R3, (T, j, d) => { if (T.a[j * F + 6] !== UNDER) src.push(T, j, d); return false; }); }
       let lo = Infinity, hi = -Infinity;
       for (let q = 0; q < src.length; q += 3) {
         const T = src[q], j = src[q + 1], d = src[q + 2];
@@ -283,14 +286,16 @@ export class Tracks {
     for (let n = 0, miss = S; miss && n < 60; n++) {
       if (!this._isLinked(miss)) { yield* this._linked(miss, miss.gx, miss.gy); this.open = was; }
       miss = null; src.length = 0;
-      this._walk(S, i, R3, (T, j) => { if (!this._isLinked(T)) { miss = T; return true; } const k = T.s1[j]; if (k !== FIN && k !== now && T.a[j * F + 6] !== UNDER) src.push(T, j); return false; });
+      this._walk(S, i, R3, (T, j, d) => { if (!this._isLinked(T)) { miss = T; return true; } if (T.a[j * F + 6] !== UNDER) src.push(T, j, d); return false; });
     }
-    for (let q = 0; q < src.length; q += 2) {
-      const T = src[q], j = src[q + 1];
+    let same = this.w.hydro.serial === now;
+    for (let q = 0; q < src.length; q += 3) {
+      const T = src[q], j = src[q + 1], k = T.s1[j];
+      if (k === FIN || k === now) continue;
       if (T.a[j * F + 6] !== BRIDGE || this._far(T, j)) this._y1(T, j);
-      if (due()) { this.open = was; yield; }
+      if (due()) { this.open = was; yield; same = this.w.hydro.serial === now; }
     }
-    this._y2(S, i);
+    this._y2(S, i, same ? src : null);                 // (new data has come in meanwhile: walked again)
     this.open = was;
   }
   /** Works out, in small steps, what the levels of the tracks in and around cell (gx, gy) rest on; level() then answers at once. */
@@ -302,8 +307,10 @@ export class Tracks {
       if (S) { L.push(S); yield* this._linked(S, gx + dx, gy + dy); }
       if (rest()) yield;
     }
+    const cx = (box.x0 + box.x1) / 2, cz = (box.z0 + box.z1) / 2, half = Math.max(box.x1 - box.x0, box.z1 - box.z0) / 2;
     for (const S of L) for (let i = 0; i < S.n; i++) {
       const x = S.a[i * F], z = S.a[i * F + 1], m = 60;
+      if (i % RUN === 0 && off(S, i, cx, cz, half + m)) { i += RUN - 1; continue; }
       if (x < box.x0 - m || x > box.x1 + m || z < box.z0 - m || z > box.z1 + m) continue;
       yield* this._know(S, i);
       if (rest()) yield;
@@ -320,9 +327,10 @@ export class Tracks {
       if (S) L.push(S);
       if (rest()) yield;
     }
-    if (reach < Infinity && !L.some((S) => { for (let i = 0; i < S.n; i++) if ((S.a[i * F] - x) ** 2 + (S.a[i * F + 1] - z) ** 2 < reach * reach) return true; return false; })) return;
+    if (reach < Infinity && !L.some((S) => { for (let i = 0; i < S.n; i++) if (i % RUN === 0 && off(S, i, x, z, reach)) i += RUN - 1; else if ((S.a[i * F] - x) ** 2 + (S.a[i * F + 1] - z) ** 2 < reach * reach) return true; return false; })) return;
     for (const S of L) yield* this._linked(S, S.gx, S.gy);
     for (const S of L) for (let i = 0; i < S.n; i++) {
+      if (i % RUN === 0 && off(S, i, x, z, r)) { i += RUN - 1; continue; }
       const dx = S.a[i * F] - x, dz = S.a[i * F + 1] - z;
       if (dx * dx + dz * dz > r * r) continue;
       yield* this._know(S, i);
@@ -338,6 +346,7 @@ export class Tracks {
     for (const S of near) {
       const A = S.a;
       for (let i = 0; i < S.n; i++) {
+        if (i % RUN === 0 && off(S, i, x, z, 9)) { i += RUN - 1; continue; }
         const o = i * F, dx = A[o] - x, dz = A[o + 1] - z;
         if (dx > 9 || dx < -9 || dz > 9 || dz < -9) continue;
         const a = Math.abs(dx * tx + dz * tz), b = Math.abs(dz * tx - dx * tz), c = Math.abs(A[o + 2] * tx + A[o + 3] * tz), d = b * 4 + a * 0.12 + (1 - c) * 20;
@@ -359,7 +368,7 @@ export class Tracks {
     this._walk(S0, i0, R2 + 6, (S, i) => { own.push(S, i); return false; });
     // (the tracks beside it are picked out now: working out a height walks along the tracks, too, and marks them anew)
     const mark = this._mark, beside = [];
-    for (const S of near) for (let i = 0; i < S.n; i++) { if (S.mark[i] === mark) continue; const dx = S.a[i * F] - x, dz = S.a[i * F + 1] - z; if (dx * dx + dz * dz < 800) beside.push(S, i); }
+    for (const S of near) for (let i = 0; i < S.n; i++) { if (i % RUN === 0 && off(S, i, x, z, 29)) { i += RUN - 1; continue; } if (S.mark[i] === mark) continue; const dx = S.a[i * F] - x, dz = S.a[i * F + 1] - z; if (dx * dx + dz * dz < 800) beside.push(S, i); }
     let L = this._l, n = 0;
     const put = (S, i, line) => {
       const A = S.a, o = i * F, dx = A[o] - x, dz = A[o + 1] - z, a = dx * tx + dz * tz;
@@ -454,6 +463,7 @@ export class Tracks {
     const near = this._around(x, z, reach + DS, []);
     let best = Infinity, S0 = null, i0 = 0;
     for (const S of near) for (let i = 0; i < S.n; i++) {
+      if (i % RUN === 0 && off(S, i, x, z, reach + DS)) { i += RUN - 1; continue; }
       const A = S.a, o = i * F, dx = x - A[o], dz = z - A[o + 1], h = A[o + 7] / 2, a = dx * A[o + 2] + dz * A[o + 3], e = Math.max(0, Math.abs(a) - h - 0.3), b = dx * A[o + 3] - dz * A[o + 2], d = b * b + e * e;
       if (d < best) { best = d; S0 = S; i0 = i; }
     }
@@ -491,6 +501,17 @@ export class Tracks {
     return known;
   }
 }
+
+// boxes [x0, z0, x1, z1, …] around the runs of samples; off(): does the run that begins with sample i lie further than r from a place?
+function runs(a, n) {
+  const B = new Float64Array(Math.ceil(n / RUN) * 4);
+  for (let i = 0; i < n; i++) {
+    const o = Math.floor(i / RUN) * 4, x = a[i * F], z = a[i * F + 1], q = i % RUN;
+    if (!q || x < B[o]) B[o] = x; if (!q || z < B[o + 1]) B[o + 1] = z; if (!q || x > B[o + 2]) B[o + 2] = x; if (!q || z > B[o + 3]) B[o + 3] = z;
+  }
+  return B;
+}
+function off(S, i, x, z, r) { const B = S.runs, o = i / RUN * 4; return B[o] > x + r || B[o + 2] < x - r || B[o + 1] > z + r || B[o + 3] < z - r; }
 
 // does a bridge of another way pass over the track r there?
 function under(roads, r, x, z, tx, tz) {
