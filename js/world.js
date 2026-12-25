@@ -1290,7 +1290,7 @@ export class World {
         if (rd.elev || rd.cls === 'path' || !(rd.width >= 2.5) || isTrack(rd)) continue;
         if (rd.tunnel) { if (rd.cls !== 'rail' && rd.cls !== 'transit') mouths.push(rd); continue; }
         around.push(rd);
-        const m = rd.width / 2 + rd.sidewalk + REACH + 32;           // (32: a block of the neighbour)
+        const m = rd.width / 2 + rd.sidewalk + REACH + 64;           // (64: a block of the neighbour, js/streets.js: RING)
         if (rd.x1 + m > cell.x0 && rd.x0 - m < cell.x1 && rd.z1 + m > cell.z0 && rd.z0 - m < cell.z1) ways.push(rd);
       }
     }

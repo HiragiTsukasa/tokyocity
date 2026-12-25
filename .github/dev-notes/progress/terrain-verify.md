@@ -12,8 +12,8 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/tv/` (tools, out), pictures in
   elevation host down 渋谷 (refused) / 奥多摩 (500): walkable after 11 / 12 s, all 16 cells final 36 / 46 s after the host is back, 0 errors; failures 88 PASS + 1 false alarm (place name read in the very frame of the start; `_acc = 1` in js/ui.js writes it with the first frame; test now waits 0.4 s);
   licences and 出典 ok (`fl/tools/credits.js`).
 - [x] A7 (09:47) 21 pictures in shots/final-b, all looked at. One defect found there and FIXED (js/plateau.js `_shift`, js/world.js `waterAt`): a real model whose walls stand in the water was seated on the ground of the bank, which the lattice carries on across the river.
-  The working platform beside 聖橋 (tile 13101:407, building 0) stood 10.6 m too high, as a tower above the bridge; 13 more models at お台場, 勝どき, 品川浦, 天王洲 were 0.4 to 2.4 m off. Points of the outline in the water now count as fitting and the foundation wall goes down to the water:
-  moved by more than 0.3 m at 8 river places 16 of 44 → 1 of 44 (`tv/tools/wetseat.js`; the one left, 中目黒, 0.46 m, has its dry side at a levelled street). Pictures retaken.
+  The working platform beside 聖橋 (tile 13101:407, building 0) stood 10.6 m too high, as a tower above the bridge; 16 more models at お台場, 勝どき, 品川浦, 天王洲, 中目黒 were 0.4 to 2.4 m off. Points of the outline in the water now count as fitting and the foundation wall goes down to the water:
+  moved by more than 0.3 m at 8 river places 17 of 46 → 1 of 46 (`tv/tools/wetseat.js`; the one left, 中目黒, 0.46 m, has its dry side at a levelled street). Pictures retaken.
 - [ ] B: memory 31 PASS / 0 FAIL (`tv/out/b_mem.log`: 東京駅 41.5 -> 41.1 MB after the second round, 10 map cycles 41.2 -> 41.7 MB, 1 WebGL context, 3 workers), load numbers of 30 boots done (table: `python3 tv/tools/load_table.py`; 0 errors, warnings, failed requests), heights / waters done (Notes);
   open: README numbers (lanes 3 and 4, crossings `xp_tv_*.log`), quiet machine: `fl/tools/startcost.js`, `fl/prof/costs8.sh`
 - [ ] README roadmap items 3-4 ☑, verify-b.md, final push
