@@ -30,6 +30,7 @@ export const ARCADE_MAX_H = 15;    // m: an arcade (a roof along a street that t
 export const BRIDGE_H = 5.5;       // m: a long model lying ACROSS the tracks at least this high is a bridge (footbridge), whatever else
 const ZONE_REACH = 6.5;            // m: the strip between two tracks belongs to the railway when they are no more than twice this apart (edge to edge)
 const KEEP = 1, RAIL = 2, STANDS = 4, HARD = 8, ROAD = 32;   // (HARD: inside the structure gauge of a track, or on a carriageway: nothing ever stands there; ROAD: a carriageway or the middle of a footway)
+const TRACK_NEAR = 4;              // m: a free strip is beside a track when the band of the track begins this near to it
 const SPAN = 12;                   // m: how far a storey over a way reaches out from the part of its model that stands, without a column
 const WIDE = 9.5;                  // m: a strip between two tracks wider than this has two rows of posts
 const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arcade, columns of a storey
@@ -135,7 +136,7 @@ export function roofPlan(o) {
   for (const k of o.near) {
     const ax = ways[k] + dx, az = ways[k + 1] + dz, bx = ways[k + 2] + dx, bz = ways[k + 3] + dz, kind = ways[k + 5];
     if (kind === 1) {
-      stamp(K, w, ax, az, bx, bz, ways[k + 4] + TRACK_SIDE, RAIL); stamp(K, w, ax, az, bx, bz, ways[k + 4] - TRACK_KEEP + m, KEEP); stamp(K, w, ax, az, bx, bz, ways[k + 4] - GAUGE_IN + m, HARD);
+      stamp(K, w, ax, az, bx, bz, ways[k + 4] + Math.max(TRACK_SIDE, w.res * 1.5 + m - TRACK_KEEP), RAIL); stamp(K, w, ax, az, bx, bz, ways[k + 4] - TRACK_KEEP + m, KEEP); stamp(K, w, ax, az, bx, bz, ways[k + 4] - GAUGE_IN + m, HARD);
       const l = Math.hypot(bx - ax, bz - az) || 1; tx += ((bx - ax) * (bx - ax) - (bz - az) * (bz - az)) / l; tz += 2 * (bx - ax) * (bz - az) / l;
     } else if (kind === 2) { stamp(K, w, ax, az, bx, bz, Math.max(0.75, ways[k + 4] * 0.5) + m * 0.5, KEEP); stamp(K, w, ax, az, bx, bz, Math.max(0.5, ways[k + 4] * 0.35), HARD | ROAD); }
     else stamp(K, w, ax, az, bx, bz, ways[k + 6] + 0.45 + m, KEEP | HARD | ROAD);   // a street: beside its carriageway (ways[k + 6] is 0.3 m less than half of it)
@@ -179,10 +180,13 @@ export function roofPlan(o) {
         const vr = Math.min(at(e), Math.max(at(j), v));
         posts.push(u * ux + v * vx + w.x0, u * uz + v * vz + w.z0); under.push(u * ux + vr * vx + w.x0, u * uz + vr * vz + w.z0);
       };
+      // a track runs beside the strip that ends at sample k: its band begins there, or behind what else keeps posts away (the line of a
+      // platform's edge, a footway along it) within TRACK_NEAR
+      const track = (k, sgn, end) => { for (let d = 0; d * step <= TRACK_NEAR; d++, k += sgn) { if (S[k] & 4) return k === end || d || (S[k + sgn] & 16) ? 1 : 0; if (k === end || !(S[k + sgn] & 16)) return 0; } return 0; };
       for (let a = j; a <= e;) {
         if (!(S[a] & 2)) { a++; continue; }
         let z = a; while (z < e && (S[z + 1] & 2)) z++;         // a free strip from a to z
-        const va = at(a), vb = at(z), wv = vb - va + step, ra = (S[a] & 4) && (a === j || (S[a - 1] & 16)) ? 1 : 0, rb = (S[z] & 4) && (z === e || (S[z + 1] & 16)) ? 1 : 0;
+        const va = at(a), vb = at(z), wv = vb - va + step, ra = track(a, -1, j), rb = track(z, 1, e);
         if (mode === 2) { /* an arcade stands at its edges: below */ }
         else if (ra && rb) { if (wv > WIDE) { put(va + wv * 0.25); put(vb - wv * 0.25); } else if (wv >= (mode === 3 ? 1.2 : 0.5)) put((va + vb) / 2); }
         else if (ra || rb) {

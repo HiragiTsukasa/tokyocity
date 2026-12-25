@@ -109,6 +109,7 @@ const DIP_STEP = 0.5;                  // m: a floor that comes to lie this much
 // replaced a street that the map still shows), and where the map itself draws a public street through a building,
 // whatever the height (see _passages). The height of the real underside is not in the data: the way through is
 // CANOPY_CLEAR high, or lower under a lower roof.
+const STATION_M2 = 400;            // m²: a model over this much track bed is a station: all of its railway zone is opened, platforms too
 const CANOPY_ROAD_H = 8.4 * HS, CANOPY_SHED_H = 11.6 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_LEAST = 2.4, CANOPY_PART_M2 = 60;
 const CANOPY_LONG = 6, CANOPY_LONG_W = 2.2;   // m: a street of at least twice this width that runs this far lengthwise under a model
 const CANOPY_CUT_H = 48 * HS, CANOPY_CUT_RUN = 2.25;   // (CANOPY_CUT_RUN: the end of a street reaching less than this into a model is no way through)
@@ -1577,6 +1578,7 @@ export class Plateau {
     // a high building: only where the track of the map passes under the model itself (a building over the railway: its trains run through
     // it, as under a station building; a tower beside the tracks that the band of a track merely touches stays as it is)
     if (tall) { if (through * s * s >= CANOPY_PART_M2) over = true; else { whole = 0; if (!nWay) return null; } }
+    else if (through * s * s >= STATION_M2) over = true;   // (a station building wider than its tracks)
     const part = (low && area * s * s >= CANOPY_PART_M2) || (whole === 3 && area > 0);
     if (!part) hit.fill(0);
     else if (over) {

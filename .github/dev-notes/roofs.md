@@ -57,8 +57,12 @@ the level of the rails under an opened model has changed by 0.5 m or more, the m
 
 The level of the rails (`_railsAt`, `_railY` in `js/plateau.js`): points every 2 m on the lines of the tracks of the map
 where the model itself (what it stands on, and its roofs) is within 2 m of the line; at each the surface the track lies on
-(`world.terrainY`: the ground with the bed the game builds under a track, or the deck of the bridge that carries it,
-`world.floorY`). `_railY` is the highest of them.
+(`world.terrainY`: the ground with the bed the game builds under a track; for a track on a bridge or a viaduct
+`railDeck()`: the deck the game draws under it. `world.floorY` does not know rail decks). `_railY` is the highest of them.
+
+A model beside or under a viaduct (`UNDER_DECK`): when most of the rail points of a model lie on decks and its top is less
+than 4 m over those decks, the tracks do not count for it: it is a building under or beside the viaduct, or a station the
+game cannot open yet (roadmap item 5), and it is judged by the streets alone.
 
 ## The constructions
 
@@ -96,8 +100,21 @@ to 4.6 m over the rails as far as the roof allows (`overTracks`). Concrete colum
 building) stand under it at about 9 m: one row in the middle of a strip between two tracks, one row at the back of a
 strip beside one track (none where the model itself stands behind it), never within 2.7 m of a track centre.
 
-**Building that a street passes through, deck, bridge between buildings (kinds 3 and 4 without tracks).** Unchanged: cut
-where the carriageway passes, up to 4.6 m, ceiling and walls plain, the rest stands and blocks.
+Where a part of the roof of such a model is lower than its floor over the rails (a low wing over a track), that part gets
+a thin slab of its own at the height of the floor (`lidSlab`, `C.lid`), so that no train runs through a roof.
+
+**Building that a street passes through, deck, bridge between buildings (kinds 3 and 4 without tracks).** Cut where the
+carriageway passes, up to 4.6 m, ceiling and walls plain, the rest stands and blocks. New: when at least 60 m² are opened
+and hardly any wall is left round the opening (total length below the square root of the opened area), columns stand at the
+edges of the opened area, about 9 m apart, where nothing of the model stands beside it (`roofPlan` mode 3 with `block`).
+
+**Shed or shelter of the map (no real model).** A footprint without a mapped height, no wider than a platform (mean width
+12 m or less), is a thin roof on posts and not a house if its centre lies on a mapped platform, or if at least 60 % of its
+outline runs within 3.4 m of the centre of a surface track (`js/tileworker.js`, "shelters"; drawn by `buildShelter` in
+`js/meshers.js`). It is 2.9 to 3.2 m over the ground, or 4.7 to 5.1 m where it comes within 1.9 m of a track. No post
+stands on a track. These posts are drawn only, they do not block.
+
+Undersides are drawn lighter (a flat grey for real models, a factor for the generated ones): they were nearly black.
 
 Nothing changes for a model that does not lie on a street or on tracks of the map: `_survey` returns before any of this.
 
