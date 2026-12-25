@@ -88,7 +88,7 @@ export class Streets {
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
     const len = cum[n - 1], hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, u: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null };
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null };
     this.made.set(rd, W);
     return W;
   }
@@ -105,7 +105,7 @@ export class Streets {
   }
   // … and the elevation there (beyond its ends straight on, but not onto a bridge)
   _centre(W, s) {
-    if (s < 0 && (W.cap & 1)) s = 0; else if (s > W.len && (W.cap & 2)) s = W.len;
+    if (s < -W.b0) s = -W.b0; else if (s > W.len + W.b1) s = W.len + W.b1;
     const { x, z, tx, tz } = this._place(W, s);
     let y = this.demY(x, z);
     if (W.hw >= 3.2) {
@@ -118,7 +118,7 @@ export class Streets {
   // The stretches of a way below bridges: [from, to, height there, height here, …]
   _under(W) {
     if (W.u) return W.u;
-    const U = W.u = [], V = [], a = W.cap & 1 ? 0 : -4, b = Math.ceil(W.len / STEP) + (W.cap & 2 ? 0 : 4), R = W.rd, m0 = 4 * STEP + OVER;
+    const U = W.u = [], V = [], a = -Math.min(4, Math.floor(W.b0 / STEP)), b = Math.ceil(W.len / STEP) + Math.min(4, Math.floor(W.b1 / STEP)), R = W.rd, m0 = 4 * STEP + OVER;
     for (const v of this.over) { const m = v.width / 2 + m0; if ((v.elev || v.layer > R.layer) && v.x0 - m < R.x1 && v.x1 + m > R.x0 && v.z0 - m < R.z1 && v.z1 + m > R.z0) V.push(v); }
     // (a street comes to the mouth of a tunnel as it has come so far; behind the mouth is the ground above the tunnel)
     const mouth = (s, d) => {
@@ -238,33 +238,49 @@ export class Streets {
     return y;
   }
   _dive(W, s) { return Math.min(s + W.d0, W.len - s + W.d1); }
+  // is it the last bit before a bridge, where the street keeps to its line and the ground falls away below it (rise)?
+  _raised(W, s) {
+    if (!this.rise) return false;
+    if (!W.e) W.e = new Uint8Array(W.m);
+    const i = Math.min(W.m - 1, Math.round(s / DS));
+    if (!W.e[i]) { const { x, z } = this._place(W, Math.min(i * DS, W.len)); W.e[i] = this.rise(x, z, -Infinity) > this.demY(x, z) + 0.5 ? 2 : 1; }
+    return W.e[i] === 2;
+  }
 
-  // How far it is from the ends of the ways to the mouth of a tunnel, going straight on: d0 beyond the first point, d1 beyond the last
-  // (0 on a street that the map itself puts below the ground; an expressway in an open cutting stays there)
+  // How far it is from the ends of the ways, going straight on, to the mouth of a tunnel (d0 beyond the first point, d1 beyond the
+  // last; 0 on a street that the map itself puts below the ground; an expressway in an open cutting stays there) and to a bridge
+  // (b0, b1)
   _dives() {
-    const all = this.all, at = new Map(), key = (x, z) => Math.round(x * 2) * 1e7 + Math.round(z * 2), Q = [];
+    const all = this.all, at = new Map(), key = (x, z) => Math.round(x * 2) * 1e7 + Math.round(z * 2);
     all.forEach((W) => { const e = W.n * 2 - 2; for (const o of [0, e]) { const k = key(W.p[o], W.p[o + 1]); let l = at.get(k); if (!l) at.set(k, l = []); l.push(W, o ? 1 : 0); } });
-    // the ways that go on from (x, z) in the direction (dx, dz)
-    const on = (x, z, dx, dz, d) => {
-      if (!(d < DIVE)) return;
-      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-        const l = at.get(key(x + a * 0.5, z + b * 0.5));
-        if (l) for (let i = 0; i < l.length; i += 2) {
-          const W = l[i], e = l[i + 1], p = W.p, k = e ? W.n * 2 - 2 : 0, j = e ? k - 2 : 2;
-          if (Math.abs(p[k] - x) > 0.6 || Math.abs(p[k + 1] - z) > 0.6) continue;
-          const ex = p[j] - p[k], ez = p[j + 1] - p[k + 1], c = (ex * dx + ez * dz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(dx, dz) || 1));
-          if (c < 0.7 || !(d < (e ? W.d1 : W.d0) - 1e-6)) continue;
-          if (e) W.d1 = d; else W.d0 = d;
-          Q.push(W, e);
+    const reach = (most, n0, n1, start) => {
+      const Q = [];
+      // the ways that go on from (x, z) in the direction (dx, dz)
+      const on = (x, z, dx, dz, d) => {
+        if (!(d < most)) return;
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+          const l = at.get(key(x + a * 0.5, z + b * 0.5));
+          if (l) for (let i = 0; i < l.length; i += 2) {
+            const W = l[i], e = l[i + 1], p = W.p, k = e ? W.n * 2 - 2 : 0, j = e ? k - 2 : 2;
+            if (Math.abs(p[k] - x) > 0.6 || Math.abs(p[k + 1] - z) > 0.6) continue;
+            const ex = p[j] - p[k], ez = p[j + 1] - p[k + 1], c = (ex * dx + ez * dz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(dx, dz) || 1));
+            if (c < 0.7 || !(d < W[e ? n1 : n0] - 1e-6)) continue;
+            W[e ? n1 : n0] = d;
+            Q.push(W, e);
+          }
         }
+      };
+      start(Q, on);
+      for (let q = 0; q < Q.length; q += 2) {
+        const W = Q[q], e = Q[q + 1], p = W.p, k = e ? 0 : W.n * 2 - 2, j = e ? 2 : k - 2;
+        on(p[k], p[k + 1], p[k] - p[j], p[k + 1] - p[j + 1], W[e ? n1 : n0] + W.len);
       }
     };
-    for (const W of all) if (W.rd.layer < 0 && W.rd.cls !== 'motorway') { W.d0 = W.d1 = 0; Q.push(W, 0, W, 1); }
-    for (const rd of this.mouths) { const p = rd.pts, e = p.length - 2; on(p[0], p[1], p[0] - p[2], p[1] - p[3], 0); on(p[e], p[e + 1], p[e] - p[e - 2], p[e + 1] - p[e - 1], 0); }
-    for (let q = 0; q < Q.length; q += 2) {
-      const W = Q[q], e = Q[q + 1], p = W.p, k = e ? 0 : W.n * 2 - 2, j = e ? 2 : k - 2;
-      on(p[k], p[k + 1], p[k] - p[j], p[k + 1] - p[j + 1], (e ? W.d1 : W.d0) + W.len);
-    }
+    reach(DIVE, 'd0', 'd1', (Q, on) => {
+      for (const W of all) if (W.rd.layer < 0 && W.rd.cls !== 'motorway') { W.d0 = W.d1 = 0; Q.push(W, 0, W, 1); }
+      for (const rd of this.mouths) { const p = rd.pts, e = p.length - 2; on(p[0], p[1], p[0] - p[2], p[1] - p[3], 0); on(p[e], p[e + 1], p[e] - p[e - 2], p[e + 1] - p[e - 1], 0); }
+    });
+    reach(4 * STEP + 8, 'b0', 'b1', (Q) => { for (const W of all) { if (W.cap & 1) { W.b0 = 0; Q.push(W, 0); } if (W.cap & 2) { W.b1 = 0; Q.push(W, 1); } } });
   }
   // How much a ramp whose own level is y is raised at the place s to that of a street beside it (this.share: 0 … 1, how far it
   // has come there)
@@ -326,9 +342,9 @@ export class Streets {
             if (d > REACH || past > RIM) continue;
             const at = W.cum[s] + t * L, last = (W.cap & 1 && at < rim) || (W.cap & 2 && W.len - at < rim);
             let r = OPEN, c = 0;
-            if (last && d <= 0) r = END;                             // (the ground reaches up to a bridge at its level, and a step below it)
-            else if (past > 0) d = Math.max(d, 0) + past;            // (what lies below the bridge is not the way's)
-            if (r === OPEN && d <= rim) r = (W.low || this._dive(W, at) < DIVE ? LOW : ROAD) + (d > 0 ? 2 : Math.abs(cr) > W.hw ? 1 : 0);
+            if (last && d <= 0) r = END;                             // (the ground reaches up to a bridge at its level, and a step below it:
+            else if (past > 0) d = Math.max(d, 0) + past;            // that, and the approach built up to a bridge, go before the pavement of what passes below)
+            if (r === OPEN && d <= rim) r = (W.low || this._dive(W, at) < DIVE ? LOW : ROAD) + (past > 0 || this._raised(W, at) ? 0 : d > 0 ? 2 : Math.abs(cr) > W.hw ? 1 : 0);
             if (WI[k] >= 0 && r > RK[k]) continue;
             if (r > END && r < OPEN) c = Math.max(0, Math.abs(this.demY(X[i], z) - this.level(W, at)) - CLOSE);
             if (WI[k] >= 0 && r === RK[k]) {

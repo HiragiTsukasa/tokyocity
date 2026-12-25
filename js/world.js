@@ -136,6 +136,7 @@ export class World {
     this.cells = new Map();            // built (active) cells
     this.status = { loading: 0, failed: false, error: null };
     this.buildBudgetMs = 8;
+    this.hurry = false;                // nobody sees the 3D view (title, dark screen of a trip): cells are built in larger portions
     this.lastBuildMs = 0;              // total CPU time spent meshing the most recently finished cell
     this.stats = { cellsBuilt: 0, buildMsTotal: 0, buildMsMax: 0, stepMsMax: 0 };   // stepMsMax: longest uninterrupted piece of a cell build (ms)
     this._tiles = new Map();           // key -> {key,tx,ty,state,data,error,used}
@@ -197,7 +198,7 @@ export class World {
   update(px, pz) {
     this._px = px; this._pz = pz; this._hasPos = true;
     this._lastUpdate = now();
-    this._tick(this.buildBudgetMs);
+    this._tick(this.hurry ? 3 * this.buildBudgetMs : this.buildBudgetMs);
   }
 
   /**
@@ -205,9 +206,10 @@ export class World {
    * Cells are requested PREFETCH m beyond the view radius and only required GATE_SLACK m inside it, so anything
    * this gate can wait for was asked for ~90 m earlier; a failed query also registers the point as a loading
    * target, which guarantees that whatever is missing gets loaded even if the caller never moves closer.
+   * reach: only what lies as near as that counts (m).
    */
-  isReadyAt(x, z) {
-    if (this._ready(x, z, this._viewRadius() - GATE_SLACK)) return true;
+  isReadyAt(x, z, reach = Infinity) {
+    if (this._ready(x, z, Math.min(reach, this._viewRadius() - GATE_SLACK))) return true;
     const h = this._hint;
     if (now() > h.until || Math.abs(h.x - x) > 2 || Math.abs(h.z - z) > 2) this._dirty = true;
     h.x = x; h.z = z; h.until = now() + 2500;
@@ -224,8 +226,8 @@ export class World {
     return true;
   }
   // cells of the block around (x, z) that an arrival waits for: [standing, all]
-  _progress(x, z) {
-    const g = this._cellCoord(x, z), rad = this._viewRadius() - GATE_SLACK;
+  _progress(x, z, reach = Infinity) {
+    const g = this._cellCoord(x, z), rad = Math.min(reach, this._viewRadius() - GATE_SLACK);
     let n = 0, all = 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if ((dx || dy) && rectDist(this._cellRect(g.gx + dx, g.gy + dy), x, z) > rad) continue;
@@ -234,12 +236,12 @@ export class World {
     return [n, all];
   }
   // arrival points (spawn, fast travel, train): everything inside the view radius stands, so nobody arrives in a void
-  _arrived(x, z) { return this._ready(x, z, this._viewRadius()); }
+  _arrived(x, z, reach = Infinity) { return this._ready(x, z, Math.min(reach, this._viewRadius())); }
 
-  whenReadyAt(x, z) {
-    if (this._arrived(x, z)) { this._addLinger(x, z); return Promise.resolve(); }
+  whenReadyAt(x, z, reach) {
+    if (this._arrived(x, z, reach)) { this._addLinger(x, z); return Promise.resolve(); }
     return new Promise((resolve, reject) => {
-      this._waiters.push({ x, z, resolve, reject });
+      this._waiters.push({ x, z, reach, resolve, reject });
       this._dirty = true;
       this._startPump();
     });
@@ -912,10 +914,11 @@ export class World {
 
   _interest(out) {
     out.length = 0;
-    for (const w of this._waiters) out.push(w.x, w.z, 1);
-    if (this._hasPos) out.push(this._px, this._pz, 0);
-    if (now() <= this._hint.until) out.push(this._hint.x, this._hint.z, 0);
-    for (const l of this._linger) out.push(l.x, l.z, 0);
+    // (x, z, first: cells of the block around it as near as this are what somebody waits for)
+    for (const w of this._waiters) out.push(w.x, w.z, Math.min(w.reach || Infinity, this._viewRadius() - GATE_SLACK));
+    if (this._hasPos) out.push(this._px, this._pz, -1);
+    if (now() <= this._hint.until) out.push(this._hint.x, this._hint.z, -1);
+    for (const l of this._linger) out.push(l.x, l.z, -1);
     return out;
   }
 
@@ -931,7 +934,7 @@ export class World {
     const seen = this._seen || (this._seen = new Set());
     seen.clear();
     for (let i = 0; i < pts.length; i += 3) {
-      const x = pts[i], z = pts[i + 1], pri = pts[i + 2];
+      const x = pts[i], z = pts[i + 1], first = pts[i + 2], mid = this._cellCoord(x, z), mx = mid.gx, my = mid.gy;
       const g0 = this._cellCoord(x - RT, z - RT), gx0 = g0.gx, gy0 = g0.gy; // north-west (z-RT is north → smaller gy)
       const g1 = this._cellCoord(x + RT, z + RT), gx1 = g1.gx, gy1 = g1.gy;
       for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
@@ -939,7 +942,7 @@ export class World {
         if (d > RT) continue;
         const tx = Math.floor(gx / K), ty = Math.floor(gy / K), tkey = tx * KEYM + ty;
         // cells beyond the build ring only pull their tile in ahead of time (after everything that is needed now)
-        const score = d - pri * 100000 + (d > RW ? 10000 : 0);
+        const score = d - (first < 0 ? 0 : Math.abs(gx - mx) <= 1 && Math.abs(gy - my) <= 1 && d <= first ? 200000 : 100000) + (d > RW ? 10000 : 0);
         const prev = needTiles.get(tkey);
         if (prev === undefined || score < prev) needTiles.set(tkey, score);
         if (d > RW) continue;
@@ -2021,7 +2024,7 @@ export class World {
   _checkWaiters() {
     for (let i = this._waiters.length - 1; i >= 0; i--) {
       const w = this._waiters[i];
-      if (this._arrived(w.x, w.z)) {
+      if (this._arrived(w.x, w.z, w.reach)) {
         this._waiters.splice(i, 1);
         this._addLinger(w.x, w.z);
         w.resolve();

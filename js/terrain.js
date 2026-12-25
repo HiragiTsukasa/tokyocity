@@ -559,9 +559,9 @@ export class Terrain {
 
   // ------------------------------------------------------------------------------------------- water
   /**
-   * A copy of the pixel lattice around a world rectangle, for a worker: with windowHeight() / windowWater() (pure functions
-   * below, safe to copy into a classic worker) the worker gets exactly the values heightAt() / waterAt() give here.
-   * @param {number} margin  extra metres around the rectangle (waterAt needs its radius: 100 m for rivers, 300 m for lakes)
+   * A copy of the pixel lattice around a world rectangle: windowHeight() (a pure function below) gives exactly the values of
+   * heightAt() on it.
+   * @param {number} margin  extra metres around the rectangle
    * @returns {{ z, i0, j0, w, h, data: Float32Array, voids: Uint8Array, vscale, quality }}
    *   data[(j−j0)·w + (i−i0)] = elevation (m) of global pixel (i, j) of zoom z; voids: 0 ground, 1 void (water), 2 not loaded
    *   (data then holds the coarse / fallback height). Pixel (i, j) has its centre at Web-Mercator pixel coordinates
@@ -576,9 +576,8 @@ export class Terrain {
    * The same for a rectangle of global pixel indices (i0 ≤ i < i0 + w, j0 ≤ j < j0 + h) of the detail zoom. A cell of the
    * world grid is a whole number of pixels (see pixelsPerCell), which is what js/lattice.js builds the ground from.
    * `out` may be an earlier result whose arrays are large enough: they are then reused instead of allocated.
-   * `bare`: leave out the coarse heights of pixels that are not loaded (voids 2 tells them), which cost far more than all the rest.
    */
-  windowPx(i0, j0, w, h, out, bare) {
+  windowPx(i0, j0, w, h, out) {
     const n = w * h;
     const data = out && out.data && out.data.length >= n ? out.data : new Float32Array(n), voids = out && out.voids && out.voids.length >= n ? out.voids : new Uint8Array(n);
     const fb = this.opts.fallbackHeight / (this.vs || 1), S = this._s;
@@ -591,9 +590,6 @@ export class Terrain {
           const th = t.h, tf = t.flags, p = (j & 255) * PX - i + (i & 255);
           if (t.quality < q) q = t.quality;
           for (; i < end; i++, k++) { data[k] = th[p + i]; voids[k] = tf[p + i] & 128 ? 1 : 0; }
-        } else if (bare) {
-          q = QUALITY.NONE;
-          for (; i < end; i++, k++) { data[k] = fb; voids[k] = 2; }
         } else {
           for (; i < end; i++, k++) {
             const c = this._coarse(tileXToLon((i + 0.5) / S), tileYToLat((j + 0.5) / S));
@@ -650,10 +646,52 @@ export class Terrain {
    *   tidal   the level lies in the TIDAL band (draw sea, tidal rivers and canals at TIDAL.level instead)
    */
   waterAt(x, z, opts = {}) {
-    const px = this.pixelSize(x, z), radius = opts.radius || 100 * CONFIG.WORLD_SCALE, snap = opts.snap || 12 * CONFIG.WORLD_SCALE;
-    const m = (radius + snap) + 3 * px, r = this._range(x - m, z - m, x + m, z + m);
-    const win = this._wwin = this.windowPx(r.i0, r.j0, r.i1 - r.i0 + 1, r.j1 - r.j0 + 1, this._wwin, true);
-    return windowWater(win, this._u(x, z), this._v(x, z), { radiusPx: radius / px, snapPx: snap / px, percentile: opts.percentile });
+    const px = this.pixelSize(x, z), WS = CONFIG.WORLD_SCALE, p = opts.percentile === undefined ? 0.05 : opts.percentile;
+    const R = Math.max(2, Math.round((opts.radius || 100 * WS) / px)), S = Math.max(1, Math.round((opts.snap || 12 * WS) / px));
+    const ci = Math.floor(this._u(x, z) + 0.5), cj = Math.floor(this._v(x, z) + 0.5), out = { level: NaN, n: 0, spread: 0, method: 'none', tidal: false };
+    if (!this._tile(ci >> 8, cj >> 8)) return out;
+    // the tiles that may be touched
+    const tx = (ci - S - R) >> 8, ty = (cj - S - R) >> 8, nx = ((ci + S + R) >> 8) - tx + 1, ny = ((cj + S + R) >> 8) - ty + 1, F = [], H = [];
+    for (let k = 0; k < nx * ny; k++) { const t = this._tile(tx + k % nx, ty + Math.floor(k / nx)); F.push(t ? t.flags : null); H.push(t ? t.h : null); }
+    // nearest void pixel within the snap distance, and the lowest ground around the position
+    let si = 0, sj = 0, best = Infinity, low = Infinity;
+    for (let dj = -S; dj <= S; dj++) for (let di = -S; di <= S; di++) {
+      const i = ci + di, j = cj + dj, d = di * di + dj * dj, t = ((j >> 8) - ty) * nx + (i >> 8) - tx, q = (j & 255) * PX + (i & 255);
+      if (d > S * S || !F[t]) continue;
+      if (F[t][q] & 128) { if (d < best) { best = d; si = i; sj = j; } } else if (H[t][q] < low) low = H[t][q];
+    }
+    const done = (lv, method) => { out.level = lv * this.vs; out.method = method; out.tidal = lv >= -1.0 && lv <= 0.6; return out; };
+    if (best === Infinity) return low === Infinity ? out : done(low, 'ground');
+    // flood the connected voids within R pixels of the start (4-connected); collect the ground pixels around them (8-connected).
+    // SEEN: the square of 2R + 1 pixels in a frame that counts as seen, one row in 2^B bytes
+    const N = 2 * R + 3, B = 32 - Math.clz32(N - 1), L = 1 << B, oi = si - R - 1, oj = sj - R - 1;
+    if (SEEN.length < N * L) SEEN = new Uint8Array(N * L);
+    const seen = SEEN, stack = STACK;
+    seen.fill(0, 0, N * L);
+    for (let k = 0; k < N; k++) seen[k] = seen[((N - 1) << B) + k] = seen[k << B] = seen[(k << B) + N - 1] = 1;
+    DK[0] = 1; DK[1] = -1; DK[2] = L; DK[3] = -L; DK[4] = L + 1; DK[5] = L - 1; DK[6] = 1 - L; DK[7] = -1 - L;
+    let m = 1, n = 0;
+    stack[0] = ((R + 1) << B) + R + 1; seen[stack[0]] = 1;
+    while (m) {
+      const k = stack[--m], i = oi + (k & (L - 1)), j = oj + (k >> B), pi = i & 255, pj = j & 255, q = pj * PX + pi, inner = pi > 0 && pi < 255 && pj > 0 && pj < 255;
+      if (n + 8 > SHORE.length) { const a = new Float32Array(2 * SHORE.length); a.set(SHORE); SHORE = a; }
+      let t = ((j >> 8) - ty) * nx + (i >> 8) - tx, f = F[t], h = H[t];
+      for (let e = 0; e < 8; e++) {
+        const o = k + DK[e];
+        if (seen[o]) continue;
+        let g = q + DP[e];
+        if (!inner) {                                                  // the neighbour may lie in another tile
+          const a = i + DI[e], b = j + DJ[e];
+          t = ((b >> 8) - ty) * nx + (a >> 8) - tx; f = F[t]; h = H[t]; g = (b & 255) * PX + (a & 255);
+          if (!f) continue;
+        }
+        if (f[g] & 128) { if (e < 4) { seen[o] = 1; stack[m++] = o; } } else { seen[o] = 1; SHORE[n++] = h[g]; }
+      }
+    }
+    if (!n) return low === Infinity ? out : done(low, 'ground');
+    const s = SHORE.subarray(0, n).sort(), pc = (f) => { const k = (n - 1) * f, i = Math.floor(k), j = Math.min(n - 1, i + 1); return s[i] + (s[j] - s[i]) * (k - i); };
+    out.n = n; out.spread = (pc(0.25) - pc(0.05)) * this.vs;
+    return done(n >= 8 ? pc(p) : s[0], 'shore');
   }
 
   /**
@@ -700,9 +738,6 @@ export class Terrain {
   }
 }
 
-// ------------------------------------------------------------------------------------------- pure helpers for workers
-// The two functions below use nothing but their arguments: copy them into a classic worker to sample a Terrain.window().
-
 /** Elevation × vscale at lattice coordinates (u, v) of a window: bilinear between pixel centres, clamped at the window's edge. */
 export function windowHeight(win, u, v) {
   let fu = u - win.i0, fv = v - win.j0;
@@ -716,42 +751,7 @@ export function windowHeight(win, u, v) {
   return ((d[q] * (1 - fu) + d[q + e] * fu) * (1 - fv) + (d[q + s] * (1 - fu) + d[q + s + e] * fu) * fv) * win.vscale;
 }
 
-/** Water level at lattice coordinates (u, v) of a window; see Terrain.waterAt(). opts: { radiusPx, snapPx, percentile }. */
-export function windowWater(win, u, v, opts) {
-  const R = Math.max(2, Math.round(opts.radiusPx)), S = Math.max(1, Math.round(opts.snapPx)), p = opts.percentile === undefined ? 0.05 : opts.percentile;
-  const W = win.w, H = win.h, D = win.data, V = win.voids, ci = Math.floor(u + 0.5) - win.i0, cj = Math.floor(v + 0.5) - win.j0;
-  const out = { level: NaN, n: 0, spread: 0, method: 'none', tidal: false };
-  if (ci < 0 || cj < 0 || ci >= W || cj >= H || V[cj * W + ci] === 2) return out;
-  // nearest void pixel within the snap distance, and the lowest ground around the position
-  let si = -1, sj = -1, best = Infinity, low = Infinity;
-  for (let dj = -S; dj <= S; dj++) for (let di = -S; di <= S; di++) {
-    const i = ci + di, j = cj + dj, d = di * di + dj * dj;
-    if (i < 0 || j < 0 || i >= W || j >= H || d > S * S) continue;
-    const q = j * W + i;
-    if (V[q] === 1) { if (d < best) { best = d; si = i; sj = j; } } else if (V[q] === 0 && D[q] < low) low = D[q];
-  }
-  const done = (lv, method) => { out.level = lv * win.vscale; out.method = method; out.tidal = lv >= -1.0 && lv <= 0.6; return out; };
-  if (si < 0) return low === Infinity ? out : done(low, 'ground');
-  // flood the connected voids within R pixels of the start (4-connected); collect the ground pixels around them (8-connected)
-  const N = 2 * R + 3, seen = new Uint8Array(N * N), stack = [si, sj], shore = [], o = (R + 1) * N + R + 1 - sj * N - si;
-  seen[sj * N + si + o] = 1;
-  while (stack.length) {
-    const j = stack.pop(), i = stack.pop();
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      if (!di && !dj) continue;
-      const a = i + di, b = j + dj;
-      if (a < 0 || b < 0 || a >= W || b >= H || Math.abs(a - si) > R || Math.abs(b - sj) > R) continue;
-      const q = b * W + a, k = b * N + a + o;
-      if (seen[k]) continue;
-      if (V[q] === 1) { if (di && dj) continue; seen[k] = 1; stack.push(a, b); }
-      else if (V[q] === 0) { seen[k] = 1; shore.push(D[q]); }
-    }
-  }
-  if (!shore.length) return low === Infinity ? out : done(low, 'ground');
-  const s = Float32Array.from(shore).sort(), n = s.length;
-  const pc = (f) => { const k = (n - 1) * f, i = Math.floor(k), j = Math.min(n - 1, i + 1); return s[i] + (s[j] - s[i]) * (k - i); };
-  out.n = n; out.spread = (pc(0.25) - pc(0.05)) * win.vscale;
-  return done(n >= 8 ? pc(p) : s[0], 'shore');
-}
-
+// scratch of waterAt(): the pixels it has seen, those to go on from, the heights of the shore; its neighbours (index in SEEN, index in a tile, i, j)
+let SEEN = new Uint8Array(0), SHORE = new Float32Array(2048);
+const STACK = [], DK = new Int32Array(8), DP = [1, -1, PX, -PX, PX + 1, PX - 1, 1 - PX, -1 - PX], DI = [1, -1, 0, 0, 1, -1, 1, -1], DJ = [0, 0, 1, -1, 1, 1, -1, -1];
 const SEA_H = new Float32Array(NN), SEA_F = new Uint8Array(NN).fill(128);

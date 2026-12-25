@@ -13,7 +13,7 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
 | 5 | arrival gives up after 75 s | done (05:50) |
 | 7 | stalled map tile never given up | done (05:50) |
 | 6 | real buildings take bandwidth from the first ground | done (05:50) |
-| 4 | cost of the start | open |
+| 4 | cost of the start | done as far as it goes (07:10), see below |
 | 10 | real ground late after an outage | done (05:55) |
 | 12 | stone walls at every small still water | done (06:05) |
 | 13 | level of a pond depends on the order of visits | open |
@@ -96,3 +96,23 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
   the data does not say); hills and lakes as before.
 - 海の森 (map tile 14554/6456): 2,303 m of stone wall around the basins → concrete; the ponds of 小石川後楽園, 日比谷公園, 不忍池 unchanged (fl/tools/faces.mjs, geom.mjs).
   Pictures fl/shots/basin_sheet.jpg.
+
+## Finding 4: cost of the start (partly done)
+
+- A trip waits for fewer cells (js/ui.js _settle): as soon as the ground 160 m around the destination stands, the place to stand is looked for; if
+  nothing farther away could beat it (`sure`), only the block of cells around that place is waited for. Before, a whole block around the
+  destination and then another around the place were built. js/world.js: the cells somebody waits for come before all others. 12 – 15 → 9 – 10
+  cells. fl/tools/spots.js: 11 trips (stations and points) end to the centimetre where they would with everything loaded.
+- Behind the dark screen of a trip nothing is drawn any more (js/ui.js travel: G.noRender, as during a train ride; drawing took 18 of 45 ms per frame
+  on the slow device), and cells are built in larger portions while nobody sees the 3D view (World.hurry: title, dark screen; 24 instead of 8 ms).
+- js/terrain.js waterAt(): reads the elevation tiles directly instead of copying a window of up to 480 × 480 pixels for every reading, and gives up at
+  once where no data is loaded (1,920 of 3,142 readings around 東京駅). Same answers (fl/tools/watercmp.mjs: 38,476 readings, 0 different), 3 – 17
+  times faster; at 東京駅 1.45 → 0.17 s of the cold build of 18 cells. windowWater() is gone, nothing used it any more.
+- js/tracks.js: the walk along the connected tracks is done once per sample instead of twice, samples are looked through in runs of 8 (a run too far off
+  is skipped as a whole). Same results: fl/tools/bench.mjs, checksum of all heights and meshes at 東京, 渋谷, 新宿, 上野, 奥多摩 unchanged.
+- Numbers: trip 東京駅 → 渋谷, CPU 4 times slower, 1.5 Mbit/s, one after the other on the same loaded machine: 129.2 → 38.5 s, first ground 37.1 → 16.2 s.
+  Main-thread time until the game can be played at 東京駅 (fl/tools/startcost.js, thread clock): 4.35 → 3.80 s; the stage before items 3–4
+  (8a3aff3) takes 1.38 s there. What is left is spread thin (shader programs 10 %, real buildings and their openings 18 %, tracks 10 %, textures 8 %,
+  props 8 %, water 5 %, beds 4 %): nothing single to take away. The next real step would be to move the levels of water and tracks into a worker.
+- Not done on purpose: a smaller radius of ground on slow devices. The player would stand in a void beyond 120 m for the half minute the rest takes, and
+  could not walk there.
