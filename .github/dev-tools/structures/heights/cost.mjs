@@ -1,0 +1,2 @@
+import * as H from './h.mjs'; import fs from 'fs';
+for (const n of process.argv.slice(2)) { await H.place(n, 250); H.cache.clear(); const P = await H.place(n, 250), m = P.cells.map((c) => c.ms).sort((a, b) => a - b); console.log(n, 'cells', m.length, 'build ms mean', (m.reduce((a, b) => a + b, 0) / m.length).toFixed(0), 'max', m[m.length - 1].toFixed(0), 'tile worker ms', P.ms.toFixed(0), 'for', H.cache.size, 'tiles'); }

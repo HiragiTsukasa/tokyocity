@@ -1,0 +1,3 @@
+import * as H from './h.mjs';
+const [a, cls] = process.argv.slice(2), P = await H.place(a, 100);
+for (const c of P.cells) for (const rd of c.roads) if (rd.cls === cls && !rd.tunnel) { const p = rd.pts; let s = 0, o = []; for (let i = 0; i < p.length; i += 2) { if (i) s += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); o.push(p[i].toFixed(0) + ',' + p[i + 1].toFixed(0) + ' g' + c.lat.heightAt(p[i], p[i + 1]).toFixed(1) + ' d' + P.B.hydro.groundAt(p[i], p[i + 1]).toFixed(1) + (rd.pr ? ' p' + H.levels.profileY(rd.pr, rd.s0 + s).toFixed(1) : '') + (rd.ey ? ' e' + rd.ey[i / 2].toFixed(1) + ':' + rd.on[i / 2] : '')); } console.log(c.gx, c.gy, 'k' + (rd.pr && rd.pr.kind), 'di', rd.di, 'w', rd.width.toFixed(1), o.join(' | ')); }

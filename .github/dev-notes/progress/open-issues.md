@@ -43,6 +43,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    UENO3153 (上野 中央通り, (645, −3375)), where the 1 m data goes from 5.8 to 18 m in one step at the front. Needs the retaining walls of item 5 (or the 1 m data at such places).
    Also until item 5: ramps to an underpass that run within 6 m beside a street are filled up to it (中目黒の山手通り, 昭和通り, 多摩モノレール通り); other ramps end at the closed mouth of the
    tunnel; the foot of a bank beside a street is a grass slope of 3 m, not a retaining wall.
+   (struct-heights, 2026-12-25) a, c: the street below or beside a viaduct keeps its own level where the data knows it (錦糸町 四ツ目通り 53 → 8 %, 代田橋 甲州街道 44 → 7 %). Still open: 目黒 (−4528, 4631), 43 % over 10 m where the 2号線 comes down between the carriageways.
 11. (fix-loading, 2026-12-25, from review:fidelity) **Some mountain brooks lie on the hillside beside their valley** (奥多摩): the line in the map is up to about 10 m off. 80 of 260 points of
    the outlines lie more than 0.5 m above the lowest ground within 6 m, at most +11.6 m at (−61286, −15129), +9.0 m at (−60974, −14955), +8.4 m at (−61055, −14772). The median
    (item 3) is right, these are the outliers. Needed, in js/water.js before `_channel` / `_bed` cut the bed: move the middle line of a narrow stream (class LINEW) across its direction to the
@@ -58,19 +59,24 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    js/water.js `abut` puts the end of a bridge back to the level of the street only if that street is at least 12 m long up to the next junction. 37 of 6,434 ends of bridges in 39 map tiles
    have a shorter one and drop by 0.8 to 5 m, for example 目白通り (−4842,−4182) by 1.6 m and (−3936,−5750) by 2 m. Tried: level from the junction on. Right for the streets, but footbridges
    then rise by a step of 2 m at their end, because only streets raise the ground with them; it needs the kind of the way in `abut`. Diff: scratchpad `fxt/out/abut_short_lead.diff`.
+   (struct-heights) 上野駅公園口 (813, −3639.6): step on a way 1.46 → 0.40 m; (−3936, −5750): 1.37 → 0.17 m. (−4842, −4182) is OPEN and larger: a footpath meets the abutment of a bridge, 4.6 → 6.0 m within 2 m.
 14. (fix-tracks, 2026-12-25, from review:walk) **お台場 (770.4, 5707.4)**: steps that the map has as a bridge cross a footway on the ground, 0.7 m above it with a slab of 0.5 m; whoever walks there goes through
    the slab with his legs. The real heights of the steps (item 5) decide whether one passes below or over them. The jump at the edge is eased.
+   (struct-heights) the largest step within 2 m on a way there is 0.09 m now (0.15 before).
 15. (fix-tracks, 2026-12-25) **Railways until item 5**: tracks on banks without a bridge in the map are lifted over a street by the rule of 3.5 m and may be up to 3.3 m too high there (`fix-tracks.md`, 05:34); short humps
    of up to 18 % at 秋葉原 (636…658, −2567…−2450); railway bridges have no piers; real underpasses that the map has as tunnels (浜松町, 大崎, 蒲田 環八通り and 多摩堤通り, 両国, 吉祥寺, 北野街道) are not dug out;
    the ground has spikes at the abutments of 駒込 (−1054.7,−6572.8) and 池袋 (−4455.9,−5915.7). Of 2,687 walks across a railway 12 on footways and service roads still end at a fence; 22 footways have less than 2.6 m below a track.
    A passage that runs lengthwise below a railway without a bridge in the map lies on the level of the track until that is about 0.8 m higher, then on its own: at 有楽町高架下センター商店街
    (−220.7, 573.9) that leaves a step of 0.6 m where the track begins to rise for the next street (new with the rule of 3.5 m; one gets round it within 3 m, the street bot counts it in its second mode only).
    The pedestrians of js/traffic.js walk through the piers of the expressways (js/world.js `cell.columns` has them).
+   (struct-heights) measured heights now: 秋葉原 humps gone (steepest rail of 山手線・京浜東北線 14.8 → 5.6 %, at 上野), 有楽町 (−220.7, 573.9) 0.01 m; step on a way at 駒込 4.3 → 1.6 m, at 池袋 3.8 → 1.0 m: smaller, not gone. Underpasses mapped as tunnels: still not dug (struct-levels).
 16. (release gate, 2026-12-25) **Places where the ground is not at the level of the street** (two levels in one place, which a surface of one height per place cannot hold): 432 m of 6,000 km of streets in 110
    map tiles are off by more than 2 m, 1.6 km by more than 1 m. Ground too low (a dip in the street): 台場 (736, 6131) 3.0 m, (−11267, −12313) 2.7 m, 江戸川区 (10500, −214) 2.5 m, 柴又 (11998, −9097)
    2.4 m, 中川 (9037, −5788) 2.2 m, 隼町 (−2244, −64) 2.0 m; beside the underpass at 四面道 (−13777, −3025) 1.9 m. Ground too high (a lower street that is covered by the one above it): 汐留 (−786, 2159),
    環七 (−9616, 4292), 平和島 (−2097, 11125), 新河岸 (−10993, −12747), 中川 (9284, −5282). Item 5: the upper street becomes a deck, the lower one is dug. Program: scratchpad `tv/tools/miss.mjs`, `dips2.mjs`.
+   (struct-heights) better: 新河岸 4.5 → 0.2 m, 台場 1.6 → 0.15, 江戸川区 1.4 → 0.3, 汐留 5.6 → 2.6, 環七 4.3 → 2.2. Unchanged: 柴又 5.5, 隼町 1.3. Worse: 中川 (9284, −5282) 2.3 → 3.9, (9037, −5788) 0.9 → 1.1 (the bank of a flyover beside a side street whose drawn width overlaps it: retaining wall). (Largest step on a way within 2 m; the total over 110 tiles was NOT measured again: `miss.mjs` does not run with the cell worker.)
 17. (release gate, 2026-12-25) **Steps at the ends of footbridges**: 27 of 14,623 walks along a way over tracks, bridges and water meet a step of 0.7 to 3.5 m, nearly all of them where a footbridge or a cycle way
    ends at a bank or a quay (上野駅 (834, −3512), 築地大橋 (265, 2321), 池袋 (−5210, −5126), 有明 (1575, 6051)); 182 cannot be walked (22 streets, most of them minor ones in the mountains). Item 5 (stairs and ramps).
+   (struct-heights) 71 of 26,697 now, up to 5.75 m: stairs that turn back over themselves, where the walker changes from one flight to the other (多摩センター (−30992.9, 6338.9), (−30889.6, 6567.4); 台場 (443, 6062); (3222, −6010.6)). The share rose from 0.18 to 0.27 %, and the largest ones are higher (3.5 → 5.75 m).
 18. (coordinator, 2026-12-25) **Humpy ground in the gaps between buildings**: behind 道玄坂 at (−6327.7, 2585.2) the paving between two houses is a dune of 1 to 2 m, where in reality there is level paving
    with a wall or steps. Item 5 (retaining walls, level lots). Picture: scratchpad `rel/shots/02_dogenzaka_down.png`.
