@@ -7,18 +7,18 @@
 //   A street is level across, up to its own edge: carriageway and pavements lie at the height of its centre line (evened
 //   out over 8 m either way). So does the ground for one small block beyond (RIM), so that no triangle that carries a part
 //   of the street reaches down to something else. Behind that the ground is what the data says. What differs from the street
-//   there by no more than the noise of the data is evened out, all else begins at once, as a bank.
+//   there by no more than the noise of the data is evened out, all else begins at once, as a bank (SLOPE).
 //
 //   Where streets of different height come close, each keeps its own footprint and the bank lies between the two; where
 //   there is no room for that, the one on the surface goes first and the ramp, the cutting or the end of a bridge that runs
 //   beside it has to give way (rank).
 //
 //   A street that passes below a bridge, a railway or an expressway goes on below it as it comes and goes: the data often
-//   holds the deck as ground, and the street would climb onto it (UNDER).
+//   holds the deck as ground, and the street would climb onto it (_under). So does a street that ends at a tunnel.
 //
-//   A ramp that leads down into a tunnel between or beside the carriageways of a street stays at the level of that street:
-//   tunnels are not dug out, and a trench that ends at a wall of earth would be neither what the data says nor what one sees
-//   there (FILL).
+//   A ramp that leads down into a tunnel between or beside the carriageways of a street stays at the level of that street
+//   where there is no room for a bank between the two: tunnels are not dug out, and a trench that ends at a wall of earth would
+//   be neither what the data says nor what one sees there (_fill). Elsewhere it is the cutting that the data shows.
 //
 // Such a bank needs finer blocks than those of the surface (js/lattice.js: 7.75 m). divide() finds the small blocks in which
 // the street would be tilted, or the ground beside it would miss the data, and divides them, down to half a pixel of the
@@ -33,18 +33,21 @@ import { due } from './step.js?v=4';
 const RIM = 2;                // the ground goes on at the level of a street this far beyond its edge at most (m): the side of the smallest block
 const EVEN = 5.5, BLEND = 8;  // … and further, over the next stretch less and less, where the data is nearly there:
 const NEAR = 0.35, FAR = 1.1; // within the first of these differences altogether, beyond the second one not at all (m)
+const SLOPE = 3;              // a bank rises or falls evenly over the first of its metres: a step from one node to the next would be a row of teeth wherever the street does not run along the grid
 export const REACH = EVEN + BLEND;
 const DS = 2;                 // spacing of the heights kept along a street (m); each is the mean of five, 4 m apart
 const SIDE = 0.45;            // a wide carriageway is measured on three lines, this share of its half width apart
 const TILT = 0.25, MISS = 0.8, BESIDE = 5;   // a small block is divided where the street would be out by more than the first (m), or the ground up to BESIDE metres from it by more than the second
 const CLOSE = 0.5;            // a level that differs from the data by no more than this is taken to be right (m)
-const DIVE = 200, DIVE0 = 120;               // ramps: along the way as far as this from the mouth of a tunnel, less and less from the second (m)
-const GAP0 = 8, GAP = 18;                    // … that run no further than this from the edge of a street (m) …
+const DIVE = 200, DIVE0 = 120;               // ramps: along the way as far as this from the mouth of a tunnel, less and less from the second (m; no cell looks further than its neighbours)
+const GAP0 = 2, GAP = 6;                     // … that run no further than this from the edge of a street (m), or go on for no more than PAST beyond its end …
+const PAST = 50;
 const BANK = 20;                             // … in a trench: the ground rises on both sides within this distance from their edges (m)
 
 const OVER = 5, STEP = 4;                    // below a deck: as far as this from its edge the data may hold it (m); looked at in such steps along the street
 const UNDER = 90;                            // … if the street is through after this (m)
 const HUMP0 = 0.6, HUMP1 = 1.6;              // what rises more than this above the line from one side to the other is the deck: left, taken away (m)
+const MOUTH = 14;                            // the last metres before the mouth of a tunnel, where the data already rises to the ground above it
 
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
@@ -66,8 +69,9 @@ function scratch(n) {
 export class Streets {
   /**
    * o.win, o.gx, o.gy, o.P: elevation window, cell, pixels along its side; o.rect(gx, gy): world rectangle of a cell;
-   * o.demY(x, z): elevation; o.rise(x, z, y): the same on the last metres before a bridge, or null; o.ways: the ways on the ground that come within REACH of the cell or of the first block
-   * beyond its border; o.around: all ways on the ground in the nine cells; o.mouths: tunnels of roads there; o.over: bridges.
+   * o.demY(x, z): elevation; o.rise(x, z, y): the same on the last metres before a bridge, or null; o.ways: the ways on the
+   * ground that come within REACH of the cell or of the first block beyond its border; o.around: all ways on the ground in the
+   * nine cells; o.mouths: tunnels of roads there; o.over: bridges.
    */
   constructor(o) {
     Object.assign(this, o);
@@ -76,18 +80,20 @@ export class Streets {
     this.made = new Map();
     this.list = o.ways.map((rd) => this._way(rd));
     this.all = o.around.map((rd) => this._way(rd));
-    if (o.mouths.length) this._dives();
+    this._dives();
   }
   _way(rd) {
     let W = this.made.get(rd);
     if (W) return W;
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
-    const len = cum[n - 1], m = Math.ceil(len / DS) + 1, hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, u: null, c: new Float64Array(m + 8).fill(NaN), y: new Float64Array(m).fill(NaN), f: new Float64Array(m) };
+    const len = cum[n - 1], hw = rd.width / 2;
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' ? 1 : 0, d0: Infinity, d1: Infinity, u: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null };
     this.made.set(rd, W);
     return W;
   }
+  // (most of the ways around a cell are never asked for their heights)
+  _room(W) { W.c = new Float64Array(W.m + 8).fill(NaN); W.g = new Float64Array(W.m).fill(NaN); W.y = new Float64Array(W.m).fill(NaN); W.f = new Float64Array(W.m); }
   // the place at the arc length s of a way, and the way's direction there (beyond its ends straight on)
   _place(W, s) {
     const p = W.p, q = this.at;
@@ -114,6 +120,13 @@ export class Streets {
     if (W.u) return W.u;
     const U = W.u = [], V = [], a = W.cap & 1 ? 0 : -4, b = Math.ceil(W.len / STEP) + (W.cap & 2 ? 0 : 4), R = W.rd, m0 = 4 * STEP + OVER;
     for (const v of this.over) { const m = v.width / 2 + m0; if ((v.elev || v.layer > R.layer) && v.x0 - m < R.x1 && v.x1 + m > R.x0 && v.z0 - m < R.z1 && v.z1 + m > R.z0) V.push(v); }
+    // (a street comes to the mouth of a tunnel as it has come so far; behind the mouth is the ground above the tunnel)
+    const mouth = (s, d) => {
+      const s0 = s - d * MOUTH, y0 = (this._centre(W, s0) + this._centre(W, s0 - d * STEP)) / 2, y1 = (this._centre(W, s0 - d * 20) + this._centre(W, s0 - d * (20 + STEP))) / 2, k = Math.max(-0.1, Math.min(0.1, (y0 - y1) / 20));
+      if (d > 0) U.push(s0, s + 12, y0, y0 + k * (MOUTH + 12)); else U.push(s - 12, s0, y0 + k * (MOUTH + 12), y0);
+    };
+    if (W.d0 < MOUTH) mouth(-W.d0, -1);
+    if (W.d1 < MOUTH) mouth(W.len + W.d1, 1);
     if (!V.length) return U;
     const covered = (s) => {
       const { x, z, tx, tz } = this._place(W, s);
@@ -152,46 +165,61 @@ export class Streets {
       if (!(f > 0)) return y;
       if (twin) {
         const { x, z, tx, tz } = this._place(W, s);
-        this._beside(W, x, z, tx, tz, 3, (V, at) => { if (V.rd.cls === W.rd.cls && V.rd.layer === W.rd.layer) to = Math.min(to, this._open(V, at, false)); });
+        this._beside(W, x, z, tx, tz, 3, 2, (V, at) => { if (V.rd.cls === W.rd.cls && V.rd.layer === W.rd.layer) to = Math.min(to, this._open(V, at, false)); });
       }
       return y + (to - y) * f;
     }
     return y;
   }
-  // the ways that run alongside a way at a place on it, no further than `most` from its edge: f(way, arc length there, gap)
-  _beside(W, x, z, tx, tz, most, f) {
+  // the ways that run alongside a way at a place on it, no further than `most` from its edge: f(way, arc length there, gap, how
+  // far beyond the end of the stretch alongside the place is, up to `past`)
+  _beside(W, x, z, tx, tz, most, past, f) {
     for (const V of this.all) {
-      const v = V.rd, m = W.hw + V.l + most;
+      const v = V.rd, m = W.hw + V.l + most + past;
       if (V === W || x < v.x0 - m || x > v.x1 + m || z < v.z0 - m || z > v.z1 + m) continue;
-      let bd = Infinity, bs = 0, bc = 0, br = 0;
+      let bd = Infinity, bs = 0, br = 0, bo = 0;
       for (let a = 0; a + 1 < V.n; a++) {
         const ax = V.p[a * 2], az = V.p[a * 2 + 1], ex = V.p[a * 2 + 2] - ax, ez = V.p[a * 2 + 3] - az, L = V.cum[a + 1] - V.cum[a];
-        if (L < 1e-3) continue;
-        const t = ((x - ax) * ex + (z - az) * ez) / (L * L);
-        if (t < 0 || t > 1) continue;
-        const cr = ((x - ax) * ez - (z - az) * ex) / L, d = Math.abs(cr);
-        if (d < bd) { bd = d; bs = V.cum[a] + t * L; bc = Math.abs(ex * tx + ez * tz) / L; br = cr > 0 ? V.l : V.r; }
+        if (L < 1e-3 || Math.abs(ex * tx + ez * tz) < 0.85 * L) continue;
+        const t = ((x - ax) * ex + (z - az) * ez) / (L * L), o = (t < 0 ? -t : t > 1 ? t - 1 : 0) * L;
+        if (o > past) continue;
+        const cr = ((x - ax) * ez - (z - az) * ex) / L, d = Math.abs(cr) + o;
+        if (d < bd) { bd = d; bs = V.cum[a] + (t < 0 ? 0 : t > 1 ? 1 : t) * L; br = cr > 0 ? V.l : V.r; bo = o; }
       }
-      const gap = bd - W.hw - br;
-      if (gap < most && bc >= 0.85) f(V, bs, gap);
+      const gap = bd - bo - W.hw - br;
+      if (gap < most) f(V, bs, gap, bo);
     }
   }
   // the height of a way at its station i, and f: how much of it is that of a street beside it
   _station(W, i) {
     let y = W.y[i];
     if (y === y) return y;
-    const c = W.c;
-    y = 0;
-    for (let q = i; q <= i + 8; q += 2) { let v = c[q]; if (v !== v) v = c[q] = this._open(W, (q - 4) * DS, true); y += v; }
-    y /= 5;
-    const s = Math.min(i * DS, W.len), f = 1 - smooth((this._dive(W, s) - DIVE0) / (DIVE - DIVE0));
-    if (f > 0) y = this._fill(W, i, s, y, f);
-    return W.y[i] = y;
+    y = this._bare(W, i * DS);
+    const s = Math.min(i * DS, W.len), up = this._fill(W, s, y);
+    if (!(up > 0)) return W.y[i] = y;
+    // (two carriageways side by side stay together: the one with more room beside it decides)
+    let all = up;
+    const f = this.share;
+    const { x, z, tx, tz } = this._place(W, s);
+    this._beside(W, x, z, tx, tz, 3, 2, (V, at) => { if (V.rd.cls === W.rd.cls && V.rd.layer === W.rd.layer && this._dive(V, at) < DIVE) { const v = this._bare(V, at); all = Math.min(all, Math.max(0, v + this._fill(V, at, v) - y)); } });
+    W.f[i] = f * all / up;
+    return W.y[i] = y + all;
   }
   /** Level of a way at the arc length s. */
   level(W, s) {
-    const u = s / DS, i = Math.min(W.y.length - 1, Math.floor(u)), a = this._station(W, i), t = u - i;
-    return t > 0 && i + 1 < W.y.length ? a + (this._station(W, i + 1) - a) * t : a;
+    if (W.g === null) this._room(W);
+    const u = s / DS, i = Math.min(W.m - 1, Math.floor(u)), a = this._station(W, i), t = u - i;
+    return t > 0 && i + 1 < W.m ? a + (this._station(W, i + 1) - a) * t : a;
+  }
+  // … as the elevation data has it, whatever may lie beside it
+  _bare(W, s) {
+    if (W.g === null) this._room(W);
+    const i = Math.min(W.m - 1, Math.round(s / DS)), c = W.c;
+    let y = W.g[i];
+    if (y === y) return y;
+    y = 0;
+    for (let q = i; q <= i + 8; q += 2) { let v = c[q]; if (v !== v) v = c[q] = this._open(W, (q - 4) * DS, true); y += v; }
+    return W.g[i] = y / 5;
   }
   /** Level of the street in whose footprint (its rim included) a place lies: of the one whose edge is furthest from it. NaN: of none. */
   levelAt(x, z) {
@@ -212,6 +240,7 @@ export class Streets {
   _dive(W, s) { return Math.min(s + W.d0, W.len - s + W.d1); }
 
   // How far it is from the ends of the ways to the mouth of a tunnel, going straight on: d0 beyond the first point, d1 beyond the last
+  // (0 on a street that the map itself puts below the ground; an expressway in an open cutting stays there)
   _dives() {
     const all = this.all, at = new Map(), key = (x, z) => Math.round(x * 2) * 1e7 + Math.round(z * 2), Q = [];
     all.forEach((W) => { const e = W.n * 2 - 2; for (const o of [0, e]) { const k = key(W.p[o], W.p[o + 1]); let l = at.get(k); if (!l) at.set(k, l = []); l.push(W, o ? 1 : 0); } });
@@ -230,27 +259,35 @@ export class Streets {
         }
       }
     };
+    for (const W of all) if (W.rd.layer < 0 && W.rd.cls !== 'motorway') { W.d0 = W.d1 = 0; Q.push(W, 0, W, 1); }
     for (const rd of this.mouths) { const p = rd.pts, e = p.length - 2; on(p[0], p[1], p[0] - p[2], p[1] - p[3], 0); on(p[e], p[e + 1], p[e] - p[e - 2], p[e + 1] - p[e - 1], 0); }
     for (let q = 0; q < Q.length; q += 2) {
       const W = Q[q], e = Q[q + 1], p = W.p, k = e ? 0 : W.n * 2 - 2, j = e ? 2 : k - 2;
       on(p[k], p[k + 1], p[k] - p[j], p[k + 1] - p[j + 1], (e ? W.d1 : W.d0) + W.len);
     }
   }
-  // the level y of a ramp at its station i, raised to that of the street beside it
-  _fill(W, i, s, y, f) {
+  // How much a ramp whose own level is y is raised at the place s to that of a street beside it (this.share: 0 … 1, how far it
+  // has come there)
+  _fill(W, s, y) {
+    const f = 1 - smooth((this._dive(W, s) - DIVE0) / (DIVE - DIVE0));
+    this.share = 0;
+    if (!(f > 0)) return 0;
     const { x, z, tx, tz } = this._place(W, s);
-    let sw = 0, sy = 0, best = 0;
-    this._beside(W, x, z, tx, tz, GAP, (V, at, gap) => {
-      if (V.low || this._dive(V, at) < DIVE) return;
-      const g = 1 - smooth((Math.max(0, gap) - GAP0) / (GAP - GAP0)), w = g / (1 + Math.max(0, gap));
-      if (g > 0) { sw += w; sy += w * this.level(V, at); best = Math.max(best, g); }
+    let up = 0, share = 0, most = NaN;
+    this._beside(W, x, z, tx, tz, GAP, PAST, (V, at, gap, past) => {
+      const d = V.low ? 0 : this._bare(V, at) - y;
+      if (!(d > 0.3)) return;
+      if (most !== most) {
+        // (no higher than the ground rises on either side)
+        let a = -Infinity, b = -Infinity;
+        for (let e = W.hw + 4; e <= W.hw + BANK; e += 4) { a = Math.max(a, this.demY(x + tz * e, z - tx * e)); b = Math.max(b, this.demY(x - tz * e, z + tx * e)); }
+        most = Math.max(0, Math.min(a, b) + 0.3 - y);
+      }
+      const g = f * smooth((d - 0.3) / 0.6) * (1 - smooth((Math.max(0, gap) - GAP0) / (GAP - GAP0))) * (1 - smooth(past / PAST)), v = Math.min(d, most);
+      up = Math.max(up, g * v); share = Math.max(share, g * smooth(v / 0.5));
     });
-    if (!(sw > 0) || sy / sw < y) return y;
-    let a = -Infinity, b = -Infinity;
-    for (let d = W.hw + 4; d <= W.hw + BANK; d += 4) { a = Math.max(a, this.demY(x + tz * d, z - tx * d)); b = Math.max(b, this.demY(x - tz * d, z + tx * d)); }
-    const top = Math.min(sy / sw, Math.max(y, Math.min(a, b) + 0.3));
-    W.f[i] = f * best * smooth((top - y) / 0.5);
-    return y + f * best * (top - y);
+    this.share = share;
+    return up;
   }
 
   // positions of the raster: those of the cells they belong to, so that every cell means the same places
@@ -327,8 +364,8 @@ export class Streets {
     const W = this.list[w], y = this.level(W, SS[k]);
     if (RK[k] < OPEN) v = y;
     else {
-      const r = this._raw(k), i = Math.min(W.f.length - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND);
-      v = r + (y - r) * e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR)));
+      const r = this._raw(k), i = Math.min(W.m - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND), b = 1 - Math.max(0, DF[k] - this.side) / SLOPE;
+      v = r + (y - r) * Math.max(b, e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR))));
     }
     return GV[k] = v;
   }

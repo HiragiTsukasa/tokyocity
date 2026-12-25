@@ -8,8 +8,9 @@
  * lists are packed into one Float64Array `nums`, indexed by `idx` = [offset, length] per (cell, kind).
  *
  * Messages in :  {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE}
- *                {type:'load', id, tx, ty}
+ *                {type:'load', id, tx, ty} | {type:'cancel', id}
  * Messages out:  {type:'tile', id, tx, ty, ok:true, data} | {type:'tile', id, tx, ty, ok:false, error}
+ *                {type:'net', bytes}   what arrived since the last such message (at most two a second)
  */
 'use strict';
 
@@ -519,6 +520,22 @@ function processTile(buf, tx, ty) {
     if (cls !== 3) { WBB[0] = Math.min(WBB[0], bb[0]); WBB[1] = Math.min(WBB[1], bb[1]); WBB[2] = Math.max(WBB[2], bb[2]); WBB[3] = Math.max(WBB[3], bb[3]); }
     return B;
   }
+  // Is an outline drawn with ruler or compasses: no more than five sides, or nearly all of it in two directions at right angles,
+  // or a circle? Then the water is a basin or a tank; ponds and garden waters wind.
+  function builtOutline(o) {
+    var n = o.length >> 1, ar = 0, len = 0, c = 0, s = 0, along = 0, i, j, dx, dz, l, t, m;
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      dx = o[i * 2] - o[j * 2]; dz = o[i * 2 + 1] - o[j * 2 + 1]; l = Math.sqrt(dx * dx + dz * dz); t = Math.atan2(dz, dx) * 4;
+      ar += o[j * 2] * o[i * 2 + 1] - o[i * 2] * o[j * 2 + 1]; len += l; c += l * Math.cos(t); s += l * Math.sin(t);
+    }
+    if (n <= 5 || Math.abs(ar) * 2 * Math.PI > 0.96 * len * len) return true;
+    m = Math.atan2(s, c);
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      dx = o[i * 2] - o[j * 2]; dz = o[i * 2 + 1] - o[j * 2 + 1];
+      if (Math.cos(Math.atan2(dz, dx) * 4 - m) > 0.91) along += Math.sqrt(dx * dx + dz * dz);          // (within 6 degrees)
+    }
+    return along > 0.8 * len;
+  }
   // Joins the islands of a body to its outer ring by seams (out and back along the same line), so that one ring says it
   // all: it can be cut at cell borders and triangulated like any other.
   function seamRing(outer, holes) {
@@ -925,7 +942,8 @@ function processTile(buf, tx, ty) {
   // ---- divided roads: OSM maps each direction as its own one-way line. Widen each half so the two
   //      carriageways meet at the median (the twin runs on the right-hand side under left-hand traffic), but to no
   //      more than four lanes (three on a prefectural road): halves further apart than that have a real median
-  //      between them (planting, a fence, the piers of an expressway), and it stays open.
+  //      between them (planting, a fence, the piers of an expressway), and it stays open. Nor beyond the middle between it and
+  //      another carriageway of its own direction (a ramp, a frontage road), which has its own width and often its own height.
   (function () {
     var G = 32, grid = new Map(), segs = [];
     function eligible(R) { return R.oneway && R.ci >= 1 && R.ci <= 3 && !R.tunnel && R.sub !== 'alley'; }
@@ -948,7 +966,7 @@ function processTile(buf, tx, ty) {
     for (r = 0; r < roads.length; r++) {
       var R2 = roads[r];
       if (!eligible(R2) || R2.cum[R2.n - 1] < 12) continue;
-      var L = R2.cum[R2.n - 1], found = [];
+      var L = R2.cum[R2.n - 1], found = [], most = Infinity;
       for (var q = 1; q <= 3; q++) {
         var p = pointAt(R2.pts, R2.cum, R2.n, L * q / 4), px = p[0], pz = p[1];
         var p2 = pointAt(R2.pts, R2.cum, R2.n, Math.min(L, L * q / 4 + 2)), ux = p2[0] - px, uz = p2[1] - pz, ul = Math.sqrt(ux * ux + uz * uz);
@@ -962,16 +980,18 @@ function processTile(buf, tx, ty) {
             var o = l2[k] * 5;
             if (segs[o + 4] === r) continue;
             var sx = segs[o], sz = segs[o + 1], ex = segs[o + 2] - sx, ez = segs[o + 3] - sz, el = Math.sqrt(ex * ex + ez * ez);
-            if (el < 0.01 || (ex * ux + ez * uz) / el > -0.75) continue;            // must run the opposite way
+            var along = el < 0.01 ? 0 : (ex * ux + ez * uz) / el;
+            if (Math.abs(along) < 0.75) continue;
             var t = ((px - sx) * ex + (pz - sz) * ez) / (el * el); t = t < 0 ? 0 : t > 1 ? 1 : t;
             var dx = sx + ex * t - px, dz = sz + ez * t - pz, d = Math.sqrt(dx * dx + dz * dz);
             if (d < 3 * WS || dx * -uz + dz * ux < d * 0.8) continue;                   // must lie to the right
-            if (d < best) best = d;
+            if (along > 0) { if (along > 0.95) most = Math.min(most, 2 * d - roads[segs[o + 4]].width); }
+            else if (d < best) best = d;
           }
         }
         if (best < 30 * WS) found.push(best);
       }
-      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(HALFMAX[R2.ci], Math.max(ONEW[R2.ci], found[found.length >> 1] + 0.2))); }
+      if (found.length >= 2) { found.sort(function (a, b) { return a - b; }); widths.push(r, Math.min(HALFMAX[R2.ci], Math.max(ONEW[R2.ci], Math.min(most, found[found.length >> 1] + 0.2)))); }
     }
     for (var w = 0; w < widths.length; w += 2) { roads[widths[w]].width = widths[w + 1]; roads[widths[w]].hw = widths[w + 1] / 2; }
   })();
@@ -2423,7 +2443,7 @@ function processTile(buf, tx, ty) {
   for (i = 0; i < contacts.length; i++) wt.touch.push(contacts[i].b, contacts[i].o);
   for (i = 0; i < bodies.length; i++) {
     var wb = bodies[i], wr = wb.idx.bb;
-    wt.body.push(wb.cls, wb.moat ? 1 : 0, wb.len > 0 ? 2 * wb.area / wb.len : 0, wt.key.length / 3, wb.keys.length / 3, wr[0], wr[1], wr[2], wr[3], wb.grp, wb.area, +wb.id || 0);
+    wt.body.push(wb.cls, wb.moat ? 1 : wb.cls === 1 && builtOutline(wb.o) ? 2 : 0, wb.len > 0 ? 2 * wb.area / wb.len : 0, wt.key.length / 3, wb.keys.length / 3, wr[0], wr[1], wr[2], wr[3], wb.grp, wb.area, +wb.id || 0);
     for (j = 0; j < wb.keys.length; j++) wt.key.push(wb.keys[j]);
     if (wb.pts) {
       wt.line.push(pushCoords(wb.pts, wb.pts.length), wb.pts.length >> 1, i, wb.hw, wt.lim.length, wr[0], wr[1], wr[2], wr[3]);
@@ -2514,17 +2534,43 @@ function processTile(buf, tx, ty) {
 // Networking
 // ---------------------------------------------------------------------------------------------
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-function fetchT(url, ms) {
-  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
-  return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { clearTimeout(timer); return r; }, function (e) { clearTimeout(timer); throw e; });
+// What arrives is counted here and reported to the page twice a second: whoever waits for it can tell a slow link from a dead one.
+var heard = 0, told = 0, fresh = 0;
+function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; self.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
+var packed = 0.6;                 // bytes on the wire per byte of a map tile as it arrives here, unpacked by the browser (corrected by every tile)
+// → { status, ok, data: ArrayBuffer (null unless ok) }. The body is read piece by piece. A request is given up when nothing arrives
+// for `quiet` ms, neither for it nor for another one of this worker (they may be served in turn), or nothing for it alone for three
+// times as long; a slow link that still delivers is left alone, however long it takes. (js/terrainworker.js loads by the same rule.)
+function fetchT(url, quiet, signal) {
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, last = Date.now(), timer = 0;
+  function stop() { if (ctl) ctl.abort(); }
+  function end() { clearInterval(timer); if (signal) signal.removeEventListener('abort', stop); }
+  if (ctl) timer = setInterval(function () { var t = Date.now(); if (t - Math.max(last, heard) > quiet || t - last > 3 * quiet) stop(); }, 1000);
+  if (signal) { if (signal.aborted) stop(); else signal.addEventListener('abort', stop); }
+  return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) {
+    last = Date.now(); news(0);
+    if (!r.ok || r.status === 204) return { status: r.status, ok: r.ok, data: null };
+    if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { news(b.byteLength * packed, true); return { status: r.status, ok: true, data: b }; });
+    var rd = r.body.getReader(), parts = [], n = 0, wire = +r.headers.get('content-length') || 0;
+    function next() {
+      return rd.read().then(function (c) {
+        if (!c.done) { parts.push(c.value); n += c.value.length; last = Date.now(); news(c.value.length * packed); return next(); }
+        news(wire ? wire - n * packed : 0, true);
+        if (wire && n > 50000) packed = Math.min(1, wire / n);
+        var u = new Uint8Array(n);
+        for (var i = 0, o = 0; i < parts.length; i++) { u.set(parts[i], o); o += parts[i].length; }
+        return { status: r.status, ok: true, data: u.buffer };
+      });
+    }
+    return next();
+  }).then(function (v) { end(); return v; }, function (e) { end(); throw e; });
 }
 function template(force) {
   if (force) tplPromise = null;
   if (!tplPromise) {
     tplPromise = fetchT(CFG.tilejson, 15000).then(function (r) {
-      if (!r.ok) throw new Error('TileJSON HTTP ' + r.status);
-      return r.json();
+      if (!r.data) throw new Error('TileJSON HTTP ' + r.status);
+      return JSON.parse(utf8.decode(r.data));
     }).then(function (j) {
       if (!j || !j.tiles || !j.tiles[0]) throw new Error('TileJSON has no tile URL');
       tplValue = j.tiles[0];
@@ -2534,12 +2580,12 @@ function template(force) {
   }
   return tplPromise;
 }
-function fetchTile(tx, ty) {
+function fetchTile(tx, ty, signal) {
   var attempt = 0, refreshed = false;
   function once() {
     return template(false).then(function (tpl) {
       var url = tpl.replace('{z}', '14').replace('{x}', String(tx)).replace('{y}', String(ty));
-      return fetchT(url, 25000).then(function (r) {
+      return fetchT(url, 25000, signal).then(function (r) {
         if (r.status === 204) return null;
         if (r.status === 404) {
           // either a genuinely empty tile, or the weekly dataset version rolled over: re-resolve once
@@ -2548,14 +2594,14 @@ function fetchTile(tx, ty) {
           return template(true).then(function (t2) { return t2 === tpl ? null : once(); });
         }
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.arrayBuffer().then(function (b) { return b.byteLength ? b : null; });
+        return r.data.byteLength ? r.data : null;
       });
     });
   }
   function loop() {
     return once().catch(function (err) {
       attempt++;
-      if (attempt >= 3) throw err;
+      if (attempt >= 3 || (signal && signal.aborted)) throw err;
       return sleep(attempt === 1 ? 700 : 1800).then(loop);
     });
   }
@@ -2567,6 +2613,7 @@ function transferList(d) {
   return [d.coords.buffer, d.elevY.buffer, d.xb.buffer, d.zb.buffer, d.nums.buffer, d.idx.buffer, w.body.buffer, w.key.buffer, w.run.buffer, w.deck.buffer, w.wet.buffer, w.over.buffer, w.node.buffer, w.lead.buffer, w.way.buffer, w.line.buffer, w.lim.buffer, w.cross.buffer, w.cond.buffer];
 }
 
+var jobs = {};                    // id → AbortController of a tile being loaded
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling
 self.onmessage = function (e) {
   var m = e.data;
@@ -2575,11 +2622,16 @@ self.onmessage = function (e) {
     applyScale();
     return;
   }
+  if (m.type === 'cancel') { if (jobs[m.id]) jobs[m.id].abort(); return; }
   if (m.type === 'load') {
-    fetchTile(m.tx, m.ty).then(function (buf) {
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (ctl) jobs[m.id] = ctl;
+    fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
+      delete jobs[m.id];
       var data = processTile(buf, m.tx, m.ty);
       self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data }, transferList(data));
     }).catch(function (err) {
+      delete jobs[m.id];
       self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
     });
   }

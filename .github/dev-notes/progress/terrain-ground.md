@@ -94,7 +94,8 @@ Layer offsets above the surface (m): fills 0.004 / 0.008 / 0.012, water sheet 0.
    surface 2–6 ms per cell in steps ≤ 6 ms.
 3. CLIPPING ON THE MAIN THREAD inside the existing cell generator (budget `world.buildBudgetMs` 8 ms per frame), because the
    surface is only known there. Longest uninterrupted step 4–15 ms (1× CPU).
-4. ROAD BEDS through the `adjust` hook of `buildLattice`: free nodes within `BED_FLAT` 8 m beyond the edge of a road / track at
+4. (REPLACED on 2026-12-25 by js/streets.js, see `fix-ground.md`: the zones below made craters, teeth and tilted pavements wherever something
+   of another height lay within 16 m.) ROAD BEDS through the `adjust` hook of `buildLattice`: free nodes within `BED_FLAT` 8 m beyond the edge of a road / track at
    ground level take the centre-line elevation averaged over ±8 m (5 samples), blended back over `BED_BLEND` 8 m. 8 m because the
    smallest block is 7.75 m: narrower zones leave the carriageway on un-levelled nodes (measured variants, 奥多摩 cross-fall
    median / share over 8 %: 8+8 m 1.7 % / 20.6 %; 6+4 m 2.5 % / 26.4 %; 5+6 m 2.8 % / 27.4 %; 3+6 m 4.4 % / 36.4 %). Price: the
@@ -238,7 +239,9 @@ Cost (baseline 8a3aff3 → now)
   downhill side shows as a plain continuation of the facade (windows continue; no base course).
 - Water follows the ground instead of lying level (numbers in 4); no banks.
 - The surface is faceted: flat blocks of 7.75 m and more, so slopes change in steps of gradient (vertical speed changes of up
-  to ≈ 1 m/s at 3.8 m/s on 神楽坂) and anything narrower than a block (stairs, retaining walls, embankment edges) is smoothed.
+  to ≈ 1 m/s at 3.8 m/s on 神楽坂) and anything narrower than a block (stairs, retaining walls, embankment edges) is not smoothed but sampled: a scarp
+  that crosses the blocks obliquely became teeth and pyramids of up to 4 m. Since 2026-12-25 every block has the diagonal that
+  fits and streets have blocks down to 1.9 m at their edges; away from streets steps of up to about 1 m are left (`fix-ground.md`).
 - During a rebuild after an elevation outage the props of a rebuilt cell disappear until the props queue has made them again.
 - A cell built while only part of its elevation window is loaded AND the stand-in raster is in (quality 1–2) can contain a step
   where the two data sources meet, until it is rebuilt.
