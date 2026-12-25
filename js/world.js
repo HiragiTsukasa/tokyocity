@@ -1191,7 +1191,7 @@ export class World {
   // cell itself and its eight neighbours cover everything within reach of a border node) and the elevation data, so
   // both cells that share a node move it alike.
   _bedOf(cell, demY, win) {
-    const ways = [], around = [], mouths = [], seen = new Set(), ends = [], far = REACH + 60;
+    const ways = [], around = [], mouths = [], over = [], seen = new Set(), ends = [], far = REACH + 60;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const gx = cell.gx + dx, gy = cell.gy + dy, tile = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
       if (!tile || tile.state !== 'ready') { this._missing(cell, Math.floor(gx / K) * KEYM + Math.floor(gy / K)); continue; }   // (built again when that tile arrives)
@@ -1200,7 +1200,8 @@ export class World {
         seen.add(tile);
         if (tw) { const had = tw.open; tw.open = false; ends.push(...tw.abutments(cell.x0 - far, cell.z0 - far, cell.x1 + far, cell.z1 + far)); if (tw.open) cell.settled = false; tw.open = had; }
       }
-      const R = this._split(tile, this._records(tile, gx, gy)).ground;
+      const all = this._split(tile, this._records(tile, gx, gy)), R = all.ground;
+      for (const rd of all.roads) if (!rd.tunnel && rd.cls !== 'path' && (rd.elev || rd.bridge || rd.layer > 0)) over.push(rd);
       for (let i = 0; i < R.length; i++) {
         const rd = R[i];
         if (rd.elev || rd.cls === 'path' || !(rd.width >= 2.5) || isTrack(rd)) continue;
@@ -1226,12 +1227,12 @@ export class World {
       }
       return y;
     };
-    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY: along, ways, around, mouths }) : null;
+    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY: along, ways, around, mouths, over }) : null;
     return {
       divide: S ? (maps) => S.divide(maps) : null,
       adjust: function* (lat) {
         if (S) yield* S.adjust(lat);
-        if (rails.length) yield* W._trackBeds(lat, rails, cell);
+        if (rails.length) yield* W._trackBeds(lat, rails, cell, S);
       },
     };
   }
@@ -1254,8 +1255,9 @@ export class World {
     return out;
   }
   // Tracks lie level across and climb evenly. The nodes beside one take its height where the ground is nearly there anyway
-  // (survey noise, a street beside it); at a level crossing they take it in any case, so that street and track meet.
-  * _trackBeds(lat, rails, cell) {
+  // (survey noise); at a level crossing they take it in any case, so that street and track meet. Elsewhere a street keeps its
+  // own height up to its edge (S: js/streets.js), unless the track runs in it.
+  * _trackBeds(lat, rails, cell, S) {
     const n = lat.n, N1 = n + 1, nn = N1 * N1, h = lat.h, free = lat.free, R = TRACK_FLAT + TRACK_BLEND;
     const E = new Float64Array(nn).fill(Infinity), Y = new Float64Array(nn);
     for (const { rd, P } of rails) {
@@ -1281,7 +1283,7 @@ export class World {
       const e = E[k];
       if (!(e < R)) continue;
       const d = h[k] - Y[k];
-      let far = smooth((Math.abs(d) - TRACK_NEAR) / (TRACK_FAR - TRACK_NEAR));
+      let far = S && e > 0.5 && S.holds(k % N1, (k / N1) | 0, n) ? 1 : smooth((Math.abs(d) - TRACK_NEAR) / (TRACK_FAR - TRACK_NEAR));
       if (far > 0 && X.length) {                   // (what is higher or lower still belongs to another street: the end of a bridge)
         const x = lat.nodeX(k % N1), z = lat.nodeZ((k / N1) | 0), other = smooth(Math.abs(d) - 1.5);
         let at = 1;
@@ -1300,8 +1302,9 @@ export class World {
       const X = this._records(tile, gx, gy).railCrossings, tw = this.hydro.of(tile), had = tw.open;
       tw.open = false;
       for (let i = 0; i + 7 < X.length; i += 8) {
-        const x = X[i], z = X[i + 1];
+        const x = X[i], z = X[i + 1], c = X[i + 7] * 6, C = tw.w.cross;
         if (x + m < cell.x0 || x - m > cell.x1 || z + m < cell.z0 || z - m > cell.z1) continue;
+        if (c >= 0 && C[c + 2] >= 0 && C[c + 4] < 0) continue;       // (a railway bridge: the street below it has nothing to do with its height)
         if (!tw.crossing(X[i + 7], x, z).apart) out.push(x, z, X[i + 4] + 12);
       }
       if (tw.open) cell.settled = false;
