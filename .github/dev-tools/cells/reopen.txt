@@ -1,0 +1,28 @@
+(async () => {
+  const G = window.__tw, pl = G.plateau, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), t0 = performance.now(), T = [];
+  const wait = async () => { for (let same = 0; performance.now() - t0 < 100000 && same < 4;) { await sleep(500); same = pl._queue.length || pl.jobs.size || pl._wallDirty.size || pl._seatDirty.size ? 0 : same + 1; } };
+  await wait();
+  const h = (a, H) => { const u = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >> 2); for (let i = 0; i < u.length; i++) H = Math.imul(H ^ u[i], 16777619) >>> 0; return H; };
+  const hash = (t) => { let H = 2166136261; const sk = t.skirt; for (let k = 0; k < t.meshes.length; k++) { const g = t.meshes[k].geometry; if (g.index) H = h(g.index.array, H); for (const n in g.attributes) { let a = g.attributes[n].array; if (sk && sk.k === k) a = a.slice(sk.cap * 6 * g.attributes[n].itemSize); H = h(a, H); } H = h(t.bids[k].slice(0, t.bids[k].length & ~1), H); } const L = t.liner; if (L) for (const n in L.geometry.attributes) H = h(L.geometry.attributes[n].array, H); return H + ' ' + t.meshes.map((m) => m.geometry.attributes.position.count + '/' + (m.geometry.index ? m.geometry.index.count : 0)).join(',') + (L ? ' L' + L.geometry.attributes.position.count : ''); };
+  const step = pl._applyStep, seat = pl._seat, out = { cut: 0, again: 0, bad: [], cuts: 0, stepMax: 0, swapMax: 0, group: 0 };
+  let swapped = null; const F = {};
+  for (const f of ['_preopen', '_openAgain', '_preseat', '_seat', '_tris', '_cut', '_raise', '_levels', '_compile', '_line', '_skirt', '_clearMeshes', '_refreshWalls', '_decide']) { const o = pl[f]; if (!o) continue; F[f] = [0, 0, 0]; pl[f] = function (...a) { const q = performance.now(), r = o.apply(this, a), d = performance.now() - q; F[f][0]++; F[f][1] = Math.round((F[f][1] + d) * 10) / 10; if (d > F[f][2]) F[f][2] = Math.round(d * 10) / 10; return r; }; }
+  pl._applyStep = function (p) { const t = p.t, was = t.group, q0 = performance.now(), n = p.k >= (p.built ? p.built.texs.length : 1e9), r = step.call(this, p), d = performance.now() - q0; if (was && n) { out.stepMax = Math.max(out.stepMax, d); if (t.group !== was) { out.swapMax = Math.max(out.swapMax, d); swapped.push(t); } } return r; };
+  swapped = [];
+  const list = pl._shown.filter((t) => t.cut && t.cut.size); out.cut = list.length;
+  for (const t of list) if (!t.job && pl.tiles.get(t.key) === t) pl._post(t, t.leaf, t.bud || 0);
+  await wait();
+  out.F = JSON.parse(JSON.stringify(F));
+  for (const t of swapped) {
+    if (!t.cut || !t.cut.size) continue;
+    out.again++; out.cuts += t.cut.size;
+    const a = hash(t), open = t.open.slice(), lids = [...t.cut.values()].filter((C) => C.plan).length;
+    if (t.group.children.length !== t.meshes.length + (t.liner ? 1 : 0)) out.group++;
+    for (const [i, C] of t.cut) { if (C.lifts) pl._lower(t, i, C); if (C.res) for (const k of C.res.keys()) (t.stale || (t.stale = new Set())).add(k); }
+    for (const [i, C] of t.cut) { C.res = null; C.lifts = null; pl._levels(t, i, C); if (C.plan) pl._cut(t, i, C); else pl._raise(t, i, C); }
+    pl._compile(t); pl._line(t);
+    const b = hash(t); if (a !== b) out.bad.push([t.key, a.slice(0, 90), b.slice(0, 90)]);
+    out.plans = (out.plans || 0) + lids;
+  }
+  return JSON.stringify(out);
+})()

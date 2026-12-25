@@ -1,0 +1,5 @@
+(async () => { const G = window.__tw, w = G.world, pl = G.plateau, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), t0 = performance.now();
+  for (let same = 0; performance.now() - t0 < 100000 && same < 6;) { await sleep(500); same = pl._queue.length || pl.jobs.size || pl._wallDirty.size || pl._seatDirty.size || pl._want.some((l) => { const t = pl.tiles.get(l.key); return !t || t.state !== 3; }) ? 0 : same + 1; }
+  let H = 2166136261, n = 0, st = 0, seed = 7; const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff, add = (v) => { H = Math.imul(H ^ Math.round(v * 1000), 16777619) >>> 0; };
+  const near = []; for (let i = 0; i < 60000; i++) { const f = i < 30000 ? 4 : 120, x = -6308.77 + (rnd() - 0.5) * 2 * f, z = 2632.6 + (rnd() - 0.5) * 2 * f, y = w.floorY(x, z), q = w.collide(x, z, 0.35, y); add(y); add(q.x); add(q.z); add(+!!q.stop); n++; st += Math.hypot(q.x - x, q.z - z) > 0.001 ? 1 : 0; if (i === 29999) near.push(H, st); }
+  return JSON.stringify({ n, H, pushed: st, near, cells: w.cells.size, shown: pl._shown.length, walls: pl.stats.walls, canopies: pl.stats.canopies }); })()
