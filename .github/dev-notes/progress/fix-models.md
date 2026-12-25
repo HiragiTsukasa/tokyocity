@@ -18,8 +18,8 @@ Files: `js/plateau.js`, `js/plateauworker.js`, `js/camera.js`, `estimateHeight` 
 | 4 | solid walls beside openings do not block | major | fixed |
 | 5 | camera leaps up to 7 m at abutments | major | fixed |
 | 6 | real buildings examined again and again | minor (half of a major) | in work (new code examines only when more map has come in) |
-| 7 | one ramming of 17 goes 0.75 m through a wall | minor | open |
-| 8 | bus stop sign hides the avatar on arrival at 奥多摩湖 | minor | open |
+| 7 | one ramming of 17 goes 0.75 m through a wall | minor | fixed |
+| 8 | bus stop sign hides the avatar on arrival at 奥多摩湖 | minor | fixed |
 
 ## Log
 
@@ -72,3 +72,28 @@ and no table of heights was written: these buildings stay guesses, but low ones.
 - tools: `fm/tools/est.mjs` (list), `estcmp.py` (against the real heights), `estfit2.py` (fit); pictures `fm/shots/{b,a}_kokyo.jpg`,
   `ba_akasaka.jpg`.
 - not touched (roadmap 6): the facades of these guessed buildings are still those of the city (galleries of flats at 伏見櫓).
+
+Checks of 1, 2, 4, 5 in the browser with the reviewer's own programs (copies in `fm/tools/rw/`, `openNear` → `openAt`):
+- his walks at 宮下公園, 神宮通り, 明治通り, ヒカリエ and 有楽町 (`s_steps.js`, 56 steps with the real keyboard): walls crossed 26 → 0, player
+  hidden behind a wall → 0.
+- `s_scan.js` 宮下公園, back to a ground wall: lifted by more than 1.5 m 37 of 47 → 10 of 45 (all with a boom of 2.5–4.3 m, at steps lower
+  than 2.2 m), median height over the eyes 2.84 → 0.48 m; hidden by something drawn 10 → 3 (`s_occl.js`; the three stand below a railway wall
+  1.9 m high that carries a parapet: the camera looks over the ground, not over the parapet). Part B of that program asks where the old
+  "ignore all walls" rule would have applied and no longer measures anything.
+
+### 7 — walls that push to and fro (`js/player.js` `_hop`, `World.wallDist`)
+Where the reviewer's ram went through (−6290.63, 2396.04) two models stand 0.9 m apart at one end and 0.55 m at the other: the player (0.9 m with
+the walls' thickness) just gets in, is pushed from one wall to the other and got a little deeper with every step until he was through.
+Now no step that touches a wall of a real building brings him closer to one than he was. His own ram #9 does not start in front of the
+building but inside it (0.7 m behind its north wall: `solidAt` leaves a strip of about 1.2 m inside the walls); from there the game leads the player out, through
+the wall, on purpose (`collide` → `_escape`). That is unchanged.
+- `fm/tools/wedge.mjs` (the real player in Node, 400 runs each with small differences, 4 step lengths): into the gap from its open end, through a
+  wall 300 → 0; started in the middle of the gap 400 → 7.
+- `fm/tools/ram.mjs` (thousands of rams from random places and angles, one drawn wall crossed at 0.5 or 1.2 m = 1): 道玄坂 on slopes 60 → 4 of 2,500; 渋谷,
+  宮下公園, 新宿, 秋葉原, 銀座, 中野, 多摩センター, 飯田橋 349 → 28 of 12,000 (this holds finding 4 too).
+- What is left are walls that are drawn but have no wall line; see `open-issues.md` 9.
+
+### 8 — arrival behind a stop sign (`js/ui.js` `placePlayerNear`, `js/props.js` `standing`)
+The props of the arrival cell were often made only after the view had been chosen. `Props.standing(x, z, r)` makes those of the cells at the
+spot at once (the screen is dark then; 0–105 ms here) and returns what stands there; a direction with a post, sign or tree between camera
+and player loses against any free one.

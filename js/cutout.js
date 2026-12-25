@@ -112,8 +112,10 @@ export function planOpening(w, own, hit, reach) {
     const q = Q[head++];
     if (dist[q] < far) for (const s of step) { const p = q + s; if (!ext[p]) { ext[p] = ext[q]; dist[p] = dist[q] + 1; Q[tail++] = p; } }
   }
+  const part = cells.map(() => [nx, nz, -1, -1]);   // the cells of the window that each of them takes up
+  for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) if (ext[q] > 0) { const b = part[ext[q] - 1]; if (c < b[0]) b[0] = c; if (r < b[1]) b[1] = r; if (c > b[2]) b[2] = c; if (r > b[3]) b[3] = r; }
   const ways = cells.map((c, k) => {
-    const loops = outline(w, ext, k + 1), box = [Infinity, Infinity, -Infinity, -Infinity];
+    const loops = outline(w, ext, k + 1, part[k]), box = [Infinity, Infinity, -Infinity, -Infinity];
     for (const L of loops) for (let j = 0; j < L.length; j += 2) { if (L[j] < box[0]) box[0] = L[j]; if (L[j + 1] < box[1]) box[1] = L[j + 1]; if (L[j] > box[2]) box[2] = L[j]; if (L[j + 1] > box[3]) box[3] = L[j + 1]; }
     return { loops, zones: zonesOf(loops), box, cells: c };
   });
@@ -149,19 +151,18 @@ function strips(w, lab, Q, dist) {
     if (!rest || tail * res * res >= THIN_M2) for (let k = 0; k < tail; k++) lab[Q[k]] = 1;
   }
 }
-// The outline of the cells with a number, as closed lists of corners [x, z, …]: along the edges of the cells (which lie
-// on its right-hand side; cells that only touch at a corner are kept apart), through the middles of those edges, and
-// then with as few corners as stay within TOL of that.
-function outline(w, ext, id) {
-  const { nx, nz, res, x0, z0 } = w, m = nx + 1, out = new Uint8Array(m * (nz + 1)), loops = [];   // out: the directions in which it leaves a corner (bits: E S W N)
+// The outline of the cells with a number (all of them lie in b, cells of the window), as closed lists of corners [x, z, …]:
+// along the edges of the cells (which lie on its right-hand side; cells that only touch at a corner are kept apart), through
+// the middles of those edges, and then with as few corners as stay within TOL of that.
+function outline(w, ext, id, b) {
+  const { nx, nz, res, x0, z0 } = w, [bc, br, ec, er] = b, m = ec - bc + 2, out = new Uint8Array(m * (er - br + 2)), loops = [];   // out: the directions in which it leaves a corner (bits: E S W N)
   const DX = [1, 0, -1, 0], DZ = [0, 1, 0, -1];
-  for (let r = 0; r < nz; r++) for (let c = 0; c < nx; c++) {
-    const q = r * nx + c;
+  for (let r = br; r <= er; r++) for (let c = bc, q = r * nx + c, k = (r - br) * m; c <= ec; c++, q++, k++) {
     if (ext[q] !== id) continue;
-    if (r === 0 || ext[q - nx] !== id) out[r * m + c] |= 1;
-    if (c === nx - 1 || ext[q + 1] !== id) out[r * m + c + 1] |= 2;
-    if (r === nz - 1 || ext[q + nx] !== id) out[(r + 1) * m + c + 1] |= 4;
-    if (c === 0 || ext[q - 1] !== id) out[(r + 1) * m + c] |= 8;
+    if (r === 0 || ext[q - nx] !== id) out[k] |= 1;
+    if (c === nx - 1 || ext[q + 1] !== id) out[k + 1] |= 2;
+    if (r === nz - 1 || ext[q + nx] !== id) out[k + m + 1] |= 4;
+    if (c === 0 || ext[q - 1] !== id) out[k + m] |= 8;
   }
   for (let k0 = 0; k0 < out.length; k0++) while (out[k0]) {
     const d0 = out[k0] & 1 ? 0 : out[k0] & 2 ? 1 : out[k0] & 4 ? 2 : 3, P = [];
@@ -169,7 +170,7 @@ function outline(w, ext, id) {
     do {
       out[k] &= ~(1 << d);
       const c = k % m;
-      P.push(c + DX[d] * 0.5, (k - c) / m + DZ[d] * 0.5);
+      P.push(bc + c + DX[d] * 0.5, br + (k - c) / m + DZ[d] * 0.5);
       k += DX[d] + DZ[d] * m;
       const o = out[k] | (k === k0 ? 1 << d0 : 0);
       d = o & (1 << ((d + 1) & 3)) ? (d + 1) & 3 : o & (1 << d) ? d : (d + 3) & 3;
