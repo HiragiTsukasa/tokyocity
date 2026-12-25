@@ -32,6 +32,10 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    more than 30 %. The reasons (e: beside the street, not in it), all of which need the real shapes of item 5, not another rule for the ground:
    a) two carriageways of different height whose drawn widths (estimates) overlap, so that there is no place for a bank between them: 多摩センター 35.63891,139.43815 (168 m, up to 26 %)
    and 35.63765,139.43844 (56 m, 48 %), 青山通り at 赤坂見附 35.67833,139.73707 (100 m, 42 %), the ramp to the bridge at 上野 35.72265,139.77913 (76 m, 43 %), 目黒 35.63264,139.70827 (40 m, 40 %);
+   the two side carriageways of 職安通り west of the JR tracks (−6108.7, −1862.5) and (−6085.8, −1884.2), 66 and 64 m: a truck there leans by up to 28° (the main carriageway is level, and the
+   step lies where the 1 m data has the retaining wall). In all, a truck leans by more than 20 % on 0.6 of 311 km of lanes of main streets (before: 3.6 km).
+   Needs the real widths. They exist: the survey's vector tiles (https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/{z}/{x}/{y}.pbf, looked at in z16) hold the road edges (layer `RdEdg`) and a width per
+   centre line (`RdCL`, `vt_width`, in cm it seems, and a class `vt_rnkwidth`); at 職安通り the edges are 30.4 m apart. They would replace the guessed widths of all streets (WIDTH0, ONEW0 in js/tileworker.js);
    b) elevation data that does not know the street as the map has it (probably older): 目白通り near 飯田橋 35.70799,139.74215 (140 m, up to 51 %; new carriageways where the data has the old slope);
    c) an expressway deck that runs along the street, not across it, and that the data holds as ground: 目黒 35.63862,139.71687 (6 m too high). `_under` only finds decks that cross;
    d) ways narrower than 2.5 m have no level of their own: 奥多摩駅, 17 % of the stations lean by more than 8 %.
