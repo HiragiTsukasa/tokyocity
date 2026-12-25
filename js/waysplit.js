@@ -321,6 +321,7 @@
         if (p.m !== NONE) {
           q.kind = p.kind; q.src = p.src; q.bridge = p.m === UP; q.tunnel = p.m === DOWN; q.elevated = false;
           q.layer = p.m === UP ? Math.max(1, rd.layer) : p.m === DOWN ? Math.min(-1, rd.layer) : 0;
+          if (rd.tunnel && p.m !== UP && p.m !== DOWN && rd.ci >= 1 && rd.ci <= 6) q.surf = (rd.surf || 0) | 64;      // (level with the ground, and built over: models are opened above it)
           q.sw = q.tunnel ? 0 : rd.sw0; q.veh = rd.ci <= 5 && !q.tunnel && !(rd.ci === 0 && q.bridge);
           if (p.kind === 1 && rd.ci && rd.ci < 7 && within(WRONG, q.pts)) { q.bridge = false; q.layer = 0; q.kind = -1; q.veh = rd.ci <= 5; out.push(q); continue; }
           if (p.s && p.m !== DOWN) q.prof = slice(p, p.a, p.b);

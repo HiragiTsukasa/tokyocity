@@ -1410,7 +1410,7 @@ export class CellBuilder {
       cell.roads.push({
         cls: S[a[i + 2]], sub: S[a[i + 3]], width: a[i + 4], sidewalk: a[i + 5], pts: sub(a[i], n),
         bridge: (fl & 1) !== 0, tunnel: (fl & 2) !== 0, oneway: (fl & 4) !== 0, layer: a[i + 7], name: a[i + 8] ? S[a[i + 8]] : null, len: a[i + 9],
-        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, pr: this.hydro.profileOf(tile, yo),
+        swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, covered: (fl & 64) !== 0, pr: this.hydro.profileOf(tile, yo),
         di: a[i + 12], s0: a[i + 13], parts: null, ey: null, on: null, high: false, line: null,                // (parts, ey, on: see _decks; line: see _tracks)
       });
     }

@@ -103,6 +103,41 @@ const SURVEYS = 3;                     // tiles whose models are being looked at
 const LOADING = 1, PREPARING = 2, SHOWN = 3;
 const resolveQuery = (code) => '{area(code:' + JSON.stringify(code) + '){datasets(input:{includeTypes:["bldg"]}){items{url format ... on PlateauDatasetItem{lod texture}}}}}';
 const now = () => performance.now() / 1000;
+// The pieces of one street (js/waysplit.js cuts it where its kind or its level changes) as one line again: whether a model cuts a
+// street off (passages in js/openings.js) cannot be seen on a piece of a few metres.
+function joined(L) {
+  const at = new Map(), key = (p, k) => Math.round(p[k] * 4) + ',' + Math.round(p[k + 1] * 4), gone = new Set(), out = [];
+  for (const l of L) for (const k of [0, l[0].length - 2]) { const q = key(l[0], k), e = at.get(q); if (e) e.push(l, k); else at.set(q, [l, k]); }
+  // the piece that goes on at the end k of l, straight on, with its end there
+  const next = (l, k) => {
+    const e = at.get(key(l[0], k)), p = l[0], j = k ? k - 2 : 2, dx = p[k] - p[j], dz = p[k + 1] - p[j + 1];
+    let best = null, bc = 0.94;
+    for (let i = 0; i < e.length; i += 2) {
+      const m = e[i], a = e[i + 1], q = m[0], b = a ? a - 2 : 2;
+      if (m === l || gone.has(m) || m[4] !== l[4] || m[5] !== l[5] || m[6].cls !== l[6].cls || m[6].name !== l[6].name || Math.abs(m[1] - l[1]) > 1.2) continue;
+      const ex = q[b] - q[a], ez = q[b + 1] - q[a + 1], c = (dx * ex + dz * ez) / ((Math.hypot(dx, dz) || 1) * (Math.hypot(ex, ez) || 1));
+      if (c > bc) { bc = c; best = [m, a]; }
+    }
+    return best;
+  };
+  for (const l of L) {
+    if (gone.has(l)) continue;
+    gone.add(l);
+    const back = [], on = [];
+    let tight = l[1], hw = l[2], p = null;
+    for (const [list, k0] of [[back, 0], [on, l[0].length - 2]]) for (let q = next(l, k0); q; q = next(q[0], q[1] ? 0 : q[0][0].length - 2)) { gone.add(q[0]); list.push(q); tight = Math.min(tight, q[0][1]); hw = Math.max(hw, q[0][2]); }
+    if (back.length || on.length) {
+      p = [];
+      const put = (q, turned) => { const n = q.length; for (let i = 0; i < n; i += 2) { const k = turned ? n - 2 - i : i; if (p.length && i === 0) continue; p.push(q[k], q[k + 1]); } };
+      for (let i = back.length - 1; i >= 0; i--) put(back[i][0][0], !back[i][1]);
+      put(l[0], false);
+      for (const [m, a] of on) put(m[0], a > 0);
+    }
+    out.push([p || l[0], tight, hw, null, l[4], l[5]]);
+  }
+  return out;
+}
+
 // what the streets, ways and tracks of a map cell cover: [x0, z0, x1, z1]×n, a little more rather than less (kept with the cell)
 function roadBoxes(c) {
   if (c._rbx) return c._rbx;
@@ -1422,7 +1457,7 @@ export class Plateau {
     for (const c of this.G.world.cells.values()) {
       if (!overlap(h, c, pad)) continue;
       out.cells.push(c);
-      const box = roadBoxes(c), roads = c.roads;
+      const box = roadBoxes(c), roads = c.roads, lines = [];
       if (!reach) for (const b of c.buildings) if (b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
       for (let r = 0; r < roads.length; r++) {
         const rd = roads[r];
@@ -1438,8 +1473,9 @@ export class Plateau {
           out.push(ax, az, bx, bz, hw, rail, tight); used = true;
           up.push(rd.high && !reach ? Math.max(0.1, (rd.ey[k >> 1] + rd.ey[(k >> 1) + 1]) / 2 - this.G.world.terrainY((ax + bx) / 2, (az + bz) / 2)) : 0);
         }
-        if (used && rail === 0 && !rd.high) out.lines.push([p, tight, hw, null, rd.cls !== 'service', !!rd.covered]);
+        if (used && rail === 0 && !rd.high) lines.push([p, tight, hw, null, rd.cls !== 'service', !!rd.covered, rd]);
       }
+      for (const L of joined(lines)) out.lines.push(L);
     }
     return out;
   }

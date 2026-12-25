@@ -20,7 +20,11 @@ Hand-over log of this step (roadmap 5). Go-ahead of the owner: `../decisions.md`
 pictures · `xpall.sh` crossings over 110 map tiles · `h.mjs` cells in Node. Checkouts to compare: `sh/base` (before this step), `sh/prev` (a72da29).
 
 ## Second run (from 20:50 UTC)
-- Room for trains and cars in real models checked again (`isect.js`: 0 models inside the band over a deck) and committed; `wt-cell-worker` as of 227c27e merged.
+- Room for trains and cars in real models committed; `wt-cell-worker` as of 227c27e merged.
+- CORRECTION: `isect.js` left the z offset of the model tile out of its sample points until 22:40 UTC. Every figure it gave before (also "0 models" in the commit messages and the 12 models at 東京)
+  is worthless. Measured again with the tool mended, m² of models inside the room over a deck: 東京 34 (3 models), 上野 16 (2), 渋谷 18 (2), 蒲田 4 (1), 有楽町, 秋葉原, 中目黒, 高円寺, 錦糸町 0.
+- Streets that the map calls a tunnel and the data puts on the ground are `covered` again (bit 64 of the flags, js/waysplit.js, js/cellbuilder.js): 玉川通り was shut by a model at 渋谷駅.
+  js/plateau.js `joined`: pieces of one street are one line again for the test whether a model cuts it off (SAKURAストリート).
 - `js/waysplit.js` new: `passOver` also cuts railways that the map has on a bridge and the data on a bank (streets without a height below them); `runOut` (a dug-in street keeps its
   level RUN metres beyond the stretch of the data, and as far as further tracks cross it); `overStreets` (no abutment in the drawn carriageway of the street below: the bridge begins
   behind it); `openEnds` (where the knowledge about a street ends: `tails`, table `water.tl`; the street goes over into the elevation data at 6 %, over several pieces); `WRONG` (one place
