@@ -7,7 +7,7 @@
 //   A street is level across, up to its own edge: carriageway and pavements lie at the height of its centre line (evened
 //   out over 8 m either way). So does the ground for one small block beyond (RIM), so that no triangle that carries a part
 //   of the street reaches down to something else. Behind that the ground is what the data says. What differs from the street
-//   there by no more than the noise of the data is evened out, all else begins at once, as a bank.
+//   there by no more than the noise of the data is evened out, all else begins at once, as a bank (SLOPE).
 //
 //   Where streets of different height come close, each keeps its own footprint and the bank lies between the two; where
 //   there is no room for that, the one on the surface goes first and the ramp, the cutting or the end of a bridge that runs
@@ -33,6 +33,7 @@ import { due } from './step.js?v=4';
 const RIM = 2;                // the ground goes on at the level of a street this far beyond its edge at most (m): the side of the smallest block
 const EVEN = 5.5, BLEND = 8;  // … and further, over the next stretch less and less, where the data is nearly there:
 const NEAR = 0.35, FAR = 1.1; // within the first of these differences altogether, beyond the second one not at all (m)
+const SLOPE = 3;              // a bank rises or falls evenly over the first of its metres: a step from one node to the next would be a row of teeth wherever the street does not run along the grid
 export const REACH = EVEN + BLEND;
 const DS = 2;                 // spacing of the heights kept along a street (m); each is the mean of five, 4 m apart
 const SIDE = 0.45;            // a wide carriageway is measured on three lines, this share of its half width apart
@@ -347,8 +348,8 @@ export class Streets {
     const W = this.list[w], y = this.level(W, SS[k]);
     if (RK[k] < OPEN) v = y;
     else {
-      const r = this._raw(k), i = Math.min(W.m - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND);
-      v = r + (y - r) * e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR)));
+      const r = this._raw(k), i = Math.min(W.m - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND), b = 1 - Math.max(0, DF[k] - this.side) / SLOPE;
+      v = r + (y - r) * Math.max(b, e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR))));
     }
     return GV[k] = v;
   }
