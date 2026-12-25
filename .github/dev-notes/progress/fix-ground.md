@@ -49,11 +49,12 @@ has the diagonal that fits (`Lattice.dg`). All of it is a pure function of the p
 | `spikes.mjs`, 375,368 stations beside streets: false mounds > 1 m, > 2 m, false pits > 1 m | 1,479, 250, 1,933 | 630, 250, 392 |
 | `sawdir.mjs`, steep ground in 4 directions: rms | 1.66 / 1.50 / 1.82 / 1.93 m | 1.01 / 0.89 / 1.40 / 1.37 m |
 | `crest.mjs` 牛込濠, crest: rms, swing (data 0.33, 2.09) | 0.51, 2.75 m | 0.17, 1.65 m |
+| `crest.mjs` 上野 中央通り, 3 m before the foot of the slope at UENO3153 (street 5.6 m): heights along it, rms | teeth 5.5 … 8.8 m every 11 m, 0.82 m | 5.6 … 7.5 m, one rise, 0.24 m |
 | `wave_off.mjs` (mine), foot of the banks 2 m beyond streets, 6 tiles, 600 km: bends > 0.3 / 0.6 / 1 m that the data has not | 11,882 / 5,223 / 2,487 m | 7,463 / 1,461 / 782 m |
 | … 6 m beyond | 27,663 / 13,718 / 6,737 m | 18,968 / 5,135 / 1,407 m |
 | `ends.mjs` (mine), 234 ends of streets at bridges: road off its line by > 0.3 / 0.6 / 1.2 m | 46 / 33 / 21 | 15 / 6 / 5 |
 | `kink.mjs` (mine), 278 km of lanes in 4 tiles: road below a car > 0.1 / 0.2 / 0.4 m off the line between its axles | 3,398 / 1,731 / 594 m | 717 / 224 / 59 m |
-| `fg.mjs` (mine), 188 streets at the 256 places of falseground.json: > 1 / 2 / 3 m above the true ground (40 are motorways on their own deck) | 137 / 112 / 75 | 76 / 65 / 55 |
+| `fg.mjs` (mine), 188 streets at the 256 places of falseground.json: > 1 / 2 / 3 m above the true ground (40 are motorways on their own deck; after = efba84d) | 137 / 112 / 75 | 76 / 65 / 55 |
 | `border.mjs` (mine), ground of neighbouring cells along their borders, 553,500 places | | 0 differ |
 
 The mounds > 2 m that are left are not false: filled ramps (多摩センター 109, before 35), pavements that stand level above a lower street right beside them.
