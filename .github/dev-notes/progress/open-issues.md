@@ -43,3 +43,12 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    UENO3153 (上野 中央通り, (645, −3375)), where the 1 m data goes from 5.8 to 18 m in one step at the front. Needs the retaining walls of item 5 (or the 1 m data at such places).
    Also until item 5: ramps to an underpass that run within 6 m beside a street are filled up to it (中目黒の山手通り, 昭和通り, 多摩モノレール通り); other ramps end at the closed mouth of the
    tunnel; the foot of a bank beside a street is a grass slope of 3 m, not a retaining wall.
+11. (fix-loading, 2026-12-25, from review:fidelity) **Some mountain brooks lie on the hillside beside their valley** (奥多摩): the line in the map is up to about 10 m off. 80 of 260 points of
+   the outlines lie more than 0.5 m above the lowest ground within 6 m, at most +11.6 m at (−61286, −15129), +9.0 m at (−60974, −14955), +8.4 m at (−61055, −14772). The median
+   (item 3) is right, these are the outliers. Needed, in js/water.js before `_channel` / `_bed` cut the bed: move the middle line of a narrow stream (class LINEW) across its direction to the
+   lowest elevation pixel within about 10 m, smooth the shift along the line (no jumps between neighbouring points), let it fall to 0 where the stream meets another water, a bridge deck or the
+   border of the map tile (both sides must work out the same line), and use the moved line for the bed, the banks, the collision and the minimap alike.
+   For roadmap item 8 at the latest.
+12. (fix-loading, 2026-12-25, from review:fidelity) **Mountain forest has far too few trees**: about 14 per hectare around 奥多摩駅 (2,440 on about 178 ha), a real plantation has several hundred to more
+   than a thousand. The ground of woods is now dark (no more mown hills), but the trees stand alone. For roadmap items 8 and 10: crowns as one closed instanced or impostor layer from about 40 m on,
+   single trees (cedar and cypress, not only round crowns) near the player, density by land cover, and the same budget of triangles as now (js/props.js, `step` 8 m in woods).

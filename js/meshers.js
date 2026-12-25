@@ -353,13 +353,13 @@ function setupSurfaces(avg, bandAvg) {
     fence: W(G.CONCRETE, 0x8e9a94), fenceTop: W(G.CONCRETE, 0xa7b1ab), crossing: W(G.ASPHALT, 0x5a5c5f), crossingPath: W(G.PAVER, 0xb9b4a9),
     platform: W(G.CONCRETE, 0xb4b3ae), bridgeArea: W(G.CONCRETE, 0x8f9194), pierArea: W(G.CONCRETE, 0x9c8669), bank: W(G.CONCRETE, 0x8b8c8a),
     deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
-    park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x5b9450), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
+    park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x4b603a), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
     revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
     bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
-    luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183),
+    luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183), luDam: W(G.CONCRETE, 0x9a988f),
   });
-  LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking];
+  LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking, C.luDam];
   GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
   RAIL_COL = [0x9fa8a4, 0xd9dbd6, 0x7e9186, 0x6d5c4b, 0x8c9498, 0xb9bdb6, 0x5e6f69].map((h) => W(G.CONCRETE, h));
 }
@@ -972,6 +972,21 @@ function isUrbanCore(cell) {
   }
   return total > 0 && (tall > total * 0.3 || mid > total * 0.6);
 }
+// The map does not say what a dam is made of, its face does: earth and rock do not stand steeper than about 30 degrees (and are
+// grown over, like the ground around them), concrete does. ring: the part of the dam in this cell.
+const DAM = 10;
+function steepDam(lat, ring) {
+  const G = [], S = 6;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]); }
+  for (let z = z0 + S / 2; z < z1; z += S) for (let x = x0 + S / 2; x < x1; x += S) {
+    if (!pointInRingAbs(ring, x, z)) continue;
+    const a = Math.max(lat.x0, x - S), b = Math.min(lat.x1, x + S), c = Math.max(lat.z0, z - S), d = Math.min(lat.z1, z + S);
+    G.push(((lat.heightAt(b, z) - lat.heightAt(a, z)) / (b - a)) ** 2 + ((lat.heightAt(x, d) - lat.heightAt(x, c)) / (d - c)) ** 2);
+  }
+  G.sort((p, q) => p - q);
+  return G.length > 0 && G[Math.floor(G.length * 0.7)] > 0.65 * 0.65;
+}
 // land-use class (commercial / industrial / school / hospital …) of the map area a point lies in, 0 if none
 function landuseAt(cell, x, z) {
   const lu = cell.landuse;
@@ -1303,12 +1318,13 @@ function buildBeds(g, cell) {
   }
 }
 // Where a bridge ends and the way goes on in a slightly other direction a wedge stays open between the two on the outer side
-// of the bend: it is filled here, on the ground. p: the deck part, e: which of its ends.
+// of the bend: it is filled here, on the ground, or on the bridge where that goes on as another way. p: the deck part, e: which
+// of its ends.
 function buildBend(g, p, e, cell) {
-  const n = p.pts.length >> 1, i = e ? n - 1 : 0, k = e ? n - 2 : 1, x = p.pts[i * 2], z = p.pts[i * 2 + 1], path = p.cls === 'path';
+  const n = p.pts.length >> 1, i = e ? n - 1 : 0, k = e ? n - 2 : 1, x = p.pts[i * 2], z = p.pts[i * 2 + 1], path = p.cls === 'path', up = !p.touch[e];
   let next = null, f = 1, vx = 0, vz = 0;
   for (const rd of cell.roads) for (const q of rd.parts || [rd]) {
-    if (q === p || q.ey || q.tunnel || q.elev || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
+    if (q === p || !q.ey === up || q.tunnel || q.elev || q.skip || (q.cls === 'path') !== path || q.cls === 'rail' || q.cls === 'transit') continue;
     const m = q.pts.length >> 1;
     for (let s = 1; s >= -1; s -= 2) {
       const a = s > 0 ? 0 : m - 1, b = s > 0 ? 1 : m - 2;
@@ -1317,29 +1333,37 @@ function buildBend(g, p, e, cell) {
       next = q; f = s; vx = q.pts[b * 2] - x; vz = q.pts[b * 2 + 1] - z;
     }
   }
-  if (!next) return;
+  if (!next || (up && (next.di < p.di || (next.di === p.di && next.s0 < p.s0)))) return;      // (on the bridge: once for the two of them)
   let ux = x - p.pts[k * 2], uz = z - p.pts[k * 2 + 1];
   const lu = Math.sqrt(ux * ux + uz * uz), lv = Math.sqrt(vx * vx + vz * vz);
   if (lu < 1e-3 || lv < 1e-3) return;
   ux /= lu; uz /= lu; vx /= lv; vz /= lv;
   const turn = vx * uz - vz * ux;                          // > 0: to the left
-  if (Math.abs(turn) < 0.01 || ux * vx + uz * vz < 0.5) return;
+  if (Math.abs(turn) < (up ? 0.01 / (p.width / 2 + p.sidewalk) : 0.01) || ux * vx + uz * vz < 0.5) return;      // (a bridge: no slit of 1 cm)
   const s = turn > 0 ? -1 : 1, own = e ? s : -s, side = s * f, hu = p.width / 2, hv = next.width / 2;
   const su = p.sidewalk && (p.swSide !== 1 || own > 0) ? p.sidewalk : 0, sv = next.sidewalk && (next.swSide !== 1 || side > 0) ? next.sidewalk : 0;
-  const at = (dx, dz, w) => [x + dz * s * w - cell.ox, z - dx * s * w - cell.oz];
-  const fill = (c, y, P) => {
+  const at = (dx, dz, w) => [x + dz * s * w - cell.ox, z - dx * s * w - cell.oz], y0 = up ? p.ey[i] : 0;
+  const fill = (c, y, P, down) => {
     const base = g.nv;
     g.use(c);
-    for (const q of P) g.v(q[0], y, q[1], 0, 1, 0, c[0], c[1], c[2]);
+    for (const q of P) g.v(q[0], y + y0, q[1], 0, down ? -1 : 1, 0, c[0], c[1], c[2]);
     for (let q = 1; q + 1 < P.length; q++) {
       const a = (P[q][0] - P[0][0]) * (P[q + 1][1] - P[0][1]) - (P[q + 1][0] - P[0][0]) * (P[q][1] - P[0][1]);
       if (Math.abs(a) < 1e-4) continue;
-      if (a < 0) g.tri(base, base + q, base + q + 1); else g.tri(base, base + q + 1, base + q);
+      if (a < 0 !== !!down) g.tri(base, base + q, base + q + 1); else g.tri(base, base + q + 1, base + q);
     }
   };
   const a0 = at(ux, uz, hu), a1 = at(vx, vz, hv);
   fill(path ? pathColour(next, cell) : roadColour(next), path ? Y_PATH : ROAD_Y[next.cls] || 0.03, [[x - cell.ox, z - cell.oz], a0, a1]);
   if (su || sv) fill(C.sidewalk, Y_SW, [a0, at(ux, uz, hu + su), at(vx, vz, hv + sv), a1]);
+  if (!up) return;
+  const lip = path ? 0.1 : 0.24, b0 = at(ux, uz, hu + su), b1 = at(vx, vz, hv + sv), c0 = at(ux, uz, hu + su + lip), c1 = at(vx, vz, hv + sv + lip);      // the edge and the underside of the slab
+  const top = su || sv ? Y_SW : path ? Y_PATH : ROAD_Y[next.cls] || 0.03, c = C.deckSide, mx = (c0[0] + c1[0]) / 2 + cell.ox - x, mz = (c0[1] + c1[1]) / 2 + cell.oz - z, m = Math.sqrt(mx * mx + mz * mz) || 1;
+  fill(C.deck, top, [b0, c0, c1, b1]);
+  fill(C.deckUnder, -p.th, [[x - cell.ox, z - cell.oz], c0, c1], true);
+  g.use(c);
+  const v = (q, h) => g.v(q[0], y0 + h, q[1], mx / m, 0, mz / m, c[0], c[1], c[2]), i0 = v(c0, -p.th), i1 = v(c1, -p.th), i2 = v(c1, top), i3 = v(c0, top);
+  if ((c1[0] - c0[0]) * mz - (c1[1] - c0[1]) * mx > 0) { g.tri(i0, i2, i1); g.tri(i0, i3, i2); } else { g.tri(i0, i1, i2); g.tri(i0, i2, i3); }
 }
 // real surface tag first; untagged hiking paths are earth, untagged footways through woods and parks fine gravel
 function pathColour(rd, cell) {
@@ -1364,7 +1388,7 @@ function buildRoad(g, ge, rd, cell) {
       buildRoad(ge, null, whole, cell);
       DECK = null;
       buildSpan(ge, p, cell);
-      if (rd.cls !== 'rail' && rd.cls !== 'transit') for (let e = 0; e < 2; e++) if (p.touch[e]) buildBend(g, p, e, cell);
+      if (rd.cls !== 'rail' && rd.cls !== 'transit') for (let e = 0; e < 2; e++) buildBend(p.touch[e] ? g : ge, p, e, cell);
     }
     return;
   }
@@ -2291,7 +2315,7 @@ export function* buildCellMeshes(cell) {
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, false); }
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.01, C.sand, false); }        // (a beach is a part of the park around it)
     for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
+    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; if (lu.kind !== DAM || steepDam(lat, lu.ring)) fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
     if (cell.lawns && cell.lawns.length) fillLawns(sf, cell);
     yield;
     const cover = makeCover(lat);
