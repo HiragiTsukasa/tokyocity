@@ -539,6 +539,7 @@ export class Plateau {
     }
     if (this._groundToCome(p.m.hm)) return false;
     if (!this._preseat(p)) return true;   // where its buildings stand: a few milliseconds per call
+    if (!this._preopen(p)) return true;   // what was opened below in the meshes it replaces: the same
     drop();
     const first = t.state !== SHOWN, S = this.stats, m = p.m;
     if (!first || t.group) { this._clearMeshes(t); S.rebuilt++; }
@@ -558,8 +559,8 @@ export class Plateau {
       this._wallDirty.add(t);
     }
     t.pre = p.pre;
+    if (p.next && t.cut) { t.cut = p.next.cut; t.tix = p.next.tix; t.liner = p.next.liner; this._opened(t); }   // roofs over streets found before the rebuild
     this._seat(t, true);   // the new meshes stand on the terrain (see _preseat)
-    if (t.cut) this._openAgain(t);   // roofs over streets found before the rebuild
     this.group.add(B.group);
     S.tris += t.tris; S.texMB += t.texMB; S.drawCalls += t.meshes.length; S.bytes += m.stats.bytes;
     if (m.stats.wallLuma) { const H = S.wallLuma || (S.wallLuma = new Array(16).fill(0)); for (let i = 0; i < 16; i++) H[i] += m.stats.wallLuma[i]; }
@@ -650,6 +651,7 @@ export class Plateau {
     return { group, meshes, bids, texs, texMB, texPx, skirt };
   }
   _discard(p) {
+    if (p.next && p.next.liner) p.next.liner.geometry.dispose();
     if (p.built) this._freeMeshes(p.built.meshes);
     else for (const g of p.m.groups) if (g.image && g.image.close) g.image.close();
   }
@@ -1459,13 +1461,45 @@ export class Plateau {
     if (C.res) for (const k of C.res.keys()) (t.stale || (t.stale = new Set())).add(k);
     t.cut.delete(i); t.wNew = true;
   }
-  // The meshes of a tile have been replaced: what was opened below in the old ones is opened in the new ones.
-  _openAgain(t) {
+  // The meshes of a tile are about to be replaced (sharper photos, the other edition): what is opened below in the old ones is
+  // opened in the new ones first, in slices like _preseat, and the tile is swapped in with it. p.next: the tile as it will be, as far
+  // as the openings need it (src: what each of them was made from). Whatever is opened, or opened otherwise, in the tile on
+  // screen meanwhile is taken over as well. → true when all is done.
+  _preopen(p) {
+    const t = p.t, m = p.m, B = p.built, end = this._applyEnd, n = m.bld.length / BST;
+    const cut = t.cut && t.cv && t.cv.length === n && t.open.length === m.hm.nx * m.hm.nz ? t.cut : null;      // (otherwise it is decided anew, see _applyStep)
+    let N = p.next;
+    if (!N) {
+      if (!cut || !cut.size) return true;
+      N = p.next = { ox: t.ox, oz: t.oz, hm: m.hm, bld: m.bld, skc: m.skc, seat: p.pre.y, group: B.group, meshes: B.meshes, bids: B.bids, tix: null, stale: null, liner: null, cut: new Map(), src: new Map(), lined: false };
+    }
+    const late = () => performance.now() >= end;
+    for (let k = 0; k < N.meshes.length; k++) if (!N.tix || !N.tix[k]) { this._tris(N, k); if (late()) return false; }
+    for (const [i, C] of [...N.src]) {
+      if (cut && cut.get(i) === C) continue;
+      const D = N.cut.get(i);
+      if (D.lifts) this._lower(N, i, D);
+      if (D.res) for (const k of D.res.keys()) (N.stale || (N.stale = new Set())).add(k);
+      N.cut.delete(i); N.src.delete(i); N.lined = false;
+    }
+    if (cut) for (const [i, C] of cut) {
+      if (N.src.has(i)) continue;
+      // (a copy: the heights in it are changed, and the tile on screen may stay as it is)
+      const D = { ...C, res: null, lifts: null, plan: C.plan ? { ...C.plan, ways: C.plan.ways.map((W) => ({ ...W })) } : C.plan };
+      N.src.set(i, C); N.cut.set(i, D); N.lined = false;
+      this._levels(N, i, D);
+      if (D.plan) this._cut(N, i, D); else this._raise(N, i, D);
+      if (late()) return false;
+    }
+    if (this._compile(N, end)) return false;
+    if (!N.lined) { this._line(N); N.lined = true; }
+    return true;
+  }
+  // a tile has been swapped in with what was opened below: its height map says so, too
+  _opened(t) {
     const d = t.hm.data, O = t.open;                     // (the cells of what is opened: O is 0 everywhere else)
     for (const C of t.cut.values()) for (const q of C.cells) O[q] = (O[q] & 127) | (d[q] >> 15 << 7);
     for (const C of t.cut.values()) for (const q of C.cells) d[q] &= 32767;
-    for (const [i, C] of t.cut) { C.res = null; C.lifts = null; this._levels(t, i, C); if (C.plan) this._cut(t, i, C); else this._raise(t, i, C); }
-    this._compile(t); this._line(t);
     this._wallDirty.add(t);
   }
   // The wall line that a drawn wall through (x, z), facing (nx, nz), belongs to: one line can stand for several faces that are
@@ -1653,9 +1687,13 @@ export class Plateau {
   }
   // the meshes of a tile whose cuts have changed (t.stale) again: the corners as they came, the new ones, and in place of
   // the triangles of the buildings that are cut those that _cut has left (the old buffers are released)
-  _compile(t) {
-    if (!t.stale) return;
+  // until: stop at this time (at least one mesh a call) → true: some are left
+  _compile(t, until) {
+    if (!t.stale) return false;
+    let done = 0;
     for (const k of t.stale) {
+      if (until && done++ && performance.now() >= until) return true;
+      t.stale.delete(k);
       const mesh = t.meshes[k], geo = mesh.geometry, X = this._tris(t, k), n0 = X.bid.length, nb = t.bld.length / BST, R = [], gone = new Uint8Array(nb);
       let nNew = 0, nIdx = (X.I ? X.I.length : n0);
       if (t.cut) for (const [i, C] of t.cut) { const r = C.res && C.res.get(k); if (r) { R.push(i, r); gone[i] = 1; nNew += r.fresh.length / 5; nIdx += r.tris.length - (X.off[i + 1] - X.off[i]) * 3; } }
@@ -1690,6 +1728,7 @@ export class Plateau {
       geo.dispose(); mesh.geometry = g2; t.bids[k] = bid;
     }
     t.stale = null;
+    return false;
   }
   // The inside of the ways cut through the buildings of a tile (the models are hollow shells): a ceiling at the clearance
   // height under all roofs over them, and the walls that close the models again beside them, plain and in the colour of the

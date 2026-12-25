@@ -194,7 +194,10 @@ Done: everything in sections 1–7. Left: see the end of this list (kept current
 
 - [x] memory; late elevation, change of quality, data saver, loss of the network (`t_behave.js` 15 / 0); failing workers (`t_workers.js` 34 / 0); same results
 - [x] gate programs on d3d49f6 or shortly before it: controls touch 19 / 0, keys 23 / 0; train 24 / 0; travel list 23 / 0; save 24 / 0; ramming 歌舞伎町 12 / 0; outages 89 / 0
-- [ ] map (expects five workers now: `gate_tools/t_map.js` changed), boots at 8 places, 1 km walk
+- [x] on the final code (d3d49f6): map 81 / 0 (`gate_tools/t_map.js` expects five workers now), travel list 23 / 0, save 24 / 0, workers plain / classic / none / shut down 16 / 0,
+  boots at 8 places on phone and desktop (`boots8.sh`) 16 of 16 without errors or warnings, pictures looked at; 1 km each from 渋谷 and 世田谷: the ground
+  was there in every frame, `World` 0.07 ms per frame on average, 10.8 ms at most, 0 errors
+- [ ] steps above 50 ms with a CPU 4 times slower: `_openAgain` in js/plateau.js (best split after the merge: the roofs release rewrites it), upload of one photo
 - [ ] merge origin/main once the roofs release is published (section 6)
 
 Not pushed since d3d49f6: struct-heights has pushed to the shared branch. It takes the local branch `wt-cell-worker`.
