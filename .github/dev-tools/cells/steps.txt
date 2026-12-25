@@ -1,0 +1,7 @@
+(async()=>{const P=window.__tw.plateau,R=window.__tw.renderer;const st=[];let up=[];const o=P._applyStep;P._applyStep=function(p){const pk=p.k,B=p.built,ph=B&&pk<B.texs.length;const t=performance.now();const r=o.call(this,p);const d=performance.now()-t;if(ph)up.push(d);return r};
+let frames=0;const oa=P._apply;P._apply=function(t){if(this._queue.length)frames++;return oa.call(this,t)};
+const T=[...P.tiles.values()].filter(t=>t.textured&&t.texs.length&&!t.job).slice(0,4);const out=[];
+for(let r=0;r<2;r++)for(const t of T){if(t.job||!t.group)continue;up=[];frames=0;const g=t.group,t0=performance.now();let arr=0;const oq=P._onTile;P._onTile=function(m){arr=performance.now();return oq.call(this,m)};P._post(t,t.leaf,t.bud);
+while(t.group===g&&performance.now()-t0<20000)await new Promise(q=>setTimeout(q,5));const t1=performance.now();P._onTile=oq;
+out.push([t.texs[0].userData.w*t.texs[0].userData.h,Math.round(arr-t0),Math.round(t1-arr),frames,up.length,+Math.max(...up).toFixed(1),+up.reduce((a,b)=>a+b,0).toFixed(1)])}
+return JSON.stringify(out)})()

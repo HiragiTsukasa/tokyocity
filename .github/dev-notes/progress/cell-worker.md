@@ -126,6 +126,15 @@ where there is none, on the main thread. When both branches are merged:
 - everything new that `survey` reads (`ways.plats`) has to be added to `surveyJob` (packs a question) and `surveyAll` (unpacks it);
 - what `survey` returns must be plain data; `C.tris` is not sent back (js/plateau.js gets the triangles itself, `_decide`);
 - js/roofs.js must stay free of three.js, DOM and window: it then runs in the helper worker as it is.
+- `_openAgain` is gone: a tile that comes in a sharper edition is opened *before* it is swapped in, in slices (`_preopen(p)`, js/plateau.js), and
+  `_opened(t)` marks its height map afterwards. What the roofs branch adds in `_openAgain` belongs there:
+  - per model, after `_cut` / `_raise` in `_preopen`: `this._frame(N, i, D)`; `plain: null` beside `res: null, lifts: null` in the copy `D`. Whatever
+    else the branch changes in place in such a record (`C.roof`, `C.lines` …) has to be copied there as well: the tile on screen keeps its own;
+  - `N` stands for the tile as it will be. It has `ox oz hm bld skc seat group meshes bids tix stale liner cut`, no `skirt`, `open`, `foot`, `cv` or `dip`: what
+    `_frame` reads beyond that has to be added to it;
+  - an opening that is taken back again (loop over `N.src`) has to undo what `_frame` has done, as `_close` does;
+  - the loop over `t.foot` / `t.open` goes into `_opened`;
+  - test: `.github/dev-tools/cells/reopen.txt` (an `--eval` for shot.js) lets all opened tiles come again and compares them with cuts made in one go.
 
 
 ## 7. Decisions and measurements
@@ -173,8 +182,10 @@ Trip 東京駅 → 渋谷, 1.5 Mbit/s, everything 4 × slower: 29.2 / 23.6 / 19.
 Walking (profile, ms per new cell, 銀座 600 m, not slowed): `World._tick` 301 → 10 (all frames of the walk; taking a cell over 3.6, its
 message 1.7, wrapping it 0.3). Props 80 ms per cell in steps of at most 4 ms, as before.
 Longest single stretch with the page 4 × slower, 渋谷 300 m, before → after: world 81 → 27, props 97 → 33, ui 36 → 43, traffic 50 → 32 ms;
-real models 91 → 77 ms, in other runs up to 117: uploading one photo (`initTexture`), and `_openAgain` (when a tile that has been opened
-over a street comes in a sharper edition: its cuts are made again in one go). Those two are the steps above 50 ms that are left.
+real models 91 → 77 ms, in other runs up to 117: uploading one photo (`initTexture`, 66–77 ms with the software GPU: the step above 50 ms that is
+left), and making the cuts of an opened tile again when it came in a sharper edition. The latter is now done in slices before the swap (`_preopen`).
+Longest step of it per tile, best of 6 rounds, not slowed, busy machine (`reopen_ms.sh`), before → after: 渋谷 14.6 → 7.9, 東京駅 9.2 → 4.5,
+上野 7.3 → 5.7, 新宿 2.1 → 2.3 ms; times 4 that is 58 → 32 ms at worst. This is a calculation: a run with the CPU slowed down was not repeated (load 15 to 24).
 
 Memory (`memproc.js`: heaps and arrays of page and workers after a garbage collection, 8 travels, iPhone profile, mean of the last
 four): 239 → 246 MB (+3 %), the page alone 157 → 104 MB; private memory of the renderer process 619 → 590 MB.
@@ -197,8 +208,13 @@ Done: everything in sections 1–7. Left: see the end of this list (kept current
 - [x] on the final code (d3d49f6): map 81 / 0 (`gate_tools/t_map.js` expects five workers now), travel list 23 / 0, save 24 / 0, workers plain / classic / none / shut down 16 / 0,
   boots at 8 places on phone and desktop (`boots8.sh`) 16 of 16 without errors or warnings, pictures looked at; 1 km each from 渋谷 and 世田谷: the ground
   was there in every frame, `World` 0.07 ms per frame on average, 10.8 ms at most, 0 errors
-- [ ] steps above 50 ms with a CPU 4 times slower: `_openAgain` in js/plateau.js (best split after the merge: the roofs release rewrites it), upload of one photo
-- [ ] merge origin/main once the roofs release is published (section 6)
+- [x] second run (snapshot of 2270485, unless noted): street bot at the 8 areas: all within the baseline (渋谷 2 of 3 allowed, 奥多摩 1 of 1, else 0); crossing test over 110 map tiles, 14,623 walks:
+  published and new code word for word the same (`xpc.sh`; 188 blocked in both; fences count here, unlike in the gate's own run: 182)
+- [x] ramming 道玄坂: 11 / 1. The FAIL is in the published code as well: at the corner (−6308.77, 2632.6) of a real model the path cuts 6 to 14 cm through the drawn wall
+  (seen in 1 of 1 repeated runs of the published code, the release gate had passed it once). 60,000 collision answers there and around: same checksum in both. Not repaired here
+- [x] `_openAgain` split (7c58060): 25 opened tiles in 上野 and 新宿 let come again: meshes identical to cuts made in one go (`reopen.txt`); with this code 16 of 16 boots without errors
+- [ ] step above 50 ms with a CPU 4 times slower: upload of one photo (software GPU; a phone's was not measured)
+- [ ] merge origin/main once the roofs release is published (section 6; at 20:24 UTC it was still 29bf321)
 
 Not pushed since d3d49f6: struct-heights has pushed to the shared branch. It takes the local branch `wt-cell-worker`.
 

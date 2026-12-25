@@ -1,0 +1,11 @@
+(async () => {
+  const G = window.__tw, pl = G.plateau, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), t0 = performance.now(), best = {}, cur = new Map();
+  const wait = async () => { for (let same = 0; performance.now() - t0 < 200000 && same < 3;) { await sleep(300); same = pl._queue.length || pl.jobs.size || pl._wallDirty.size || pl._seatDirty.size ? 0 : same + 1; } };
+  await wait();
+  const step = pl._applyStep;
+  pl._applyStep = function (p) { const ready = !!p.t.group && !!p.built && p.k >= p.built.texs.length && p.pre && p.pre.done, q = performance.now(), r = step.call(this, p), d = performance.now() - q; if (ready || (p.pre && p.pre.done && p.t.cut)) cur.set(p.t.key, Math.max(cur.get(p.t.key) || 0, d)); return r; };
+  const list = pl._shown.filter((t) => t.cut && t.cut.size);
+  let rounds = 0;
+  for (; rounds < 6 && performance.now() - t0 < 150000; rounds++) { cur.clear(); for (const t of list) if (!t.job && pl.tiles.get(t.key) === t) pl._post(t, t.leaf, t.bud || 0); await wait(); for (const [k, d] of cur) best[k] = Math.min(best[k] === undefined ? 1e9 : best[k], d); }
+  return JSON.stringify({ rounds, tiles: list.length, ms: Object.values(best).sort((a, b) => b - a).slice(0, 8).map((v) => +v.toFixed(1)) });
+})()

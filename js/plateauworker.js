@@ -7,7 +7,7 @@
 // building on the terrain (js/plateau.js: _seat); the models are flat-bottomed at the lowest ground under them.
 //
 // Messages in:
-//   { type:'init', draco, ver, mx, mz, lon0, lat0, ws, hs, range, cacheMB, maxTex, fac:{ S, dim, tints, roofFlat, roofTile, soffit, plain, roofFlatP, roofTileP } }
+//   { type:'init', draco, ver, mx, mz, lon0, lat0, ws, hs, range, cacheMB, maxTex, strips (cut large photos), fac:{ S, dim, tints, roofFlat, roofTile, soffit, plain, roofFlatP, roofTileP } }
 //   { type:'set',  id, url }                       tileset.json → leaf tiles
 //   { type:'load', id, url, ox, oz, texBudget }     ox/oz: world origin the geometry is made local to; texBudget: texture pixels
 //                                                   optional: plain (the files of this directory cannot be fetched in parts),
@@ -19,7 +19,7 @@
 // Messages out:
 //   { type:'set',  id, ok, rects:Float64Array [x0,z0,x1,z1]×n (world), uris:[string]×n } | { type:'set', id, ok:false, error, status }
 //   { type:'tile', id, ok:true,
-//       groups:[{ pos:Float32Array, nrm:Int8Array, uv:Float32Array, index, image:ImageBitmap, repeat, box:[x0,y0,z0,x1,y1,z1], lum,
+//       groups:[{ pos:Float32Array, nrm:Int8Array, uv:Float32Array, index, image:ImageBitmap (null: in strips), strips:[ImageBitmap] (null: whole), iw, ih, repeat, box:[x0,y0,z0,x1,y1,z1], lum,
 //                 gain:Uint8Array|null (per vertex, 32 = ×1: photos taken in deep shadow are lifted), bid:Uint16Array (building per vertex) }],
 //                                                                                   photo-textured (lum: mean linear luminance, 0 = unknown)
 //       plain:{ pos, nrm, col:Uint8Array, fuv:Float32Array, box, bid, skirt } | null,   no photo: facade-shader attributes, not indexed.
@@ -284,6 +284,18 @@ function imageSize(d, mime) {
     if (cc === 'VP8L') { const b = (d[21] | (d[22] << 8) | (d[23] << 16) | (d[24] << 24)) >>> 0; return [1 + (b & 0x3fff), 1 + ((b >>> 14) & 0x3fff)]; }
   }
   return null;
+}
+// A large photo goes to the page in strips of about STRIP_PX pixels: handing a whole one
+// to the graphics card holds the page up for one long moment, strips spread over several frames (js/plateau.js: _applyStep).
+const STRIP_PX = 1 << 18;
+const closeImages = (g) => { if (g.image) g.image.close(); if (g.strips) for (const b of g.strips) b.close(); };
+async function cutStrips(img) {
+  const w = img.width, h = img.height, n = Math.floor(w * h / STRIP_PX + 0.5);
+  if (!CFG.strips || n < 2) return null;
+  const rows = Math.ceil(h / n), out = [];
+  try { for (let y = 0; y < h; y += rows) out.push(await createImageBitmap(img, 0, y, w, Math.min(rows, h - y))); }
+  catch (e) { for (const b of out) b.close(); return null; }     // then in one piece
+  return out;
 }
 async function decodeImage(bytes, mime, sz, scale) {
   const blob = new Blob([bytes], { type: mime || 'image/webp' });
@@ -585,7 +597,7 @@ async function load(m, sig) {
   for (const g of groups.values()) {
     let image = null;
     try { image = await decodeImage(g.bytes, g.tex.im.mimeType, g.size, scale); } catch (e) { image = null; }
-    if (sig.aborted) { if (image) image.close(); for (const o of out) o.image.close(); aborted(sig); }
+    if (sig.aborted) { if (image) image.close(); for (const o of out) closeImages(o); aborted(sig); }
     if (!image) { texFail++; for (const p of g.prims) plainPrims.push(p); continue; }
     const lm = lumaMap(image), rep = !!g.tex.repeat;
     let keep = 0, gain = null;
@@ -643,7 +655,10 @@ async function load(m, sig) {
       for (const p of g.prims) p.face = null;
     } else for (const p of g.prims) keep += p.nf;
     if (!keep) { image.close(); for (const p of g.prims) { p.dark = null; plainPrims.push(p); } continue; }
-    texPx += image.width * image.height; transfer.push(image);
+    const iw = image.width, ih = image.height, strips = await cutStrips(image);
+    if (sig.aborted) { image.close(); if (strips) for (const b of strips) b.close(); for (const o of out) closeImages(o); aborted(sig); }
+    if (strips) { image.close(); image = null; transfer.push(...strips); } else transfer.push(image);
+    texPx += iw * ih;
     const pos = new Float32Array(g.nv * 3), nrm = new Int8Array(g.nv * 3), uv = new Float32Array(g.nv * 2), bid = new Uint16Array(g.nv);
     const index = g.nv > 65535 ? new Uint32Array(keep * 3) : new Uint16Array(keep * 3);
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -677,7 +692,7 @@ async function load(m, sig) {
     }
     tris += keep;
     if (darkTris) for (const p of g.prims) if (p.dark) darkPrims.push(p);
-    out.push({ pos, nrm, uv, index, image, repeat: rep, box, lum: lm ? lm.mean : 0, gain, bid });
+    out.push({ pos, nrm, uv, index, image, strips, iw, ih, repeat: rep, box, lum: lm ? lm.mean : 0, gain, bid });
     transfer.push(pos.buffer, nrm.buffer, uv.buffer, index.buffer, bid.buffer);
     if (gain) transfer.push(gain.buffer);
   }
