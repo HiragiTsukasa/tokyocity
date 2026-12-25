@@ -799,6 +799,28 @@ export class Props {
     while (this.queue.length) { this._start(this.queue.pop()); while (this._job) this._step(Infinity); }
   }
 
+  /**
+   * What stands within r metres of a point: [x, z, radius, kind]×n. The cells there that still wait for their props are
+   * generated at once: this is for the end of a trip, while the screen is dark.
+   */
+  standing(x, z, r) {
+    const out = [], here = (c) => c.x1 > x - r && c.x0 < x + r && c.z1 > z - r && c.z0 < z + r;
+    if (this._job && here(this._job.cell)) while (this._job) this._step(Infinity);
+    for (const cell of this.queue.filter(here)) {
+      const i = this.queue.indexOf(cell);
+      if (i < 0) continue;
+      this.queue.splice(i, 1);
+      while (this._job) this._step(Infinity);
+      this._start(cell);
+      while (this._job) this._step(Infinity);
+    }
+    this.recs.forEach(rec => {
+      const o = rec.occ;
+      if (o && here(rec.cell)) for (let i = 0; i < o.length; i += 4) if ((o[i] - x) * (o[i] - x) + (o[i + 1] - z) * (o[i + 1] - z) < r * r) out.push(o[i], o[i + 1], o[i + 2], o[i + 3]);
+    });
+    return out;
+  }
+
   _onBuilt(cell) {
     if (!cell) return;
     const kept = this.recs.get(cell.key), idle = nowMs() - this._lastUpdate > 600;   // (update() is not being driven, e.g. loading screen: everything right away)
