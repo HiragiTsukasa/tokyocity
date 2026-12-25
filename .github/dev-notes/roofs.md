@@ -181,6 +181,47 @@ item 5 has to answer there, and stations on viaducts will then become sheds on r
   are replaced.
 - Far view: a tile shown as shapes only is treated the same (the frames are small: see the costs).
 
+## How often it is right, and what it costs
+
+Measured 2026-12-25 on the code of this release (@AIR@ = still the audit's own detector).
+
+Rule: 182 models labelled by eye from the air photo, the map and OSM (`sample.json`); 119 of them have a kind that can be
+judged; 110 get the right construction (92.4 %). The rule was tuned while looking at the same sample: on new models expect a
+little less. Wrong: 恵比寿 13113:76#78, 巣鴨 13116:497#24, 西国分寺 13214:18#576, 八王子 13201:703#135, 中野 13114:29#338 and
+13114:91#321, 武蔵小山 13109:97#812, 浅草 13106:76#162, 亀有 13122:102#788.
+
+| Detector of this work (`detect.mjs`, `fit.mjs`), 56 places of the sample | v5 | now |
+|---|---|---|
+| roof parts over ways | 308 | 317 |
+| without posts, columns or walls of their own | 208 (80,452 m²) | 7 (320 m²) |
+| carried by nothing at all | 117 | 0 |
+| points where a train touches a model | 621 of 108,615 | 65 of 142,621, all in closed buildings (J05) |
+| posts / inside the structure gauge / on a carriageway / not stopping a walker | 0 | 4,083 / 1 / 0 / 0 |
+
+@TABLE@
+Train rides at the 95 places where the audit found a ceiling too low (250,131 points on the tracks): 287 touches, 279 of them
+in closed buildings beside or around the track (J05), 8 in opened models (日暮里 13118:3 5, 羽田空港第3 13111:96 3). At
+葛西臨海公園, 新高島平 and 旗の台: none.
+
+Browser: walks under two roofs at each of 8 places (久我山, 中野, 大森, 八王子, 恵比寿, 浅草, 東京, 町田; phone): all 16 arrived, all
+were stopped by a post. 14 boots (6 places phone mid and desktop high, 久我山 and 恵比寿 low with `lite=1`): 0 errors, 0
+warnings, 0 failed requests. Late elevation at 中野 and 久我山: same result as with elevation from the start.
+
+| Costs, v5 → now | 久我山 | 中野 | 大森 | 八王子 | 三鷹 |
+|---|---|---|---|---|---|
+| triangles of real buildings | 109,936 → 109,958 | 121,989 → 121,850 | 106,609 → 106,552 | 110,961 → 110,997 | 151,225 → 151,152 |
+| meshes (draw calls) | 5 → 5 | 8 → 8 | 12 → 12 | 12 → 12 | 10 → 10 |
+| posts and beams, KB | 57 | 178 | 167 | 178 | 69 |
+| longest decision about one model, warm, ms | 0.4 → 1.7 | 2.2 → 2.4 | 2.0 → 4.1 | 1.7 → 2.4 | 0.9 → 2.3 |
+
+The sheds of 東京 (200 m × 47 m) are the most expensive: 6.3 → 11.3 ms (+5.0 ms), once per model when its tile arrives. Cold
+(first models after the start, code not compiled) the longest decision on the busy test machine (load 12 on 4 cores, best of
+three) went from 8 to 25 ms to 31 to 61 ms. `js/roofs.js`: 30 KB, 10 KB compressed.
+
+## The audit list (11 kinds of errors)
+
+@AUDIT@
+
 ## What comes next
 
 Each entry: what data there is, where in the code, what to build, how to check. "Air sweep" = the detector of the audit

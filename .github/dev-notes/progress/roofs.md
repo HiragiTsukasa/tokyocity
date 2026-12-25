@@ -145,3 +145,16 @@ Remaining:
 2. sheets before|after from `roofs/shots/before` and `roofs/shots/after2` (`sheet.py`), look at them
 3. costs on the final code: `roofs/tmp/run_cost.sh`, `steps.mjs` old against new at five stations
 4. numbers and limits into `.github/dev-notes/roofs.md`; fetch origin/main and merge if it moved; report
+
+## 18:55 UTC (second agent, took over at 17:41)
+
+Code is final in commit 3789f29 (after it only notes, README and tools). Done since 15:40:
+- Tracks on decks: `railDeck()`, `UNDER_DECK`; low roof parts over a track become slabs (`C.lids`, `lidSlab`); columns at the
+  edges of a big opening over a street (`SPAN`, `block`); corners of walls that do not lie exactly under the roof's
+  corner are raised too (浅草 13106:74#13 hung to the ground); undersides lighter; shelters of the map on posts
+  (`js/tileworker.js`, `js/meshers.js`).
+- 東京 had only 3 columns under each 200 m shed: the mapped line of the platform's edge lay between strip and track.
+  `TRACK_NEAR` (`js/roofs.js`): 102 → 354 posts there. 上野, 町田: `STATION_M2`.
+- The audit's detector counted posts as nobody's; the patched copy is `roofs/air/measure.js` (triangles of `C.roof.geo` and
+  `C.lid` belong to their model). `roofs/air/cmp.py` compares two sweeps on the places both have.
+- Pitfall: `gate/tools/g.js` never starts when ROOT holds `..` (every file outside "ROOT" is refused): give a clean path.

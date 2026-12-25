@@ -1069,16 +1069,30 @@ function buildShelter(g, b, ox, oz, tb, cell) {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
   const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
-  const onTrack = (x, z) => {
+  const toTrack = (x, z) => {   // m to the middle of the nearest track
+    let d = 99;
     for (const rd of cell.roads) if ((rd.cls === 'rail' || rd.cls === 'transit') && !rd.tunnel) for (let i = 0, p = rd.pts; i + 3 < p.length; i += 2) {
       const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (dx * dx + dz * dz || 1)));
-      if (Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t) < 2.2) return true;
+      d = Math.min(d, Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t));
     }
-    return false;
+    return d;
   };
-  for (let i = 0; i <= k; i++) for (const v of row) {
-    const u = u0 + end + (L - 2 * end) * i / k, x = b.cx + u * ux - v * uz, z = b.cz + u * uz + v * ux;
-    if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1 && pointInRingAbs(ring, x, z) && !onTrack(x, z)) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
+  for (let i = 0; i <= k; i++) {
+    const u = u0 + end + (L - 2 * end) * i / k, X = (v) => b.cx + u * ux - v * uz, Z = (v) => b.cz + u * uz + v * ux;
+    let any = false;
+    const put = (v, inside) => {
+      const x = X(v), z = Z(v);
+      if (inside && !pointInRingAbs(ring, x, z)) return;
+      any = true;
+      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
+    };
+    for (const v of row) if (toTrack(X(v), Z(v)) >= 2.2) put(v, true);
+    if (any) continue;
+    // too near to a track: where the roof is farthest from it, or, with tracks under all of it, beside it on both sides
+    let bv = 0, bd = 1.7;
+    for (let v = v0 + 0.15; v <= v1 - 0.1; v += 0.4) { const d = toTrack(X(v), Z(v)); if (d > bd && pointInRingAbs(ring, X(v), Z(v))) { bd = d; bv = v; } }
+    if (bd > 1.7) { put(bv, true); continue; }
+    for (const sg of [-1, 1]) for (let o = 0.1; o < 2.6; o += 0.4) { const v = sg < 0 ? v0 - o : v1 + o; if (toTrack(X(v), Z(v)) > 1.9) { put(v, false); break; } }
   }
 }
 // sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
