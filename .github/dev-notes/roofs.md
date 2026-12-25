@@ -40,6 +40,11 @@ the principal axes of its cells:
    - lower than 15 m (`ARCADE_MAX_H`), not over a carriageway (at most 30 % of its cells), with at least 55 % on streets
      and no house under 70 %, or with streets or footways running under it for at least 0.8 × `len` of centre line (a
      street runs under it from end to end: 蒲田, 大森, 佐竹).
+   Then the model alone is looked at (the cells above count every lower roof in its box): when tracks run along it, under it or no farther
+   than 4.5 m beside it, and it has no more than 10 m² of roof to a metre of track (`waysAlong()`), it is the **shed of a platform** (1),
+   however it bends (東京 13101:137#6 and #7, 飯田橋 13101:271#0, 恵比寿 13113:82#51, 船堀 13123:131#121: they had an arcade's posts, or
+   posts at one end only). When it is larger than 600 m² and has more than 14 m² of roof to a metre of street or footway under it, it is a
+   broad block that a path leads through (高尾 13201:146#114, 四ツ谷 13104:147#7) and no arcade.
 3. Anything else lower than 32 m that crosses a carriageway or tracks is **cut** where they pass (kinds 3 and 4, as before:
    decks, bridges between buildings, buildings a street passes through). A model that rule 1 calls a storey goes this way
    too, but is opened over the whole railway zone (below).
@@ -82,6 +87,15 @@ pitch of about 7.5 m along the tracks, a beam (0.16 × 0.30 m) across under the 
   tracks outside their structure gauge, as the posts of a gantry stand; then a portal with posts up to 9 m beside the
   roof; and as the last resort one post between the two tracks farthest apart, at least 1.7 m from both centre lines.
 
+**Low shelter beside a track (mode 1, `slid`).** Tram stops and small platforms: a roof narrower than 6 m, shorter than 60 m and lower than
+5.05 m over the rails that reaches into the way of a train. Model and map do not fit there by 0.5 to 3 m: a shelter 3 m high never stands
+over the rails. It keeps its real height and is moved square to the track until its eaves are 1.75 m from the middle of every track
+(`besideTrack()` in `js/roofs.js`, 3.2 m at most; `_slide` in `js/plateau.js` moves the corners and `_lower` moves them back); one row of
+posts about 4 m apart under its own roof, as far from the tracks as it reaches. Where the street of the map reaches under it (tram stops
+in the middle of a street) the posts stand there all the same: that is the platform, which the map does not know. The true position of the
+shelter is the model's, not the drawn one: the notes of item 5 should put it back when the tracks lie where they really are. If there is
+no such place within 3.2 m, the roof is raised as before.
+
 **Arcade and any other roof along a street (mode 2).** As above (roof kept, underside raised), posts (0.20 m) at both
 edges of the roof at a pitch of about 6 m with a beam across; a roof narrower than 3.2 m along one side of a street
 (pavement arcade) gets one row on the side of the carriageway (the kerb). An arcade over more than one street, or over
@@ -104,6 +118,12 @@ platform's edge or a path along it lies between them (東京: 102 posts and colu
 
 A model with less than a quarter of its cells on tracks is treated the same when at least 400 m² of track bed run under it
 (`STATION_M2`: 上野, 町田): the whole railway zone is one open hall with columns, not one tunnel per track.
+
+Where a street, or a street with a viaduct in it, lies under more than a quarter of its length and no column finds a place (stations of the
+monorail and of the new transit lines: 万願寺, 舎人, 汐留, 台場), it stands on portals: a column on either side of the way, 14 m beside the
+model at most (`PORTAL_REACH`), and a girder across (0.8 m wide, up to 1.0 m deep) every 9 m. That is a second pass of `roofPlan` (`far`).
+The real lines have such portals or T-shaped piers in the median; which of them stands where is not in the data used here. The piers of
+roadmap item 5 (`t.shapes`) should replace them.
 
 Where a part of the roof of such a model is lower than its floor over the rails (a low wing over a track), that part gets
 a thin slab of its own at the height of the floor (`lidSlab`, `C.lid`), so that no train runs through a roof.

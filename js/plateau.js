@@ -20,7 +20,7 @@ import { CONFIG } from './config.js?v=5';
 import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=5';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=5';
 import { stamp, fill, rasterize, planOpening, planMargin, wallCuts, closings, clip, split } from './cutout.js?v=5';
-import { roofKind, roofPlan, roofFrame, lidSlab, railZone, platforms, overTracks, besideTrack, waysAlong, ARCADE_MAX_H, ARCADE_WIDE, FAR_REACH, PORTAL_REACH } from './roofs.js?v=5';
+import { roofKind, platformRoof, roofPlan, roofFrame, lidSlab, railZone, platforms, overTracks, grown, besideTrack, waysAlong, ARCADE_MAX_H, ARCADE_WIDE, FAR_REACH, PORTAL_REACH } from './roofs.js?v=5';
 
 const VER = '?v=5';
 // Per quality preset (distances in metres: the world is at true scale):
@@ -1556,6 +1556,12 @@ export class Plateau {
       else if (ns >= 10 && len >= 10 && len >= wid * 2.5 && (top < CANOPY_ROAD_H || (top < ARCADE_MAX_H * HS && nWay <= ns * 0.3))
         && ((nRoad >= ns * 0.55 && nMap <= ns * 0.3) || (top >= CANOPY_ROAD_H && streetsUnder() >= len * 0.8))) whole = 2;   // long and narrow along a street: an arcade (a high one does not lie over a carriageway; its roof may be wider than the street of the map and reach over the houses, but then a street runs under it from end to end)
     }
+    if (low && (!whole || whole === 3) && bed.length && above < CANOPY_SHED_H) {   // … and a shed among other roofs (the cells above are all lower roofs in its box)
+      if (!tris) tris = this._standsOn(t, i);
+      const own = new Uint8Array(N);
+      rasterize(own, { ...w, x0: w.x0 - t.ox, z0: w.z0 - t.oz }, tris, 1);
+      if (platformRoof(own, F, w, ways, near, TRACKS, HOUSE, CARRIAGE)) { whole = 1; hut = false; }
+    }
     if (whole === 2) {   // … but by the model alone (the cells above are all lower roofs in its box):
       if (!tris) tris = this._standsOn(t, i);
       const own = new Uint8Array(N);
@@ -2181,7 +2187,7 @@ export class Plateau {
     for (const [i, C] of t.cut) {
       if (!C.plan) continue;
       for (let j = 0; j < C.ceil.length; j += 2) {
-        const p = C.ceil[j], y = C.plan.ways[C.ceil[j + 1]].y0;
+        const p = grown(C.ceil[j], 0.012), y = C.plan.ways[C.ceil[j + 1]].y0;
         for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q + 1], p[q]]) put(e.x, y, e.z, 0, -127, 0, soffit[0], soffit[1], soffit[2], e.x, e.z);
       }
       const r = t.skc[i * 3], g = t.skc[i * 3 + 1], b = t.skc[i * 3 + 2];

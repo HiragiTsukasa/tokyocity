@@ -1269,12 +1269,14 @@ function processTile(buf, tx, ty) {
   //      runs for the most part (60 %) right beside surface tracks (3.4 m from their centre: nothing but a platform is that
   //      near), is the roof of a platform (a tram stop, a station the real models do not have), not a house: a thin roof on
   //      posts, 2.9 to 3.2 m over the ground, or 4.7 to 5.1 m where it reaches over the cars (js/meshers.js draws the
-  //      posts). It is no frontage.
+  //      posts). It is no frontage. So is a narrow one (up to about 3.5 m, longer than twice its width, 8 to 60 m²) with its
+  //      centre or a corner on the pedestrian area of a square: the shelter of a bus stop (赤羽).
   (function () {
     var L = roads.filter(function (r) { return r.sub === 'platform' && !r.tunnel; }), a, i, k, any = false;
     var T = new SegGrid(16), S = T.s, nT = 0, x, z, d;
     for (i = 0; i < roads.length; i++) if (roads[i].ci >= 8 && !roads[i].tunnel && roads[i].sub !== 'platform' && !(roads[i].layer > 0)) { T.addRoad(roads[i], i); nT++; }
-    if (!platforms.length && !L.length && !nT) return;
+    var squares = areas.filter(function (q) { return q.kind === 'pedestrian'; });
+    if (!platforms.length && !L.length && !nT && !squares.length) return;
     function dist(o) { d = Math.min(d, segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3])); }
     // [share of an outline within 3.4 m of a track, the nearest it comes to one]
     function beside(r) {
@@ -1290,11 +1292,17 @@ function processTile(buf, tx, ty) {
       for (i = 0; i < L.length; i++) for (k = 0; k + 1 < L[i].n; k++) if (segDist(x, z, L[i].pts[k * 2], L[i].pts[k * 2 + 1], L[i].pts[k * 2 + 2], L[i].pts[k * 2 + 3]) < Math.max(1.5, L[i].hw) * WS) return true;
       return false;
     }
+    function busStop(B) {
+      var w = meanWidth(B.src) / WS, m2 = B.src.a / WS / WS, r = B.src.o;
+      if (w > 2.6 || m2 < 8 || m2 > 60 || m2 < 4.65 * w * w) return false;
+      for (i = 0; i < squares.length; i++) for (k = -2; k < r.length; k += 2) if (pointInRing(squares[i].ring, squares[i].ring.length >> 1, k < 0 ? B.cx : r[k], k < 0 ? B.cz : r[k + 1])) return true;
+      return false;
+    }
     for (a = 0; a < blds.length; a++) {
       var B = blds[a];
       if (B.est !== 1 || B.minH > 0 || meanWidth(B.src) > 12 * WS) continue;
       var near = nT ? beside(B.src.o) : [0, 9];
-      if (near[0] < 0.6 && !onPlatform(B.cx, B.cz)) continue;
+      if (near[0] < 0.6 && !onPlatform(B.cx, B.cz) && !busStop(B)) continue;
       if (near[1] < 1.9 * WS) { B.minH = 4.7; B.h = 5.1; } else { B.minH = 2.9; B.h = 3.2; }
       B.guess = false;
       if (B.src.f >= 0 && fronts[B.src.f]) { fronts[B.src.f] = null; any = true; }

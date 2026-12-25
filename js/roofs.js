@@ -58,12 +58,30 @@ const TRACK_KEEP = 0.2, TRACK_SIDE = 1.2;   // m: posts keep (half track width +
 export function roofKind(f) {
   if (!f.rail) return 2;
   if (f.top < HUT_H && f.len < HUT_LEN && !f.through) return 0;   // lower than a train, shorter than a car, and no track of the map runs through it: a hut, a kiosk, a waiting room beside the track: no roof at all
-  let tx = 0, tz = 0;
-  for (const k of f.near) if (f.ways[k + 5] === 1) { const ex = f.ways[k + 2] - f.ways[k], ez = f.ways[k + 3] - f.ways[k + 1], l = Math.hypot(ex, ez) || 1; tx += (ex * ex - ez * ez) / l; tz += 2 * ex * ez / l; }
-  const across = Math.abs(Math.sin(f.ang - 0.5 * Math.atan2(tz, tx)));   // the long axis against the tracks
+  const across = Math.abs(Math.sin(f.ang - tracksDir(f.ways, f.near)));   // the long axis against the tracks
   if (f.top >= BRIDGE_H && f.len >= f.wid * 2.2 && across > 0.7) return 3;
   if (f.top < STOREY_H) return 1;
   return f.top < SHED_MAX && f.len >= f.wid * 4 && across < 0.35 ? 1 : 3;   // (a high shed is long and narrow and lies along the tracks)
+}
+// the mean direction of the tracks in `near`
+function tracksDir(ways, near) {
+  let tx = 0, tz = 0;
+  for (const k of near) if (ways[k + 5] === 1) { const ex = ways[k + 2] - ways[k], ez = ways[k + 3] - ways[k + 1], l = Math.hypot(ex, ez) || 1; tx += (ex * ex - ez * ez) / l; tz += 2 * ex * ez / l; }
+  return 0.5 * Math.atan2(tz, tx);
+}
+/**
+ * The model alone (own: its cells, 1, in the window w, world coordinates; F: what the map has in them) against the tracks: is it the roof of a
+ * platform? Lower than SHED_MAX over the rails (the caller looks), on the bands of tracks by a fifth at least, no house of the map and no
+ * carriageway there, long and narrow along the tracks, and no more than 6 m² of roof to a metre of track beside or under it.
+ */
+export function platformRoof(own, F, w, ways, near, TRACKS, HOUSE, CARRIAGE) {
+  let n = 0, r = 0, h = 0, c = 0, sx = 0, sz = 0, xx = 0, zz = 0, xz = 0;
+  for (let j = 0, q = 0; j < w.nz; j++) for (let i = 0; i < w.nx; i++, q++) if (own[q]) { const f = F[q]; n++; if (f & TRACKS) r++; if (f & HOUSE) h++; if (f & CARRIAGE) c++; sx += i; sz += j; xx += i * i; zz += j * j; xz += i * j; }
+  if (n < 6 || r < n * 0.2 || h > n * 0.3 || c > n * 0.05) return false;
+  const a = xx / n - sx / n * sx / n, b = zz / n - sz / n * sz / n, d = xz / n - sx / n * sz / n, e = Math.sqrt((a - b) * (a - b) / 4 + d * d), m = (a + b) / 2;
+  if (m + e < 6.25 * Math.max(0.05, m - e) || Math.abs(Math.sin(0.5 * Math.atan2(2 * d, a - b) - tracksDir(ways, near))) > 0.35) return false;   // (2.5 times as long as wide)
+  const l = waysAlong(own, w, ways, near, 1, 4.5);
+  return l >= 30 && n * w.res * w.res <= 6 * l;
 }
 /**
  * The floor of a storey over tracks: was = the height the model would be opened to anyway, roof = the underside of its roof there, gHi = the
@@ -223,7 +241,7 @@ export function roofPlan(o) {
   }
   if (!any) return null;
   const out = o.far ? PORTAL_REACH : FAR_REACH;
-  let bare = 0;   // slices of a storey that nothing carries
+  let bare = 0, run = 0;   // slices of a storey that nothing carries: in a row up to here, the most of them in a row
   const L = u1 - u0, end = L > 2.4 ? 1.2 : L / 2, bays = Math.max(1, Math.round((L - 2 * end) / (o.shelter ? 4 : PITCH[mode]))), half = HALF[mode];
   const posts = [], under = [], beams = [], step = res * 0.5, ext = out + step, ns = Math.ceil((v1 - v0 + 2 * ext) / step) + 1, S = new Uint8Array(ns + 2);
   const cell = (u, v) => { const c = Math.floor((u * ux + v * vx) / res), r = Math.floor((u * uz + v * vz) / res); return c < 0 || r < 0 || c >= nx || r >= nz ? -1 : r * nx + c; };
@@ -235,11 +253,13 @@ export function roofPlan(o) {
       let lo = Infinity, hi = -Infinity;
       for (let v = v0; v <= v1 + step; v += step) { const q = cell(u, v); if (q >= 0 && own[q]) { if (v < lo) lo = v; if (v > hi) hi = v; } }
       if (hi < lo) continue;
-      let best = -1, bv = 0;
+      let best = -999, bv = 0;
       for (let v = Math.min(lo + 0.1, (lo + hi) / 2); v <= Math.max(hi - 0.1, (lo + hi) / 2) + 1e-6; v += 0.1) {
         const x = u * ux + v * vx + w.x0 - dx, z = u * uz + v * vz + w.z0 - dz;
         let d = 12;
         for (const k of o.near) if (ways[k + 5] === 1) { const ex = ways[k + 2] - ways[k], ez = ways[k + 3] - ways[k + 1], f = Math.max(0, Math.min(1, ((x - ways[k]) * ex + (z - ways[k + 1]) * ez) / (ex * ex + ez * ez || 1))); d = Math.min(d, Math.hypot(x - ways[k] - ex * f, z - ways[k + 1] - ez * f)); }
+        const q = cell(u, v);
+        if (q >= 0 && (K[q] & ROAD)) d -= 100;   // (beside the carriageway, if any of the roof is)
         if (d > best) { best = d; bv = v; }
       }
       beams.push(u * ux + lo * vx + w.x0, u * uz + lo * vz + w.z0, u * ux + hi * vx + w.x0, u * uz + hi * vz + w.z0, posts.length / 2, 1);
@@ -248,6 +268,8 @@ export function roofPlan(o) {
     }
     // the samples across: 1 roof, 2 free for a post, 4 a track is near, 8 the model stands, 16 no post may stand, 32 nothing may stand (outside the window: unknown, so nothing stands there), 64 another building, 128 a carriageway
     for (let j = 0; j < ns; j++) { const q = cell(u, at(j)), bk = q >= 0 && blk(q); S[j] = q < 0 ? 176 : (own[q] ? 1 | ((K[q] & KEEP) || bk ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0) | (K[q] & HARD ? 32 : 0) | (bk ? 64 : 0) | (K[q] & ROAD ? 128 : 0); }
+    const p0 = posts.length;
+    let none = false;
     for (let j = 0; j < ns;) {
       if (!(S[j] & 1)) { j++; continue; }
       let e = j; while (e + 1 < ns && (S[e + 1] & 1)) e++;       // the roof from sample j to sample e
@@ -296,7 +318,7 @@ export function roofPlan(o) {
         }
         if (mode !== 3 && posts.length / 2 === first) { edge(lo, 1, j, 80, FAR_REACH); edge(hi, -1, e, 80, FAR_REACH); }   // a way under all of it: a portal across the way
         if (mode === 3 && posts.length / 2 === first) {
-          if (!o.far) bare++;
+          if (!o.far) none = true;
           else {   // the same for a storey: a column on either side of the way (or the part of the model that stands there) and a girder across; never one that only reaches out
             const m0 = posts.length;
             if (!stLo) edge(lo + EG, 1, j, 80, out);
@@ -310,7 +332,7 @@ export function roofPlan(o) {
             }
           }
         }
-        if (mode === 1 && posts.length / 2 === first) {
+        if ((mode === 1 || o.far) && posts.length / 2 === first) {
           // the last resort: between the two tracks that lie farthest apart under it, clear of the cars (exact, from the lines of the tracks)
           const X = [];
           for (const k of o.near) if (ways[k + 5] === 1) {
@@ -319,14 +341,19 @@ export function roofPlan(o) {
             const f = ua / (ua - ub), l = Math.hypot(bx - ax, bz - az) || 1;
             X.push((ax + (bx - ax) * f) * vx + (az + (bz - az) * f) * vz, Math.abs((bx - ax) * ux + (bz - az) * uz) / l);
           }
-          let best = 0, bv = 0;
+          let best = 0, bv = 0, off = Infinity;
           for (let a = 0; a < X.length; a += 2) {   // (few tracks: every one against its next neighbour above)
             let nb = Infinity, nc = 1;
             for (let c = 0; c < X.length; c += 2) if (X[c] > X[a] + 0.01 && X[c] < nb) { nb = X[c]; nc = X[c + 1]; }
             const g = (nb - X[a]) / 2 * Math.min(X[a + 1], nc), mid = (X[a] + nb) / 2;
-            if (nb < Infinity && mid > lo && mid < hi && g > best) { best = g; bv = mid; }
+            if (nb === Infinity) continue;
+            if (mode === 1) { if (mid > lo && mid < hi && g > best) { best = g; bv = mid; } }
+            else { const d = Math.max(0, lo - mid, mid - hi); if (g >= 1.5 + half && d < Math.min(off, out)) { off = d; best = g; bv = mid; } }   // (a storey: a pier between the two tracks nearest to it, clear of the cars, with a girder that reaches out to it, as the T-shaped piers of a monorail)
           }
-          if (best >= BODY && !(S[Math.max(0, Math.min(ns - 1, Math.round((bv - v0 + ext) / step)))] & 192)) put(bv);   // (never on a street that crosses under it, nor in a building)
+          if (best >= BODY && !(S[Math.max(0, Math.min(ns - 1, Math.round((bv - v0 + ext) / step)))] & 192)) {   // (never on a street that crosses under it, nor in a building)
+            put(bv);
+            if (mode === 3) { const v2 = Math.min(lo, bv), v3 = Math.max(hi, bv); beams.push(u * ux + v2 * vx + w.x0, u * uz + v2 * vz + w.z0, u * ux + v3 * vx + w.x0, u * uz + v3 * vz + w.z0, first, 1); }
+          }
         }
       }
       const n = posts.length / 2 - first;
@@ -337,8 +364,9 @@ export function roofPlan(o) {
       }
       j = e + 1;
     }
+    bare = none && posts.length === p0 ? bare + 1 : 0; if (bare > run) run = bare;
   }
-  if (bare * 4 > bays + 1) {   // a way lies under all of it, or of a good part (one street that merely crosses under it is a span between its other columns): once more, with room for columns beside the way
+  if (run > 1 || run > bays) {   // a way lies under all of it, or under two slices in a row (one alone is a span between its other columns): once more, with room for columns beside the way
     const c = Math.ceil((PORTAL_REACH + 1) / res), W = { x0: w.x0 - c * res, z0: w.z0 - c * res, res, nx: nx + 2 * c, nz: nz + 2 * c }, lab = new Int16Array(W.nx * W.nz);
     for (let r = 0; r < nz; r++) for (let q = 0; q < nx; q++) lab[(r + c) * W.nx + q + c] = o.lab[r * nx + q];
     return roofPlan({ ...o, w: W, lab, far: true });
@@ -449,6 +477,20 @@ export function lidSlab(lids, ways, thick, rgb, under, rep) {
     }
   }
   return geo;
+}
+/** A convex polygon seen from above ({ x, z }), d metres larger all round: pieces of one ceiling laid over each other leave no bright hairline where they meet. */
+export function grown(p, d) {
+  const n = p.length;
+  let a = 0;
+  for (let j = 0; j < n; j++) { const q = p[(j + 1) % n]; a += p[j].x * q.z - q.x * p[j].z; }
+  if (Math.abs(a) < 1e-4) return p;
+  const s = a > 0 ? d : -d, N = p.map((e, j) => { const q = p[(j + 1) % n], l = Math.hypot(q.x - e.x, q.z - e.z); return l > 1e-4 ? [(q.z - e.z) / l * s, (e.x - q.x) / l * s] : null; });
+  return p.map((e, j) => {
+    const b = N[j] || N[(j + n - 1) % n], c = N[(j + n - 1) % n] || b;
+    if (!b || !c) return e;
+    const f = 1 / Math.max(0.3, 1 + (b[0] * c[0] + b[1] * c[1]) / (d * d));
+    return { x: e.x + (b[0] + c[0]) * f, z: e.z + (b[1] + c[1]) * f };
+  });
 }
 // a writer of plain faces (see roofFrame): put a corner, or an upright face from a to b between y0 and y1, seen from the side (nx, nz)
 function faces(nv, rgb, rep) {
