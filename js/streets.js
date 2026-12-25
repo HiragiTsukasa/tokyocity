@@ -326,6 +326,7 @@ export class Streets {
         const ax = p[s * 2], az = p[s * 2 + 1], bx = p[s * 2 + 2], bz = p[s * 2 + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
         if (L2 < 1e-6) continue;
         const L = Math.sqrt(L2), tx = dx / L, tz = dz / L, rim = this.side * Math.max(Math.abs(tx), Math.abs(tz)) + 0.02, end0 = s === 0 && (W.cap & 1), end1 = s + 2 === W.n && (W.cap & 2);
+        const far0 = W.cum[s] + W.b0 + RIM, far1 = W.len - W.cum[s + 1] + W.b1 + RIM;       // (no footprint goes on beyond the end of a bridge, whichever piece of the street it belongs to)
         const lim = (v) => (v < 0 ? 0 : v > n - 1 ? n - 1 : v), up = (v) => Math.ceil(v / step) * step;
         const i0 = up(lim(Math.floor((Math.min(ax, bx) - R - box.x0) * ux) + RING)), i1 = lim(Math.ceil((Math.max(ax, bx) + R - box.x0) * ux) + RING);
         const j0 = up(lim(Math.floor((Math.min(az, bz) - R - box.z0) * uz) + RING)), j1 = lim(Math.ceil((Math.max(az, bz) + R - box.z0) * uz) + RING);
@@ -337,6 +338,7 @@ export class Streets {
             const qx0 = X[i] - ax, cr = qx0 * tz - qz0 * tx, side = cr > 0 ? cr - W.l : -cr - W.r;
             if (side > REACH) continue;
             let t = (qx0 * tx + qz0 * tz) / L, past = 0, d = side;
+            if (-t * L > far0 || (t - 1) * L > far1) continue;
             if (t < 0) { if (end0) past = -t * L; else d = Math.sqrt(qx0 * qx0 + qz0 * qz0) - (cr > 0 ? W.l : W.r); t = 0; }
             else if (t > 1) { if (end1) past = (t - 1) * L; else { const ex = X[i] - bx, ez = z - bz; d = Math.sqrt(ex * ex + ez * ez) - (cr > 0 ? W.l : W.r); } t = 1; }
             if (d > REACH || past > RIM) continue;
