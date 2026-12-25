@@ -124,6 +124,7 @@ last bit (`fm/tools/same8.mjs`, `same9.mjs`: 400 windows, 6,000 polygons, 0 diff
 - Drawn parapets and piers of retaining walls can stand between camera and player (the camera follows the ground only): (−5973.18, 2368.35),
   (−5972.18, 2342.85) yaw 5.01, (−5949.18, 2043.85). 6 of 608 ordinary spots there, as before.
 
-### End (07:25 UTC)
-All eight findings are fixed and pushed (code: `b8769a6`, merged with the ground, track and loading work of that hour; booted at 東京駅, 渋谷, 多摩センター without errors or
-warnings; openings measured again on the merged code at 6 places: unchanged). Final pictures: `fm/shots/fin_{tama,shibuya,miya}.jpg`. Left, with what it needs: `open-issues.md` 9.
+### End (07:40 UTC)
+All eight findings are fixed and pushed. Checked last on the state merged with the ground, track and loading work up to `5d7c7f0`: boots at 東京駅, 渋谷 and 多摩センター without
+errors or warnings; openings measured again at 6 places (street spots closed 4 → 1 and hanging parts 113 → 40 m² better with the covered streets of fix-tracks, all else
+unchanged); rams at 4 places 17 of 6,000 (before 349 of 12,000), all of the two kinds of `open-issues.md` 9. Final pictures: `fm/shots/fin_{tama,shibuya,miya}.jpg` (one merge earlier).
