@@ -53,6 +53,10 @@ async function startNet(opts) {
     if (!f.startsWith(root) || !fs.existsSync(f)) { s.writeHead(404); s.end('nf'); return; }
     let e = gz.get(f);
     if (!e) { let d = fs.readFileSync(f); const sub = (a, b) => { const t = d.toString('utf8'); if (!t.includes(a)) throw new Error('no ' + a + ' in ' + f); d = Buffer.from(t.split(a).join(b)); };
+      // SLOWCELL=4: the workers that are new take 4 times as long, too (the browser's CPU throttling only slows the page itself down)
+      const K = +(process.env.SLOWCELL || 1);
+      if (K > 1 && p === '/js/cellworker.js') sub('more = builder.run(SLICE);', `const t9 = performance.now(); more = builder.run(SLICE); const e9 = performance.now() + (performance.now() - t9) * ${K - 1}; while (performance.now() < e9);`);
+      if (K > 1 && p === '/js/helperworker.js') d = Buffer.concat([d, Buffer.from(`\n{ const h9 = self.onmessage; self.onmessage = (e) => { const t9 = performance.now(); h9(e); const e9 = performance.now() + (performance.now() - t9) * ${K - 1}; while (performance.now() < e9); }; }\n`)]);
       if (p === '/js/config.js') sub('https://tiles.openfreemap.org/planet', P.map + '/planet');
       if (p === '/data/dem.json') sub('https://cyberjapandata.gsi.go.jp/xyz/{layer}/', P.dem + '/');
       if (p === '/data/plateau.json') { sub('https://assets.cms.plateau.reearth.io', P.pl); sub('https://api.plateauview.mlit.go.jp', P.pl); }

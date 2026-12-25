@@ -285,13 +285,15 @@ async function boot() {
     if (ready) ui.setBoot('準備ができました', 1);
   }, 300);
 
+  let trip = { t: 0, b: 0 };                              // (what is here has been on its way since the page was opened: js/early.js)
   if (!auto) {
     const choice = await ui.askStart(!!saved, saved && saved.label ? saved.label : '');
+    if (choice === 'tokyo' && saved) trip = undefined;       // (another place than the one that has been loaded so far)
     if (choice === 'tokyo') start = { x: tokyo.x, z: tokyo.z, heading: null, away: stationPos };
   }
   G.focus = { x: start.x, z: start.z };
   ui.setBoot('東京の地図を読み込んでいます…', 0.7);
-  await ui.waitWorld(start.x, start.z);
+  await ui.waitWorld(start.x, start.z, { trip });
   clearInterval(progTimer);
   ui.setBoot('準備ができました', 1);
 
