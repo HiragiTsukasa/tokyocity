@@ -1,0 +1,223 @@
+// Tokyo Walk - what carries a roof. No three.js, no DOM, no window: this file only calculates (it may run in a worker).
+//
+// PLATEAU delivers a platform shed, an arcade, a station building over the tracks or a footbridge as a solid block from
+// the ground to the roof. js/plateau.js opens such a model below (see CANOPY_* there); this file says WHAT it is and what
+// stands under it, so that nothing is left hanging in the air:
+//   1 roof on posts over a railway (platform shed, roof over depot tracks): the roof of the model stays as it is (its real
+//     form where the model has one), thin, and stands on steel posts at a regular pitch: one row down the middle of the
+//     strip between two tracks (two rows on a wide one), one row at the back of a strip with a track on one side only.
+//   2 roof on posts along a street (arcade): posts at both edges of the roof, a beam across at every pair; a narrow roof
+//     along one side of a street (pavement arcade) has one row, at the kerb.
+//   3 storey over a railway (station building over the tracks, footbridge, any building over tracks): the model is cut
+//     open over the railway zone only (tracks, the strips between them, mapped platforms): what stands beside the railway
+//     stays closed down to the ground, the part over it keeps its walls and roof and gets a floor above the overhead
+//     line and columns on the strips between the tracks.
+// Posts and columns never stand within the clearance of a track, where vehicles drive, or in the middle of a footway.
+// WHERE the real posts stand is not in any data the game has: pitch and form are the usual ones of such structures in
+// Japan (see .github/dev-notes/roofs.md for the sources and the measured rule); only the outline, the heights and the
+// roof form are real. The height of every foot comes from one function of the caller (js/plateau.js: _foot), so that
+// posts follow whatever they stand on.
+import { stamp, fill, rasterize } from './cutout.js?v=5';
+
+export const RAIL_CLEAR = 5.8;     // m above the rail: the floor of a storey over tracks (contact wire 5.0–5.4 m + its suspension)
+export const STOREY_MIN = 2.6;     // m: what a closed storey needs between its floor and the top of its roof
+export const STOREY_H = 8.3;       // m: a model over tracks at least this high holds a storey (RAIL_CLEAR + STOREY_MIN − rounding); lower: a roof on posts
+export const BRIDGE_H = 5.5;       // m: a long model lying ACROSS the tracks at least this high is a bridge (footbridge), whatever else
+const ZONE_REACH = 6.5;            // m: the strip between two tracks belongs to the railway when they are no more than twice this apart (edge to edge)
+const KEEP = 1, RAIL = 2, STANDS = 4;
+const WIDE = 9.5;                  // m: a strip between two tracks wider than this has two rows of posts
+const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arcade, columns of a storey
+const HALF = [0, 0.11, 0.1, 0.3];  // m: half the side of a post / column
+const BEAM_W = 0.16, BEAM_D = 0.3; // m: the beam across under a roof on posts
+const EDGE = 0.25;                 // m: a post at the edge of a roof stands this far inside it
+const TRACK_KEEP = 0.2, TRACK_SIDE = 1.2;   // m: posts keep (half track width + 1 − TRACK_KEEP) from a track centre (2.7 m on standard gauge: 1.0 m and more
+                                            // behind the platform edge); a strip ends "at a track" when one is within half width + 1 + TRACK_SIDE
+
+/**
+ * What a model that is opened as a whole is. f: { rail (it lies over tracks), top (m above the ground), len, wid (principal
+ * axes of its cells, m), ang (direction of the long axis), ways, near (the ways around it: _survey in js/plateau.js) }
+ * → 1, 2 or 3 (see above).
+ */
+export function roofKind(f) {
+  if (!f.rail) return 2;
+  let tx = 0, tz = 0;
+  for (const k of f.near) if (f.ways[k + 5] === 1) { const ex = f.ways[k + 2] - f.ways[k], ez = f.ways[k + 3] - f.ways[k + 1], l = Math.hypot(ex, ez) || 1; tx += (ex * ex - ez * ez) / l; tz += 2 * ex * ez / l; }
+  const across = Math.abs(Math.sin(f.ang - 0.5 * Math.atan2(tz, tx)));   // the long axis against the tracks
+  if (f.top >= BRIDGE_H && f.len >= f.wid * 2.2 && across > 0.7) return 3;
+  return f.top >= STOREY_H ? 3 : 1;
+}
+/** The floor of a storey over tracks: was = the height the model would be opened to anyway, roof = the underside of its roof there, gHi = the ground. */
+export function overTracks(roof, gHi, was) { return Math.max(was, Math.min(gHi + RAIL_CLEAR, roof - (STOREY_MIN - 0.45))); }
+
+/** The platforms of the map (plats: [ring or line [x, z, …], half width (0: a ring)]×n) into a window. */
+export function platforms(G, w, plats, dx, dz, bit) {
+  for (let i = 0; i < plats.length; i += 2) {
+    const p = plats[i], hw = plats[i + 1];
+    if (!hw) fill(G, w, [p], dx, dz, bit);
+    else for (let j = 0; j + 3 < p.length; j += 2) stamp(G, w, p[j] + dx, p[j + 1] + dz, p[j + 2] + dx, p[j + 3] + dz, hw, bit);
+  }
+}
+/**
+ * The railway zone of a window: the cells with one of the bits `tracks` in G, and what lies between such cells no more than
+ * 2 × reach metres apart (the strip between two tracks: an island platform), and the cells with one of the bits `also`
+ * (mapped platforms). → Uint8Array, 1 in the zone.
+ */
+export function railZone(w, G, tracks, also, reach = ZONE_REACH) {
+  const { nx, nz } = w, n = nx * nz, far = Math.max(1, Math.round(reach / w.res)), D = new Int16Array(n).fill(-1), Q = new Int32Array(n), Z = new Uint8Array(n);
+  const grow = (start) => {   // distance (cells, by steps along the grid) from the cells for which start() holds, up to far
+    let head = 0, tail = 0;
+    D.fill(-1);
+    for (let q = 0; q < n; q++) if (start(q)) { D[q] = 0; Q[tail++] = q; }
+    while (head < tail) {
+      const q = Q[head++], c = q % nx, d = D[q] + 1;
+      if (d > far) continue;
+      if (c > 0 && D[q - 1] < 0) { D[q - 1] = d; Q[tail++] = q - 1; }
+      if (c < nx - 1 && D[q + 1] < 0) { D[q + 1] = d; Q[tail++] = q + 1; }
+      if (q >= nx && D[q - nx] < 0) { D[q - nx] = d; Q[tail++] = q - nx; }
+      if (q < n - nx && D[q + nx] < 0) { D[q + nx] = d; Q[tail++] = q + nx; }
+    }
+  };
+  grow((q) => (G[q] & tracks) !== 0);
+  for (let q = 0; q < n; q++) Z[q] = D[q] >= 0 ? 1 : 0;       // widened by `far`
+  grow((q) => !Z[q]);
+  for (let q = 0; q < n; q++) Z[q] = (Z[q] && D[q] < 0) || (G[q] & (tracks | also)) ? 1 : 0;   // and narrowed again: only what was closed in stays
+  return Z;
+}
+
+/**
+ * Where the posts of a roof (mode 1, 2) or the columns of a storey (mode 3) stand.
+ *   o: { mode, ways, near (see _survey in js/plateau.js: the ways around the model, and which of them pass it), dx, dz (from
+ *        world to tile coordinates),
+ *        tris (mode 1, 2: the model from above, [ax, az, bx, bz, cx, cz]×n in tile coordinates), box ([x0, z0, x1, z1], the same),
+ *        w, lab (mode 3: the window of the cut and its plan, see js/cutout.js: lab > 0 = opened, −1 = the model stands) }
+ * → null (nothing to stand) or { mode, half, ux, uz (the direction of the rows), posts: Float32Array [x, z]×n, beams: Float32Array
+ *   [ax, az, bx, bz, first post, posts]×m (one per group of posts that carries a beam across; none in mode 3), lines:
+ *   Float32Array [ax, az, bx, bz]×k (what blocks a walker: js/world.js setWalls) }, all in tile coordinates.
+ */
+export function roofPlan(o) {
+  const mode = o.mode, ways = o.ways, dx = o.dx, dz = o.dz;
+  let w = o.w, own, K;
+  if (mode === 3) {
+    const n = w.nx * w.nz;
+    own = new Uint8Array(n); K = new Uint8Array(n);
+    for (let q = 0; q < n; q++) { if (o.lab[q] > 0) own[q] = 1; else if (o.lab[q] < 0) K[q] = STANDS; }
+  } else {
+    const b = o.box, res = Math.max(0.5, Math.sqrt((b[2] - b[0] + 4) * (b[3] - b[1] + 4) / 200000));
+    w = { x0: b[0] - 2, z0: b[1] - 2, res, nx: Math.ceil((b[2] - b[0] + 4) / res), nz: Math.ceil((b[3] - b[1] + 4) / res) };
+    own = new Uint8Array(w.nx * w.nz); K = new Uint8Array(w.nx * w.nz);
+    rasterize(own, w, o.tris, 1);
+  }
+  // where no post may stand, and where a track is near; the direction of the tracks
+  let tx = 0, tz = 0;
+  for (const k of o.near) {
+    const ax = ways[k] + dx, az = ways[k + 1] + dz, bx = ways[k + 2] + dx, bz = ways[k + 3] + dz, kind = ways[k + 5];
+    if (kind === 1) {
+      stamp(K, w, ax, az, bx, bz, ways[k + 4] + TRACK_SIDE, RAIL); stamp(K, w, ax, az, bx, bz, ways[k + 4] - TRACK_KEEP, KEEP);
+      const l = Math.hypot(bx - ax, bz - az) || 1; tx += ((bx - ax) * (bx - ax) - (bz - az) * (bz - az)) / l; tz += 2 * (bx - ax) * (bz - az) / l;
+    } else stamp(K, w, ax, az, bx, bz, kind === 2 ? Math.max(0.75, ways[k + 4] * 0.5) : Math.max(1.2, ways[k + 6] - 0.3), KEEP);
+  }
+  const { nx, nz, res } = w;
+  let ang;
+  if (mode !== 2 && (tx || tz)) ang = 0.5 * Math.atan2(tz, tx);
+  else {   // the long axis of the roof
+    let n = 0, sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0;
+    for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) if (own[q]) { n++; sx += c; sz += r; sxx += c * c; szz += r * r; sxz += c * r; }
+    if (!n) return null;
+    ang = 0.5 * Math.atan2(2 * (sxz / n - sx / n * sz / n), (sxx / n - sx / n * sx / n) - (szz / n - sz / n * sz / n));
+  }
+  const ux = Math.cos(ang), uz = Math.sin(ang), vx = -uz, vz = ux;
+  // the roof along (u) and across (v) that direction, in metres from the corner of the window
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, any = 0;
+  for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) if (own[q]) {
+    const x = (c + 0.5) * res, z = (r + 0.5) * res, u = x * ux + z * uz, v = x * vx + z * vz;
+    if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; any++;
+  }
+  if (!any) return null;
+  const L = u1 - u0, end = L > 2.4 ? 1.2 : L / 2, bays = Math.max(1, Math.round((L - 2 * end) / PITCH[mode])), half = HALF[mode];
+  const posts = [], beams = [], step = res * 0.5, ns = Math.ceil((v1 - v0) / step) + 3, S = new Uint8Array(ns + 2);
+  const cell = (u, v) => { const c = Math.floor((u * ux + v * vx) / res), r = Math.floor((u * uz + v * vz) / res); return c < 0 || r < 0 || c >= nx || r >= nz ? -1 : r * nx + c; };
+  const at = (j) => v0 - step + j * step;
+  for (let b = 0; b <= bays; b++) {
+    const u = L > 2.4 ? u0 + end + (L - 2 * end) * b / bays : u0 + L / 2;
+    if (b && L <= 2.4) break;
+    // the samples across: 1 roof, 2 free for a post, 4 a track is near, 8 the model stands, 16 no post may stand
+    for (let j = 0; j < ns; j++) { const q = cell(u, at(j)); S[j] = q < 0 ? 0 : (own[q] ? 1 | (K[q] & KEEP ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0); }
+    for (let j = 0; j < ns;) {
+      if (!(S[j] & 1)) { j++; continue; }
+      let e = j; while (e + 1 < ns && (S[e + 1] & 1)) e++;       // the roof from sample j to sample e
+      const first = posts.length / 2, put = (v) => posts.push(u * ux + v * vx + w.x0, u * uz + v * vz + w.z0);
+      for (let a = j; a <= e;) {
+        if (!(S[a] & 2)) { a++; continue; }
+        let z = a; while (z < e && (S[z + 1] & 2)) z++;         // a free strip from a to z
+        const va = at(a), vb = at(z), wv = vb - va + step, ra = (S[a] & 4) && (a === j || (S[a - 1] & 16)) ? 1 : 0, rb = (S[z] & 4) && (z === e || (S[z + 1] & 16)) ? 1 : 0;
+        if (mode === 2) { /* an arcade stands at its edges: below */ }
+        else if (ra && rb) { if (wv > WIDE) { put(va + wv * 0.25); put(vb - wv * 0.25); } else if (wv >= (mode === 3 ? 1.2 : 0.5)) put((va + vb) / 2); }
+        else if (ra || rb) {
+          const back = ra ? vb : va, sgn = ra ? -1 : 1, shut = mode === 3 && (ra ? z < ns - 1 && (S[z + 1] & 8) : a > 0 && (S[a - 1] & 8));
+          if (!shut && wv >= (mode === 3 ? 1.2 : 0.5)) { put(back + sgn * Math.min(mode === 3 ? 0.6 : 0.5, wv / 2)); if (wv > WIDE) put((ra ? va : vb) - sgn * 1.0); }
+        } else if (mode === 1) { if (wv >= 3.2) { put(va + EDGE); put(vb - EDGE); } else if (wv >= 0.5) put((va + vb) / 2); }
+        a = z + 1;
+      }
+      if (mode !== 3 && posts.length / 2 === first) {
+        // nothing stands yet: posts at the edges of the roof, moved outwards off a way where the roof ends over one
+        const lo = at(j), hi = at(e), wide = hi - lo + step;
+        const edge = (v, sgn, j0) => { for (let k = 0; k * step <= 3; k++) { const jj = j0 - sgn * k; if (jj < 0 || jj >= ns || !(S[jj] & 16)) { put(v - sgn * k * step); return; } } };
+        if (wide >= 3.2) { edge(lo + EDGE, 1, j); edge(hi - EDGE, -1, e); }
+        else {   // a narrow roof along one side of a way: one row, on the side of the way (the kerb), or in the middle
+          const wayLo = j > 0 && (S[j - 1] & 16) || (S[j] & 16), wayHi = e < ns - 1 && (S[e + 1] & 16) || (S[e] & 16);
+          if (wayLo && !wayHi) { let k = j; while (k < e && (S[k] & 16)) k++; put(at(k)); }
+          else if (wayHi && !wayLo) { let k = e; while (k > j && (S[k] & 16)) k--; put(at(k)); }
+          else if (!(S[(j + e) >> 1] & 16)) put((lo + hi) / 2);
+        }
+      }
+      const n = posts.length / 2 - first;
+      if (n && mode !== 3) {   // the beam across: under the whole width of the roof, and out to a post that stands beside it
+        let lo = at(j) + 0.1, hi = at(e) - 0.1;
+        for (let k = first; k < first + n; k++) { const v = (posts[k * 2] - w.x0) * vx + (posts[k * 2 + 1] - w.z0) * vz; if (v < lo) lo = v; if (v > hi) hi = v; }
+        beams.push(u * ux + lo * vx + w.x0, u * uz + lo * vz + w.z0, u * ux + hi * vx + w.x0, u * uz + hi * vz + w.z0, first, n);
+      }
+      j = e + 1;
+    }
+  }
+  if (!posts.length) return null;
+  const lines = [];
+  for (let k = 0; k < posts.length; k += 2) {
+    const x = posts[k], z = posts[k + 1];
+    lines.push(x - ux * half, z - uz * half, x + ux * half, z + uz * half);
+    if (half >= 0.25) lines.push(x - vx * half, z - vz * half, x + vx * half, z + vz * half);
+  }
+  return { mode, half, ux, uz, posts: new Float32Array(posts), beams: new Float32Array(beams), lines: new Float32Array(lines) };
+}
+
+/**
+ * The posts and beams of a plan as triangles. foot[k], top[k]: where post k stands and how high it reaches (the caller knows
+ * the ground and the roof); rgb: their colour; rep: metres per repeat of the wall texture.
+ * → { pos, nrm (Int8), rgb (Uint8), fuv (u, v, −1 = plain wall: js/meshers.js) }, three corners per triangle.
+ */
+export function roofFrame(P, foot, top, rgb, rep) {
+  const np = P.posts.length / 2, nb = P.beams.length / 6, nv = np * 24 + nb * 18, h = P.half, ux = P.ux, uz = P.uz, vx = -uz, vz = ux;
+  const pos = new Float32Array(nv * 3), nrm = new Int8Array(nv * 3), col = new Uint8Array(nv * 3), fuv = new Float32Array(nv * 3);
+  let v = 0;
+  const put = (x, y, z, nx, ny, nz, s) => { const o = v++ * 3; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; nrm[o] = nx; nrm[o + 1] = ny; nrm[o + 2] = nz; col[o] = rgb[0]; col[o + 1] = rgb[1]; col[o + 2] = rgb[2]; fuv[o] = s / rep; fuv[o + 1] = y / rep; fuv[o + 2] = -1; };
+  // an upright face from a to b between y0 and y1, seen from the side (nx, nz)
+  const side = (ax, az, bx, bz, y0, y1, nx, nz) => {
+    const l = Math.hypot(bx - ax, bz - az), NX = Math.round(nx * 127), NZ = Math.round(nz * 127);
+    put(bx, y0, bz, NX, 0, NZ, l); put(ax, y0, az, NX, 0, NZ, 0); put(ax, y1, az, NX, 0, NZ, 0);
+    put(bx, y0, bz, NX, 0, NZ, l); put(ax, y1, az, NX, 0, NZ, 0); put(bx, y1, bz, NX, 0, NZ, l);
+  };
+  for (let k = 0; k < np; k++) {
+    const x = P.posts[k * 2], z = P.posts[k * 2 + 1], y0 = foot[k], y1 = Math.max(y0, top[k]);
+    const ax = x - ux * h - vx * h, az = z - uz * h - vz * h, bx = x + ux * h - vx * h, bz = z + uz * h - vz * h, cx = x + ux * h + vx * h, cz = z + uz * h + vz * h, ex = x - ux * h + vx * h, ez = z - uz * h + vz * h;
+    side(ax, az, bx, bz, y0, y1, -vx, -vz); side(bx, bz, cx, cz, y0, y1, ux, uz); side(cx, cz, ex, ez, y0, y1, vx, vz); side(ex, ez, ax, az, y0, y1, -ux, -uz);
+  }
+  for (let k = 0; k < nb; k++) {
+    const o = k * 6, ax = P.beams[o], az = P.beams[o + 1], bx = P.beams[o + 2], bz = P.beams[o + 3];
+    let y1 = Infinity;
+    for (let j = P.beams[o + 4], e = j + P.beams[o + 5]; j < e; j++) if (top[j] < y1) y1 = top[j];
+    const y0 = y1 - BEAM_D, wx = ux * BEAM_W / 2, wz = uz * BEAM_W / 2;
+    side(bx - wx, bz - wz, ax - wx, az - wz, y0, y1, -ux, -uz); side(ax + wx, az + wz, bx + wx, bz + wz, y0, y1, ux, uz);
+    put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(bx + wx, y0, bz + wz, 0, -127, 0, BEAM_W); put(bx - wx, y0, bz - wz, 0, -127, 0, 0);
+    put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(ax + wx, y0, az + wz, 0, -127, 0, BEAM_W); put(bx + wx, y0, bz + wz, 0, -127, 0, BEAM_W);
+  }
+  return { pos, nrm, rgb: col, fuv };
+}
