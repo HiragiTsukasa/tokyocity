@@ -63,5 +63,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 15. (fix-tracks, 2026-12-25) **Railways until item 5**: tracks on banks without a bridge in the map are lifted over a street by the rule of 3.5 m and may be up to 3.3 m too high there (`fix-tracks.md`, 05:34); short humps
    of up to 18 % at 秋葉原 (636…658, −2567…−2450); railway bridges have no piers; real underpasses that the map has as tunnels (浜松町, 大崎, 蒲田 環八通り and 多摩堤通り, 両国, 吉祥寺, 北野街道) are not dug out;
    the ground has spikes at the abutments of 駒込 (−1054.7,−6572.8) and 池袋 (−4455.9,−5915.7). Of 2,687 walks across a railway 12 on footways and service roads still end at a fence; 22 footways have less than 2.6 m below a track.
+   A passage that runs lengthwise below a railway without a bridge in the map lies on the level of the track until that is about 0.8 m higher, then on its own: at 有楽町高架下センター商店街
+   (−220.7, 573.9) that leaves a step of 0.6 m where the track begins to rise for the next street (new with the rule of 3.5 m; one gets round it within 3 m, the street bot counts it in its second mode only).
    The pedestrians of js/traffic.js walk through the piers of the expressways (js/world.js `cell.columns` has them).
 

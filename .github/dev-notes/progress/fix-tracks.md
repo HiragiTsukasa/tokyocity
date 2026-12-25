@@ -66,6 +66,8 @@ Files: js/beds.js, js/tracks.js, js/meshers.js (tracks, decks, piers, portals), 
 - 08:25 README.md (of fix-loading): five lines about railways, clearance and piers brought in line with the above.
 - Pictures (scratchpad `fxt/shots`): `sheet_n5.png` before / after for 新見附橋, 日本橋, 吾妻橋, 王子; `sheet_n5b.png` 上野, お台場, 玉川通り; `sheet_n6.png` 大ガード, 飯田橋, 職安通り, 新橋; `zoom_n8.png` the closed walls.
 
+- 08:30 Closed. What is left: open-issues.md 13 to 15.
+
 ## Scratch tools (scratchpad `fxt/tools`, `ROOT=<checkout>`)
 `rig.mjs` builds the world of a map tile in Node with the real code. `cross.mjs` + `crossall.sh`, `sum.py`, `rest.py`: fences and walks. `xing.mjs` + `xall.sh`, `xcmp.py`: clearance, gradients.
 `piers.mjs`: piers. `ports.mjs`: portal faces. `trams.mjs`: trams beside carriageways. `top.mjs`: holes in a bridge seen from above. `nodes.mjs`, `dgrid.mjs`, `what.mjs`, `along.mjs`, `clear.mjs`: ground
