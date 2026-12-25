@@ -145,7 +145,11 @@ export class CellBuilder {
   want(n) {
     this.need = n;
     if (n.round !== undefined) this._round = n.round;
-    if (n.textured !== undefined && n.textured !== this._textured) { this._textured = n.textured; setupSurfaces(n.textured); }
+    if (n.textured !== undefined && n.textured !== this._textured) {
+      // (js/early.js had to guess: what has been built the other way is built again)
+      if (this._textured !== undefined) { if (this._builder) this._abortBuild(); this.cells.clear(); this._unsettled.clear(); this._redo.clear(); this._check = null; }
+      this._textured = n.textured; setupSurfaces(n.textured);
+    }
     this._dirty = true;
   }
   /** Cells that have been taken away: [key, id, …]. */

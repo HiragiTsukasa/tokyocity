@@ -1,6 +1,11 @@
 // Persistent progress (localStorage): visited station / landmark ids, last position, quality, real-building switch.
 import { CONFIG, QUALITY } from './config.js?v=5';
 
+/** What is stored, as it is: an object, or null (nothing, unreadable, or no storage to be had). */
+export function readSave() {
+  try { const d = JSON.parse(localStorage.getItem(CONFIG.SAVE_KEY)); return d && typeof d === 'object' ? d : null; } catch (e) { return null; }
+}
+
 export class Save {
   constructor(G) {
     this.G = G;
@@ -22,22 +27,17 @@ export class Save {
   }
 
   _load() {
-    if (this.disabled) return;
-    try {
-      const raw = localStorage.getItem(CONFIG.SAVE_KEY);
-      if (!raw) return;
-      const d = JSON.parse(raw);
-      if (!d || typeof d !== 'object') return;
-      if (Array.isArray(d.stations)) for (const id of d.stations) if (typeof id === 'string') this.stations.add(id);
-      if (Array.isArray(d.landmarks)) for (const id of d.landmarks) if (typeof id === 'string') this.landmarks.add(id);
-      if (d.pos && isFinite(d.pos.lon) && isFinite(d.pos.lat)) {
-        this.pos = { lon: +d.pos.lon, lat: +d.pos.lat, heading: isFinite(d.pos.heading) ? +d.pos.heading : 0, label: typeof d.pos.label === 'string' ? d.pos.label : '', low: !!d.pos.low };
-        this.existed = true;
-      }
-      if (typeof d.quality === 'string' && QUALITY[d.quality]) this.quality = d.quality;
-      if (d.plateau === false) this.plateau = false;
-      if (typeof d.plateauLite === 'boolean') this.plateauLite = d.plateauLite;
-    } catch (e) { /* corrupt or unavailable storage: start fresh */ }
+    const d = this.disabled ? null : readSave();
+    if (!d) return;
+    if (Array.isArray(d.stations)) for (const id of d.stations) if (typeof id === 'string') this.stations.add(id);
+    if (Array.isArray(d.landmarks)) for (const id of d.landmarks) if (typeof id === 'string') this.landmarks.add(id);
+    if (d.pos && isFinite(d.pos.lon) && isFinite(d.pos.lat)) {
+      this.pos = { lon: +d.pos.lon, lat: +d.pos.lat, heading: isFinite(d.pos.heading) ? +d.pos.heading : 0, label: typeof d.pos.label === 'string' ? d.pos.label : '', low: !!d.pos.low };
+      this.existed = true;
+    }
+    if (typeof d.quality === 'string' && QUALITY[d.quality]) this.quality = d.quality;
+    if (d.plateau === false) this.plateau = false;
+    if (typeof d.plateauLite === 'boolean') this.plateauLite = d.plateauLite;
   }
 
   hasStation(id) { return this.stations.has(id); }

@@ -34,6 +34,7 @@
 import { CONFIG } from './config.js?v=5';
 import { K, KEYM, BUCKET, cellCoord, cellRect, rectDist, pointInRing, clipRing } from './grid.js?v=5';
 import { CellLink } from './celllink.js?v=5';
+import * as codec from './cellpack.js?v=5';
 import { initMeshers, mountCell, disposeCellMeshes, updateMaterials } from './meshers.js?v=5';
 import { drapePolygon } from './drape.js?v=5';
 import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=5';
@@ -50,7 +51,8 @@ const EDGE = 0.3;           // nobody comes nearer than this to the edge of a ba
 const now = () => performance.now();
 
 export class World {
-  constructor(G) {
+  /** link: the line to the builder of the cells, if it is at work already (js/early.js). */
+  constructor(G, link) {
     this.G = G;
     this.cells = new Map();            // the cells that stand
     this.status = { loading: 0, failed: false, error: null };
@@ -83,7 +85,7 @@ export class World {
     this._do = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };   // scratch of deckAt
     this.terrainStats = { fallbackBuilds: 0, rebuilds: 0, latticeMs: 0, lattices: 0 };
     // the builder (js/cellbuilder.js) and what it has said last about how things stand (_updateStatus there)
-    this.link = new CellLink((m) => this._onBuilder(m), () => this._standing());
+    this.link = link || new CellLink(); this._linked = false;
     this._state = { loading: 0, pending: 0, failed: false, error: null, bad: [], round: 0, seen: 0, net: 0, dem: 0, busy: false, tiles: 0, stats: null };
     this._asked = 0; this._need = null;    // number and content of the last message about where cells are needed
     this._round = 0;                   // how often retry() was called
@@ -93,12 +95,15 @@ export class World {
   }
 
   // ------------------------------------------------------------------ public API
-  /** Starts the workers. init() does it if nobody has before: the earlier they run, the earlier the first cells stand. */
-  start() { this.link.start(); }
-  async init() {
+  /** Starts the workers, and the painting of the textures. init() does it if nobody has before: the earlier, the earlier the first cells stand. */
+  start() {
+    if (this._linked) return;
+    this._linked = true;
     this._look = initMeshers(this.G.renderer);
-    this.start();
+    this.link.attach((m) => this._onBuilder(m), () => this._standing(), codec);
+    this.link.start();
   }
+  async init() { this.start(); }
   onCellBuilt(fn) { this._builtCbs.push(fn); this.cells.forEach((c) => { try { fn(c); } catch (e) { console.error(e); } }); }
   onCellDisposed(fn) { this._disposedCbs.push(fn); }
 
@@ -154,6 +159,8 @@ export class World {
     });
   }
 
+  /** Is somebody waiting for cells to arrive at a place (see whenReadyAt)? */
+  get awaited() { return this._waiters.length > 0; }
   /** Nobody waits for the arrival at (x, z) any more (see whenReadyAt). */
   forget(x, z) {
     for (let i = this._waiters.length - 1; i >= 0; i--) { const w = this._waiters[i]; if (w.x === x && w.z === z) { this._waiters.splice(i, 1); w.reject(new Error('called off')); } }

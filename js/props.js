@@ -18,7 +18,7 @@ import { CONFIG } from './config.js?v=5';
 import { footLine } from './drape.js?v=5';
 import { deckAt } from './levels.js?v=5';
 import { FONT, SLOT_W, SLOT_H, fitText, setName, setDown, paintBoards } from './signs.js?v=5';
-import { ask } from './painter.js?v=5';
+import { ask } from './helper.js?v=5';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -66,7 +66,7 @@ const FOOT = 0.4;                     // posts go this deep into the ground
 const KERB_REACH = 16;                // a pavement of the next cell counts this far beyond its border (js/world.js: kerbAt)
 const EPS_Y = 0.004;                  // a prop is moved when the ground at its foot has changed by more than this (m)
 const PAINT_Y = 0.075;                // crosswalks and stop lines above the ground
-const WAIT = 1;                       // the generator yields this while it waits for js/painter.js
+const WAIT = 1;                       // the generator yields this while it waits for js/helper.js
 const NEAR = 130;                     // m around the place of an arrival within which the props stand before anything is shown (see work)
 const ITEM = 11;                      // numbers per prop in rec.items: kind, x, z, height of its foot, the same again when that is on
                                       // a bridge (else NaN), and its vertices [from, to) in the solid, the lamp and the board mesh
@@ -1531,7 +1531,7 @@ export class Props {
     }
     cand.sort((a, b) => a.key - b.key);
     if (cand.length > maxSigns) cand.length = maxSigns;
-    // how the names are set on boards, and further down the picture of all boards: worked out by js/painter.js if it can, else here
+    // how the names are set on boards, and further down the picture of all boards: worked out by js/helper.js if it can, else here
     if (cand.length) {
       const s = ask({ names: cand.map((c) => [c.name, c.big]) });
       while (s && !s.done && !job.now) yield WAIT;

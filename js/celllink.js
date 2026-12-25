@@ -9,16 +9,16 @@
 // The end of a worker. One that could not be loaded, or that breaks, says so. One that was shut down says nothing: it is asked for a
 // sign of life after some seconds of silence. If none comes, all three are started again with the cells that stand (World._standing);
 // after a second time the builder moves to this thread.
-import { pack, packCell, unpack } from './cellpack.js?v=5';
-
+//
+// It is at work before there is a world (js/early.js), and must be here quickly: this file imports nothing.
 const ASK = 5000, DEAD = 15000;      // ms without a word until the cell worker is asked for a sign of life, and until it counts as dead
 const LOAD = 90000;                  // … while it has not said hello yet (it is being downloaded)
 const now = () => performance.now();
 
 export class CellLink {
-  /** say(message): what the builder has to tell (World._onBuilder); standing(): the cells that stand, { list, last (the highest id so far) } */
-  constructor(say, standing) {
-    this.say = say; this.standing = standing;
+  constructor() {
+    this._early = [];                        // what the builder has said before anybody listened (attach)
+    this.say = (m) => this._early.push(m); this.standing = null; this.codec = null;
     this.mode = 'off';                       // 'worker', 'here' (the builder runs on this thread), 'lost' (it could not even be loaded)
     this.worker = this.tiles = this.dem = null;
     this.builder = null;                     // … on this thread
@@ -26,6 +26,14 @@ export class CellLink {
     this._queue = [];                        // for a builder that is still being loaded
     this._up = false; this._still = 0; this._asked = false; this._at = 0;
     this._online = () => this.post({ type: 'online' });
+  }
+  /**
+   * say(message): takes what the builder has to tell (World._onBuilder); standing(): the cells that stand, { list, last (the highest
+   * id so far) }; codec: js/cellpack.js.
+   */
+  attach(say, standing, codec) {
+    this.say = say; this.standing = standing; this.codec = codec; this._at = now();
+    for (const m of this._early.splice(0)) if (m.type === 'cell') this._hear(m); else say(m);
   }
   start() {
     if (this.mode !== 'off') return;
@@ -87,8 +95,9 @@ export class CellLink {
     return c.port1;
   }
   _adopt() {
-    const s = this.standing(), p = pack(s.list);
     this.say({ type: 'anew' });
+    if (!this.standing) return;              // (nobody has been here yet)
+    const s = this.standing(), p = this.codec.pack(s.list);
     const m = { type: 'adopt', data: p.data, lats: p.lats, last: s.last };
     if (this.mode === 'worker') this.worker.postMessage(m, p.transfer); else this.post(m);
   }
@@ -96,7 +105,7 @@ export class CellLink {
     this._still = 0; this._asked = false;
     if (m.type === 'hello') this._up = true;
     else if (m.type === 'broken') this._gone(m.error);
-    else if (m.type === 'cell') this.say({ type: 'cell', cell: unpack(m), step: m.step });
+    else if (m.type === 'cell' && this.codec) this.say({ type: 'cell', cell: this.codec.unpack(m), step: m.step });
     else if (m.type !== 'pong') this.say(m);
   }
   // the cell worker is no more
@@ -119,7 +128,7 @@ export class CellLink {
     if (again) this._adopt();
     import('./cellbuilder.js?v=5').then((M) => {
       if (this.mode !== 'here' || this.builder) return;
-      const send = (m) => { if (m.type !== 'cell') { this.say(m); return; } const p = packCell(m.cell); this.say({ type: 'cell', cell: unpack(p), step: m.step }); };
+      const send = (m) => { if (m.type !== 'cell') { this.say(m); return; } const C = this.codec, p = C.packCell(m.cell); this.say({ type: 'cell', cell: C.unpack(p), step: m.step }); };
       const B = this.builder = M.startBuilder({ send, wake: null, tiles: this._line(this.tiles), dem: this._line(this.dem) });
       for (const m of this._queue.splice(0)) B.hear(m);
     }).catch((e) => {

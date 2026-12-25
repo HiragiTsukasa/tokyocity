@@ -6,10 +6,10 @@
 //   cut       both of them in a cell whose ground is open somewhere (mask)    elevated  banks, bridges, viaducts, slopes: rigid things
 //   water     the surface of open water                                       building  walls and roofs of the generated buildings
 // The textures of the first four (js/textures.js: ground set) and of the buildings (facade set) are painted while the title is shown
-// (js/painter.js). Until they are there every layer is drawn in its average colour.
+// (js/helper.js). Until they are there every layer is drawn in its average colour.
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=5';
-import { asked } from './painter.js?v=5';
+import { asked } from './helper.js?v=5';
 import { GROUND, GROUND_PERIOD, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, GROUND_AVG, BAND_AVG, CUT_SIZE, CUT_RANGE,
   TEXTURED, ALIGNED, MT_BASE, C, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, STYLE_TINTS, setupSurfaces } from './surfaces.js?v=5';
 
@@ -257,7 +257,7 @@ function hang(t, set, renderer) {
   t.needsUpdate = true;
   try { renderer.initTexture(t); } catch (e) { /* (then with the first picture) */ }
 }
-// Paints the sets and hands them over one by one: on('ground' | 'ripples' | 'facade', set); in the worker of js/painter.js where there
+// Paints the sets and hands them over one by one: on('ground' | 'ripples' | 'facade', set); in the worker of js/helper.js where there
 // is one, else in small steps on this thread. Resolves when all are there.
 async function paint(names, on) {
   const rest = () => new Promise((r) => setTimeout(r, 0)), left = [];
