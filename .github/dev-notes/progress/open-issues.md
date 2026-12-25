@@ -29,11 +29,13 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    ground; it would have to send those walls as a second list with the height of their foot, joined per height (not with what is below, or a passage through a
    building would be closed), and js/plateau.js takes those whose foot is not higher than 1 m above the ground there.
 10. (fix-ground, 2026-12-25) **Streets that are still tilted or stepped** after js/streets.js (`fix-ground.md`): 0.9 km of 400 km of main streets lean by more than 10 %, 0.17 km by
-   more than 30 %. All for one of four reasons, and all need the real shapes of item 5, not another rule for the ground:
+   more than 30 %. The reasons (e: beside the street, not in it), all of which need the real shapes of item 5, not another rule for the ground:
    a) two carriageways of different height whose drawn widths (estimates) overlap, so that there is no place for a bank between them: 多摩センター 35.63891,139.43815 (168 m, up to 26 %)
    and 35.63765,139.43844 (56 m, 48 %), 青山通り at 赤坂見附 35.67833,139.73707 (100 m, 42 %), the ramp to the bridge at 上野 35.72265,139.77913 (76 m, 43 %), 目黒 35.63264,139.70827 (40 m, 40 %);
-   b) elevation data older than the street: 目白通り near 飯田橋 35.70799,139.74215 (140 m, up to 51 %; new carriageways where the data has the old slope);
+   b) elevation data that does not know the street as the map has it (probably older): 目白通り near 飯田橋 35.70799,139.74215 (140 m, up to 51 %; new carriageways where the data has the old slope);
    c) an expressway deck that runs along the street, not across it, and that the data holds as ground: 目黒 35.63862,139.71687 (6 m too high). `_under` only finds decks that cross;
    d) ways narrower than 2.5 m have no level of their own: 奥多摩駅, 17 % of the stations lean by more than 8 %.
+   e) a scarp at the back of a pavement or behind a building's front: the elevation tiles of zoom 15 (3.9 m) smear it, so a grass bank 2 to 3 m high stands before the ground floor of
+   UENO3153 (上野 中央通り, (645, −3375)), where the 1 m data goes from 5.8 to 18 m in one step at the front. Needs the retaining walls of item 5 (or the 1 m data at such places).
    Also until item 5: ramps to an underpass that run within 6 m beside a street are filled up to it (中目黒の山手通り, 昭和通り, 多摩モノレール通り); other ramps end at the closed mouth of the
    tunnel; the foot of a bank beside a street is a grass slope of 3 m, not a retaining wall.
