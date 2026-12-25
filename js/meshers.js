@@ -494,7 +494,7 @@ function patchBuilding(mat, tex) {
     sh.uniforms.twFx = { value: STYLE_FX.map((f) => new THREE.Vector4(f[0], f[1], f[2], f[3])) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 fuv;\nvarying vec3 vFuv;\nvarying float vTwy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = fuv.z > -0.5 ? fuv.y * 3.2 : 0.0;');   // height above the building's own floor (m)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = fuv.z > -0.5 ? fuv.y * 3.2 : 0.0;\nif (normal.y < -0.9) vColor *= 2.6;');   // height above the building's own floor (m); undersides get the light that the sunlit ground throws up, or a roof one walks under is a black plate
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform highp sampler2DArray twFacade;
@@ -1051,8 +1051,32 @@ function pickStyle(b, hv, urban, lu) {
   _ps.style = style; _ps.tint = tint;
   return _ps;
 }
+// The roof of a platform that the map has as a footprint only (js/tileworker.js, "shelters"): a thin plate on steel posts, one row
+// down the middle, two on a wide one, about 5 m apart (the posts are an estimate: the map has only the outline).
+function buildShelter(g, b, ox, oz, tb) {
+  const ring = b.ring, n = ring.length >> 1, y0 = b.minH, y1 = b.h, P = PLAIN_PERIOD, c = [214, 216, 214], post = [205, 208, 206];
+  let ux = 1, uz = 0, best = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2], az = ring[j * 2 + 1], dx = ring[i * 2] - ax, dz = ring[i * 2 + 1] - az, l = Math.hypot(dx, dz);
+    if (l < 0.05) continue;
+    if (l > best) { best = l; ux = dx / l; uz = dz / l; }
+    const nx = dz / l, nz = -dx / l, V = (e, y) => g.vf(ax + dx * e - ox, y, az + dz * e - oz, nx, 0, nz, c[0], c[1], c[2], e * l / P, y / P, -1);
+    const b0 = V(0, y0), b1 = V(1, y0), t1 = V(1, y1), t0 = V(0, y1);
+    g.tri(b1, b0, t0); g.tri(b1, t0, t1);
+  }
+  roofPoly(g, ring, b.holes, ox, oz, y1, ROOF_FLAT[0], false, -2);
+  roofPoly(g, ring, b.holes, ox, oz, y0, ROOF_BOTTOM, true, -1);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
+  for (let i = 0; i <= k; i++) for (const v of row) {
+    const u = u0 + end + (L - 2 * end) * i / k, x = b.cx + u * ux - v * uz, z = b.cz + u * uz + v * ux;
+    if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1 && pointInRingAbs(ring, x, z)) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
+  }
+}
 // sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
 function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
+  if (b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) { buildShelter(g, b, ox, oz, tb); return; }
   const ring = b.ring, n = ring.length >> 1, hv = hash2(b.cx, b.cz);
   const ps = pickStyle(b, hv, urban, cell.landuse.length ? landuseAt(cell, b.cx, b.cz) : 0), style = ps.style, tint = ps.tint;
   const shade = b.colour >= 0 ? 0.95 + ((hv >>> 20) & 255) / 255 * 0.05 : 0.9 + ((hv >>> 20) & 255) / 255 * 0.14;

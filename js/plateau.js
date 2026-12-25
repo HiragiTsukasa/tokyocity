@@ -136,15 +136,16 @@ function photoMaterial(map) {
   const mat = new THREE.MeshLambertMaterial({ map }), fade = mat.userData.fade = { value: 1 }, lift = mat.userData.lift = { value: 0 };
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.twFade = fade; sh.uniforms.twLiftOn = lift;
+    // (an underside has no photo of its own, what the survey put there is a smear of black: the plain grey of a soffit)
     // twLift: per-vertex brightening of photos taken in deep shadow (byte, 32 = ×1); only read where the geometry has it
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float twLift;\nuniform float twLiftOn;\nvarying float vTwLift;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTwLift = mix(1.0, twLift * 7.96875, twLiftOn);');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTwLift = normal.y < -0.9 ? -1.0 : mix(1.0, twLift * 7.96875, twLiftOn);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float twFade;\nvarying float vTwLift;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         if (twFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > twFade) discard;`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vTwLift;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nif (vTwLift < 0.0) diffuseColor.rgb = vec3(0.22, 0.215, 0.205); else diffuseColor.rgb *= vTwLift;')
       .replace('#include <opaque_fragment>', `outgoingLight = mix(outgoingLight, diffuseColor.rgb * ${PHOTO_FLAT.toFixed(3)}, ${PHOTO_MIX.toFixed(3)});
         #include <opaque_fragment>`);
   };
@@ -1896,6 +1897,25 @@ export class Plateau {
     // is raised to CANOPY_CLEAR over the highest rail under the model (floor), its roofs CANOPY_SLAB more.
     const ry = C.bed && C.bed.length ? this._railY(t, C.bed) : NaN, floor = C.floor = ry === ry ? ry + CANOPY_CLEAR : -Infinity, roofAt = (e) => e < floor ? floor + CANOPY_SLAB : e;
     C.lifts = []; C.plain = [];
+    // the roof at a corner of a wall or of the underside: the roof corner there, or (walls lean, floors are a few cm smaller than the roof) the
+    // nearest one within 0.6 m, or the lowest roof over that place, or the nearest corner of all
+    const U = [];   // the roofs from above, [ax, ay, az, bx, by, bz, cx, cy, cz]×n
+    const roof = (P, v) => {
+      const q = key(P, v), x = P[v * 3], z = P[v * 3 + 2];
+      let e = E.get(q);
+      if (e !== undefined) return e;
+      let d = Infinity, y = Infinity;
+      for (let j = 0; j < U.length; j += 3) { const f = (U[j] - x) * (U[j] - x) + (U[j + 2] - z) * (U[j + 2] - z); if (f < d - 1e-4 || (f < d + 1e-4 && U[j + 1] < e)) { d = Math.min(d, f); e = U[j + 1]; } }
+      if (d > 0.36) for (let j = 0; j < U.length; j += 9) {
+        const n = (U[j + 5] - U[j + 2]) * (U[j + 6] - U[j]) - (U[j + 3] - U[j]) * (U[j + 8] - U[j + 2]), a = ((U[j + 5] - z) * (U[j + 6] - x) - (U[j + 3] - x) * (U[j + 8] - z)) / n, b = ((U[j + 8] - z) * (U[j] - x) - (U[j + 6] - x) * (U[j + 2] - z)) / n;
+        if (a > -0.001 && b > -0.001 && a + b < 1.001) y = Math.min(y, a * U[j + 1] + b * U[j + 4] + (1 - a - b) * U[j + 7]);
+      }
+      if (y < Infinity) e = y;
+      const w = T.get(q);
+      e = w === undefined || w < e ? e : w;   // (a wall that ends higher than the roof beside it: its own top)
+      E.set(q, e === undefined ? P[v * 3 + 1] : e);
+      return E.get(q);
+    };
     // pass −1: the heights of roofs (E, lowest) and walls (T, highest) at every corner; 0: the roofs under the floor (only over tracks); 1: all that is no roof
     for (let pass = -1; pass < 2; pass++) for (let k = 0; k < t.meshes.length && (pass || floor > -Infinity); k++) {
       const X = this._tris(t, k), g = t.meshes[k].geometry, pos = g.attributes.position, P = pos.array, fu = g.attributes.fuv, ids = [], st = [];
@@ -1903,12 +1923,12 @@ export class Plateau {
         const f = X.list[u] * 3, a = X.I ? X.I[f] : f, b = X.I ? X.I[f + 1] : f + 1, c = X.I ? X.I[f + 2] : f + 2, abc = [a, b, c];
         const ex = P[b * 3] - P[a * 3], ey = P[b * 3 + 1] - P[a * 3 + 1], ez = P[b * 3 + 2] - P[a * 3 + 2], fx = P[c * 3] - P[a * 3], fy = P[c * 3 + 1] - P[a * 3 + 1], fz = P[c * 3 + 2] - P[a * 3 + 2];
         const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx, up = ny > 0.35 * Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (pass < 0) { for (const v of abc) { const q = key(P, v), M = up ? E : T, e = M.get(q), y = P[v * 3 + 1]; if (e === undefined || (up ? y < e : y > e)) M.set(q, y); } continue; }
+        if (pass < 0) { for (const v of abc) { const q = key(P, v), M = up ? E : T, e = M.get(q), y = P[v * 3 + 1]; if (e === undefined || (up ? y < e : y > e)) M.set(q, y); if (up) U.push(P[v * 3], y, P[v * 3 + 2]); } continue; }
         if (!pass) { if (up) for (const v of abc) if (P[v * 3 + 1] < floor) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = floor + CANOPY_SLAB; } continue; }
         if (up) continue;
         let any = false;
         for (const v of abc) {
-          const q = key(P, v), e = roofAt(E.has(q) ? E.get(q) : T.get(q)), yt = Math.max(Math.min(e, Math.max(least, e - slab)), Math.min(floor, e));
+          const e = roofAt(roof(P, v)), yt = Math.max(Math.min(e, Math.max(least, e - slab)), Math.min(floor, e));
           if (P[v * 3 + 1] < yt - 0.001) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = yt; any = true; }
         }
         if (any && fu && fu.array[a * 3 + 2] !== -1) { st.push(a, b, c, fu.array[a * 3 + 2]); fu.array[a * 3 + 2] = fu.array[b * 3 + 2] = fu.array[c * 3 + 2] = -1; }

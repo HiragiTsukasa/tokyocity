@@ -1265,6 +1265,30 @@ function processTile(buf, tx, ty) {
     }
   })();
 
+  // ---- shelters. A footprint without a mapped height whose centre lies on a platform, no wider than one, is the roof of
+  //      that platform (a tram stop, a station the real models do not have), not a house: a thin roof on posts, 2.9 to
+  //      3.2 m over the ground (js/meshers.js draws the posts). It is no frontage.
+  (function () {
+    var L = roads.filter(function (r) { return r.sub === 'platform' && !r.tunnel; }), a, i, k, any = false;
+    if (!platforms.length && !L.length) return;
+    function onPlatform(x, z) {
+      for (i = 0; i < platforms.length; i++) if (pointInRing(platforms[i], platforms[i].length >> 1, x, z)) return true;
+      for (i = 0; i < L.length; i++) for (k = 0; k + 1 < L[i].n; k++) if (segDist(x, z, L[i].pts[k * 2], L[i].pts[k * 2 + 1], L[i].pts[k * 2 + 2], L[i].pts[k * 2 + 3]) < Math.max(1.5, L[i].hw) * WS) return true;
+      return false;
+    }
+    for (a = 0; a < blds.length; a++) {
+      var B = blds[a];
+      if (B.est !== 1 || B.minH > 0 || meanWidth(B.src) > 12 * WS || !onPlatform(B.cx, B.cz)) continue;
+      B.minH = 2.9; B.h = 3.2; B.guess = false;
+      if (B.src.f >= 0 && fronts[B.src.f]) { fronts[B.src.f] = null; any = true; }
+    }
+    if (!any) return;
+    var nf = [], na = [], to = [];
+    for (a = 0; a < fronts.length; a++) if (fronts[a]) { to[a] = nf.length; nf.push(fronts[a]); na.push(frontArea[a]); }
+    for (a = strips.length - 1; a >= 0; a--) if (to[strips[a].f] === undefined) strips.splice(a, 1); else strips[a].f = to[strips[a].f];
+    fronts = nf; frontArea = na;
+  })();
+
   // ---- structures over a street. A footprint no wider than a wall (a strip of 1.5 m at most) that lies right across
   //      the centre line of a street is a signal gantry, a gate arch or a deck mapped without its height (the ring
   //      over the crossing in 西新宿六丁目, the arch of 歌舞伎町一番街): the street runs below it. It is not a frontage
