@@ -54,6 +54,8 @@ const RING = 4 * FINE;        // the raster goes on this many units (half pixels
 // data decides, i.e. the level that lies nearer to it (CO), then the distance.
 const END = 0, ROAD = 1, LOW = 4, OPEN = 7;    // the end of a way at a bridge; the carriageway of a street (+1 its pavement, +2 the rim); the same of a ramp or a cutting; none of them
 
+const CLOSE_UP = 2;           // (ND: 1 = this point is needed, 2 = the small block that begins here is looked at closely)
+
 // scratch for one cell (cells are built one after the other): a raster of half pixels
 let A = 0, WI = null, SG = null, SS = null, DF = null, RK = null, CO = null, RW = null, GV = null, ND = null;
 function scratch(n) {
@@ -312,14 +314,20 @@ export class Streets {
     return GV[k] = v;
   }
 
-  // Would a block of z units at the point k tilt a street, or the ground beside it miss what it should be? (every step-th point is looked at)
-  _parts(k, z, step) {
+  // Would a block of z units at the point k tilt a street, or the ground beside it miss what it should be? All points of the
+  // raster are looked at in the small blocks that ask for it (ND), of the others the corners.
+  _parts(k, z) {
     const n = A, h00 = this._ground(k), h10 = this._ground(k + z), h01 = this._ground(k + z * n), h11 = this._ground(k + z * n + z), t = diagonal(h00, h10, h01, h11);
-    for (let j = 0; j <= z; j += step) for (let i = 0; i <= z; i += step) {
+    const off = (i, j) => {
       const q = k + j * n + i;
-      if (WI[q] < 0 || DF[q] > BESIDE) continue;
+      if (WI[q] < 0 || DF[q] > BESIDE) return false;
       const u = i / z, v = j / z, h = t ? (u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)) : u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01);
-      if (Math.abs(h - this._ground(q)) > (DF[q] <= 0 ? TILT : MISS)) return true;
+      return Math.abs(h - this._ground(q)) > (DF[q] <= 0 ? TILT : MISS);
+    };
+    if (z < FINE) { for (let j = 0; j <= z; j++) for (let i = 0; i <= z; i++) if (off(i, j)) return true; return false; }
+    for (let b = 0; b < z; b += FINE) for (let a = 0; a < z; a += FINE) {
+      const step = ND[k + b * n + a] & CLOSE_UP ? 1 : FINE;
+      for (let j = 0; j <= FINE; j += step) for (let i = 0; i <= FINE; i += step) if (off(a + i, b + j)) return true;
     }
     return false;
   }
@@ -353,7 +361,8 @@ export class Streets {
         if (y < lo) lo = y; if (y > hi) hi = y;
       }
       if (!near || (apart < TILT && hi - lo < 1)) return false;
-      for (let j = 0; j <= FINE; j++) ND.fill(1, k + j * n, k + j * n + FINE + 1);
+      for (let j = 0; j <= FINE; j++) for (let i = 0; i <= FINE; i++) ND[k + j * n + i] |= 1;
+      ND[k] |= CLOSE_UP;
       return true;
     };
     const coarse = (a, b, z, e) => {
@@ -362,7 +371,7 @@ export class Streets {
       if (z <= RING) {
         for (let j = 0; j < z; j += FINE) for (let i = 0; i < z; i += FINE) if (look(k + j * n + i)) close = true;
         if (close) { blocks.push(a, b, z, e); return; }
-        if (z > FINE && this._parts(k, z, FINE)) { any = true; four(a, b, z, e, coarse); return; }
+        if (z > FINE && this._parts(k, z)) { any = true; four(a, b, z, e, coarse); return; }
       }
       put(a, b, z, e);
     };
@@ -377,7 +386,7 @@ export class Streets {
     }
     if (blocks.length) {
       yield* this._trace(1, true);
-      const fine = (a, b, z, e) => { if (z > 1 && this._parts(at(a, b), z, 1)) { any = true; four(a, b, z, e, fine); } else put(a, b, z, e); };
+      const fine = (a, b, z, e) => { if (z > 1 && this._parts(at(a, b), z)) { any = true; four(a, b, z, e, fine); } else put(a, b, z, e); };
       for (let i = 0; i < blocks.length; i += 4) { if ((i & 31) === 28 && due()) yield; fine(blocks[i], blocks[i + 1], blocks[i + 2], blocks[i + 3]); }
     }
     return any ? { own, eb } : null;
