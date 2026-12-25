@@ -1,0 +1,5 @@
+const T = require('/tmp/claude-0/s/543019230490/scratchpad/ts/tools/tw.js'), S = '/tmp/claude-0/s/543019230490/scratchpad/';
+let hit = 0; const B = T.load({ root: S + 'wt/fix-models', patch: (s) => { const r = s.replace('(function guessHeights() {', 'var __s0 = performance.now(); (function guessHeights() {').replace('b.h = Math.max(3, h * HF);\n    }\n  })();', (m) => { hit++; return m + ' self.__gh = performance.now() - __s0;'; }); return r; } });
+const xy = (la, lo) => { const n = 16384, r = la * Math.PI / 180; return [Math.floor((lo + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)]; };
+const med = (v) => v.sort((a, b) => a - b)[v.length >> 1];
+for (const [n, la, lo] of [['shinjuku', 35.690, 139.7005], ['asakusa', 35.7147, 139.7967], ['jiyugaoka', 35.607, 139.669], ['palace', 35.6815, 139.752], ['takao', 35.6325, 139.27]]) { const [x, y] = xy(la, lo), g = [], t = []; for (let k = 0; k < 5; k++) { const t0 = performance.now(); B.tile(x, y); t.push(performance.now() - t0); g.push(B.self.__gh); } console.log(n, 'guessHeights', med(g).toFixed(1), 'ms of', med(t).toFixed(0), 'ms', hit); }

@@ -1,0 +1,21 @@
+// Waves of the pavements: along the middle of every pavement (and 2 m behind it) the swing of the drawn ground within 11 m of walking, against the swing of the elevation data on the same line, and with every small quad split along the other / the better diagonal
+import { makeWorld, geo } from '/tmp/claude-0/s/543019230490/scratchpad/tw/tools/wn.mjs';
+const K = 8, tot = { m: 0, bad: 0, bad1: 0, alt: 0, alt1: 0 };
+for (const a of process.argv.slice(2)) {
+  const [nm, ll] = a.split(':'), [lat, lon] = ll.split(',').map(Number), M = await makeWorld(), W = M.W, tl = await M.at(lat, lon, 1), cells = [];
+  for (let cy = 0; cy < K; cy++) for (let cx = 0; cx < K; cx++) { try { const c = M.cell(tl.tx * K + cx, tl.ty * K + cy); cells.push(c); W.cells.set(c.gx * 1048576 + c.gy, c); } catch (e) { } }
+  const t = M.t, memo = new Map(), cur = (q, u, v) => u >= v ? q.a + u * (q.b - q.a) + v * (q.d - q.b) : q.a + v * (q.c - q.a) + u * (q.d - q.c), alt = (q, u, v) => u + v <= 1 ? q.a + u * (q.b - q.a) + v * (q.c - q.a) : q.d + (1 - u) * (q.c - q.d) + (1 - v) * (q.b - q.d);
+  const quad = (c, i, j) => { const k = c.gx + '/' + c.gy + '/' + i + '/' + j; let q = memo.get(k); if (q) return q; const h = (c.x1 - c.x0) / 32, e = 1e-3, Y = (p, r) => W.terrainY(Math.min(c.x1 - e, Math.max(c.x0 + e, c.x0 + p * h)), Math.min(c.z1 - e, Math.max(c.z0 + e, c.z0 + r * h))); q = { a: Y(i, j), b: Y(i + 1, j), c: Y(i, j + 1), d: Y(i + 1, j + 1) }; let e0 = 0, e1 = 0; for (let u = 0.125; u < 1; u += 0.25) for (let v = 0.125; v < 1; v += 0.25) { const D = t.heightAt(c.x0 + (i + u) * h, c.z0 + (j + v) * h); e0 += (cur(q, u, v) - D) ** 2; e1 += (alt(q, u, v) - D) ** 2; } q.flip = e1 < e0 * 0.98; memo.set(k, q); return q; };
+  const better = (x, z) => { const c = W._cellAt(x, z), h = (c.x1 - c.x0) / 32, u = (x - c.x0) / h, v = (z - c.z0) / h, q = quad(c, Math.floor(u), Math.floor(v)); return q.flip ? alt(q, u - Math.floor(u), v - Math.floor(v)) : W.terrainY(x, z); };
+  let m = 0, bad = 0, bad1 = 0, ab = 0, ab1 = 0; const hits = [];
+  for (const c of cells) for (const r of c.roads) { if (r.tunnel || r.elev || r.di >= 0 || !(r.sidewalk > 0) || ['path', 'rail', 'transit', 'motorway'].includes(r.cls)) continue; const q = r.pts;
+    for (const s of [-1, 1]) { const o = r.width / 2 + r.sidewalk / 2, G = [], D = [], B = [], P = []; for (let i = 0; i + 3 < q.length; i += 2) { const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l = Math.hypot(ex, ez), n = Math.max(1, Math.round(l / 2)); for (let k = 0; k < n; k++) { const x = q[i] + ex * k / n + ez / l * s * o, z = q[i + 1] + ez * k / n - ex / l * s * o; if (!W._cellAt(x, z) || W._wetAt(x, z)) { G.push(NaN); D.push(NaN); B.push(NaN); P.push([x, z]); continue; } G.push(W.terrainY(x, z)); D.push(t.heightAt(x, z)); B.push(better(x, z)); P.push([x, z]); } }
+      // deviation from the straight line over 12 m: rise and fall inside the window that the data does not have
+      const sw = (A, i) => { let v = 0; for (let k = 1; k < 6; k++) { const e = A[i + k] - (A[i] + (A[i + 6] - A[i]) * k / 6); if (Math.abs(e) > Math.abs(v)) v = e; } return Math.abs(v); };
+      for (let i = 0; i + 6 < G.length; i++) { const g = sw(G, i), d = sw(D, i), b = sw(B, i); if (!(g >= 0)) continue; m += 2; if (g > 0.35 && d < 0.2) { bad += 2; hits.push([g, P[i + 3][0], P[i + 3][1], r.cls]); } if (g > 0.6 && d < 0.3) bad1 += 2; if (b > 0.35 && d < 0.2) ab += 2; if (b > 0.6 && d < 0.3) ab1 += 2; } } }
+  hits.sort((p, q) => q[0] - p[0]); const cl = []; for (const h of hits) { const g = cl.find((v) => Math.hypot(v.x - h[1], v.z - h[2]) < 60); if (g) g.n++; else cl.push({ x: h[1], z: h[2], hi: h[0], cls: h[3], n: 1 }); }
+  tot.m += m; tot.bad += bad; tot.bad1 += bad1; tot.alt += ab; tot.alt1 += ab1;
+  console.log(`${nm}: ${(m / 1000).toFixed(1)} km of pavement; bends > 0.35 m within 12 m that the data does not have (< 0.2): ${bad} m, > 0.6 m: ${bad1} m; with the better diagonal ${ab} m, ${ab1} m`);
+  cl.sort((p, q) => q.n - p.n); for (const g of cl.slice(0, 5)) { const p = geo.worldToLonLat(g.x, g.z); console.log(`    ${g.n * 2} m within 60 m of (${g.x.toFixed(0)}, ${g.z.toFixed(0)}) ${p.lat.toFixed(5)},${p.lon.toFixed(5)} ${g.cls}, up to ${g.hi.toFixed(2)} m`); }
+}
+console.log(JSON.stringify(tot)); process.exit(0);

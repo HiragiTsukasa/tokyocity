@@ -117,6 +117,7 @@ Points marked OPEN before the gate (progress/open-issues.md item 4, progress/ter
 | boots at six places, load numbers | closed: A3, section 3 |
 | elevation host down / slow / recovering, PLATEAU host failing, memory | closed: A6, section 3 |
 
+(Repeated by the coordinator on the final commit, 12:14 UTC: list 23 / 0, map 81 / 0, train 24 / 0, saving 24 / 0, outages 89 / 0, memory 31 / 0, ramming at 歌舞伎町 12 / 0, pictures of all 12 places.)
 Made before the last ground changes (4.3, 4.4) and not repeated after them: outages, travel by list, map and train, saving, memory, ramming, the pictures of the 12 places. Repeated after them: street bot,
 slopes, scarps and bends (findings 5 to 7), touch walk, crossings of ways, generated buildings, common borders of cells, 19 boots.
 

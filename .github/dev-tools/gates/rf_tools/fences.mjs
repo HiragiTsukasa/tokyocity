@@ -1,0 +1,2 @@
+import { makeWorld, geo } from '/tmp/claude-0/s/543019230490/scratchpad/tw/tools/wn.mjs';
+const [lat, lon, R] = process.argv.slice(2).map(Number), M = await makeWorld(), W = M.W; await M.at(lat, lon, 1); const c = geo.lonLatToWorld(lon, lat), k = { ...W._cellCoord(c.x, c.z) }; const cell = M.cell(k.gx !== undefined ? k.gx : k.cx, k.gy !== undefined ? k.gy : k.cy); console.log(Object.keys(k), 'fences', cell.fences && (cell.fences.length), typeof cell.fences, JSON.stringify(cell.fences).slice(0, 1500)); process.exit(0);

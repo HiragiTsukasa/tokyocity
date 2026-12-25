@@ -1,0 +1,34 @@
+// usage: node tour.js <prefix> <mode: desktop|mobile|land> [page] [query]
+const http=require('http'),fs=require('fs'),path=require('path');const {chromium,devices}=require('playwright');
+const ROOT='/home/user/tokyocity';const [prefix,mode,pageName='_dev_ui.html',query='nosave=1']=process.argv.slice(2);
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
+const srv=http.createServer((q,s)=>{let p=decodeURIComponent(q.url.split('?')[0]);const f=path.join(ROOT,p);fs.readFile(f,(e,d)=>{if(e){s.writeHead(404);s.end('nf');return;}s.writeHead(200,{'content-type':mime[path.extname(f)]||'application/octet-stream'});s.end(d);});}).listen(0,async()=>{
+ const port=srv.address().port;
+ const b=await chromium.launch({proxy:process.env.HTTPS_PROXY?{server:process.env.HTTPS_PROXY,bypass:'127.0.0.1,localhost'}:undefined,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+ const vp=mode==='mobile'?{...devices['iPhone 13'],deviceScaleFactor:1}:mode==='land'?{...devices['iPhone 13 landscape'],deviceScaleFactor:1}:{viewport:{width:1280,height:720},deviceScaleFactor:1};
+ const ctx=await b.newContext(vp);const pg=await ctx.newPage();
+ pg.on('console',m=>{const t=m.text();if(!/GPU stall/.test(t))console.log('[console.'+m.type()+']',t.slice(0,400));});pg.on('pageerror',e=>console.log('[pageerror]',e.message,(e.stack||'').split('\n').slice(0,4).join(' | ')));
+ pg.on('requestfailed',r=>console.log('[reqfailed]',r.url().slice(0,150)));
+ const shot=async n=>{await pg.screenshot({path:prefix+'_'+n+'.png'});console.log('saved',n);};
+ const w=ms=>pg.waitForTimeout(ms);
+ await pg.goto('http://127.0.0.1:'+port+'/'+pageName+'?'+query);await w(9000);
+ await pg.evaluate("document.querySelector('#btn-start:not(.hidden)')?.click()");await w(15000);await shot("start");
+ await shot('hud');
+ await pg.evaluate("document.getElementById('minimap-wrap').click()");await w(1200);await shot('mapbig');
+ await pg.evaluate("document.getElementById('minimap-wrap').click();__tw.save.visitStation('shinjuku');__tw.save.visitStation('ginza');__tw.save.visitStation('ueno');__tw.save.visitLandmark('tokyo-tower');__tw.ui.openMenu()");await w(800);await shot('menu_travel');
+ await pg.evaluate("__tw.ui._tab('help')");await w(500);await shot('menu_help');
+ await pg.evaluate("__tw.ui._tab('quality')");await w(500);await shot('menu_quality');
+ await pg.evaluate("__tw.ui._tab('credits')");await w(500);await shot('menu_credits');
+ await pg.evaluate("__tw.ui.closeAll();__tw.ui.openTrain()");await w(700);await shot('train_lines');
+ await pg.evaluate("document.querySelectorAll('.lrow')[0].click()");await w(700);await shot('train_dest');
+ await pg.evaluate("[...document.querySelectorAll('.drow')].find(e=>e.textContent.includes('新宿')).click()");await w(5200);await shot('ride_sky');
+ await w(3000);await shot('ride_sky2');
+ await pg.evaluate("document.getElementById('btn-skip').click()");await w(6000);await shot('arrived');
+ console.log('pos',await pg.evaluate("JSON.stringify([__tw.player.pos,__tw.paused,__tw.ui.busy,__tw.rail.byId('shinjuku').x,__tw.rail.byId('shinjuku').z])"));
+ await pg.evaluate("__tw.ui.openTrain()");await w(500);
+ await pg.evaluate("[...document.querySelectorAll('.lrow')].find(e=>e.textContent.includes('丸ノ内')).click()");await w(500);
+ await pg.evaluate("[...document.querySelectorAll('.drow')].find(e=>e.textContent.includes('東京')).click()");await w(4500);await shot('ride_tunnel');
+ await w(2200);await shot('ride_tunnel2');
+ await w(9000);await shot('arrived2');
+ await pg.evaluate("void __tw.ui.showError('地図データを取得できませんでした。通信環境を確認して、もう一度お試しください。',{title:'地図データの取得に失敗しました',detail:'tile 14/14552/6451 (HTTP 503)',cancel:true,cancelLabel:'やめる'})");await w(600);await shot('error');
+ await b.close();srv.close();});

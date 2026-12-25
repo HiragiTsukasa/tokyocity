@@ -1,0 +1,4 @@
+import { make, WT } from './hy.mjs';
+const { at } = await make(), p = WT.list.find((q) => q.name === 'odaiba'), tile = await at(p.lat, p.lon, 0), d = tile.data;
+for (let c = 0; c < 64; c++) { const ib = (c * d.kinds + 5) * 2, l = []; for (let i = d.idx[ib], e = i + d.idx[ib + 1]; i < e; i += 3) { const r = d.coords.subarray(d.nums[i], d.nums[i] + d.nums[i + 1] * 2); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let q = 0; q < r.length; q += 2) { x0 = Math.min(x0, r[q]); x1 = Math.max(x1, r[q]); z0 = Math.min(z0, r[q + 1]); z1 = Math.max(z1, r[q + 1]); } if (x0 < 760 && x1 > 600 && z0 < 5760 && z1 > 5600) l.push('kind ' + d.nums[i + 2] + ' n ' + r.length / 2 + ' box ' + [x0, x1, z0, z1].map((v) => v.toFixed(0)).join(' ')); } if (l.length) console.log(c % 8, c >> 3, l.join(' | ')); }
+process.exit(0);

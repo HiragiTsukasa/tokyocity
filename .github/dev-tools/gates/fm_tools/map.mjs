@@ -1,0 +1,8 @@
+// ROOT=… node map.mjs lat:lon x0,z0,x1,z1,step [tile#i …]   a map in letters: S solid, f footprint, o opened, h model above but no footprint, # blocked for r 0.35, . free; and the wall lines of the buildings
+import { bench } from './pbench.mjs';
+import { PL } from './places.mjs';
+const at = PL[process.argv[2]] || process.argv[2].split(':').map(Number), B = await bench({ lat: at[0], lon: at[1], R: 300 }), W = B.W, pl = B.pl, [x0, z0, x1, z1, st] = process.argv[3].split(',').map(Number);
+console.log('x from', x0, 'to', x1, 'step', st, '| rows: z');
+for (let z = z0; z <= z1 + 1e-9; z += st) { let s = ''; for (let x = x0; x <= x1 + 1e-9; x += st) s += pl.solidAt(x, z) ? 'S' : pl.openAt(x, z) ? 'o' : pl.footAt(x, z) ? 'f' : pl.heightAt(x, z) >= 0 ? (W.isBlocked(x, z, 0.35, true, W.terrainY(x, z)) ? 'H' : 'h') : W.isBlocked(x, z, 0.35, true, W.terrainY(x, z)) ? '#' : '.'; console.log(z.toFixed(1), s, 'ground', W.terrainY(x0, z).toFixed(1), W.terrainY((x0 + x1) / 2, z).toFixed(1), W.terrainY(x1, z).toFixed(1)); }
+for (const a of process.argv.slice(4)) { const [key, i] = a.split('#'), t = pl._shown.find((t) => t.key === key), o = i * 12, b = t.bld; console.log(a, 'box', [0, 1, 2, 3].map((k) => b[o + k].toFixed(1)).join(','), 'top', b[o + 4].toFixed(1), 'dip', t.dip ? t.dip[i].toFixed(1) : 0, 'cv', t.cv[i], 'how', t.how && t.how[i], 'seat', t.seat[i].toFixed(2), 'res', t.hm.res.toFixed(2)); for (let k = b[o + 8]; k < b[o + 8] + b[o + 9]; k++) console.log('   ', [0, 1, 2, 3].map((j) => (t.segs[k * 4 + j] + (j & 1 ? t.oz : t.ox)).toFixed(2)).join(','), 'foot', t.segb ? t.segb[k].toFixed(2) : ''); }
+process.exit(0);

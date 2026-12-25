@@ -1,0 +1,15 @@
+// one ram in detail: ROOT=… node ram1.mjs place x,z,yaw [x,z,yaw …]
+import { bench, triIndex, ROOT } from './pbench.mjs';
+import { PL } from './places.mjs';
+const { Player } = await import(ROOT + '/js/player.js?' + (globalThis.VQ || 'v=4'));
+const at = PL[process.argv[2]] || process.argv[2].split(":").map(Number), B = await bench({ lat: at[0], lon: at[1], R: 300 }), W = B.W, idx = triIndex(B.pl, B.X, B.Z, 280);
+const inp = { enabled: true, move: { x: 0, y: 1 }, run: true }, cam = { yaw: 0, snap() {}, update() {} }, G = Object.assign({}, B.G, { world: W, input: inp, followCam: cam, scene: { add() {} }, paused: false, plateau: B.pl });
+const P = new Player(G);
+const lines = (x, z, R) => { const o = []; for (const [key, w] of W._walls) { const it = w.items, S = w.segs; for (let i = 0; i < it.length; i += 6) for (let k = it[i + 4] * 4, e = k + it[i + 5] * 4; k < e; k += 4) { const ax = S[k] + w.ox, az = S[k + 1] + w.oz, ex = S[k + 2] - S[k], ez = S[k + 3] - S[k + 1], l2 = ex * ex + ez * ez; let t = l2 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(ax + ex * t - x, az + ez * t - z); if (d < R) o.push([d, `${key.replace('plateau:', '')} [${ax.toFixed(2)},${az.toFixed(2)} → ${(ax + ex).toFixed(2)},${(az + ez).toFixed(2)}] d ${d.toFixed(3)} side ${(((x - ax) * ez - (z - az) * ex) / Math.sqrt(l2)).toFixed(3)}`]); } } return o.sort((p, q) => p[0] - q[0]).map((v) => v[1]); };
+for (const s of process.argv.slice(3)) { const [x, z, yaw] = s.split(',').map(Number), T = []; cam.yaw = yaw; P.teleport(x, z, yaw, W.terrainY(x, z)); P._vx = Math.sin(yaw) * 4.2; P._vz = -Math.cos(yaw) * 4.2; let hit = null;
+  for (let k = 0; k < 150 && !hit; k++) { const x0 = P.pos.x, z0 = P.pos.z, y0 = P.terrainY; P.update(1 / 60); T.push([P.pos.x, P.pos.z, P.terrainY]); if (Math.hypot(P.pos.x - x0, P.pos.z - z0) < 1e-5) continue; for (const h of [0.5, 1.2]) { const q = idx.hits([x0, y0 + h, z0], [P.pos.x, P.terrainY + h, P.pos.z]); if (q) { hit = [h, q]; break; } } }
+  console.log(`== ${s}: ${T.length} steps`); if (!hit) { console.log('   no crossing, ended', T[T.length - 1].map((v) => v.toFixed(2)).join(',')); continue; }
+  const q = hit[1], o = q.id * 9, D = idx.D, t = q.t, b = t.bld; console.log('   crossed at', q.at.map((v) => v.toFixed(3)).join(','), 'h', hit[0], 'tile', t.key, '#', q.i, 'n', q.n.map((v) => v.toFixed(2)).join(','), 'tri', [0, 3, 6].map((k) => [D[o + k], D[o + k + 1], D[o + k + 2]].map((v) => v.toFixed(2)).join(',')).join(' ; '));
+  if (q.i >= 0 && q.i < 65535) { const r = q.i * 12; console.log('   building box', [b[r], b[r + 1], b[r + 2], b[r + 3], b[r + 4]].map((v) => v.toFixed(1)).join(','), 'cv', t.cv && t.cv[q.i], 'lines', b[r + 9], 'seat', t.ys ? t.ys[q.i] : '', 'dip', t.dip ? t.dip[q.i] : ''); }
+  for (const p of T.slice(-6)) console.log('     ', p.map((v) => v.toFixed(3)).join(', '), 'ground', W.terrainY(p[0], p[1]).toFixed(2)); for (const l of lines(q.at[0], q.at[2], 1.2).slice(0, 7)) console.log('   line', l); }
+process.exit(0);

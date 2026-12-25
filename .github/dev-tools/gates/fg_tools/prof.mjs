@@ -1,0 +1,13 @@
+// prof.mjs lat,lon|x,z [reach] [layerless name filter]: long profile of the street nearest to a place, over its joints and bridges: drawn height of the carriageway (deck or ground), ground, data
+import { makeWorld, geo } from './wn.mjs';
+const pt = (s) => { const [u, v] = s.split(',').map(Number); return Math.abs(u) < 90 && v > 100 && v < 180 ? geo.lonLatToWorld(v, u) : { x: u, z: v }; };
+const p = pt(process.argv[2]), R = +(process.argv[3] || 60), M = await makeWorld(), ll = geo.worldToLonLat(p.x, p.z); await M.at(ll.lat, ll.lon, 1); const W = M.W;
+const a0 = { ...W._cellCoord(p.x - R, p.z - R) }, a1 = { ...W._cellCoord(p.x + R, p.z + R) };
+for (let gy = Math.min(a0.gy, a1.gy); gy <= Math.max(a0.gy, a1.gy); gy++) for (let gx = a0.gx; gx <= a1.gx; gx++) W.cells.set(gx * 1048576 + gy, M.cell(gx, gy));
+W._nDecks = 1; const rs = []; for (const c of W.cells.values()) for (const r of c.roads) if (!r.tunnel && !r.elev && !['path', 'rail', 'transit'].includes(r.cls)) rs.push(r);
+const near = (x, z, ux, uz, most) => { let b = null; for (const r of rs) { const q = r.pts; let s = 0; for (let i = 0; i + 3 < q.length; i += 2) { const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l = Math.hypot(ex, ez) || 1, t = Math.max(0, Math.min(1, ((x - q[i]) * ex + (z - q[i + 1]) * ez) / (l * l))), d = Math.hypot(q[i] + ex * t - x, q[i + 1] + ez * t - z), c = ux === undefined ? 1 : Math.abs(ex * ux + ez * uz) / l; if (d < most && c > 0.9 && (!b || d < b.d)) b = { d, r, i, t, x: q[i] + ex * t, z: q[i + 1] + ez * t, ux: ex / l, uz: ez / l }; } } return b; };
+const s0 = near(p.x, p.z, undefined, undefined, 20); if (!s0) { console.log('no street'); process.exit(); }
+const walk = (sg) => { const out = []; let x = s0.x, z = s0.z, ux = s0.ux * sg, uz = s0.uz * sg; for (let k = 1; k * 3 <= R; k++) { const b = near(x + ux * 3, z + uz * 3, ux, uz, 1.5); if (!b) { out.push([k * 3 * sg, null]); break; } x = b.x; z = b.z; const s = Math.sign(b.ux * ux + b.uz * uz) || 1; ux = b.ux * s; uz = b.uz * s; out.push([k * 3 * sg, b]); } return out; };
+const L = [...walk(-1).reverse(), [0, s0], ...walk(1)];
+for (const [s, b] of L) { if (!b) { console.log(s, 'end'); continue; } const e = b.r.ey ? (() => { let v = b.r.ey[b.i] + (b.r.ey[b.i + 1] - b.r.ey[b.i]) * b.t; return v; })() : NaN; console.log(String(s).padStart(5), 'drawn', (e === e ? e : W.terrainY(b.x, b.z)).toFixed(2), e === e ? 'DECK' : '    ', 'floor', W.floorY(b.x, b.z).toFixed(2), 'ground', W.terrainY(b.x, b.z).toFixed(2), 'data', M.t.heightAt(b.x, b.z).toFixed(2), b.r.cls, 'L' + b.r.layer, 'w' + b.r.width.toFixed(1), 'di', b.r.di, 'at', b.x.toFixed(1), b.z.toFixed(1)); }
+process.exit(0);

@@ -1,0 +1,7 @@
+// which polygons of the map tile cover a place: node land.cjs lat,lon lat,lon …
+const O = require('/tmp/claude-0/s/543019230490/scratchpad/terrain/tools/ofm.cjs');
+const inR = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
+(async () => { for (const a of process.argv.slice(2)) { const [name, ll] = a.includes('=') ? a.split('=') : ['', a], [la, lo] = ll.split(',').map(Number); const got = [];
+  for (const L of ['landuse', 'landcover', 'park', 'building', 'water', 'aeroway']) for (const f of await O.layerFeatures(L, lo, la, lo, la)) { if (f.type !== 3) continue; let c = 0; for (const g of f.geom) if (inR(O.ringLL(g, f.tx, f.ty, f.ext), lo, la)) c++; if (c & 1) got.push(L + ':' + Object.entries(f.props).filter(([k]) => !/^name[:_]|_int$|^name$/.test(k)).map(([k, v]) => k + '=' + v).join(',') + (f.props.name ? ' "' + f.props.name + '"' : '')); }
+  const poi = []; for (const f of await O.layerFeatures('poi', lo - 0.0008, la - 0.0008, lo + 0.0008, la + 0.0008)) { if (f.type !== 1) continue; const [p] = [O.ringLL(f.geom[0], f.tx, f.ty, f.ext)[0]], d = Math.hypot((p[0] - lo) * 90525, (p[1] - la) * 110953); if (d < 60) poi.push(d.toFixed(0) + 'm ' + f.props.class + '/' + f.props.subclass + ' ' + (f.props.name || '')); }
+  console.log('==', name || a, '\n   ' + got.join('\n   ') + (poi.length ? '\n   poi: ' + poi.slice(0, 5).join(' | ') : '')); } })();

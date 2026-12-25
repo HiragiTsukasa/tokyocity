@@ -72,3 +72,5 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    環七 (−9616, 4292), 平和島 (−2097, 11125), 新河岸 (−10993, −12747), 中川 (9284, −5282). Item 5: the upper street becomes a deck, the lower one is dug. Program: scratchpad `tv/tools/miss.mjs`, `dips2.mjs`.
 17. (release gate, 2026-12-25) **Steps at the ends of footbridges**: 27 of 14,623 walks along a way over tracks, bridges and water meet a step of 0.7 to 3.5 m, nearly all of them where a footbridge or a cycle way
    ends at a bank or a quay (上野駅 (834, −3512), 築地大橋 (265, 2321), 池袋 (−5210, −5126), 有明 (1575, 6051)); 182 cannot be walked (22 streets, most of them minor ones in the mountains). Item 5 (stairs and ramps).
+18. (coordinator, 2026-12-25) **Humpy ground in the gaps between buildings**: behind 道玄坂 at (−6327.7, 2585.2) the paving between two houses is a dune of 1 to 2 m, where in reality there is level paving
+   with a wall or steps. Item 5 (retaining walls, level lots). Picture: scratchpad `rel/shots/02_dogenzaka_down.png`.

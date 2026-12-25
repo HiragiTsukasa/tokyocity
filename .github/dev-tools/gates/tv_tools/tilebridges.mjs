@@ -1,0 +1,10 @@
+// highest bridges over water in the cells around a point: node tilebridges.mjs <lat,lon> [cells]
+import { makeWorld, geo } from '/tmp/claude-0/s/543019230490/scratchpad/tw/tools/wn.mjs';
+const [lat, lon] = process.argv[2].split(',').map(Number), N = +(process.argv[3] || 3);
+const M = await makeWorld(); await M.at(lat, lon, 1); const W = M.W, c = geo.lonLatToWorld(lon, lat), cc = W._cellCoord(c.x, c.z), g0 = { gx: cc.gx, gy: cc.gy };
+for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) { try { W.cells.set((g0.gx + i) * 1048576 + g0.gy + j, M.cell(g0.gx + i, g0.gy + j)); } catch (e) { } }
+let nd = 0; for (const x of W.cells.values()) nd += x.decks.length; W._nDecks = nd;
+const H = new Map(); const R = N * 248 + 120; for (let i = -R; i <= R; i += 4) for (let j = -R; j <= R; j += 4) { const x = c.x + i, z = c.z + j; if (!W._wetAt(x, z)) continue; const q = W._decksAt(x, z, undefined, 0); if (!(q.top > -Infinity)) continue; const wl = W.waterY ? W.waterY(x, z) : NaN; const k = Math.round(x / 60) + ',' + Math.round(z / 60), top = q.top; let o = H.get(k); if (!o) H.set(k, o = { n: 0, top: -1e9, bed: 1e9, x, z }); o.n++; if (top > o.top) { o.top = top; o.x = x; o.z = z; } o.bed = Math.min(o.bed, W.terrainY(x, z)); o.wl = wl; }
+const nm = (x, z) => { let b = null, bd = 12; for (const cell of W.cells.values()) for (const r of cell.roads) { if (r.cls === 'rail') continue; const p = r.pts; for (let i = 0; i + 3 < p.length; i += 2) { const d = Math.hypot((p[i] + p[i + 2]) / 2 - x, (p[i + 1] + p[i + 3]) / 2 - z); if (d < bd + 20 && r.bridge) { bd = d; b = (r.name || '') + '/' + (r.ref || '') + '/' + r.cls; } } } return b; };
+const L = [...H.values()].sort((p, q) => (q.top - q.bed) - (p.top - p.bed)).slice(0, 8); for (const o of L) { const ll = geo.worldToLonLat(o.x, o.z); console.log('deck', o.top.toFixed(1), 'lowest ground under it', o.bed.toFixed(1), 'height', (o.top - o.bed).toFixed(1), 'at', ll.lat.toFixed(5) + ',' + ll.lon.toFixed(5), nm(o.x, o.z)); }
+process.exit(0);

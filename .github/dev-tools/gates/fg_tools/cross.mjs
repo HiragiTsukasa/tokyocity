@@ -1,0 +1,17 @@
+// Tilted carriageways: cross slope of every main street (trunk ... tertiary) every 4 m, and long profile steps the data does not have. cross.mjs name:lat,lon ...
+import { makeWorld, geo } from './wn.mjs';
+const K = 8, tot = { n: 0, a: 0, b: 0, c: 0, hump: 0, low: 0, lowC: 0 }, all = [];
+for (const a of process.argv.slice(2)) {
+  const [nm, ll] = a.split(':'), [lat, lon] = ll.split(',').map(Number), M = await makeWorld(), W = M.W, tl = await M.at(lat, lon, 1), cells = [];
+  for (let cy = 0; cy < K; cy++) for (let cx = 0; cx < K; cx++) { try { const c = M.cell(tl.tx * K + cx, tl.ty * K + cy); cells.push(c); W.cells.set(c.gx * 1048576 + c.gy, c); } catch (e) { } }
+  const t = M.t; let n = 0, s10 = 0, s20 = 0, s30 = 0, low = 0, lowBad = 0, hump = 0; const hits = [], humps = [];
+  for (const c of cells) for (const r of c.roads) { if (r.tunnel || r.elev || r.di >= 0 || !['trunk', 'primary', 'secondary', 'tertiary'].includes(r.cls)) continue; const q = r.pts, e = r.width / 2 - 0.4, w = 2 * e; const G = [], D = [], P = [];
+    for (let i = 0; i + 3 < q.length; i += 2) { const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l = Math.hypot(ex, ez), k1 = Math.max(1, Math.round(l / 4)); if (l < 0.5) continue; for (let k = 0; k < k1; k++) { const x = q[i] + ex * k / k1, z = q[i + 1] + ez * k / k1, nx = ez / l, nz = -ex / l, x0 = x + nx * e, z0 = z + nz * e, x1 = x - nx * e, z1 = z - nz * e; const cc = W._cellAt(x, z); if (!cc || !cells.includes(cc) || !W._cellAt(x0, z0) || !W._cellAt(x1, z1) || W._wetAt(x0, z0) || W._wetAt(x1, z1) || W._wetAt(x, z)) { G.push(NaN); D.push(NaN); P.push([x, z]); continue; }
+      const s = Math.abs(W.terrainY(x0, z0) - W.terrainY(x1, z1)) / w; n++; G.push(W.terrainY(x, z)); D.push(t.heightAt(x, z)); P.push([x, z]); if (r.layer < 0) { low++; if (s > 0.1) lowBad++; } if (s > 0.1) { s10++; hits.push([s, x, z, r.cls, r.layer, r.name || '']); } if (s > 0.2) s20++; if (s > 0.3) s30++; } }
+    for (let i = 0; i + 6 < G.length; i++) { let g = 0, d = 0; for (let k = 1; k < 6; k++) { const f = G[i + k] - (G[i] + (G[i + 6] - G[i]) * k / 6), h = D[i + k] - (D[i] + (D[i + 6] - D[i]) * k / 6); if (Math.abs(f) > Math.abs(g)) g = f; if (Math.abs(h) > Math.abs(d)) d = h; } if (Math.abs(g) > 0.8 && Math.abs(d) < 0.3) { hump++; humps.push([g, P[i + 3][0], P[i + 3][1], r.cls, r.layer, r.name || '']); } } }
+  const group = (H, R) => { H.sort((p, q) => Math.abs(q[0]) - Math.abs(p[0])); const cl = []; for (const h of H) { const g = cl.find((v) => Math.hypot(v[1] - h[1], v[2] - h[2]) < R); if (g) g.n++; else { const v = h.slice(); v.n = 1; cl.push(v); } } return cl.sort((p, q) => q.n - p.n); };
+  const f = (g, u) => { const p = geo.worldToLonLat(g[1], g[2]); return `${g.n * 4} m  up to ${u ? (g[0] * 100).toFixed(0) + ' %' : g[0].toFixed(2) + ' m'}  ${p.lat.toFixed(5)},${p.lon.toFixed(5)} (${g[1].toFixed(0)}, ${g[2].toFixed(0)}) ${g[3]} layer ${g[4]} ${g[5]}`; };
+  tot.n += n; tot.a += s10; tot.b += s20; tot.c += s30; tot.hump += hump; tot.low += low; tot.lowC += lowBad;
+  console.log(`${nm}: ${(n * 4 / 1000).toFixed(1)} km of main streets; cross slope > 10 %: ${s10 * 4} m, > 20 %: ${s20 * 4} m, > 30 %: ${s30 * 4} m; open ways below ground level ${low * 4} m, of these tilted > 10 %: ${lowBad * 4} m; humps/dips > 0.8 m within 24 m that the data does not have: ${hump * 4} m`);
+  for (const g of group(hits, 70).slice(0, 4)) console.log('    tilt ' + f(g, 1)); for (const g of group(humps, 70).slice(0, 4)) console.log('    hump ' + f(g, 0)); }
+console.log(JSON.stringify(tot)); process.exit(0);

@@ -1,0 +1,5 @@
+// under.mjs <place> <street name>: where the street passes below a track: place, direction, street height, track level, free height
+import { rig, tileOf, PLACES } from './rig.mjs';
+const p = PLACES[process.argv[2]] || process.argv[2].split(',').map(Number), nm = process.argv[3], R = await rig(), t = tileOf(p[0], p[1]), { W } = await R.build(t.tx, t.ty, {});
+for (const c of W.cells.values()) for (const r of c.roads) { if (r.name !== nm || r.elev) continue; const q = r.pts; for (let i = 0; i + 3 < q.length; i += 2) { const L = Math.hypot(q[i + 2] - q[i], q[i + 3] - q[i + 1]); for (let s = 0; s < L; s += 4) { const x = q[i] + (q[i + 2] - q[i]) * s / L, z = q[i + 1] + (q[i + 3] - q[i + 1]) * s / L, y = W.tracks.at(x, z, 1.9); if (y === y) console.log(x.toFixed(1), z.toFixed(1), 'dir', ((q[i + 2] - q[i]) / L).toFixed(2), ((q[i + 3] - q[i + 1]) / L).toFixed(2), 'w', r.width.toFixed(1), 'tunnel', !!r.tunnel, 'covered', !!r.covered, 'street', W.terrainY(x, z).toFixed(2), 'track', y.toFixed(2), 'free', (y - 0.6 - W.terrainY(x, z)).toFixed(2)); } } }
+process.exit(0);

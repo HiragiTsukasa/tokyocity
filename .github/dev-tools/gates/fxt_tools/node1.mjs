@@ -1,0 +1,6 @@
+import { rig, tileOf } from './rig.mjs';
+const [x, z, r] = process.argv[2].split(',').map(Number), R = await rig(), lat = 35.6812 - z / 110953.1, lon = 139.7671 + x / 90525.2, t = tileOf(lat, lon), { W } = await R.build(t.tx, t.ty, { cells: (a, b) => false });
+const tw = W.hydro.at(t.tx, t.ty), N = tw.w.node, S = N.length / tw.nn; console.log('stride', S, 'nodes', tw.nn);
+for (let i = 0; i < tw.nn; i++) { const o = i * S; if (Math.hypot(N[o] - x, N[o + 1] - z) < r) { const q = tw.abut(i), k = tw.w.lead[i * 2 + 1], a = tw.w.lead[i * 2]; console.log('node', i, [...N.slice(o, o + S)].map((v) => +v.toFixed(2)).join(' '), 'lead', k, 'abut', q.y.toFixed(2), 'raw', W.hydro.groundAt(N[o], N[o + 1]).toFixed(2)); for (let j = 0; j < Math.min(k, 6); j++) console.log('    lead', tw.w.way[a + j * 2].toFixed(1), tw.w.way[a + j * 2 + 1].toFixed(1), W.hydro.groundAt(tw.w.way[a + j * 2], tw.w.way[a + j * 2 + 1]).toFixed(2)); } }
+const d = tw.deck(+process.argv[3] || 135); console.log('deck', Object.keys(d).join(','), 'final', d.final); const g = d.g || [], y = d.y || d.h || []; const s = d.s || []; for (let i = 0; i < s.length; i += Math.max(1, s.length >> 4)) console.log('   s', s[i].toFixed(1), 'g', g[i] !== undefined ? g[i].toFixed(2) : '', 'y', y[i] !== undefined ? y[i].toFixed(2) : '');
+process.exit(0);

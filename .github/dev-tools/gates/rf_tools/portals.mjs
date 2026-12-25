@@ -1,0 +1,12 @@
+// Black tunnel mouths (beds.walls, k = 4) that stand across a track which goes on in the open on both sides. portals.mjs name:lat,lon ...
+import { makeWorld, geo } from '/tmp/claude-0/s/543019230490/scratchpad/tw/tools/wn.mjs';
+const K = 8;
+for (const a of process.argv.slice(2)) { const [nm, ll] = a.split(':'), [lat, lon] = ll.split(',').map(Number), M = await makeWorld(), W = M.W, tl = await M.at(lat, lon, 1), cells = [];
+  for (let cy = 0; cy < K; cy++) for (let cx = 0; cx < K; cx++) { try { const c = M.cell(tl.tx * K + cx, tl.ty * K + cy); cells.push(c); W.cells.set(c.gx * 1048576 + c.gy, c); } catch (e) { } }
+  const rails = []; for (const c of cells) for (const r of c.roads) if ((r.cls === 'rail' || r.cls === 'transit') && !r.elev) rails.push(r);
+  const hits = []; let n = 0;
+  for (const c of cells) { const w = c.beds && c.beds.walls; if (!w) continue; for (const q of w) { if (q.k !== 4) continue; n++; const ax = q.a[0], az = q.a[1], bx = q.b[0], bz = q.b[1], len = Math.hypot(bx - ax, bz - az); if (len < 0.4 || q.a[3] - q.a[2] < 1.5) continue;
+      for (const r of rails) { if (r.tunnel) continue; const p = r.pts; let L = 0; for (let i = 0; i + 3 < p.length; i += 2) L += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); let s = 0; for (let i = 0; i + 3 < p.length; i += 2) { const cx = p[i], cz = p[i + 1], dx = p[i + 2], dz = p[i + 3], l = Math.hypot(dx - cx, dz - cz); const d = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx); if (Math.abs(d) > 1e-6) { const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / d, u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / d; if (t >= -0.02 && t <= 1.02 && u >= 0 && u <= 1) { const at = s + u * l; if (at > 6 && L - at > 6) hits.push({ x: cx + (dx - cx) * u, z: cz + (dz - cz) * u, len, y0: q.a[2], y1: q.a[3], di: r.di, bridge: r.bridge, name: r.name || '', sub: r.sub }); } } s += l; } } } }
+  const cl = []; for (const h of hits) { const g = cl.find((v) => Math.hypot(v.x - h.x, v.z - h.z) < 12); if (g) g.n++; else cl.push({ ...h, n: 1 }); }
+  console.log(`${nm}: tunnel mouths ${n}, across a track that goes on in the open at both ends: ${hits.length} at ${cl.length} places`); for (const g of cl.slice(0, 8)) { const p = geo.worldToLonLat(g.x, g.z); console.log(`    ${p.lat.toFixed(5)},${p.lon.toFixed(5)} (${g.x.toFixed(1)}, ${g.z.toFixed(1)}) pane ${g.len.toFixed(1)} m wide, ${g.y0.toFixed(1)}…${g.y1.toFixed(1)} m, ${g.sub} ${g.name} ×${g.n}`); } }
+process.exit(0);

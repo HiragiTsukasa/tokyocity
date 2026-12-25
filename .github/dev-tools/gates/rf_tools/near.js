@@ -1,0 +1,4 @@
+// ways near a point: ARG [x|lat, z|lon, reach]
+const W = window.__tw.world, p = window.__R.P(ARG), L = [];
+for (const c of W.cells.values()) for (const r of c.roads) { const q = r.pts; let b = 1e9; for (let i = 0; i + 3 < q.length; i += 2) { const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((p.x - q[i]) * ex + (p.z - q[i + 1]) * ez) / l2)); b = Math.min(b, Math.hypot(q[i] + ex * t - p.x, q[i + 1] + ez * t - p.z)); } if (b < (ARG[2] || 15)) L.push([+b.toFixed(1), r.cls, r.sub || '', 'w' + r.width.toFixed(1), 'sw' + r.sidewalk, r.tunnel ? 'tunnel' : '', r.elev ? 'elev' : '', 'deck' + r.di, 'L' + r.layer].join(' ')); }
+L.sort((a, b) => parseFloat(a) - parseFloat(b)); return { p, ll: window.__R.ll(p.x, p.z), ground: W.terrainY(p.x, p.z), floor: W.floorY(p.x, p.z), kerb: W.kerbAt(p.x, p.z), data: window.__tw.terrain.heightAt(p.x, p.z), wet: W._wetAt(p.x, p.z), ways: L.slice(0, 12) };

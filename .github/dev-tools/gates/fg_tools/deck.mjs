@@ -1,0 +1,6 @@
+// deck.mjs lat,lon|x,z [reach]: decks near a place: their profile
+import { makeWorld, geo } from './wn.mjs';
+const pt = (s) => { const [u, v] = s.split(',').map(Number); return Math.abs(u) < 90 && v > 100 && v < 180 ? geo.lonLatToWorld(v, u) : { x: u, z: v }; };
+const p = pt(process.argv[2]), R = +(process.argv[3] || 30), M = await makeWorld(), ll = geo.worldToLonLat(p.x, p.z), tl = await M.at(ll.lat, ll.lon, 1), W = M.W, tw = W.hydro.of(tl), D = tw.w.deck, DN = Math.round(D.length / tw.nd), C = tw.w.body ? tw.C : null;
+for (let d = 0; d < tw.nd; d++) { const o = d * DN, a = D[o], n = D[o + 1]; let b = 1e9; for (let i = 0; i < n; i++) b = Math.min(b, Math.hypot(tw.C[a + i * 2] - p.x, tw.C[a + i * 2 + 1] - p.z)); if (b > R) continue; const P = tw.deck(d), U = tw._under(d); console.log('deck', d, 'cls', D[o + 8], 'hw', D[o + 4].toFixed(1), 'from', tw.C[a].toFixed(1), tw.C[a + 1].toFixed(1), 'to', tw.C[a + n * 2 - 2].toFixed(1), tw.C[a + n * 2 - 1].toFixed(1), 'len', P ? P.s[P.s.length - 1].toFixed(1) : '-', 'spans', P ? P.spans.map((v) => v.toFixed(1)).join(' ') : '', '\n   y ', P ? [...P.y].slice(0, 24).map((v) => v.toFixed(1)).join(' ') : '', '\n   g ', [...U.g].slice(0, 24).map((v) => v.toFixed(1)).join(' '), '\n   h ', [...U.h].slice(0, 24).map((v) => v.toFixed(1)).join(' ')); }
+process.exit(0);

@@ -1,0 +1,12 @@
+(async()=>{const w=__tw.world,p=window.__pos,r={};
+r.town=w.townAt(p.x,p.z);r.ready=w.isReadyAt(p.x,p.z);r.status=w.status;
+const nw=w.nearestWalkable(p.x,p.z);r.nw=nw&&[nw.x-p.x,nw.z-p.z].map(v=>+v.toFixed(1));
+let b=null;for(const c of w.cells.values()){for(const bb of c.buildings){if(bb.area>300&&bb.minH===0&&Math.hypot(bb.cx-p.x,bb.cz-p.z)<200){b=bb;break}}if(b)break}
+const c1=w.collide(b.cx,b.cz,0.35);r.inside=w.isBlocked(b.cx,b.cz,0.35);r.pushedOutBlocked=w.isBlocked(c1.x,c1.z,0.34);r.pushDist=+Math.hypot(c1.x-b.cx,c1.z-b.cz).toFixed(1);
+let x=nw.x,z=nw.z,ok=true,steps=0;const tx=b.cx,tz=b.cz;for(let i=0;i<4000;i++){const d=Math.hypot(tx-x,tz-z);if(d<0.2)break;const nx=x+(tx-x)/d*0.07,nz=z+(tz-z)/d*0.07;const c=w.collide(nx,nz,0.35);x=c.x;z=c.z;steps++;if(w.isBlocked(x,z,0.3)){ok=false;break}}
+r.walkIntoBuilding={ok,steps,endDist:+Math.hypot(tx-x,tz-z).toFixed(1),rad:+b.rad.toFixed(1)};
+let t0=performance.now();for(let i=0;i<2000;i++)w.collide(p.x+i%50,p.z+(i*7)%50,0.35);r.collideUs=+((performance.now()-t0)/2000*1000).toFixed(1);
+t0=performance.now();for(let i=0;i<2000;i++)w.isBlocked(p.x+i%50,p.z+(i*7)%50,0.3);r.blockedUs=+((performance.now()-t0)/2000*1000).toFixed(1);
+const far={x:p.x+3000,z:p.z-2500};t0=performance.now();await w.whenReadyAt(far.x,far.z);r.farReadyMs=Math.round(performance.now()-t0);r.farTown=w.townAt(far.x,far.z);const fw=w.nearestWalkable(far.x,far.z);r.farWalk=!!fw;window.__pos=fw||far;
+const c0=[...w.cells.values()][0];r.cellKeys=Object.keys(c0).join(',');r.node=c0.nodes[0];r.road=(()=>{const q=c0.roads.find(q=>q.name)||c0.roads[0];return q&&{cls:q.cls,sub:q.sub,width:q.width,sidewalk:q.sidewalk,n:q.pts.length/2,name:q.name,len:+q.len.toFixed(1),bridge:q.bridge,tunnel:q.tunnel,oneway:q.oneway,layer:q.layer}})();r.poi=c0.pois[0];r.place=c0.places[0];
+return r})()

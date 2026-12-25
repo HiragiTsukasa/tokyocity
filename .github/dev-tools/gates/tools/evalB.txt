@@ -1,0 +1,11 @@
+(async()=>{const w=__tw.world,r={};let best=null;
+for(const c of w.cells.values())for(const rd of c.roads){if(!rd.bridge||rd.tunnel||rd.elev||rd.cls==='rail'||rd.cls==='path')continue;const n=rd.pts.length>>1,i=(n>>1)-1<0?0:(n>>1)-1;const mx=(rd.pts[i*2]+rd.pts[i*2+2])/2,mz=(rd.pts[i*2+1]+rd.pts[i*2+3])/2;const cell=w._cellAt(mx,mz);if(cell&&w._waterRingAt(cell,mx,mz)){best={rd,mx,mz,i};break}}
+if(!best)return 'no bridge over water';
+const {rd,mx,mz,i}=best;r.road={cls:rd.cls,width:rd.width,sw:rd.sidewalk,name:rd.name};
+const c=w.collide(mx,mz,0.35);r.onBridgeMoved=+Math.hypot(c.x-mx,c.z-mz).toFixed(3);r.blockedWater=w.isBlocked(mx,mz,0.35,true);
+const dx=rd.pts[i*2+2]-rd.pts[i*2],dz=rd.pts[i*2+3]-rd.pts[i*2+1],l=Math.hypot(dx,dz),nx=dz/l,nz=-dx/l;
+let x=mx,z=mz;for(let k=0;k<600;k++){const q=w.collide(x+nx*0.07,z+nz*0.07,0.35);x=q.x;z=q.z}
+r.sideways=+Math.hypot(x-mx,z-mz).toFixed(2);r.limit=rd.width/2+rd.sidewalk+0.4;
+const wx=mx+nx*25,wz=mz+nz*25;r.inWater25=w.isBlocked(wx,wz,0.3,true);const q=w.collide(wx,wz,0.35);r.teleportPush=+Math.hypot(q.x-wx,q.z-wz).toFixed(1);r.afterInWater=w.isBlocked(q.x,q.z,0.3,true);
+window.__noUpdate=true;const p=window.__pos,t=performance.now();await w.whenReadyAt(p.x-2600,p.z+1900);r.pumpMs=Math.round(performance.now()-t);r.town=w.townAt(p.x-2600,p.z+1900);window.__noUpdate=false;
+return r})()
