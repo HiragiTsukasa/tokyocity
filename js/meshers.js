@@ -1052,8 +1052,8 @@ function pickStyle(b, hv, urban, lu) {
   return _ps;
 }
 // The roof of a platform that the map has as a footprint only (js/tileworker.js, "shelters"): a thin plate on steel posts, one row
-// down the middle, two on a wide one, about 5 m apart (the posts are an estimate: the map has only the outline).
-function buildShelter(g, b, ox, oz, tb) {
+// down the middle, two on a wide one, about 5 m apart, none on a track (the posts are an estimate: the map has only the outline).
+function buildShelter(g, b, ox, oz, tb, cell) {
   const ring = b.ring, n = ring.length >> 1, y0 = b.minH, y1 = b.h, P = PLAIN_PERIOD, c = [214, 216, 214], post = [205, 208, 206];
   let ux = 1, uz = 0, best = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -1069,14 +1069,21 @@ function buildShelter(g, b, ox, oz, tb) {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
   const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
+  const onTrack = (x, z) => {
+    for (const rd of cell.roads) if ((rd.cls === 'rail' || rd.cls === 'transit') && !rd.tunnel) for (let i = 0, p = rd.pts; i + 3 < p.length; i += 2) {
+      const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t) < 2.2) return true;
+    }
+    return false;
+  };
   for (let i = 0; i <= k; i++) for (const v of row) {
     const u = u0 + end + (L - 2 * end) * i / k, x = b.cx + u * ux - v * uz, z = b.cz + u * uz + v * ux;
-    if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1 && pointInRingAbs(ring, x, z)) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
+    if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1 && pointInRingAbs(ring, x, z) && !onTrack(x, z)) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
   }
 }
 // sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
 function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
-  if (b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) { buildShelter(g, b, ox, oz, tb); return; }
+  if (b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) { buildShelter(g, b, ox, oz, tb, cell); return; }
   const ring = b.ring, n = ring.length >> 1, hv = hash2(b.cx, b.cz);
   const ps = pickStyle(b, hv, urban, cell.landuse.length ? landuseAt(cell, b.cx, b.cz) : 0), style = ps.style, tint = ps.tint;
   const shade = b.colour >= 0 ? 0.95 + ((hv >>> 20) & 255) / 255 * 0.05 : 0.9 + ((hv >>> 20) & 255) / 255 * 0.14;

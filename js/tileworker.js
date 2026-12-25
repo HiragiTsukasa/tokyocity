@@ -1265,12 +1265,26 @@ function processTile(buf, tx, ty) {
     }
   })();
 
-  // ---- shelters. A footprint without a mapped height whose centre lies on a platform, no wider than one, is the roof of
-  //      that platform (a tram stop, a station the real models do not have), not a house: a thin roof on posts, 2.9 to
-  //      3.2 m over the ground (js/meshers.js draws the posts). It is no frontage.
+  // ---- shelters. A footprint without a mapped height, no wider than a platform, whose centre lies on one, or whose outline
+  //      runs for the most part (60 %) right beside surface tracks (3.4 m from their centre: nothing but a platform is that
+  //      near), is the roof of a platform (a tram stop, a station the real models do not have), not a house: a thin roof on
+  //      posts, 2.9 to 3.2 m over the ground, or 4.7 to 5.1 m where it reaches over the cars (js/meshers.js draws the
+  //      posts). It is no frontage.
   (function () {
     var L = roads.filter(function (r) { return r.sub === 'platform' && !r.tunnel; }), a, i, k, any = false;
-    if (!platforms.length && !L.length) return;
+    var T = new SegGrid(16), S = T.s, nT = 0, x, z, d;
+    for (i = 0; i < roads.length; i++) if (roads[i].ci >= 8 && !roads[i].tunnel && roads[i].sub !== 'platform' && !(roads[i].layer > 0)) { T.addRoad(roads[i], i); nT++; }
+    if (!platforms.length && !L.length && !nT) return;
+    function dist(o) { d = Math.min(d, segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3])); }
+    // [share of an outline within 3.4 m of a track, the nearest it comes to one]
+    function beside(r) {
+      var m = r.length >> 1, all = 0, by = 0, mn = 9;
+      for (k = 0; k < m; k++) {
+        var n = (k + 1) % m, dx = r[n * 2] - r[k * 2], dz = r[n * 2 + 1] - r[k * 2 + 1], c = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 3)), w = Math.hypot(dx, dz) / c;
+        for (i = 0; i < c; i++) { x = r[k * 2] + dx * (i + 0.5) / c; z = r[k * 2 + 1] + dz * (i + 0.5) / c; d = 9; T.each(x - 4, z - 4, x + 4, z + 4, dist); all += w; if (d < 3.4 * WS) by += w; if (d < mn) mn = d; }
+      }
+      return [by / (all || 1), mn];
+    }
     function onPlatform(x, z) {
       for (i = 0; i < platforms.length; i++) if (pointInRing(platforms[i], platforms[i].length >> 1, x, z)) return true;
       for (i = 0; i < L.length; i++) for (k = 0; k + 1 < L[i].n; k++) if (segDist(x, z, L[i].pts[k * 2], L[i].pts[k * 2 + 1], L[i].pts[k * 2 + 2], L[i].pts[k * 2 + 3]) < Math.max(1.5, L[i].hw) * WS) return true;
@@ -1278,8 +1292,11 @@ function processTile(buf, tx, ty) {
     }
     for (a = 0; a < blds.length; a++) {
       var B = blds[a];
-      if (B.est !== 1 || B.minH > 0 || meanWidth(B.src) > 12 * WS || !onPlatform(B.cx, B.cz)) continue;
-      B.minH = 2.9; B.h = 3.2; B.guess = false;
+      if (B.est !== 1 || B.minH > 0 || meanWidth(B.src) > 12 * WS) continue;
+      var near = nT ? beside(B.src.o) : [0, 9];
+      if (near[0] < 0.6 && !onPlatform(B.cx, B.cz)) continue;
+      if (near[1] < 1.9 * WS) { B.minH = 4.7; B.h = 5.1; } else { B.minH = 2.9; B.h = 3.2; }
+      B.guess = false;
       if (B.src.f >= 0 && fronts[B.src.f]) { fronts[B.src.f] = null; any = true; }
     }
     if (!any) return;
