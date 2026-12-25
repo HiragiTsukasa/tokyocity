@@ -26,6 +26,7 @@ import { Lattice } from './lattice.js?v=4';
 
 export const BED = 0, GRASS = 1, LEDGE = 2, WALL = 3, PORTAL = 4;
 const EDGE = 2.55;            // half width of a bed (m): the fence beside the track stands on it (js/tileworker.js: RAIL_OFF)
+const FENCE = 2.3;            // from a track to the fence beside it (m; js/tileworker.js: RAIL_OFF)
 const DS = 4;                 // spacing of the sections (m)
 const FIT = 0.05, LOW = 0.3;  // the ground fits a track when it is nowhere on the bed higher than FIT above its level or lower than LOW below it (m)
 const STEEP = 0.7, MAXST = 1.5;   // slope beside a bed (rise / run), and where the height of the wall below or above it is evened out
@@ -114,6 +115,7 @@ function bare(g, a, b, nx, nz, f) {
  *   plates  Map: index of a platform → { ring, lat: its own height surface }
  *   cut     { rings, quads: [{ p }], edges: [{ p, n }] } for the mask (js/opening.js); null: nothing is open
  *   onWay(x, z) is there a street or path on the ground?
+ *   level(x, z, ex, ez) the level of the track beside which a fence stands there
  */
 export function* trackBeds(cell, o) {
   const { rails, ways, plats, own, solids, water, wet, shore, tunnel } = o;
@@ -132,6 +134,20 @@ export function* trackBeds(cell, o) {
   const platAt = (x, z) => { const l = pg.at(x, z); if (l) for (const s of l) if (inRing(s.r, x, z)) return s.i; return -1; };
   const house = (x, z) => { const l = bg.at(x, z); if (l) for (const r of l) if (inRing(r, x, z)) return true; return false; };
   const watery = (x, z) => shore(x, z) || shore(x - SHORE, z) || shore(x + SHORE, z) || shore(x, z - SHORE) || shore(x, z + SHORE);
+  // the level of the track beside which a fence stands at (x, z), in the direction (ex, ez); NaN: on the ground, or none there
+  const level = (x, z, ex, ez) => {
+    const m = FENCE + 1.2, l = Math.sqrt(ex * ex + ez * ez) || 1;
+    let best = 1.2, y = NaN;
+    tg.near(x - m, z - m, x + m, z + m, (s) => {
+      const l2 = s.ex * s.ex + s.ez * s.ez || 1, d = Math.abs(toSeg(s, x, z) - FENCE);
+      if (d >= best || Math.abs(s.ex * ex + s.ez * ez) < 0.8 * l * Math.sqrt(l2)) return;
+      const S = R[s.i], P = S.P, t = Math.max(0, Math.min(1, ((x - s.ax) * s.ex + (z - s.az) * s.ez) / l2)), at = P.s[s.q] + (P.s[s.q + 1] - P.s[s.q]) * t;
+      let a = 0, b = S.n - 1;
+      while (b - a > 1) { const c = (a + b) >> 1; if (S.s[c] > at) b = c; else a = c; }
+      best = d; y = S.way[a] || S.way[b] ? NaN : S.y[a] + (S.y[b] - S.y[a]) * Math.max(0, Math.min(1, (at - S.s[a]) / (S.s[b] - S.s[a] || 1)));
+    });
+    return y;
+  };
 
   // ---- how wide the beds are, what lies beside them, and where the ground does not fit
   for (let i = 0; i < R.length; i++) {
@@ -222,7 +238,7 @@ export function* trackBeds(cell, o) {
 
   // ---- platforms
   for (let i = 0; i < own; i++) { const D = platform(plats[i], R, lat); if (D) { plates.set(i, { ring: plats[i], lat: D }); yield; } }
-  if (!plates.size && !R.some((S) => S.on.some((v) => v))) return { quads, walls, lines, plates, cut: null, grid: null, onWay };
+  if (!plates.size && !R.some((S) => S.on.some((v) => v))) return { quads, walls, lines, plates, cut: null, grid: null, onWay, level };
 
   // ---- beds
   const at = (S, j, e, w) => { const g = e ? -1 : 1; return [S.x[j] + S.vx[j] * g * w, S.z[j] + S.vz[j] * g * w]; };
@@ -488,7 +504,7 @@ export function* trackBeds(cell, o) {
     bare(og, a, b, nx * 0.06, nz * 0.06, (u, v) => { const p = mix(a, b, u), q = mix(a, b, v); edges.push({ p: Float64Array.of(p[0], p[1], q[0], q[1]), n: 2 }); });
     if ((++count & 63) === 0) yield;
   }
-  return { quads, walls, lines, plates, cut: { rings: Array.from(plates.values(), (D) => D.ring), quads: openQ, edges }, grid: null, onWay };
+  return { quads, walls, lines, plates, cut: { rings: Array.from(plates.values(), (D) => D.ring), quads: openQ, edges }, grid: null, onWay, level };
 }
 // height of the wall in a side of height d and width w: the evened one, as far as the slope does not get too steep or turns over
 const wallOf = (d, w, even, plain) => (w < 0.02 ? d : plain ? Math.min(d, Math.max(even, d - MAXST * w, 0)) : Math.max(0, d - STEEP * w));
@@ -676,7 +692,8 @@ export function bedAt(B, x, z) {
 /**
  * A fence beside a track (flat [x, z, …]) as it stands: pieces { pts, y } with a point every few metres at the height of its foot.
  * In a cutting it stands at the upper edge of the side instead; it is interrupted where it changes over, and where that edge
- * lies in a street (way). deck(x, z): height of a bridge there that carries it, or NaN.  over: the bridges of streets,
+ * lies in a street (way). Where the track passes over something lower the fence stays up there with it, and where a street
+ * covers the track there is none. deck(x, z): height of a bridge there that carries it, or NaN.  over: the bridges of streets,
  * { near(x0, z0, x1, z1), hits(x, z, y): is one in the way of a fence with its foot at height y? }
  */
 export function fenceOn(cell, p, deck, way, over) {
@@ -700,8 +717,13 @@ export function fenceOn(cell, p, deck, way, over) {
           }
         }
       }
-      if (y !== y) y = lat.heightAt(x, z);
-      const off = (top && way(x, z)) || (tight && over.hits(x, z, y));
+      let high = top === 1;                       // (above the track: on the edge of a cutting, or on what covers it)
+      if (y !== y) {
+        y = lat.heightAt(x, z);
+        const t = !top && B ? B.level(x, z, ex, ez) : NaN;
+        if (t - y > LOW) y = t; else if (y - t > LOW) high = true;
+      }
+      const off = (high && way(x, z)) || (tight && over.hits(x, z, y));
       if (top !== was || off) cut(!!off);
       was = top;
       if (off) continue;

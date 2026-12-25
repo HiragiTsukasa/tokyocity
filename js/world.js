@@ -1593,6 +1593,16 @@ export class World {
       rd.line = L;                              // (the whole track at the level at which it is drawn, bridges included: js/traffic.js)
       const put = (a, b, kind, k0, k1) => { if (b - a > 0.05) cell.tracks.push(Object.assign({ rd, kind, k0, k1 }, between(L, a, b))); };
       for (let q = 0; q < L.air.length; q += 2) put(L.air[q], L.air[q + 1], 'air', NaN, NaN);
+      // (on the slab over a street the ballast lies flat between its edges)
+      const ballast = (a, b, k0, k1) => {
+        for (let q = 0, A = L.air; q < A.length; q += 2) {
+          const u = Math.max(a, A[q]), v = Math.min(b, A[q + 1]);
+          if (v - u < 0.05) continue;
+          put(a, u, 'ballast', k0, NaN); put(u, v, 'flat', NaN, NaN);
+          a = v; k0 = NaN;
+        }
+        put(a, b, 'ballast', k0, k1);
+      };
       // in its ballast (k0, k1: the edge of a carriageway at that end, NaN: none), or let into a carriageway
       const lay = (a, b) => {
         let k = NaN;
@@ -1600,10 +1610,10 @@ export class World {
           const u = Math.max(a, P[q]), v = Math.min(b, P[q + 1]);
           if (v - u < 0.05) continue;
           const ku = u > a ? P[q + 2] : 0, kv = v < b ? P[q + 3] : 0;
-          put(a, u, 'ballast', k, ku); put(u, v, 'paved', ku, kv);
+          ballast(a, u, k, ku); put(u, v, 'paved', ku, kv);
           a = v; k = kv;
         }
-        put(a, b, 'ballast', k, NaN);
+        ballast(a, b, k, NaN);
       };
       if (!rd.parts) lay(0, L.s[L.s.length - 1]);
       else for (const p of rd.parts) if (!p.ey) lay(p.s0 - rd.s0, p.s0 - rd.s0 + p.len);
@@ -2124,8 +2134,9 @@ export class World {
           let ox = px - cx, oz = pz - cz, d = Math.sqrt(ox * ox + oz * oz);
           if (d >= rr) continue;
           // a fence on a bridge does not stop who passes below, nor one on the ground who crosses above
+          // (no height given: that of somebody who walks there)
           const Y = fs[i].y;
-          if (Y) { if (y !== undefined && Math.abs(Y[k] + (Y[k + 1] - Y[k]) * t - y) > 2) continue; }
+          if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -2) continue; }
           else if (y !== undefined && this._nDecks) {
             const t = fs[i].di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : -Infinity;
             if (Math.abs((t > -Infinity ? t : this.terrainY(cx, cz)) - y) > 2) continue;

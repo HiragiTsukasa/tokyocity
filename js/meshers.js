@@ -1235,18 +1235,21 @@ function buildPaved(g, L, cell) {
   }
 }
 // One track on the ground at its own level (cell.tracks: js/beds.js), a body of ballast whose shoulders reach down into the ground
-const SHOULDER = 0.55, SLAB_T = 0.7;
+const SHOULDER = 0.55, SLAB_T = 0.7, RAIL_LIP = 0.4;       // (RAIL_LIP: the edge of a railway bridge beside the ballast, where its fence stands)
 function buildTrack(g, L, cell) {
   const hw = L.rd.width / 2;
   if (L.y.length < 2) return;
   let ys = L.y;
-  if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast
-    const n = ys.length;
+  if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast, as wide as a bridge (buildSpan)
+    const n = ys.length, w = hw + RAIL_LIP;
     prep(L.pts, n, cell.ox, cell.oz);
-    ribbonDown(g, n, -hw, hw, C.deckUnder, ys, -SLAB_T);
-    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * hw, 0, 0, s, C.deckSide, ys, -SLAB_T, Y_BALLAST);
+    ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB_T);
+    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * w, 0, 0, s, C.deckSide, ys, -SLAB_T, 0);
+    ribbon(g, n, hw, w, 0, C.deck, ys, 0);
+    ribbon(g, n, -w, -hw, 0, C.deck, ys, 0);
     return;
   }
+  if (L.kind === 'flat') { prep(L.pts, ys.length, cell.ox, cell.oz); DECK = ys; layTrack(g, ys.length, hw); DECK = null; return; }      // … the ballast on it
   if (L.k0 === L.k0 || L.k1 === L.k1) { DECK = prepTrack(L, cell, hw, Y_RAIL - Y_FLUSH); layRails(g, DECK.length); }      // (the rails go down to the road)
   else { prep(L.pts, ys.length, cell.ox, cell.oz); DECK = ys; layRails(g, ys.length); }
   if (L.k0 === L.k0 || L.k1 === L.k1) ys = prepTrack(L, cell, hw, 0);
@@ -1825,7 +1828,7 @@ function onPlate(cell, p, hw) {
 function buildSpan(g, p, cell) {
   const n = p.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = p.width / 2, ys = p.ey, th = p.th;
   const rail = p.cls === 'rail' || p.cls === 'transit', path = p.cls === 'path', l = hw + p.sidewalk, r = p.swSide === 1 ? hw : l;
-  const lip = path ? 0.1 : rail ? 0.4 : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
+  const lip = path ? 0.1 : rail ? RAIL_LIP : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
   if (n < 2 || (path && onPlate(cell, p, hw))) return;
   prep(p.pts, n, ox, oz);
   ribbonDown(g, n, -r - lip, l + lip, C.deckUnder, ys, -th);
@@ -2336,7 +2339,7 @@ export function* buildCellMeshes(cell) {
     yield* drape(sf, gf, lat, ox, oz, { skip });
     // tracks and their fences have heights of their own: with the roads, or outside of the mask where the ground is open for them
     const g = beds ? ge : gf;
-    if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
+    if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' || L.kind === 'flat' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
     add(gf.geometry(), cut ? cut.mat : M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
   }
