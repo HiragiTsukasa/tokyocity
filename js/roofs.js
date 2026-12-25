@@ -36,12 +36,15 @@ const WIDE = 9.5;                  // m: a strip between two tracks wider than t
 const PITCH = [0, 7.5, 6, 9];      // m between posts along the roof: shed, arcade, columns of a storey
 const HALF = [0, 0.11, 0.1, 0.3];  // m: half the side of a post / column
 const BEAM_W = 0.16, BEAM_D = 0.3; // m: the beam across under a roof on posts
+const GIRDER_W = 0.8, GIRDER_D = 1.0;   // m: the girder of a portal under a storey
 const EDGE = 0.25;                 // m: a post at the edge of a roof stands this far inside it
-const ARCADE_WIDE = 14;            // m: an arcade wider than this (by its principal axes) is not one straight strip: its posts follow the streets under it
+export const ARCADE_WIDE = 14;            // m: an arcade wider than this (by its principal axes) is not one straight strip: its posts follow the streets under it
 const CELLS = 30000;               // the raster a roof is planned on has no more cells than this (0.5 m cells for a roof of 60 m × 100 m with its surroundings; coarser for a larger one)
 export const ROOF_REACH = 3.2;     // m: a post stands no farther outside the outline of its roof than this (see the edges in roofPlan) …
 export const FAR_REACH = 9;        // … but for a roof that lies over a way all the way: a portal across the way, posts beside it (the caller hands in the ways that far around the model)
+export const PORTAL_REACH = 14;    // … and for a storey over a whole street or a viaduct in it (stations of the monorail and of the new transit lines): columns beside the street, this far from it at most, and a girder across
 const BODY = 1.7;                  // m: the last resort between two tracks: this far from both centres at least (half a car 1.45 m + half a post + 0.14 m)
+const SIDE_CLEAR = 1.75, SIDE_MOVE = 3.2;   // m: the eaves of a low shelter stay this far from the middle of a track (half a car 1.45 m + 0.3 m), and how far it is moved for that at most
 const GAUGE_IN = 0.85;             // m: the structure gauge of a track (1.9 m from its centre) + half a post, measured from the edge of the track's band (width / 2 + 1)
 const TRACK_KEEP = 0.2, TRACK_SIDE = 1.2;   // m: posts keep (half track width + 1 − TRACK_KEEP) from a track centre (2.7 m on standard gauge: 1.0 m and more
                                             // behind the platform edge); a strip ends "at a track" when one is within half width + 1 + TRACK_SIDE
@@ -69,6 +72,55 @@ export function roofKind(f) {
  */
 export function overTracks(roof, gHi, was) { return Math.max(was, Math.min(gHi + RAIL_CLEAR, roof - (STOREY_MIN - 0.45)), gHi + TRAIN_CLEAR); }
 
+/**
+ * A low shelter whose roof reaches into the way of a train, or lies over the track altogether: model and map do not fit there by a metre or
+ * two (a tram shelter 3 m high never stands over the rails). → [sx, sz], how far it has to be moved, square to the track, until no part of
+ * its roof is nearer than SIDE_CLEAR to the middle of any track ([0, 0]: it is clear as it stands), or null: no place within SIDE_MOVE.
+ * tris: the roof from above ([x, z]×3 per triangle), near: the ways around it, dx, dz: from world to its coordinates.
+ */
+export function besideTrack(tris, ways, near, dx, dz) {
+  const P = [], T = [];
+  for (let k = 0; k < tris.length; k += 6) for (let e = 0; e < 3; e++) {   // (points on the edges of its triangles, a metre apart at most: no track passes between them unseen)
+    const f = (e + 1) % 3, ax = tris[k + e * 2], az = tris[k + e * 2 + 1], ex = tris[k + f * 2] - ax, ez = tris[k + f * 2 + 1] - az, n = Math.max(1, Math.ceil(Math.hypot(ex, ez)));
+    for (let j = 0; j < n; j++) P.push(ax + ex * j / n, az + ez * j / n);
+  }
+  let tx = 0, tz = 0;
+  for (const k of near) if (ways[k + 5] === 1) {
+    const ax = ways[k] + dx, az = ways[k + 1] + dz, ex = ways[k + 2] + dx - ax, ez = ways[k + 3] + dz - az, l = Math.hypot(ex, ez);
+    if (l < 0.01) continue;
+    T.push(ax, az, ex, ez, l * l); tx += (ex * ex - ez * ez) / l; tz += 2 * ex * ez / l;
+  }
+  if (!T.length || !P.length) return [0, 0];
+  const ang = 0.5 * Math.atan2(tz, tx), vx = -Math.sin(ang), vz = Math.cos(ang);
+  const clear = (s) => {
+    for (let k = 0; k < T.length; k += 5) for (let j = 0; j < P.length; j += 2) {
+      const x = P[j] + vx * s - T[k], z = P[j + 1] + vz * s - T[k + 1], f = Math.max(0, Math.min(1, (x * T[k + 2] + z * T[k + 3]) / T[k + 4])), a = x - T[k + 2] * f, b = z - T[k + 3] * f;
+      if (a * a + b * b < SIDE_CLEAR * SIDE_CLEAR) return false;
+    }
+    return true;
+  };
+  for (let d = 0; d <= SIDE_MOVE; d += 0.1) { if (clear(d)) return [vx * d, vz * d]; if (d && clear(-d)) return [-vx * d, -vz * d]; }
+  return null;
+}
+/**
+ * The metres of way (kind: 1 tracks, 0 streets, 2 footways) that run along a roof, under it or no farther than `side` m beside it (own: its cells,
+ * 1, in the window w, world coordinates). A roof over a footway with a track all along it is that of a platform, not an arcade, however it bends
+ * and even where no track's band reaches under it.
+ */
+export function waysAlong(own, w, ways, near, kind, side) {
+  const is = (x, z) => { const c = Math.floor((x - w.x0) / w.res), r = Math.floor((z - w.z0) / w.res); return c >= 0 && r >= 0 && c < w.nx && r < w.nz && own[r * w.nx + c]; };
+  let m = 0;
+  for (const k of near) if (ways[k + 5] === kind) {
+    const ex = ways[k + 2] - ways[k], ez = ways[k + 3] - ways[k + 1], l = Math.hypot(ex, ez), n = Math.max(1, Math.round(l / 3));
+    if (l < 0.01) continue;
+    for (let j = 0; j < n; j++) {
+      const x = ways[k] + ex * (j + 0.5) / n, z = ways[k + 1] + ez * (j + 0.5) / n;
+      for (let d = -side; d <= side; d += 1.5) if (is(x - ez / l * d, z + ex / l * d)) { m += l / n; break; }
+    }
+  }
+  return m;
+}
+
 /** The platforms of the map (plats: [ring or line [x, z, …], half width (0: a ring)]×n) into a window. */
 export function platforms(G, w, plats, dx, dz, bit) {
   for (let i = 0; i < plats.length; i += 2) {
@@ -83,24 +135,27 @@ export function platforms(G, w, plats, dx, dz, bit) {
  * (mapped platforms). → Uint8Array, 1 in the zone.
  */
 export function railZone(w, G, tracks, also, reach = ZONE_REACH) {
-  const { nx, nz } = w, n = nx * nz, far = Math.max(1, Math.round(reach / w.res)), D = new Int16Array(n).fill(-1), Q = new Int32Array(n), Z = new Uint8Array(n);
-  const grow = (start) => {   // distance (cells, by steps along the grid) from the cells for which start() holds, up to far
-    let head = 0, tail = 0;
-    D.fill(-1);
-    for (let q = 0; q < n; q++) if (start(q)) { D[q] = 0; Q[tail++] = q; }
-    while (head < tail) {
-      const q = Q[head++], c = q % nx, d = D[q] + 1;
-      if (d > far) continue;
-      if (c > 0 && D[q - 1] < 0) { D[q - 1] = d; Q[tail++] = q - 1; }
-      if (c < nx - 1 && D[q + 1] < 0) { D[q + 1] = d; Q[tail++] = q + 1; }
-      if (q >= nx && D[q - nx] < 0) { D[q - nx] = d; Q[tail++] = q - nx; }
-      if (q < n - nx && D[q + nx] < 0) { D[q + nx] = d; Q[tail++] = q + nx; }
+  if (w.nx * w.nz > 24000) {   // (a large station: looked at in cells of twice the size, a quarter of the work; the tracks themselves stay exact)
+    const { nx, nz } = w, mx = (nx + 1) >> 1, mz = (nz + 1) >> 1, H = new Uint8Array(mx * mz), Z = new Uint8Array(nx * nz);
+    for (let r = 0, q = 0; r < nz; r++) for (let c = 0, h = (r >> 1) * mx; c < nx; c++, q++) if (G[q] & tracks) H[h + (c >> 1)] = 1;
+    const S = railZone({ nx: mx, nz: mz, res: w.res * 2 }, H, 1, 0, reach), strip = (c, r) => c >= 0 && r >= 0 && c < mx && r < mz && S[r * mx + c] && !H[r * mx + c];
+    for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) {
+      if (G[q] & (tracks | also)) { Z[q] = 1; continue; }
+      const a = c >> 1, b = r >> 1, h = b * mx + a;
+      if (S[h] && (!H[h] || strip(a - 1, b) || strip(a + 1, b) || strip(a, b - 1) || strip(a, b + 1))) Z[q] = 1;
     }
+    return Z;
+  }
+  const { nx, nz } = w, n = nx * nz, far = Math.max(1, Math.round(reach / w.res)), D = new Uint8Array(n), Z = new Uint8Array(n);
+  const spread = () => {   // D: 0 at the start cells, 255 elsewhere → steps along the grid to the nearest of them (exact in two sweeps; no more than 255)
+    for (let r = 0, q = 0; r < nz; r++) for (let c = 0; c < nx; c++, q++) { let d = D[q]; if (!d) continue; if (c && D[q - 1] < d) d = D[q - 1] + 1; if (r && D[q - nx] < d) d = D[q - nx] + 1; D[q] = d; }
+    for (let r = nz - 1, q = n - 1; r >= 0; r--) for (let c = nx - 1; c >= 0; c--, q--) { let d = D[q]; if (!d) continue; if (c < nx - 1 && D[q + 1] < d) d = D[q + 1] + 1; if (r < nz - 1 && D[q + nx] < d) d = D[q + nx] + 1; D[q] = d; }
   };
-  grow((q) => (G[q] & tracks) !== 0);
-  for (let q = 0; q < n; q++) Z[q] = D[q] >= 0 ? 1 : 0;       // widened by `far`
-  grow((q) => !Z[q]);
-  for (let q = 0; q < n; q++) Z[q] = (Z[q] && D[q] < 0) || (G[q] & (tracks | also)) ? 1 : 0;   // and narrowed again: only what was closed in stays
+  for (let q = 0; q < n; q++) D[q] = G[q] & tracks ? 0 : 255;
+  spread();
+  for (let q = 0; q < n; q++) { Z[q] = D[q] <= far ? 1 : 0; D[q] = Z[q] ? 255 : 0; }   // widened by `far`
+  spread();
+  for (let q = 0; q < n; q++) Z[q] = (Z[q] && D[q] > far) || (G[q] & (tracks | also)) ? 1 : 0;   // and narrowed again: only what was closed in stays
   return Z;
 }
 
@@ -110,10 +165,13 @@ export function railZone(w, G, tracks, also, reach = ZONE_REACH) {
  *        world to tile coordinates),
  *        tris (mode 1, 2: the model from above, [ax, az, bx, bz, cx, cz]×n in tile coordinates), box ([x0, z0, x1, z1], the same),
  *        w, lab (mode 3: the window of the cut and its plan, see js/cutout.js: lab > 0 = opened, −1 = the model stands),
+ *        far (mode 3, set by itself: the second pass, with the columns as far as PORTAL_REACH beside the model),
+ *        shelter (mode 1: a low shelter beside the track; its posts stand under its own roof, as far from the tracks as it reaches,
+ *        also where a street of the map reaches under it: that is the platform of a tram stop, which the map does not know),
  *        block (optional, (x, z, own) → true where another building stands: no post goes there) }
  * → null (nothing to stand) or { mode, half, ux, uz (the direction of the rows), reach (m: how far a post stands beside its roof at most), posts: Float32Array [x, z]×n, under: Float32Array [x, z]×n
  *   (the place under the roof that post carries: where its height is read), beams: Float32Array
- *   [ax, az, bx, bz, first post, posts]×m (one per group of posts that carries a beam across; none in mode 3), lines:
+ *   [ax, az, bx, bz, first post, posts]×m (one per group of posts that carries a beam across; in mode 3 the girders of portals only), lines:
  *   Float32Array [ax, az, bx, bz]×k (what blocks a walker: js/world.js setWalls) }, all in tile coordinates.
  */
 export function roofPlan(o) {
@@ -164,13 +222,30 @@ export function roofPlan(o) {
     if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; any++;
   }
   if (!any) return null;
-  const L = u1 - u0, end = L > 2.4 ? 1.2 : L / 2, bays = Math.max(1, Math.round((L - 2 * end) / PITCH[mode])), half = HALF[mode];
-  const posts = [], under = [], beams = [], step = res * 0.5, ext = FAR_REACH + step, ns = Math.ceil((v1 - v0 + 2 * ext) / step) + 1, S = new Uint8Array(ns + 2);
+  const out = o.far ? PORTAL_REACH : FAR_REACH;
+  let bare = 0;   // slices of a storey that nothing carries
+  const L = u1 - u0, end = L > 2.4 ? 1.2 : L / 2, bays = Math.max(1, Math.round((L - 2 * end) / (o.shelter ? 4 : PITCH[mode]))), half = HALF[mode];
+  const posts = [], under = [], beams = [], step = res * 0.5, ext = out + step, ns = Math.ceil((v1 - v0 + 2 * ext) / step) + 1, S = new Uint8Array(ns + 2);
   const cell = (u, v) => { const c = Math.floor((u * ux + v * vx) / res), r = Math.floor((u * uz + v * vz) / res); return c < 0 || r < 0 || c >= nx || r >= nz ? -1 : r * nx + c; };
   const at = (j) => v0 - ext + j * step;
   for (let b = 0; b <= bays; b++) {
     const u = L > 2.4 ? u0 + end + (L - 2 * end) * b / bays : u0 + L / 2;
     if (b && L <= 2.4) break;
+    if (o.shelter) {
+      let lo = Infinity, hi = -Infinity;
+      for (let v = v0; v <= v1 + step; v += step) { const q = cell(u, v); if (q >= 0 && own[q]) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+      if (hi < lo) continue;
+      let best = -1, bv = 0;
+      for (let v = Math.min(lo + 0.1, (lo + hi) / 2); v <= Math.max(hi - 0.1, (lo + hi) / 2) + 1e-6; v += 0.1) {
+        const x = u * ux + v * vx + w.x0 - dx, z = u * uz + v * vz + w.z0 - dz;
+        let d = 12;
+        for (const k of o.near) if (ways[k + 5] === 1) { const ex = ways[k + 2] - ways[k], ez = ways[k + 3] - ways[k + 1], f = Math.max(0, Math.min(1, ((x - ways[k]) * ex + (z - ways[k + 1]) * ez) / (ex * ex + ez * ez || 1))); d = Math.min(d, Math.hypot(x - ways[k] - ex * f, z - ways[k + 1] - ez * f)); }
+        if (d > best) { best = d; bv = v; }
+      }
+      beams.push(u * ux + lo * vx + w.x0, u * uz + lo * vz + w.z0, u * ux + hi * vx + w.x0, u * uz + hi * vz + w.z0, posts.length / 2, 1);
+      posts.push(u * ux + bv * vx + w.x0, u * uz + bv * vz + w.z0); under.push(u * ux + bv * vx + w.x0, u * uz + bv * vz + w.z0);
+      continue;
+    }
     // the samples across: 1 roof, 2 free for a post, 4 a track is near, 8 the model stands, 16 no post may stand, 32 nothing may stand (outside the window: unknown, so nothing stands there), 64 another building, 128 a carriageway
     for (let j = 0; j < ns; j++) { const q = cell(u, at(j)), bk = q >= 0 && blk(q); S[j] = q < 0 ? 176 : (own[q] ? 1 | ((K[q] & KEEP) || bk ? 0 : 2) : 0) | (K[q] & RAIL ? 4 : 0) | (K[q] & STANDS ? 8 : 0) | (K[q] & KEEP ? 16 : 0) | (K[q] & HARD ? 32 : 0) | (bk ? 64 : 0) | (K[q] & ROAD ? 128 : 0); }
     for (let j = 0; j < ns;) {
@@ -220,6 +295,21 @@ export function roofPlan(o) {
           if (posts.length / 2 === first) { edge(lo, 1, j, 96); edge(hi, -1, e, 96); }
         }
         if (mode !== 3 && posts.length / 2 === first) { edge(lo, 1, j, 80, FAR_REACH); edge(hi, -1, e, 80, FAR_REACH); }   // a way under all of it: a portal across the way
+        if (mode === 3 && posts.length / 2 === first) {
+          if (!o.far) bare++;
+          else {   // the same for a storey: a column on either side of the way (or the part of the model that stands there) and a girder across; never one that only reaches out
+            const m0 = posts.length;
+            if (!stLo) edge(lo + EG, 1, j, 80, out);
+            const a = stLo || posts.length > m0, m1 = posts.length;
+            if (!stHi) edge(hi - EG, -1, e, 80, out);
+            if (!a || !(stHi || posts.length > m1)) { posts.length = m0; under.length = m0; }
+            else {
+              let v2 = lo, v3 = hi;
+              for (let k = first; k < posts.length / 2; k++) { const v = (posts[k * 2] - w.x0) * vx + (posts[k * 2 + 1] - w.z0) * vz; if (v < v2) v2 = v; if (v > v3) v3 = v; }
+              beams.push(u * ux + v2 * vx + w.x0, u * uz + v2 * vz + w.z0, u * ux + v3 * vx + w.x0, u * uz + v3 * vz + w.z0, first, posts.length / 2 - first);
+            }
+          }
+        }
         if (mode === 1 && posts.length / 2 === first) {
           // the last resort: between the two tracks that lie farthest apart under it, clear of the cars (exact, from the lines of the tracks)
           const X = [];
@@ -247,6 +337,11 @@ export function roofPlan(o) {
       }
       j = e + 1;
     }
+  }
+  if (bare * 4 > bays + 1) {   // a way lies under all of it, or of a good part (one street that merely crosses under it is a span between its other columns): once more, with room for columns beside the way
+    const c = Math.ceil((PORTAL_REACH + 1) / res), W = { x0: w.x0 - c * res, z0: w.z0 - c * res, res, nx: nx + 2 * c, nz: nz + 2 * c }, lab = new Int16Array(W.nx * W.nz);
+    for (let r = 0; r < nz; r++) for (let q = 0; q < nx; q++) lab[(r + c) * W.nx + q + c] = o.lab[r * nx + q];
+    return roofPlan({ ...o, w: W, lab, far: true });
   }
   if (!posts.length) return null;
   const lines = [];
@@ -320,10 +415,12 @@ export function roofFrame(P, foot, top, rgb, rep) {
     let y1 = Infinity;
     for (let j = P.beams[o + 4], e = j + P.beams[o + 5]; j < e; j++) if (top[j] < y1) y1 = top[j];
     const bl = Math.hypot(bx - ax, bz - az), sx = bl > 0.05 ? (bz - az) / bl : ux, sz = bl > 0.05 ? -(bx - ax) / bl : uz;   // (the side of the beam: across its own direction)
-    const y0 = y1 - BEAM_D, wx = sx * BEAM_W / 2, wz = sz * BEAM_W / 2;
+    let y0 = y1 - BEAM_D, bw = BEAM_W;
+    if (P.mode === 3) { bw = GIRDER_W; y0 = y1 - Math.max(BEAM_D, Math.min(GIRDER_D, y1 - foot[P.beams[o + 4]] - RAIL_CLEAR + GIRDER_D)); }   // (a girder: deep where there is room over what passes below)
+    const wx = sx * bw / 2, wz = sz * bw / 2;
     side(bx - wx, bz - wz, ax - wx, az - wz, y0, y1, -sx, -sz); side(ax + wx, az + wz, bx + wx, bz + wz, y0, y1, sx, sz);
-    put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(bx + wx, y0, bz + wz, 0, -127, 0, BEAM_W); put(bx - wx, y0, bz - wz, 0, -127, 0, 0);
-    put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(ax + wx, y0, az + wz, 0, -127, 0, BEAM_W); put(bx + wx, y0, bz + wz, 0, -127, 0, BEAM_W);
+    put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(bx + wx, y0, bz + wz, 0, -127, 0, bw); put(bx - wx, y0, bz - wz, 0, -127, 0, 0);
+    put(ax - wx, y0, az - wz, 0, -127, 0, 0); put(ax + wx, y0, az + wz, 0, -127, 0, bw); put(bx + wx, y0, bz + wz, 0, -127, 0, bw);
   }
   return geo;
 }

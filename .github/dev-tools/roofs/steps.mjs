@@ -10,12 +10,14 @@ const rows = [];
 const waysOf = (t) => t.wW || (t.wW = pl._ways(t));   // (the ways of the map around the tile, as _refreshWalls has them)
 for (const t of pl._shown) { if (!t.cut) continue;
   for (const [i, C] of [...t.cut]) {
+    if (C.slid) continue;   // (moved: its survey needs it closed first)
     const survey = best(() => pl._survey(t, i, waysOf(t), true));
     const open = best(() => { pl._levels(t, i, C); if (C.plan) pl._cut(t, i, C); else pl._raise(t, i, C); if (pl._frame) pl._frame(t, i, C); });
-    rows.push({ model: t.key + '#' + i, cv: t.cv[i], mode: C.roof ? C.roof.mode : 0, survey: +survey.toFixed(2), open: +open.toFixed(2) }); } }
+    const C2 = pl._survey(t, i, waysOf(t), true), plan = C2 && C2.late ? best(C2.late) : 0;   // (what stands under it: a step of its own)
+    rows.push({ model: t.key + '#' + i, cv: t.cv[i], mode: C.roof ? C.roof.mode : 0, survey: +survey.toFixed(2), open: +open.toFixed(2), plan: +plan.toFixed(2) }); } }
 rows.sort((a, b) => b.survey - a.survey);
 // (the models that are not opened: a sample of them, for what a survey costs that ends early)
 let closed = 0, nClosed = 0;
 for (const t of pl._shown) { const n = t.bld.length / 12; for (let i = 0; i < n; i += 7) { if (t.cut && t.cut.has(i)) continue; const d = best(() => pl._survey(t, i, waysOf(t), true)); if (d > closed) closed = d; nClosed++; } }
-console.log(JSON.stringify({ name: process.argv[3], root: ROOT.split('/').slice(-2).join('/'), opened: rows.length, surveyMax: rows.length ? rows[0].survey : 0, surveySum: +rows.reduce((s, r) => s + r.survey, 0).toFixed(1), openMax: +Math.max(0, ...rows.map((r) => r.open)).toFixed(2), closedMax: +closed.toFixed(2), nClosed, top: rows.slice(0, 5) }));
+console.log(JSON.stringify({ name: process.argv[3], root: ROOT.split('/').slice(-2).join('/'), opened: rows.length, surveyMax: rows.length ? rows[0].survey : 0, surveySum: +rows.reduce((s, r) => s + r.survey, 0).toFixed(1), planMax: Math.max(0, ...rows.map((r) => r.plan)), stepMax: +Math.max(0, ...rows.map((r) => Math.max(r.survey + r.open, r.plan))).toFixed(2), openMax: +Math.max(0, ...rows.map((r) => r.open)).toFixed(2), closedMax: +closed.toFixed(2), nClosed, top: rows.slice(0, 5) }));
 process.exit(0);
