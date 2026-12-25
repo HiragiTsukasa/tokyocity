@@ -414,13 +414,29 @@ export function* trackBeds(cell, o) {
         const T = footLine(lat, o0[0], o0[1], o1[0], o1[1]) || [0, 1], g0 = S.wo[e][j] - S.wi[e][j], g1 = S.wo[e][j + 1] - S.wi[e][j + 1], s0 = S.s[j], sl = S.s[j + 1] - s0;
         T[0] = 0; T[T.length - 1] = 1;
         const up = S.up[j] && S.up[j + 1];
+        // what lies on the other side: another bed, a platform (their level) or the ground
+        const beyond = (t) => {
+          const O = mix(o0, o1, t), b = bedOf(S, O[0] + nx * 0.02, O[1] + nz * 0.02), D = !b && plates.size && t0 + t1 > 2 ? plateAt(O[0] + nx * 0.05, O[1] + nz * 0.05) : null;
+          return { b, D, y: b ? levelOn(b, O[0], O[1]) : D ? D.lat.heightAt(O[0], O[1]) : 0 };
+        };
+        const alike = (p, q) => !p.b === !q.b && p.D === q.D && Math.abs(p.y - q.y) < 0.3;
+        // … where one of them begins or ends the face goes down to the next at that very place
+        const N = Array.from(T, beyond);
+        for (let q = N.length - 1; q > 0; q--) {
+          if (alike(N[q - 1], N[q])) continue;
+          let u = T[q - 1], v = T[q], U = N[q - 1], V = N[q];
+          for (let w = 0; w < 12; w++) { const m = (u + v) / 2, M = beyond(m); if (alike(M, U)) { u = m; U = M; } else { v = m; V = M; } }
+          // (bedOf reaches a little over the end of a bed: no slit there)
+          const c = !U.b === !V.b ? 0 : (U.b ? -0.06 : 0.06) / (Math.hypot(o1[0] - o0[0], o1[1] - o0[1]) || 1), lie = (t) => Math.max(T[q - 1], Math.min(T[q], t + c));
+          u = lie(u); v = lie(v);
+          T.splice(q, 0, u, v); N.splice(q, 0, U, V);
+        }
         let pf = null, rise = 0;
-        for (const t of T) {
-          const I = mix(i0, i1, t), O = mix(o0, o1, t), yi = y0 + (y1 - y0) * t, w = g0 + (g1 - g0) * t, b = bedOf(S, O[0] + nx * 0.02, O[1] + nz * 0.02), D = !b && plates.size && t0 + t1 > 2 ? plateAt(O[0] + nx * 0.05, O[1] + nz * 0.05) : null;
-          let yo;
-          if (b) { yo = levelOn(b, O[0], O[1]); if (Math.abs(yo - yi) < 0.1) yo = yi; }        // (the bodies of the tracks hide a small step)
-          else if (D) yo = D.lat.heightAt(O[0], O[1]);
-          else { yo = outer(O[0], O[1]); if (sure) { const v = S.yo[e][j] + (S.yo[e][j + 1] - S.yo[e][j]) * t; yo = Math.max(Math.min(yi, v), Math.min(Math.max(yi, v), yo)); } }
+        for (let q = 0; q < T.length; q++) {
+          const t = T[q], { b, D } = N[q], I = mix(i0, i1, t), O = mix(o0, o1, t), yi = y0 + (y1 - y0) * t, w = g0 + (g1 - g0) * t;
+          let yo = N[q].y;
+          if (b) { if (Math.abs(yo - yi) < 0.1) yo = yi; }        // (the bodies of the tracks hide a small step)
+          else if (!D) { yo = outer(O[0], O[1]); if (sure) { const v = S.yo[e][j] + (S.yo[e][j + 1] - S.yo[e][j]) * t; yo = Math.max(Math.min(yi, v), Math.min(Math.max(yi, v), yo)); } }
           if (up && yo < yi) yo = yi;                 // (a bridge: nothing goes down from its side)
           const d = yo - yi, rest = wallOf(Math.abs(d), w, d > 0 ? S.rest[e][j] + (S.rest[e][j + 1] - S.rest[e][j]) * t : S.none[e][j] && S.none[e][j + 1] ? 0 : -d - S.fall[e][j] - (S.fall[e][j + 1] - S.fall[e][j]) * t, !t0 && !t1);
           // the profile here: edge of the bed, bend, outer end (a step between two beds is drawn once, from the lower one)
