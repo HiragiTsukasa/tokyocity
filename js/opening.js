@@ -141,7 +141,8 @@ export function openBlocks(lat, open) {
     const z = lat.lv[j * n + i];
     if ((i & (z - 1)) || (j & (z - 1))) continue;
     let all = 1;
-    for (let b = j * k; b < (j + z) * k && all; b++) for (let a = i * k; a < (i + z) * k; a++) if (!open[b * Q + a]) { all = 0; break; }
+    // (a block may be smaller than a square of the record: then it is open where that whole square is)
+    for (let b = Math.floor(j * k); b < (j + z) * k && all; b++) for (let a = Math.floor(i * k); a < (i + z) * k; a++) if (!open[b * Q + a]) { all = 0; break; }
     out[j * n + i] = all;
   }
   return out;

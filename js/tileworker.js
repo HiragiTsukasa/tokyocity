@@ -2322,8 +2322,57 @@ function processTile(buf, tx, ty) {
       if (more) for (var e = 0; e < more.length; e++) rec.push(more[e]);
     });
   }
-  // paved areas. flag: 0 on the ground, 1 reaches over water (a pier, a terrace; followed by the place where its outline
-  // leaves the land, NaN where it never touches it), 2 + d the outline of the bridge with deck d
+  // the arc length along a deck at which a place lies beside it (its line goes on straight beyond the ends)
+  function arcBeside(D, x, z) {
+    var best = Infinity, s = 0;
+    for (var a = 0; a + 1 < D.n; a++) {
+      var ax = D.pts[a * 2], az = D.pts[a * 2 + 1], ex = D.pts[a * 2 + 2] - ax, ez = D.pts[a * 2 + 3] - az, l2 = ex * ex + ez * ez;
+      if (l2 < 1e-9) continue;
+      var t = ((x - ax) * ex + (z - az) * ez) / l2;
+      if (a > 0 && t < 0) t = 0;
+      if (a + 2 < D.n && t > 1) t = 1;
+      var qx = x - ax - ex * t, qz = z - az - ez * t, d = qx * qx + qz * qz;
+      if (d < best) { best = d; s = D.cum[a] + Math.sqrt(l2) * t; }
+    }
+    return s;
+  }
+  // A paved area that reaches over water, as a whole: is it a bridge? Then at least 30 % of it lies over water, and most of what
+  // some deck has over water runs inside it: [that deck, the arc lengths along it between which the area is over water]
+  function areaBridge(ring, n, wet) {
+    var b = [0, 0, 0, 0], inside = 0, w = 0, best = 0, di = -1, lo = Infinity, hi = -Infinity, q, v, x, z;
+    bbox(ring, n, b);
+    for (q = 0; q < 576; q++) {
+      x = b[0] + (b[2] - b[0]) * (q % 24 + 0.5) / 24; z = b[1] + (b[3] - b[1]) * (Math.floor(q / 24) + 0.5) / 24;
+      if (pointInRing(ring, n, x, z)) { inside++; if (waterAt(x, z) >= 0) w++; }
+    }
+    wet.share = inside ? w / inside : 0;
+    if (wet.share < 0.3) return null;
+    for (q = 0; q < decks.length; q++) {
+      var D = decks[q], all = 0, own = 0;
+      if (D.ci >= 8) continue;                                      // (a railway)
+      for (v = 0; v + 1 < D.wet.length; v += 2) for (var m = Math.max(1, Math.ceil((D.wet[v + 1] - D.wet[v]) / 2)), k = 0; k < m; k++) {
+        var p = pointAt(D.pts, D.cum, D.n, D.wet[v] + (D.wet[v + 1] - D.wet[v]) * (k + 0.5) / m), l = (D.wet[v + 1] - D.wet[v]) / m;
+        all += l;
+        if (p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3] && pointInRing(ring, n, p[0], p[1])) own += l;
+      }
+      if (own * 2 >= all && own > best) { best = own; di = q; }
+    }
+    if (di < 0) return null;
+    var put = function (x, z) { var s = arcBeside(decks[di], x, z); if (s < lo) lo = s; if (s > hi) hi = s; }, Q = shoreGrid.s;
+    for (q = 0, v = n - 1; q < n; v = q++) {
+      if (waterAt(ring[q * 2], ring[q * 2 + 1]) >= 0) put(ring[q * 2], ring[q * 2 + 1]);
+      shoreGrid.each(Math.min(ring[v * 2], ring[q * 2]), Math.min(ring[v * 2 + 1], ring[q * 2 + 1]), Math.max(ring[v * 2], ring[q * 2]), Math.max(ring[v * 2 + 1], ring[q * 2 + 1]), function (o) {
+        var h = segHit(ring[v * 2], ring[v * 2 + 1], ring[q * 2], ring[q * 2 + 1], Q[o], Q[o + 1], Q[o + 2], Q[o + 3]);
+        if (h >= 0) put(ring[v * 2] + (ring[q * 2] - ring[v * 2]) * h, ring[v * 2 + 1] + (ring[q * 2 + 1] - ring[v * 2 + 1]) * h);
+      });
+    }
+    shoreGrid.each(b[0], b[1], b[2], b[3], function (o) { if (pointInRing(ring, n, Q[o], Q[o + 1])) put(Q[o], Q[o + 1]); });
+    return hi > lo ? [di, lo, hi] : null;
+  }
+  // paved areas. flag: 0 on the ground; 1 a small part of it reaches over water; −1 a pier, or nearly all of it is over water
+  // (both followed by the place where its outline leaves the land, NaN where it never touches it); 2 + d the outline of the
+  // bridge with deck d; −2 − d a bridge that is mapped as an area, with deck d running along it (followed by the arc lengths of
+  // that one between which the area is over water). It is decided once for the whole outline: every cell says the same.
   for (i = 0; i < areas.length; i++) {
     var ag = areas[i].ring, an = ag.length >> 1, af = 0, alx = NaN, alz = NaN;
     bbox(ag, an, BB);
@@ -2339,6 +2388,11 @@ function processTile(buf, tx, ty) {
           var Q = shoreGrid.s, h = segHit(ag[k * 2], ag[k * 2 + 1], ag[j * 2], ag[j * 2 + 1], Q[o], Q[o + 1], Q[o + 2], Q[o + 3]);
           if (h >= 0) { af = 1; alx = ag[k * 2] + (ag[j * 2] - ag[k * 2]) * h; alz = ag[k * 2 + 1] + (ag[j * 2 + 1] - ag[k * 2 + 1]) * h; }
         });
+      }
+      if (af && areas[i].kind === 'pier') af = -1;
+      else if (af) {
+        var aw = { share: 0 }, ab = areaBridge(ag, an, aw);
+        if (ab) { af = -2 - ab[0]; alx = ab[1]; alz = ab[2]; } else if (aw.share > 0.8) af = -1;
       }
     }
     bucketPoly(ag, 'ar', S(areas[i].kind), [af, alx, alz]);
