@@ -1235,18 +1235,21 @@ function buildPaved(g, L, cell) {
   }
 }
 // One track on the ground at its own level (cell.tracks: js/beds.js), a body of ballast whose shoulders reach down into the ground
-const SHOULDER = 0.55, SLAB_T = 0.7;
+const SHOULDER = 0.55, SLAB_T = 0.7, RAIL_LIP = 0.4;       // (RAIL_LIP: the edge of a railway bridge beside the ballast, where its fence stands)
 function buildTrack(g, L, cell) {
   const hw = L.rd.width / 2;
   if (L.y.length < 2) return;
   let ys = L.y;
-  if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast
-    const n = ys.length;
+  if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast, as wide as a bridge (buildSpan)
+    const n = ys.length, w = hw + RAIL_LIP;
     prep(L.pts, n, cell.ox, cell.oz);
-    ribbonDown(g, n, -hw, hw, C.deckUnder, ys, -SLAB_T);
-    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * hw, 0, 0, s, C.deckSide, ys, -SLAB_T, Y_BALLAST);
+    ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB_T);
+    for (let s = -1; s <= 1; s += 2) wallStrip(g, n, s * w, 0, 0, s, C.deckSide, ys, -SLAB_T, 0);
+    ribbon(g, n, hw, w, 0, C.deck, ys, 0);
+    ribbon(g, n, -w, -hw, 0, C.deck, ys, 0);
     return;
   }
+  if (L.kind === 'flat') { prep(L.pts, ys.length, cell.ox, cell.oz); DECK = ys; layTrack(g, ys.length, hw); DECK = null; return; }      // … the ballast on it
   if (L.k0 === L.k0 || L.k1 === L.k1) { DECK = prepTrack(L, cell, hw, Y_RAIL - Y_FLUSH); layRails(g, DECK.length); }      // (the rails go down to the road)
   else { prep(L.pts, ys.length, cell.ox, cell.oz); DECK = ys; layRails(g, ys.length); }
   if (L.k0 === L.k0 || L.k1 === L.k1) ys = prepTrack(L, cell, hw, 0);
@@ -1808,6 +1811,15 @@ function dropBeside(cell, x, z, y) {
   if ((x < cell.x0 || x > cell.x1 || z < cell.z0 || z > cell.z1) && cell.tw.inWater(x, z)) return true;
   return y - cell.lat.heightAt(x, z) > 0.6;
 }
+// does deck part p lie on a bridge that is mapped as an area, over its full width? (That one has the slab and the railings.)
+function onPlate(cell, p, hw) {
+  const q = p.pts, y = p.ey;
+  for (let i = 0; i + 1 < y.length; i++) {
+    const dx = q[i * 2 + 2] - q[i * 2], dz = q[i * 2 + 3] - q[i * 2 + 1], l = Math.sqrt(dx * dx + dz * dz), x = (q[i * 2] + q[i * 2 + 2]) / 2, z = (q[i * 2 + 1] + q[i * 2 + 3]) / 2;
+    if (l > 0.02) for (let s = -1; s <= 1; s += 2) if (!(Math.abs(cell.tw.plateAt(x + dz / l * hw * s, z - dx / l * hw * s) - (y[i] + y[i + 1]) / 2) < 0.4)) return false;
+  }
+  return true;
+}
 /**
  * The structure of one deck part p (its surface is drawn by buildRoad / buildWalk): slab with sides, underside and ends, and
  * along its open edges a parapet or a railing — none where another deck goes on beside it (a median, a footway). Here is
@@ -1816,8 +1828,8 @@ function dropBeside(cell, x, z, y) {
 function buildSpan(g, p, cell) {
   const n = p.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = p.width / 2, ys = p.ey, th = p.th;
   const rail = p.cls === 'rail' || p.cls === 'transit', path = p.cls === 'path', l = hw + p.sidewalk, r = p.swSide === 1 ? hw : l;
-  const lip = path ? 0.1 : rail ? 0.4 : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
-  if (n < 2) return;
+  const lip = path ? 0.1 : rail ? RAIL_LIP : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
+  if (n < 2 || (path && onPlate(cell, p, hw))) return;
   prep(p.pts, n, ox, oz);
   ribbonDown(g, n, -r - lip, l + lip, C.deckUnder, ys, -th);
   wallStrip(g, n, l + lip, 0, 0, 1, C.deckSide, ys, -th, tl);
@@ -1892,13 +1904,26 @@ function buildSpan(g, p, cell) {
     arc += L;
   }
 }
-// a pier or terrace over water: a level plate with its sides, and a railing along the water unless boats moor there
+// a pier or terrace over water: a level plate with its sides, and a railing along the water unless boats moor there. Or a bridge
+// that is mapped as an area (ar.carried): pieces that are plane, at the height of the way along it, with an underside
 function buildPlate(g, ar, cell) {
-  const ring = ar.ring, n = ring.length >> 1, ox = cell.ox, oz = cell.oz, y = ar.y, c = ar.kind === 'pier' ? C.pierArea : C.pedestrian, cs = C.deckSide, E = 1e-3;
-  const own = levelUnder(cell, ring[0], ring[1]), th = Math.max(DECK_MIN, own === own ? Math.min(0.5, y - own - 0.3) : 0.5);
+  const Q = ar.carried;
+  if (!Q) { platePiece(g, ar, cell, ar.ring, () => ar.y, null, 0); return; }
+  for (const p of Q.parts) platePiece(g, ar, cell, p.ring, Q.at, (x, z) => { const s = Q.arc(x, z); return Math.abs(s - p.a) < 0.02 ? 1 : Math.abs(s - p.b) < 0.02 ? 2 : 0; }, Q.th);
+}
+// at(x, z): its height; cutAt(x, z): 1, 2 on the line where the piece was cut from the one before or after it, else 0; th: thickness (0: what there is room for)
+function platePiece(g, ar, cell, ring, at, cutAt, th) {
+  const n = ring.length >> 1, ox = cell.ox, oz = cell.oz, c = ar.kind === 'pier' ? C.pierArea : C.pedestrian, cs = C.deckSide, cu = C.deckUnder, E = 1e-3;
+  const own = th ? 0 : levelUnder(cell, ring[0], ring[1]), t = th || Math.max(DECK_MIN, own === own ? Math.min(0.5, ar.y - own - 0.3) : 0.5);
   g.use(c); g.rk = layerRank(Y_AREA);
-  fillOutline(g, ring, null, ox, oz, (x, z) => g.v(x, y + Y_AREA, z, 0, 1, 0, c[0], c[1], c[2]));
+  fillOutline(g, ring, null, ox, oz, (x, z) => g.v(x, at(x + ox, z + oz) + Y_AREA, z, 0, 1, 0, c[0], c[1], c[2]));
   g.rk = 0;
+  if (th) {
+    const i0 = g.ni;
+    g.use(cu);
+    fillOutline(g, ring, null, ox, oz, (x, z) => g.v(x, at(x + ox, z + oz) - t, z, 0, -1, 0, cu[0], cu[1], cu[2]));
+    for (let i = i0; i + 2 < g.ni; i += 3) { const v = g.i[i + 1]; g.i[i + 1] = g.i[i + 2]; g.i[i + 2] = v; }        // (seen from below)
+  }
   let area = 0, arc = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) area += ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
   const s = area > 0 ? 1 : -1;
@@ -1908,14 +1933,15 @@ function buildPlate(g, ar, cell) {
     const border = (Math.abs(ax - bx) < E && (Math.abs(ax - cell.x0) < E || Math.abs(ax - cell.x1) < E)) || (Math.abs(az - bz) < E && (Math.abs(az - cell.z0) < E || Math.abs(az - cell.z1) < E));
     arc += l;
     if (border) continue;                          // (cut there: the plate goes on in the next cell)
-    const nx = ez / l * s, nz = -ex / l * s;
+    if (cutAt) { const k = cutAt(ax, az); if (k && k === cutAt(bx, bz)) continue; }        // (… or in the next piece)
+    const nx = ez / l * s, nz = -ex / l * s, ya = at(ax, az), yb = at(bx, bz);
     g.use(cs);
-    const b0 = g.v(ax - ox, y - th, az - oz, nx, 0, nz, cs[0], cs[1], cs[2]), b1 = g.v(bx - ox, y - th, bz - oz, nx, 0, nz, cs[0], cs[1], cs[2]);
-    const t1 = g.v(bx - ox, y + Y_AREA, bz - oz, nx, 0, nz, cs[0], cs[1], cs[2]), t0 = g.v(ax - ox, y + Y_AREA, az - oz, nx, 0, nz, cs[0], cs[1], cs[2]);
+    const b0 = g.v(ax - ox, ya - t, az - oz, nx, 0, nz, cs[0], cs[1], cs[2]), b1 = g.v(bx - ox, yb - t, bz - oz, nx, 0, nz, cs[0], cs[1], cs[2]);
+    const t1 = g.v(bx - ox, yb + Y_AREA, bz - oz, nx, 0, nz, cs[0], cs[1], cs[2]), t0 = g.v(ax - ox, ya + Y_AREA, az - oz, nx, 0, nz, cs[0], cs[1], cs[2]);
     if (s > 0) { g.tri(b1, b0, t0); g.tri(b1, t0, t1); } else { g.tri(b0, b1, t1); g.tri(b0, t1, t0); }
     if (ar.kind === 'pier') continue;
-    const mx = (ax + bx) / 2 + nx * 0.5, mz = (az + bz) / 2 + nz * 0.5;
-    if (dropBeside(cell, mx, mz, y) && !cell.tw.beside(-1, mx, mz, y, 0.5)) railPiece(g, ax - ox - nx * 0.08, y + Y_AREA, az - oz - nz * 0.08, bx - ox - nx * 0.08, y + Y_AREA, bz - oz - nz * 0.08, arc - l, arc, 1.1, railColour(ax, az));
+    const mx = (ax + bx) / 2 + nx * 0.5, mz = (az + bz) / 2 + nz * 0.5, y = (ya + yb) / 2;
+    if (dropBeside(cell, mx, mz, y) && !cell.tw.beside(-1, mx, mz, y, 0.5)) railPiece(g, ax - ox - nx * 0.08, ya + Y_AREA, az - oz - nz * 0.08, bx - ox - nx * 0.08, yb + Y_AREA, bz - oz - nz * 0.08, arc - l, arc, 1.1, railColour(ax, az));
   }
 }
 const DECK_MIN = 0.25;
@@ -2263,7 +2289,7 @@ export function* buildCellMeshes(cell) {
   for (let i = 0; i < cell.areas.length; i++) {
     const ar = cell.areas[i];
     if (ar.skip) continue;
-    if (ar.y === ar.y) { buildPlate(ge, ar, cell); continue; }
+    if (ar.y === ar.y || ar.carried) { buildPlate(ge, ar, cell); if (ar.kind === 'pier') continue; }       // (… and its part on land is paving on the ground)
     const y = Y_AREA + (ar.kind === 'platform' ? 0.14 : 0), c = ar.kind === 'platform' ? C.platform : ar.kind === 'bridge' ? C.bridgeArea : ar.kind === 'pier' ? C.pierArea : C.pedestrian;
     if (ar.over || ar.lat) {                       // reaches over the water: carried there at the height of the ground beside it. Or a platform at the level of its tracks
       const so = new GB(false, 128);
@@ -2313,7 +2339,7 @@ export function* buildCellMeshes(cell) {
     yield* drape(sf, gf, lat, ox, oz, { skip });
     // tracks and their fences have heights of their own: with the roads, or outside of the mask where the ground is open for them
     const g = beds ? ge : gf;
-    if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
+    if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' || L.kind === 'flat' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
     add(gf.geometry(), cut ? cut.mat : M.flat, { receive: true, order: ORDER_ROADS, name: 'roads' });
   }
