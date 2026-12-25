@@ -505,6 +505,40 @@ export class World {
     const t = this._decksAt(x, z, y, 0).top;
     return t > g || (t > -Infinity && this._wetAt(x, z)) ? t : g;
   }
+  // heights of the bridges at a place that can carry somebody, the highest first (those a step apart count as one)
+  _deckLevels(x, z) {
+    const O = this._do, g = this._cellCoord(x, z), H = [];
+    if (this._nDecks) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = this.cells.get((g.gx + dx) * KEYM + g.gy + dy);
+      if (cell) for (const d of cell.decks) {
+        if (d.rail || x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
+        if (d.ring) { if (pointInRing(d.ring, x, z)) H.push(d.at ? d.at(x, z) : d.y); continue; }
+        const h = deckAt(d.pts, d.ey, x, z, O);
+        if (!(O.over > 0.02 && O.end) && O.e <= (O.d >= 0 ? d.l : d.r)) H.push(h);
+      }
+    }
+    H.sort((a, b) => b - a);
+    let n = 0;
+    for (const h of H) if (!n || H[n - 1] - h > STEP_UP) H[n++] = h;
+    H.length = n;
+    return H;
+  }
+  /**
+   * What carries somebody whose feet are at height y: { ground: not a bridge, above: the number of bridges above him }.
+   * floorOf() finds the same again when the ground was rebuilt on better elevation data, whatever height it has now.
+   */
+  standing(x, z, y) {
+    const H = this._deckLevels(x, z);
+    let above = 0;
+    while (above < H.length && H[above] > y + STEP_UP) above++;
+    return { ground: !(above < H.length && (H[above] > this.terrainY(x, z) || this._wetAt(x, z))), above };
+  }
+  floorOf(x, z, on) {
+    if (!on || !on.above) return this.floorY(x, z);        // (open sky above him: if there is a bridge now, he was on it)
+    if (on.ground) return this.terrainY(x, z);
+    const H = this._deckLevels(x, z);
+    return H.length ? H[Math.min(on.above, H.length - 1)] : this.terrainY(x, z);
+  }
   /** Underside of the lowest deck above somebody whose feet are at height y (Infinity: open sky). */
   roofY(x, z, y) { return this._nDecks ? this._decksAt(x, z, y, 0).roof : Infinity; }
   /** Does a bridge pass above the ground at (x, z), or less than m beside it? (No place for a tree or a lamp.) */
@@ -939,7 +973,7 @@ export class World {
     // a rebuilt cell replaces the standing one in the same step: nobody sees a hole or a cell without its surface
     const old = this.cells.get(cell.key);
     // (next: what stands or moves on it can tell from that that its cell goes on: js/props.js, js/traffic.js)
-    if (old) { old.next = cell; this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
+    if (old) { if (this.beforeSwap) this.beforeSwap(cell); old.next = cell; this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
     this._buildCollision(cell);
     this.cells.set(cell.key, cell);
     this._nDecks += cell.decks.length;

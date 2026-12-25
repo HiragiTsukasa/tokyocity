@@ -8,7 +8,7 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
 | # | Finding | State |
 |---|---|---|
 | 8 | 夢の大橋 / 和田倉橋 under water | done (05:10) |
-| 9 | fall through a bridge after a rebuild | open |
+| 9 | fall through a bridge after a rebuild | done (05:00) |
 | 3 | elevation cut off after 15 s on a slow link | open |
 | 5 | arrival gives up after 75 s | open |
 | 7 | stalled map tile never given up | open |
@@ -40,3 +40,16 @@ Started 04:24 UTC 2026-12-25 on c2b7037.
 - Pictures: fl/shots/wadaOld_*.png, yumeOld_*.png (before), wadaN_*.png, yumeN_*.png (after).
 - Not real yet: the height of the bridge is the string between the ground at the ends of its footway (5.6 m at the 有明 end; the abutment of the
   real one stands 20 m further back at about 9.5 m). Roadmap item 5 brings the measured heights.
+
+## Finding 9: through the bridge into the river when the ground is rebuilt (done)
+
+- Cause as the review says: player.reseat() asked for the floor with the OLD height of the feet, a deck carries only up to 0.65 m above them.
+- js/world.js: _deckLevels(x, z) (heights of all decks that can carry somebody, highest first), standing(x, z, y) → { ground, above: decks above
+  him }, floorOf(x, z, on) → the same again in the new world. _finishBuild calls world.beforeSwap (js/main.js → player.hold()) before the old cell
+  goes; player.reseat() afterwards uses floorOf(). Open sky above him → the highest deck; on the ground under a deck → the ground; on a lower one of
+  several → the deck of the same rank from the top.
+- Numbers (fl/tools/bridgefall_fix.mjs, RULE=0 old, RULE=2 new; tiles 14554/6451, 14552/6450): coarse → final 687 of 1,846 places below the deck
+  (491 in water) → 0; level → final 547 of 1,670 (499 in water) → 0; nobody under a bridge is lifted (42 places). fl/tools/standrank.mjs tests every
+  level of stacked decks (14552/6451, 14549/6453, 14553/6454): 0 wrong except points exactly on an outline.
+- Browser: 永代橋 saved game with the elevation host down at boot: y 0 → 3.85 = deck (before: −0.35 in mid-river); 両国橋 0.17 → 5.29 = deck (before
+  1.91 under the bridge). Pictures fl/shots/eitai_sheet.jpg (left: before).
