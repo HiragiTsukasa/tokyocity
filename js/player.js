@@ -241,7 +241,7 @@ export class Player {
    * decides between a bridge and the way below it; without it he stands on the bridge.
    */
   teleport(x, z, heading, y) {
-    this.pos.x = x; this.pos.z = z;
+    this.pos.x = x; this.pos.z = z; this._on = null;
     this._vx = this._vz = 0; this.speed = 0; this._animSpeed = 0; this._turnRate = 0; this._roll = 0;
     const cam = this.G.followCam;
     if (typeof heading === 'number' && isFinite(heading)) {
@@ -276,8 +276,17 @@ export class Player {
     this.groundY = ty + this._kerb;
   }
 
-  /** The ground changed under the feet without a step (a cell rebuilt on better elevation data): stand on it at once. */
-  reseat() { this._ground(false, 0); this._sync(); }
+  /**
+   * The ground changes under the feet without a step: a cell is rebuilt on better elevation data. hold() before that notes what
+   * carries him, the ground or a bridge; reseat() after it puts him on the same again, whatever height it has now.
+   */
+  hold() { const w = this.G.world; if (!this._on && w && w.standing) this._on = w.standing(this.pos.x, this.pos.z, this.terrainY); }
+  reseat() {
+    const w = this.G.world, on = this._on;
+    this._on = null;
+    if (on) this.terrainY = +w.floorOf(this.pos.x, this.pos.z, on) || 0;
+    this._ground(false, 0); this._sync();
+  }
 
   _sync() {
     const o = this.object3D;

@@ -128,7 +128,8 @@ function frame(now) {
 
   const f = G.focus, swaps = world.terrainStats.rebuilds;
   world.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z);
-  // a cell rebuilt on better elevation data replaces its ground in this step: the player stands on the new one at once
+  // a cell rebuilt on better elevation data replaces its ground in this step: the player stands on the new one at once, on the
+  // bridge that carried him if it was one (World.beforeSwap → player.hold)
   if (world.terrainStats.rebuilds !== swaps) player.reseat();
   if (G.plateau) guard('plateau', () => G.plateau.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z));
 
@@ -207,6 +208,7 @@ async function boot() {
   G.world = new World(G);
   G.sky = new Sky(G);
   G.player = new Player(G);
+  G.world.beforeSwap = () => G.player.hold();
   G.followCam = new FollowCamera(G);
   G.props = new Props(G);
   G.traffic = new Traffic(G);
