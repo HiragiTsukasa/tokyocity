@@ -4,6 +4,20 @@
 // Out: 'hello' (it runs), 'pong', 'broken' (it cannot go on), and what the builder says (a cell packed by js/cellpack.js).
 import { startBuilder } from './cellbuilder.js?v=5';
 import { packCell } from './cellpack.js?v=5';
+// (what those two import, and what that imports: named here, too, it is all asked for at once and not one layer after the other)
+import './cellmesh.js?v=5';
+import './water.js?v=5';
+import './tracks.js?v=5';
+import './beds.js?v=5';
+import './streets.js?v=5';
+import './terrain.js?v=5';
+import './drape.js?v=5';
+import './opening.js?v=5';
+import './meshwriter.js?v=5';
+import './surfaces.js?v=5';
+import './levels.js?v=5';
+import './lattice.js?v=5';
+import './grid.js?v=5';
 
 const SLICE = 12;        // ms of work between two looks at the messages
 const LATER = 100;       // ms until it looks again whether something is due while something is on its way
