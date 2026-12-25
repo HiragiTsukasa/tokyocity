@@ -74,13 +74,13 @@ Cost: triangles of the ground per cell 679 → 1,137, blocks 295 → 469 (7 tile
 triangles, 渋谷 153,118 → 173,396, 多摩センター 194,446 → 216,000, 奥多摩 112,410 → 121,855; draw calls the same, JavaScript memory +1 … +8 MB.
 
 Pictures (in `fg/shots`, before → after): 大坂橋 `osaka_base` → `osaka_v7`, 上野 `ueno_p_base` → `ueno_p_v8` (and `ueno_ob_v8`); the reviewer's in `rf/shots`, `rw/shots` → mine: `nakameguro_yamate_wave` →
-`yamate_v5`, `tamacenter_wave` → `tama_v7` and `tama2_v5`, `kagurazaka_ushigome_moat` → `ushigome_v7`, `ichigaya_shinmitsuke` → `shinmitsuke_v5`, `ichi2_pave_side` → `pave_side_v5`, `ichi2_pave_walk` → `pave_walk_v4`,
-`cross_shokuan_0/1` → `shokuan_v4`, `shokuan_ob_v4`; 山王 `sanno_v5`; 大久保通り `okubo_v4`.
+`yamate_v5`, `tamacenter_wave` → `tama_v12` and `tama2_v5`, `kagurazaka_ushigome_moat` → `ushigome_v7`, `ichigaya_shinmitsuke` → `shinmitsuke_v5`, `ichi2_pave_side` → `pave_side_v5`, `ichi2_pave_walk` → `pave_walk_v4`,
+`cross_shokuan_0/1` → `shokuan_v9`, `shokuan_ob_v12`; 山王 `sanno_v5`; 大久保通り `okubo_v9`; the street below 旧山手通り before and after the last fix `under_v10_v12`.
 
 ## For the others
 
-- fix-tracks: what I had noted (the decks of the railway at 高尾山口 and over 清澄通り at street height) is gone with ce51130: 3 m and 5 m above the street now. At 職安通り the west abutment
-  had a thin gap between two wall faces (picture `shokuan_ob_v4.png`, before ce51130; not looked at again). They use `Streets.levelAt` for the street below a track.
+- fix-tracks: what I had noted (the decks of the railway at 高尾山口 and over 清澄通り at street height) is gone with ce51130: 3 m and 5 m above the street now. The gap between two wall
+  faces at the west abutment over 職安通り is closed as well (0d76261, picture `shokuan_ob_v12.png`). They use `Streets.levelAt` for the street below a track.
 - fix-models: nothing open. fix-loading: README 地形 (three passages) is mine, the rest is theirs.
 
 ## Tools (in `fg/tools`, all Node programs take ROOT=<checkout>)
