@@ -19,6 +19,7 @@ const stName = (s) => (/駅$/.test(s.name) ? s.name : s.name + '駅');
 const shortLine = (l) => l.name.replace(/^(JR|東京メトロ|都営地下鉄|都営)\s*/, '').replace(/（.*?）/g, '');
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LOOK = 160;           // a trip looks for its end as soon as the ground this far around the place stands (m)
 function textOn(hex) { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 255000 > 0.66 ? '#1b2430' : '#fff'; }
 
 // ---- fast travel list: operator groups, quick access, search folding
@@ -243,7 +244,8 @@ export class UI {
   /**
    * Wait until the world is built at (x,z). As long as data keeps arriving and cells get finished it goes on, however slow the
    * link: after ten seconds it says so and can be called off. Shows a retry dialog on failure, or when nothing has happened for
-   * 75 s. Resolves true when ready, false when the user gave up (only possible with opts.cancel).
+   * 75 s. Resolves true when ready, false when the user gave up (only possible with opts.cancel). opts.reach: what lies as
+   * near as that is enough (a first look at the place, see _settle).
    */
   async waitWorld(x, z, opts = {}) {
     const G = this.G, world = G.world, bytes = () => world.netBytes + (G.terrain ? G.terrain.netBytes : 0);
@@ -257,7 +259,7 @@ export class UI {
           const ok = () => end(resolve), ng = (e) => end(reject, e instanceof Error ? e : new Error(String(e || 'load failed')));
           const iv = setInterval(() => {
             let ready = false;
-            try { ready = world.isReadyAt(x, z); } catch (e) { /* not ready */ }
+            try { ready = world.isReadyAt(x, z, opts.reach); } catch (e) { /* not ready */ }
             if (ready) { ok(); return; }
             if (world.status && world.status.failed) { ng(new Error(world.status.error || 'tile fetch failed')); return; }
             const t = performance.now(), n = world.stats.cellsBuilt;
@@ -265,7 +267,7 @@ export class UI {
             news = Math.max(news, world.netAt, G.terrain ? G.terrain.newsAt : 0);
             if (t - news > 75000) ng(new Error('timeout'));
             else if (t - trip.t > 10000) {
-              const c = world._progress(x, z), load = world.groundFirst();
+              const c = world._progress(x, z, opts.reach), load = world.groundFirst();
               if (load) trip.slow = true;
               this._waitNote(load && t - news > 10000 ? 'サーバーの応答を待っています'
                 : load ? `地図データを受信しています（${((bytes() - trip.b) / 1e6).toFixed(1)} MB）` : `街を組み立てています（${c[0]} / ${c[1]}）`,
@@ -273,13 +275,13 @@ export class UI {
             }
           }, 200);
           let p;
-          try { p = world.whenReadyAt(x, z); } catch (e) { ng(e); return; }
+          try { p = world.whenReadyAt(x, z, opts.reach); } catch (e) { ng(e); return; }
           if (p && p.then) p.then(ok, ng);
         });
       } catch (e) { err = e; }
       if (quit) { world.forget(x, z); return false; }
       // (the nearest real buildings are waited for too, unless the link has shown that they cannot be here in a few seconds)
-      if (!err) { if (G.plateau && !opts.noSettle && !trip.slow) await G.plateau.whenSettled(x, z); return true; }
+      if (!err) { if (G.plateau && !opts.reach && !trip.slow) await G.plateau.whenSettled(x, z); return true; }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const choice = await this.showError(
         offline ? 'インターネットに接続されていないようです。接続を確認して、もう一度お試しください。'
@@ -318,8 +320,9 @@ export class UI {
    * forecourt), clear of buildings, water, railway tracks and traffic lanes, rather on level ground than on a slope or at
    * an edge (see _footing). null if nothing suitable is loaded.
    * `accept(x, z)` may veto spots (a freely chosen point must not end beyond the border of Tokyo).
+   * known: how far around the place everything is loaded that counts; the answer says (sure) whether more could change it.
    */
-  _streetSpot(x, z, accept) {
+  _streetSpot(x, z, accept, known = 0) {
     const world = this.G.world;
     if (!world || !world.cells || !world.cells.forEach) return null;
     const R = 280;
@@ -422,7 +425,9 @@ export class UI {
       const c = roomy && cost(roomy) <= cost(tight) + 90 ? roomy : tight;
       // … and off the walls when open ground is about as near: room for the camera behind the player
       const open = pick(c === roomy ? 14 : 6, 2.6);
-      return spot(open && cost(open) <= cost(c) + 30 ? open : c);
+      // (a spot costs its distance at least: none beyond `known` can take the place of one that costs less)
+      const sure = c === roomy && cost(roomy) < known && ((open && cost(open) < known) || cost(roomy) + 30 < known);
+      return Object.assign(spot(open && cost(open) <= cost(c) + 30 ? open : c), { sure });
     } catch (e) { console.error(e); }
     return null;
   }
@@ -454,12 +459,12 @@ export class UI {
    * Never inside buildings, water or railway land, never on the carriageway of a main road and never outside Tokyo.
    * null if nothing suitable is loaded around the point.
    */
-  _pointSpot(x, z) {
+  _pointSpot(x, z, known) {
     const G = this.G, world = G.world;
     if (!world || !world.cells || !world.cells.forEach) return null;
     const inTokyo = (px, pz) => { if (!G.places) return true; const l = worldToLonLat(px, pz); return !!G.places.wardAt(l.lon, l.lat); };
     try {
-      const s = this._streetSpot(x, z, inTokyo);
+      const s = this._streetSpot(x, z, inTokyo, known);
       const ds = s ? Math.hypot(s.x - x, s.z - z) : Infinity;
       if (ds <= 8) return s;
       // ---- the ground around the point: railway tracks, carriageways of main roads, ways a person can walk along
@@ -581,15 +586,24 @@ export class UI {
   }
 
   /**
-   * Decide where a trip to `target` ends and make sure the map is standing there.
+   * Wait for the map around `target`, decide where a trip to it ends and make sure the map is standing there.
    * Resolves {spot} (spot may be null: use the fallbacks; for a freely chosen point, null with none:true means that
    * there is nowhere to stand) or null when the user gave up.
    */
   async _settle(target, wopt) {
     const G = this.G, world = G.world, aim = target.alt || target;
-    let spot = null;
+    const look = (known) => target.point ? this._pointSpot(aim.x, aim.z, known) : this._streetSpot(aim.x, aim.z, null, known);
+    // The ground close to the place mostly tells already where the trip ends: then only what lies around that spot is waited for.
+    if (!(await this.waitWorld(aim.x, aim.z, Object.assign(wopt, { reach: LOOK })))) return null;
+    wopt.reach = undefined;
+    let spot = look(LOOK - 35);                                             // (a spot is judged by what lies up to 35 m around it)
+    if (spot && spot.sure) {
+      G.focus = { x: spot.x, z: spot.z };
+      return (await this.waitWorld(spot.x, spot.z, wopt)) ? { spot } : null;
+    }
+    if (!(await this.waitWorld(aim.x, aim.z, wopt))) return null;
     for (let i = 0; i < 3; i++) {
-      spot = target.point ? this._pointSpot(aim.x, aim.z) : this._streetSpot(aim.x, aim.z);
+      spot = look();
       if (!spot || world.isReadyAt(spot.x, spot.z)) break;
       // the spot lies towards the edge of what is loaded: load around it, then look again with the full picture
       G.focus = { x: spot.x, z: spot.z };
@@ -708,13 +722,14 @@ export class UI {
       if (ride) {
         G.noRender = true; rideUp = true;
         rideDone = this.trainRide.start({ line: ride.line, stops: ride.stops, terminal: ride.terminal, isLoading: () => loading });
-      } else if (!dark) {
-        await this.fade(true, going && going + ' へ移動しています…');
+      } else {
+        if (!dark) await this.fade(true, going && going + ' へ移動しています…');
+        G.noRender = G.world.hurry = true;                                  // (the screen is dark)
       }
       G.focus = { x: aim.x, z: aim.z };
       const wopt = { cancel: true, cancelLabel: 'やめる' };
       const readyP = (async () => {
-        try { return (await this.waitWorld(aim.x, aim.z, wopt)) ? await this._settle(target, wopt) : null; }
+        try { return await this._settle(target, wopt); }
         finally { loading = false; }
       })();
       const [res] = await Promise.all([readyP, rideDone]);
@@ -734,12 +749,12 @@ export class UI {
         const p = G.player.pos;
         await this.waitWorld(p.x, p.z, { cancel: true, cancelLabel: 'とじる' });
       }
-      G.noRender = false;
+      G.noRender = G.world.hurry = false;
       await nextFrame(); await nextFrame();
       if (rideUp) { if (ok) await sleep(700); await this.trainRide.close(); }
       else await this.fade(false);
     } catch (e) { console.error(e); }
-    G.focus = null; G.noRender = false;
+    G.focus = null; G.noRender = G.world.hurry = false;
     this.d.fade.classList.remove('on');
     if (rideUp) this.d.ride.classList.add('hidden');
     this._pause(false);
