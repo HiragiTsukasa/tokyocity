@@ -50,10 +50,26 @@ Scratch: /tmp/claude-0/s/543019230490/scratchpad/roofs/{out,shots,dl,tmp}.
   and st-levels/data/osm/struct.ndjson (extracts of the OSM file made by the structures agents; read only).
   GSI air photos (seamlessphoto z18) can be fetched for labelling; Wikipedia's API answers 429 from here.
 
+### 14:30 UTC — rule and constructions final, proof runs under way
+- Code (commit b663a90 and later): js/roofs.js (rule `roofKind`, plans `roofPlan` + street-following arcades, frame
+  `roofFrame`), js/plateau.js (`_survey` calls the rule, `_raise` keeps the roof's form, `_frame`/`_foot`/`_railY`,
+  `_line` draws the frames in the tile's liner mesh, `_refreshWalls` pads boxes for posts beside a roof).
+- Rule changes since 13:50: what a model over tracks is depends on its height over the RAILS under it (`_railY`: a
+  station on an embankment), a high shed (8.3–11.6 m, long, along the tracks) stays a roof on posts; arcades up to 15 m
+  (`ARCADE_MAX_H`) when a street runs under them from end to end; posts of bent or branching arcades follow the streets.
+- Labelled sample: 182 models at 41 places (`.github/dev-tools/roofs/sample.json`, labels by eye from GSI air photos +
+  map + OSM tags; sheets in scratch `roofs/shots/label*`). Score with `.github/dev-tools/roofs/score.py`.
+- Detector + fit + model table in one run: `detect.mjs` (rows: roofs, `model`, `fit`). Scratch runners:
+  `roofs/tmp/run_det2.sh <ROOT> <places.json> <out.ndjson>` (3 places per process, skips places already done in the out file).
+  Running now: after (my checkout, `roofs/out/after_places.json` = 41 sample places + 15 worst of the audit agent's
+  `audit/air/plates.json`) → `roofs/out/det_after.ndjson`; then before (published tree `audit/v5`) for the places that
+  lack model rows → `det_before.ndjson`, `det_before2.ndjson`.
+- Pictures: `roofs/tmp/run_pics_all.sh` (27 models, two views each, after then before; `roofs/shots/{after,before}`).
+- PLATEAU has NO model for most Tokyo arcades (武蔵小山パルム, 十条銀座, 阿佐谷パールセンター: nothing on the street);
+  models exist at 大森 (ミルパ, 13111:263#395), 新御徒町 (佐竹, 13106:315#66), 蒲田 (13111:64#344).
+
 ## Remaining (in order)
-1. survey tool + labelled sample (≥120 stations, arcades, ≥100 models)
-2. rule + constructions (new module js/roofs.js, small edits in js/plateau.js)
-3. fit: trains, collision, both modes, three qualities, re-seating, replaced tiles
-4. costs at five stations
-5. proof: detector before/after, picture sheets, train ride, walk, boots
-6. notes .github/dev-notes/roofs.md, README paragraph, merge origin/main if it moved
+1. finish the proof runs (detector after/before, pictures before/after), read the sheets, score the rule
+2. fit in the browser: lite=0/1, q low/mid/high, boots at six places (tv/tools/a3.sh with ROOT = this checkout)
+3. costs at five stations (cost.mjs alone on a quiet machine + browser triangles and draw calls)
+4. notes .github/dev-notes/roofs.md, README paragraph, merge origin/main if it moved
