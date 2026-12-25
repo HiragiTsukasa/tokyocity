@@ -210,7 +210,7 @@ Done:
   53 candidates qualified as a test building. 神楽坂 #2 of round a was a test artefact (clean in the last round); 神楽坂 #5
   is a 1.0 m high model, and models under 2.2 m are not obstacles by design.
 
-OPEN — the release of items 3-4 must not happen before these are checked on the final code:
+CLOSED by the release gate on 2026-12-25 (`../verify-b.md`): all four were checked on the final code and passed. They were:
 - 御茶ノ水 #3 (a 19.3 m building opened where tracks cross it): the player gets 0.75 m into it. Walls do not block within
   0.8 m of such an opening (`OPEN_PAD`), so this looks like the tolerance of the opening; not confirmed.
 - Street passability bot at the seven baseline areas (0, 0, 0, 0, 3, 0, 0).

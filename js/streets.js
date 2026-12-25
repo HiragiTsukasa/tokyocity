@@ -479,19 +479,24 @@ export class Streets {
       }
       put(a, b, z, e);
     };
-    for (let j = 0; j < NB; j++) {
-      if ((j & 3) === 3 && due()) yield;
-      for (let i = 0; i < NB; i++) { const z = maps[0][j * NB + i]; if (!(i & (z - 1)) && !(j & (z - 1))) coarse(i * FINE, j * FINE, z * FINE, -1); }
+    for (let j = 0; j < NB; j++) for (let i = 0; i < NB; i++) {
+      const z = maps[0][j * NB + i];
+      if ((i & (z - 1)) || (j & (z - 1))) continue;
+      if (due()) yield;
+      coarse(i * FINE, j * FINE, z * FINE, -1);
     }
     for (let e = 0; e < 4; e++) for (let p = 0; p < NB;) {
+      if (due()) yield;
       const z = maps[e + 1][e === 0 ? (NB - 1) * NB + p : e === 1 ? p * NB : e === 2 ? p : p * NB + NB - 1], o = p * FINE, w = z * FINE;
       if (e & 1) coarse(e === 1 ? F : -w, o, w, e); else coarse(o, e === 2 ? F : -w, w, e);
       p += z;
     }
     if (blocks.length) {
       yield* this._trace(1, true);
-      const fine = (a, b, z, e) => { if (z > 1 && this._parts(at(a, b), z)) { any = true; four(a, b, z, e, fine); } else put(a, b, z, e); };
-      for (let i = 0; i < blocks.length; i += 4) { if ((i & 31) === 28 && due()) yield; fine(blocks[i], blocks[i + 1], blocks[i + 2], blocks[i + 3]); }
+      // (the quarters of a large block queue up behind the others: no step gets long)
+      const later = (a, b, z, e) => { blocks.push(a, b, z, e); };
+      const fine = (a, b, z, e) => { if (z > 1 && this._parts(at(a, b), z)) { any = true; four(a, b, z, e, z > FINE ? later : fine); } else put(a, b, z, e); };
+      for (let i = 0; i < blocks.length; i += 4) { if (due()) yield; fine(blocks[i], blocks[i + 1], blocks[i + 2], blocks[i + 3]); }
     }
     return any ? { own, eb } : null;
   }

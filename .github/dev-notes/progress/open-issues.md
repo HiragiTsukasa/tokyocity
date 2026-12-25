@@ -11,7 +11,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    the map (東京駅).
 2. **Seam between road and bridge deck** (市ケ谷橋, 聖橋): FIXED (e20cf75).
 3. **Mountain streams below the valley floor**: FIXED (a8d4acb). Level minus the lowest ground within 5 m: median −0.3 to −0.55 m.
-4. The closing checks of the real buildings: `terrain-buildings.md` section 7. OPEN, not part of terrain-water; the release gate has to cover it.
+4. The closing checks of the real buildings: `terrain-buildings.md` section 7. CLOSED by the release gate (2026-12-25, `../verify-b.md`): all of them were made on the final code and passed.
 5. **Main-thread cost of a cell**: REACHED, WITH A REMARK. The total work per cell stays higher than before this stage (average 9 → 49 ms, worst cell about 0.6 s,
    desktop), but it runs in steps of about 3 ms. Longest single step on the final code, nothing else running (`steps.js`): phone profile at 4x throttle 聖橋 50.0, 中目黒
    50.7, 市ケ谷 42.6 ms (target 50); desktop 中目黒 one step of 59.7 ms and all others below 16, 市ケ谷 17.6 ms (target 16). The one long desktop step sits at a different place of
@@ -31,7 +31,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 10. (fix-ground, 2026-12-25) **Streets that are still tilted or stepped** after js/streets.js (`fix-ground.md`): 0.9 km of 400 km of main streets lean by more than 10 %, 0.17 km by
    more than 30 %. The reasons (e: beside the street, not in it), all of which need the real shapes of item 5, not another rule for the ground:
    a) two carriageways of different height whose drawn widths (estimates) overlap, so that there is no place for a bank between them: 多摩センター 35.63891,139.43815 (168 m, up to 26 %)
-   and 35.63765,139.43844 (56 m, 48 %), 青山通り at 赤坂見附 35.67833,139.73707 (100 m, 42 %), the ramp to the bridge at 上野 35.72265,139.77913 (76 m, 43 %), 目黒 35.63264,139.70827 (40 m, 40 %);
+   and 35.63765,139.43844 (56 m, 48 %), 青山通り at 赤坂見附 35.67833,139.73707 (100 m, 42 %), the ramp to the bridge at 上野 35.72265,139.77913 (76 m, 43 %); (目黒 35.63264,139.70827: FIXED by the release gate, js/streets.js `_above`);
    the two side carriageways of 職安通り west of the JR tracks (−6108.7, −1862.5) and (−6085.8, −1884.2), 66 and 64 m: a truck there leans by up to 28° (the main carriageway is level, and the
    step lies where the 1 m data has the retaining wall). In all, a truck leans by more than 20 % on 0.6 of 311 km of lanes of main streets (before: 3.6 km).
    Needs the real widths. They exist: the survey's vector tiles (https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/{z}/{x}/{y}.pbf, looked at in z16) hold the road edges (layer `RdEdg`) and a width per
@@ -66,4 +66,9 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    A passage that runs lengthwise below a railway without a bridge in the map lies on the level of the track until that is about 0.8 m higher, then on its own: at 有楽町高架下センター商店街
    (−220.7, 573.9) that leaves a step of 0.6 m where the track begins to rise for the next street (new with the rule of 3.5 m; one gets round it within 3 m, the street bot counts it in its second mode only).
    The pedestrians of js/traffic.js walk through the piers of the expressways (js/world.js `cell.columns` has them).
-
+16. (release gate, 2026-12-25) **Places where the ground is not at the level of the street** (two levels in one place, which a surface of one height per place cannot hold): 432 m of 6,000 km of streets in 110
+   map tiles are off by more than 2 m, 1.6 km by more than 1 m. Ground too low (a dip in the street): 台場 (736, 6131) 3.0 m, (−11267, −12313) 2.7 m, 江戸川区 (10500, −214) 2.5 m, 柴又 (11998, −9097)
+   2.4 m, 中川 (9037, −5788) 2.2 m, 隼町 (−2244, −64) 2.0 m; beside the underpass at 四面道 (−13777, −3025) 1.9 m. Ground too high (a lower street that is covered by the one above it): 汐留 (−786, 2159),
+   環七 (−9616, 4292), 平和島 (−2097, 11125), 新河岸 (−10993, −12747), 中川 (9284, −5282). Item 5: the upper street becomes a deck, the lower one is dug. Program: scratchpad `tv/tools/miss.mjs`, `dips2.mjs`.
+17. (release gate, 2026-12-25) **Steps at the ends of footbridges**: 27 of 14,623 walks along a way over tracks, bridges and water meet a step of 0.7 to 3.5 m, nearly all of them where a footbridge or a cycle way
+   ends at a bank or a quay (上野駅 (834, −3512), 築地大橋 (265, 2321), 池袋 (−5210, −5126), 有明 (1575, 6051)); 182 cannot be walked (22 streets, most of them minor ones in the mountains). Item 5 (stairs and ramps).

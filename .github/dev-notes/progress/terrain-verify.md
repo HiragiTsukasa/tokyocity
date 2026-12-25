@@ -31,3 +31,9 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/tv/` (tools, out), pictures in
 - 奥多摩駅: ground within 8 m of a track against the data: median 0.14 m, 90 % below 0.51, largest 2.2 m (README still said 2.7 m at the station's point, that is gone).
 - 御茶ノ水 #3 (terrain-buildings.md section 7, open): 2,000 rams on 1,883 wall lines there, 0 drawn walls crossed, 0 inside a model.
 - Lanes: `tv/tools/lane1.sh` (banks, memory), `lane2.sh` (slow link, load), `lane3.sh` (pictures, start after failure, README numbers), `lane4.sh` (seats), `xp.sh` (crossings); each writes `tv/out/lane*.log`.
+
+11:36 UTC. Two more defects found with the README's crossing test and fixed (js/streets.js `_above` and `RING`, js/world.js `_bedOf`): streets fell into the cutting at the mouth of a tunnel (目黒通り at 大鳥神社前 3.8 m,
+鍛冶橋通り 4.8 m, 方南町 3.6 m) and behind the end of a flyover (環八通り 4.2 m). Everything that depends on the ground was repeated on the final code: street bot at all eight areas, slopes, waves, borders of cells,
+crossings of ways, generated buildings, 12 boots. Numbers in ../verify-b.md. Scratch programs: tv/tools/{dips2,miss,lev,along,who,grid,xtrace}.mjs, menu.js, fin_boots.sh, lane_end.sh.
+README roadmap items 3 and 4 set to done. Remaining for the coordinator: publish.
+
