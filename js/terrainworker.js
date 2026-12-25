@@ -17,6 +17,8 @@
  *   'auto'     stream when available, else inflate; bitmap only for PNG flavours the parser does not handle
  *
  * Messages in:
+ *   { type:'port' } with a MessagePort: everything else comes in and goes out through it (js/celllink.js connects this worker to
+ *        the cell worker, which holds the elevation data); without it: the worker itself
  *   { type:'init', url:'https://…/{layer}/{z}/{x}/{y}.png', timeout (ms without any data), retries, decoder, sea (m) }
  *   { type:'load', id, z, x, y, use:[{layer,z}], fallback:[{layer,z}] }
  *        use       layers to fetch and merge, best first (a later layer only fills pixels the earlier ones lack)
@@ -47,6 +49,7 @@ var N = 256, NN = 65536;
 var jobs = new Map();          // id → AbortController
 var parents = new Map();       // 'layer/z/x/y' → Promise<{h:Float32Array|null, bytes, status}>  (coarser tiles shared by 4 children)
 var PARENT_KEEP = 6;
+var peer = self;               // where the answers go: the page, or the port of the cell worker
 
 // ---------------------------------------------------------------------------------------------
 // network
@@ -62,7 +65,7 @@ function sleep(ms, signal) {
 // What arrives is counted here and reported to the page twice a second ({ type:'net', bytes }): whoever waits for it can tell a
 // slow link from a dead one.
 var heard = 0, told = 0, fresh = 0;
-function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; self.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
+function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; peer.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
 // → { status: 200, data: Uint8Array } | { status: 404 }.  Throws { aborted } | { timeout } | { status } | network error.
 // The body is read piece by piece. A request is given up when nothing arrives for CFG.timeout ms, neither for it nor for another
 // one of this worker (they may be served in turn), or nothing for it alone for three times as long. A slow link that still
@@ -493,23 +496,23 @@ async function loadTile(m) {
       // nothing at all: when every layer answered 404 that is a legitimate "no data here" (open sea)
       if (!failed.length) {
         h = new Float32Array(NN); h.fill(CFG.sea); flags.fill(128);
-        self.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: true, h: h, flags: flags, quality: 2, layers: [], missing: missing, failed: [], bytes: stat.bytes,
+        peer.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: true, h: h, flags: flags, quality: 2, layers: [], missing: missing, failed: [], bytes: stat.bytes,
           requests: stat.requests, voids: NN, min: CFG.sea, max: CFG.sea, ms: { net: 0, decode: 0, total: performance.now() - t0 }, decoder: stat.decoder }, [h.buffer, flags.buffer]);
         return;
       }
       var fe = lastErr || new Error('network');
-      self.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: false, error: String(fe && fe.message || fe), status: fe && fe.status || 0, timeout: !!(fe && fe.timeout),
+      peer.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: false, error: String(fe && fe.message || fe), status: fe && fe.status || 0, timeout: !!(fe && fe.timeout),
         aborted: false, missing: missing, failed: failed, bytes: stat.bytes, requests: stat.requests });
       return;
     }
     var voids = fillVoids(h, flags), mn = Infinity, mx = -Infinity;
     for (i = 0; i < NN; i++) { var v = h[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
     var total = performance.now() - t0;
-    self.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: true, h: h, flags: flags, quality: degraded ? 1 : 2, layers: layers, missing: missing, failed: failed,
+    peer.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: true, h: h, flags: flags, quality: degraded ? 1 : 2, layers: layers, missing: missing, failed: failed,
       bytes: stat.bytes, requests: stat.requests, voids: voids, min: mn, max: mx, ms: { net: Math.max(0, total - stat.decode), decode: stat.decode, total: total }, decoder: stat.decoder }, [h.buffer, flags.buffer]);
   } catch (e) {
     aborted = !!(e && e.aborted);
-    self.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: false, error: String(e && e.message || e), status: e && e.status || 0, timeout: !!(e && e.timeout), aborted: aborted,
+    peer.postMessage({ type: 'tile', id: m.id, z: m.z, x: m.x, y: m.y, ok: false, error: String(e && e.message || e), status: e && e.status || 0, timeout: !!(e && e.timeout), aborted: aborted,
       missing: missing, failed: failed, bytes: stat.bytes, requests: stat.requests });
   } finally { jobs.delete(m.id); }
 }
@@ -536,13 +539,14 @@ async function selfTest() {
 self.onmessage = function (ev) {
   var m = ev.data;
   if (!m) return;
+  if (m.type === 'port') { peer = ev.ports[0]; peer.onmessage = self.onmessage; return; }
   if (m.type === 'init') {
     if (m.url) CFG.url = m.url;
     if (m.timeout > 0) CFG.timeout = m.timeout;
     if (m.retries >= 0) CFG.retries = m.retries | 0;
     if (m.decoder) CFG.decoder = m.decoder;
     if (typeof m.sea === 'number') CFG.sea = m.sea;
-    self.postMessage({ type: 'ready', decoders: { stream: HAS_STREAM, inflate: true, bitmap: HAS_BITMAP } });
+    peer.postMessage({ type: 'ready', decoders: { stream: HAS_STREAM, inflate: true, bitmap: HAS_BITMAP } });
   } else if (m.type === 'load') {
     loadTile(m);
   } else if (m.type === 'cancel') {
@@ -551,9 +555,9 @@ self.onmessage = function (ev) {
   } else if (m.type === 'decode') {
     var t0 = performance.now();
     decodePng(new Uint8Array(m.buffer), m.decoder).then(function (r) {
-      self.postMessage({ type: 'decoded', id: m.id, ok: true, w: r.w, h: r.h, rgb: r.rgb, decoder: r.decoder, ms: performance.now() - t0 }, [r.rgb.buffer]);
-    }, function (e) { self.postMessage({ type: 'decoded', id: m.id, ok: false, error: String(e && e.message || e) }); });
+      peer.postMessage({ type: 'decoded', id: m.id, ok: true, w: r.w, h: r.h, rgb: r.rgb, decoder: r.decoder, ms: performance.now() - t0 }, [r.rgb.buffer]);
+    }, function (e) { peer.postMessage({ type: 'decoded', id: m.id, ok: false, error: String(e && e.message || e) }); });
   } else if (m.type === 'selftest') {
-    selfTest().then(function (results) { self.postMessage({ type: 'selftest', id: m.id, results: results }); });
+    selfTest().then(function (results) { peer.postMessage({ type: 'selftest', id: m.id, results: results }); });
   }
 };

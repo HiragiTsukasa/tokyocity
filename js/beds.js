@@ -23,6 +23,7 @@
 // The result (cell.beds) is both the picture (js/meshers.js: buildBeds) and the ground that is walked on (bedAt).
 import { footLine } from './drape.js?v=5';
 import { Lattice } from './lattice.js?v=5';
+import { bedAt, bedHit } from './levels.js?v=5';
 
 export const BED = 0, GRASS = 1, LEDGE = 2, WALL = 3, PORTAL = 4;
 const EDGE = 2.55;            // half width of a bed (m): the fence beside the track stands on it (js/tileworker.js: RAIL_OFF)
@@ -692,34 +693,6 @@ function platform(ring, R, lat) {
   return D;
 }
 
-let HIT = null;
-/** Height of the bed, slope or platform at (x, z) of a cell with beds; NaN where the ground surface goes on. */
-export function bedAt(B, x, z) {
-  let g = B.grid;
-  if (!g) {
-    g = B.grid = new Grid();
-    for (const q of B.quads) if (!q.hem) g.ring(q.p, q);
-    for (const D of B.plates.values()) g.ring(D.ring, D);
-  }
-  const l = g.at(x, z);
-  HIT = null;
-  if (!l) return NaN;
-  let y = NaN;
-  for (const q of l) {
-    if (q.ring) { if (inRing(q.ring, x, z)) { HIT = null; return q.lat.heightAt(x, z); } continue; }
-    const p = q.p;
-    for (let t = 0; t < 2; t++) {
-      const b = t ? 4 : 2, c = t ? 6 : 4, ax = p[0], az = p[1], ux = p[b] - ax, uz = p[b + 1] - az, wx = p[c] - ax, wz = p[c + 1] - az, det = ux * wz - uz * wx;
-      if (Math.abs(det) < 1e-9) continue;
-      const qx = x - ax, qz = z - az, u = (qx * wz - qz * wx) / det, v = (ux * qz - uz * qx) / det;
-      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
-      const h = q.y[0] + u * (q.y[b >> 1] - q.y[0]) + v * (q.y[c >> 1] - q.y[0]);
-      if (!(y >= h)) { y = h; HIT = q; }             // (two beds that overlap: the higher one is what one sees)
-      break;
-    }
-  }
-  return y;
-}
 /**
  * A fence beside a track (flat [x, z, …]) as it stands: pieces { pts, y } with a point every few metres at the height of its foot.
  * In a cutting it stands at the upper edge of the side instead; it is interrupted where it changes over, and where that edge
@@ -738,9 +711,9 @@ export function fenceOn(cell, p, deck, way, over) {
       let x = ax + ex * q / m, z = az + ez * q / m, y = deck ? deck(x, z) : NaN, top = 0;
       if (y !== y && B && B.cut) {
         y = bedAt(B, x, z);
-        const S = HIT && HIT.S;
+        const H = bedHit(B), S = H && H.S;
         if (S) {
-          const j = HIT.j, tx = S.x[j + 1] - S.x[j], tz = S.z[j + 1] - S.z[j], e = (x - S.x[j]) * tz - (z - S.z[j]) * tx > 0 ? 0 : 1;
+          const j = H.j, tx = S.x[j + 1] - S.x[j], tz = S.z[j + 1] - S.z[j], e = (x - S.x[j]) * tz - (z - S.z[j]) * tx > 0 ? 0 : 1;
           if (S.hi[e][j]) {
             const g = e ? -1 : 1, f = Math.max(0, Math.min(1, ((x - S.x[j]) * tx + (z - S.z[j]) * tz) / (tx * tx + tz * tz)));
             const w0 = S.wo[e][j] + OFFEDGE, w1 = S.wo[e][j + 1] + OFFEDGE;

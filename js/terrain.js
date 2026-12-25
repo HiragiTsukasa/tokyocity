@@ -8,6 +8,9 @@
 // 5 m laser models, 5 m photogrammetric model, 10 m contour model), so nothing is ever probed with a failing request.
 // js/terrainworker.js downloads, decodes (bit-exact) and merges the layers and fills the pixels no layer covers.
 //
+// This module runs where the map cells are built: in the cell worker (js/cellworker.js) as a rule, on the main thread where that
+// cannot be had. What the main thread needs of the elevation data comes with the finished cells (js/elevation.js).
+//
 // The elevation models describe the bare ground: buildings, bridges and viaducts are not in them, real embankments and
 // cuttings are. Over water the laser models hold no data ("void" pixels): those are filled from the lowest shore next to
 // them and flagged, and waterAt() derives the water level from the shore around a void.
@@ -21,7 +24,7 @@
 //
 // World frame: metres, +x east, −z north (js/geo.js). Every conversion goes through js/geo.js.
 import { CONFIG } from './config.js?v=5';
-import { worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat, TILE_Z } from './geo.js?v=5';
+import { worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat, geoidHeight, TILE_Z } from './geo.js?v=5';
 
 // What heightAt() is based on at a position (qualityAt, grid().quality, ensureArea() result):
 //   FULL      every layer of the tile's chain arrived                              → final value
@@ -42,10 +45,6 @@ const FALLBACK_INDEX = {
   layers: { dem1a_png: { z: 15, mesh: 1 }, dem5a_png: { z: 15, mesh: 5 }, dem5b_png: { z: 15, mesh: 5 }, dem_png: { z: 14, mesh: 10 } },
   outside: [['dem5a_png', 'dem_png'], []], geoid: null,
 };
-// GSIGEO2011 geoid height (m) as a quadratic in (lon − 139.767, lat − 35.681): used only when data/dem.json is missing
-// (the grid in that file is good to 0.03 m, this to about 0.5 m over mainland Tokyo).
-const GEOID_FIT = [36.7147, -4.5486, 6.8181, 3.5448, 6.4657, 6.544];
-
 function defaultMemoryMB() {
   const nav = typeof navigator !== 'undefined' ? navigator : null;
   const small = nav && ((nav.deviceMemory && nav.deviceMemory <= 4) || /Mobi|Android|iPhone|iPad|iPod/.test(nav.userAgent || ''));
@@ -65,11 +64,12 @@ export class Terrain {
    *   retryDelay      ms before a failed tile of the active area is asked for again (default 4000, then ×3 up to 2 min)
    *   upgradeDelay    ms before a degraded tile is asked for again (default 20000, then ×3 up to 5 min)
    *                   (both are cut short when the host delivers any tile in full: see _hostAnswers)
+   *   port            what js/terrainworker.js answers through, when it has been started by somebody else (js/celllink.js)
    *   indexUrl, workerUrl   overrides for tests
    */
   constructor(opts = {}) {
     this.opts = Object.assign({ memoryMB: defaultMemoryMB(), concurrency: 4, timeout: 15000, retries: 2, decoder: 'auto',
-      vscale: CONFIG.WORLD_SCALE, fallbackHeight: 0, base: true, retryDelay: 4000, upgradeDelay: 20000, indexUrl: null, workerUrl: null }, opts);
+      vscale: CONFIG.WORLD_SCALE, fallbackHeight: 0, base: true, retryDelay: 4000, upgradeDelay: 20000, port: null, indexUrl: null, workerUrl: null }, opts);
     this.vs = this.opts.vscale;
     this.index = FALLBACK_INDEX;
     this.z = FALLBACK_INDEX.z;
@@ -98,10 +98,15 @@ export class Terrain {
     const o = worldToLonLat(0, 0), ex = worldToLonLat(1000, 0), ez = worldToLonLat(0, 1000), t = worldToLonLat(737, -311);
     const P = { a: o.lon, b: (ex.lon - o.lon) / 1000, c: (ez.lon - o.lon) / 1000, d: o.lat, e: (ex.lat - o.lat) / 1000, f: (ez.lat - o.lat) / 1000 };
     this._p = (Math.abs(P.a + P.b * 737 + P.c * -311 - t.lon) < 1e-10 && Math.abs(P.d + P.e * 737 + P.f * -311 - t.lat) < 1e-10) ? P : null;
-    this._onOnline = () => { for (const r of this.tiles.values()) if (r.state === 2) r.retryAt = 0; this._retryDue(); };
+    this._onOnline = () => this.wake();
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', this._onOnline);
   }
 
+  /** The worker behind opts.port could not be started. */
+  lost(e) { this._lost = true; if (this._end) this._end(e); }
+  get geoid() { return this._geoid || null; }
+  /** The browser is back online: what failed is asked for again at once. */
+  wake() { for (const r of this.tiles.values()) if (r.state === 2) r.retryAt = 0; this._retryDue(); }
   _setScale() { this._s = Math.pow(2, this.z - TILE_Z) * PX; this._sb = Math.pow(2, BASE_Z - TILE_Z) * PX; this._kmul = Math.pow(2, this.z); }
 
   // ------------------------------------------------------------------------------------------- start / stop
@@ -130,7 +135,7 @@ export class Terrain {
       let done = false;
       const finish = (ok) => { if (done) return; done = true; this.online = ok; resolve(); };
       try {
-        const w = this.worker = new Worker(this.opts.workerUrl || new URL('./terrainworker.js?v=5', import.meta.url));
+        const w = this.worker = this.opts.port || new Worker(this.opts.workerUrl || new URL('./terrainworker.js?v=5', import.meta.url));
         w.onmessage = (ev) => {
           const m = ev.data;
           if (m.type === 'ready') { this.decoders = m.decoders; const late = done && !this.online; this.online = true; finish(true); if (late) this._retryDue(); }
@@ -138,7 +143,9 @@ export class Terrain {
           else if (m.type === 'net') { this.newsAt = performance.now(); this.netBytes += m.bytes; }
           else if ((m.type === 'decoded' || m.type === 'selftest') && this._hooks && this._hooks.has(m.id)) { const f = this._hooks.get(m.id); this._hooks.delete(m.id); f(m); }
         };
-        w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (!done) { this.worker = null; finish(false); this._emit('error', { reason: 'worker', error: String(e && e.message || 'worker') }); } };
+        this._end = (e) => { if (!done) { this.worker = null; finish(false); this._emit('error', { reason: 'worker', error: String(e && e.message || 'worker') }); } };
+        w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); this._end(e); };
+        if (this._lost) { this._end(); return; }
         w.postMessage({ type: 'init', url: this.index.url, timeout: this.opts.timeout, retries: this.opts.retries, decoder: this.opts.decoder, sea: 0 });
         setTimeout(() => finish(false), 8000);
       } catch (e) { this.worker = null; finish(false); this._emit('error', { reason: 'worker', error: String(e && e.message || e) }); }
@@ -146,7 +153,7 @@ export class Terrain {
   }
 
   dispose() {
-    if (this.worker) { this.worker.terminate(); this.worker = null; }
+    if (this.worker) { if (this.worker.terminate) this.worker.terminate(); this.worker = null; }
     if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = 0; }
     if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('online', this._onOnline);
     for (const a of this._areas) { if (a.timer) clearTimeout(a.timer); a.resolve(this._areaResult(a, true)); }
@@ -546,14 +553,7 @@ export class Terrain {
   // ------------------------------------------------------------------------------------------- geoid (PLATEAU heights)
   /** Geoid height N (m, GSIGEO2011) at a longitude / latitude: elevation = ellipsoidal height − N.
    *  PLATEAU 3D Tiles store ellipsoidal heights made as elevation + GSIGEO2011, so this turns them back exactly. */
-  geoidAt(lon, lat) {
-    const g = this._geoid;
-    if (!g) { const x = lon - 139.767, y = lat - 35.681, c = GEOID_FIT; return c[0] + c[1] * x + c[2] * y + c[3] * x * x + c[4] * x * y + c[5] * y * y; }
-    let fx = (lon - g.lon0) / g.dlon, fy = (lat - g.lat0) / g.dlat;
-    fx = Math.max(0, Math.min(g.nx - 1, fx)); fy = Math.max(0, Math.min(g.ny - 1, fy));
-    const i = Math.min(g.nx - 2, Math.floor(fx)), j = Math.min(g.ny - 2, Math.floor(fy)), u = fx - i, v = fy - j, c = g.cm, q = j * g.nx + i;
-    return ((c[q] * (1 - u) + c[q + 1] * u) * (1 - v) + (c[q + g.nx] * (1 - u) + c[q + g.nx + 1] * u) * v) * 0.01;
-  }
+  geoidAt(lon, lat) { return geoidHeight(this._geoid, lon, lat); }
   /** World y of an ellipsoidal height (m) at a longitude / latitude. */
   ellipsoidalToY(lon, lat, hEllipsoid) { return (hEllipsoid - this.geoidAt(lon, lat)) * this.vs; }
 

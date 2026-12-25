@@ -15,12 +15,12 @@
 // are ordinary geometry in absolute heights.
 
 import { due, run } from './step.js?v=5';
+import { CUT_SIZE, CUT_RANGE } from './surfaces.js?v=5';
 
-const N = 512, S = N + 1;    // intervals and points along a side of the cell (248 m: 0.48 m apart; 8 to an elevation pixel)
-const R = 1;                 // distances are kept up to this (m)
+const S = CUT_SIZE, N = S - 1;    // points and intervals along a side of the cell (248 m: 0.48 m apart; 8 to an elevation pixel)
+const R = CUT_RANGE;         // distances are kept up to this (m)
 const Q = 64;                // squares along a side for the record of what is open altogether
 const EXTRA = 1.5;           // an edge that is cut at the border of the cell goes on this far beyond it (m)
-export const CUT_SIZE = S, CUT_RANGE = R;
 
 let busy = false, D2 = null, ROW = null, XS = new Float64Array(4096), XN = null, HIT = new Int32Array(16384);
 

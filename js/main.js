@@ -3,7 +3,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=5';
 import { lonLatToWorld } from './geo.js?v=5';
 import { World } from './world.js?v=5';
-import { Terrain } from './terrain.js?v=5';
+import { Elevation } from './elevation.js?v=5';
 import { Props } from './props.js?v=5';
 import { Traffic } from './traffic.js?v=5';
 import { Player } from './player.js?v=5';
@@ -202,10 +202,10 @@ async function boot() {
   G.rail = new Rail(G);
   G.input = new Input(G);
   G.input.enabled = false;
-  // elevation data (地理院タイル). Optional by design: it never rejects and never blocks — without it the ground is level
-  G.terrain = new Terrain();
-  G.terrain.init();
+  // what the world is made from (elevation data 地理院タイル, map tiles) is fetched and worked out in workers, started here
+  G.terrain = new Elevation(G);
   G.world = new World(G);
+  G.world.start();
   G.world.hurry = true;
   G.sky = new Sky(G);
   G.player = new Player(G);

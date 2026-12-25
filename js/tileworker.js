@@ -7,7 +7,9 @@
  * into CELLS×CELLS cells. Results are posted back as flat typed arrays (transferred): all per-cell record
  * lists are packed into one Float64Array `nums`, indexed by `idx` = [offset, length] per (cell, kind).
  *
- * Messages in :  {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE}
+ * Messages in :  {type:'port'} with a MessagePort: everything else comes in and goes out through it (js/celllink.js connects
+ *                this worker to the cell worker, which builds the cells from these tiles); without it: the worker itself
+ *                {type:'init', tilejson, CELLS, LON0, LAT0, WORLD_SCALE}
  *                {type:'load', id, tx, ty} | {type:'cancel', id}
  * Messages out:  {type:'tile', id, tx, ty, ok:true, data} | {type:'tile', id, tx, ty, ok:false, error}
  *                {type:'net', bytes}   what arrived since the last such message (at most two a second)
@@ -19,6 +21,7 @@ var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 13
 var WS = 1, WF = 1, HF = 1, AREAL = 1;
 var tplPromise = null, tplValue = null;
 var utf8 = new TextDecoder('utf-8');
+var peer = self;                  // where the answers go: the page, or the port of the cell worker
 
 // ---------------------------------------------------------------------------------------------
 // MVT decoder (identical to js/mvt.js)
@@ -2585,7 +2588,7 @@ function processTile(buf, tx, ty) {
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 // What arrives is counted here and reported to the page twice a second: whoever waits for it can tell a slow link from a dead one.
 var heard = 0, told = 0, fresh = 0;
-function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; self.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
+function news(n, last) { heard = Date.now(); fresh += n; if (last || heard - told > 500) { told = heard; peer.postMessage({ type: 'net', bytes: fresh }); fresh = 0; } }
 var packed = 0.6;                 // bytes on the wire per byte of a map tile as it arrives here, unpacked by the browser (corrected by every tile)
 // → { status, ok, data: ArrayBuffer (null unless ok) }. The body is read piece by piece. A request is given up when nothing arrives
 // for `quiet` ms, neither for it nor for another one of this worker (they may be served in turn), or nothing for it alone for three
@@ -2666,6 +2669,7 @@ var jobs = {};                    // id → AbortController of a tile being load
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling
 self.onmessage = function (e) {
   var m = e.data;
+  if (m.type === 'port') { peer = e.ports[0]; peer.onmessage = self.onmessage; return; }
   if (m.type === 'init') {
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
@@ -2678,10 +2682,10 @@ self.onmessage = function (e) {
     fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
       delete jobs[m.id];
       var data = processTile(buf, m.tx, m.ty);
-      self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data }, transferList(data));
+      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data }, transferList(data));
     }).catch(function (err) {
       delete jobs[m.id];
-      self.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
+      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
     });
   }
 };

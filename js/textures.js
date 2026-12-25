@@ -1,24 +1,12 @@
-// Procedural surface textures, painted once at start-up (no image files).
+// Procedural surface textures, painted once at start-up (no image files), in js/textureworker.js or, where a worker has no canvas,
+// in small steps on the main thread (js/meshers.js: paint). Every set is a generator that hands back every few milliseconds.
 //   ground set : 9 tileable 512² layers  (asphalt, concrete, interlocking pavers, stone paving, soil, grass,
 //                rail track bed, kerb / steps / tactile blocks / planks strip, road paint)
 //   facade set : 12 Tokyo building types × (upper floor, ground floor) + plain wall + flat roof + tiled roof, 256² each
 // Both are returned as raw RGBA layer stacks (for a 2D array texture). No three.js dependency.
 // Facade alpha:  0 = wall that takes the building's colour,  0.5 = fixed-colour detail (frames, doors, railings),  1 = glass.
 
-export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, REVET: 9, MASONRY: 10, COUNT: 11 };
-// metres covered by one repeat (world-anchored layers must divide 64 m; TRACK and STRIP are laid along the way)
-export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4, 6, 6];
-export const TRACK_ACROSS = 3.2;                       // metres covered across the track by the TRACK layer
-export const BAND = { KERB: 0, STEPS: 1, TACTILE: 2, PLANKS: 3 }; // quarter-height bands of the STRIP layer
-export const TACTILE_PERIOD = 1.2;                     // metres per repeat of the tactile band (4 blocks of 30 cm)
-
-export const STYLE = { STUCCO: 0, SIDING: 1, MANSION: 2, PUNCHED: 3, GLASS: 4, STRIP: 5, ZAKKYO: 6, BRICK: 7, CONCRETE: 8, INDUSTRIAL: 9, APARTMENT: 10, RETAIL: 11, COUNT: 12 };
-// [bay width m, floor height m] in game metres
-export const STYLE_DIM = [[3.6, 2.7], [3.6, 2.7], [5.6, 2.9], [3.2, 3.3], [6.0, 3.5], [4.8, 3.3], [4.2, 3.0], [3.6, 3.0], [4.0, 3.3], [6.0, 4.0], [3.2, 2.7], [5.0, 3.9]];
-// per style: [glass panes per bay (for per-pane variation), share of windows with blinds / curtains, 1 = curtain covers the whole window, 1 = glass takes the building colour]
-export const STYLE_FX = [[1, 0.5, 1, 0], [1, 0.5, 1, 0], [1, 0.45, 1, 0], [1, 0.3, 0, 0], [4, 0.14, 0, 1], [4, 0.38, 0, 0], [3, 0.35, 0, 0], [1, 0.4, 1, 0], [3, 0.25, 0, 0], [1, 0, 0, 0], [1, 0.3, 1, 0], [1, 0.08, 0, 0]];
-export const FACADE = { PLAIN: 24, ROOF_FLAT: 25, ROOF_TILE: 26, COUNT: 27 };
-export const PLAIN_PERIOD = 4, ROOF_FLAT_PERIOD = 8, ROOF_TILE_PERIOD = 2;
+import { GROUND, TRACK_ACROSS, STYLE, FACADE } from './surfaces.js?v=5';
 
 const GN = 512, FN = 256;
 
@@ -30,9 +18,9 @@ function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function canvas(w, h) { if (typeof document === 'undefined') return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 // tileable fractal value noise, 0..1
-function fbmMap(N, base, oct, seed) {
+function* fbmMap(N, base, oct, seed) {
   const out = new Float32Array(N * N), r = rng(seed);
   let amp = 1, tot = 0;
   for (let o = 0; o < oct; o++) {
@@ -42,6 +30,7 @@ function fbmMap(N, base, oct, seed) {
     for (let i = 0; i < lat.length; i++) lat[i] = r();
     const step = N / g;
     for (let y = 0; y < N; y++) {
+      if ((y & 63) === 0) yield;
       const fy = y / step, y0 = fy | 0, y1 = (y0 + 1) % g; let ty = fy - y0; ty = ty * ty * (3 - 2 * ty);
       for (let x = 0; x < N; x++) {
         const fx = x / step, x0 = fx | 0, x1 = (x0 + 1) % g; let tx = fx - x0; tx = tx * tx * (3 - 2 * tx);
@@ -65,26 +54,29 @@ function wrap9(ctx, N, fn) {
 // ---------------------------------------------------------------------------------------------
 // Ground
 // ---------------------------------------------------------------------------------------------
-export function buildGroundTextures() {
+export function* groundSteps() {
   const N = GN, L = GROUND.COUNT, data = new Uint8Array(N * N * 4 * L);
   const cv = canvas(N, N), ctx = cv.getContext('2d', { willReadFrequently: true });
-  const W = whiteMap(N, 11), W2 = whiteMap(N, 12), B = fbmMap(N, 32, 4, 23), A = fbmMap(N, 4, 4, 37), MAC = fbmMap(N, 6, 4, 51);
+  const W = whiteMap(N, 11), W2 = whiteMap(N, 12), B = yield* fbmMap(N, 32, 4, 23), A = yield* fbmMap(N, 4, 4, 37), MAC = yield* fbmMap(N, 6, 4, 51);
   const avg = [], bandAvg = [];
   const M = N - 1;
   // copies the canvas into a layer, multiplying each pixel by 1 + aW·white + aB·fine + aA·coarse (+ extra(i, x, y))
-  const commit = (layer, aW, aB, aA, sh, extra, alpha) => {
+  const commit = function* (layer, aW, aB, aA, sh, extra, alpha) {
     const img = ctx.getImageData(0, 0, N, N).data, o = layer * N * N * 4;
     let sr = 0, sg = 0, sb = 0;
     const bands = layer === GROUND.STRIP ? [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] : null;
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const i = y * N + x, j = ((y + sh) & M) * N + ((x + sh * 3) & M), k = i * 4;
-      let m = 1 + aW * (W[j] - 0.5) + aB * (B[j] - 0.5) + aA * (A[j] - 0.5);
-      if (extra) m *= extra(j, x, y);
-      const r = Math.max(0, Math.min(255, img[k] * m)), g = Math.max(0, Math.min(255, img[k + 1] * m)), b = Math.max(0, Math.min(255, img[k + 2] * m));
-      data[o + k] = r; data[o + k + 1] = g; data[o + k + 2] = b; data[o + k + 3] = alpha ? alpha(i) : 255;
-      const lr = LIN[r | 0], lg = LIN[g | 0], lb = LIN[b | 0];
-      sr += lr; sg += lg; sb += lb;
-      if (bands) { const bd = bands[y >> 7]; bd[0] += lr; bd[1] += lg; bd[2] += lb; }
+    for (let y = 0; y < N; y++) {
+      if ((y & 31) === 0) yield;
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x, j = ((y + sh) & M) * N + ((x + sh * 3) & M), k = i * 4;
+        let m = 1 + aW * (W[j] - 0.5) + aB * (B[j] - 0.5) + aA * (A[j] - 0.5);
+        if (extra) m *= extra(j, x, y);
+        const r = Math.max(0, Math.min(255, img[k] * m)), g = Math.max(0, Math.min(255, img[k + 1] * m)), b = Math.max(0, Math.min(255, img[k + 2] * m));
+        data[o + k] = r; data[o + k + 1] = g; data[o + k + 2] = b; data[o + k + 3] = alpha ? alpha(i) : 255;
+        const lr = LIN[r | 0], lg = LIN[g | 0], lb = LIN[b | 0];
+        sr += lr; sg += lg; sb += lb;
+        if (bands) { const bd = bands[y >> 7]; bd[0] += lr; bd[1] += lg; bd[2] += lb; }
+      }
     }
     avg[layer] = [sr / (N * N), sg / (N * N), sb / (N * N)];
     if (bands) for (let q = 0; q < 4; q++) bandAvg[q] = bands[q].map((v) => v / (N * 128));
@@ -112,13 +104,13 @@ export function buildGroundTextures() {
     for (let i = 0; i < 5; i++) blob(R() * N, R() * N, 14 + R() * 26, 'rgba(34,34,38,0.16)');
   });
   for (let i = 0; i < 4; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => { const s = R; crack(x, y, 60 + s() * 90, 'rgba(28,28,30,0.34)', 1); }); }
-  commit(GROUND.ASPHALT, 0.26, 0.12, 0.07, 0, (j) => (W2[j] > 0.985 ? 1.3 : W2[j] < 0.03 ? 0.78 : 1), (i) => Math.round(MAC[i] * 255));
+  yield* commit(GROUND.ASPHALT, 0.26, 0.12, 0.07, 0, (j) => (W2[j] > 0.985 ? 1.3 : W2[j] < 0.03 ? 0.78 : 1), (i) => Math.round(MAC[i] * 255));
 
   // ---- concrete / open paved ground: fine grain, stains, pits
   ctx.fillStyle = '#b6b2a9'; ctx.fillRect(0, 0, N, N);
   for (let i = 0; i < 9; i++) { const x = R() * N, y = R() * N, r = 20 + R() * 50, c = R() < 0.5 ? 'rgba(90,86,78,0.10)' : 'rgba(235,232,224,0.10)'; wrap9(ctx, N, () => blob(x, y, r, c)); }
   for (let i = 0; i < 2; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => crack(x, y, 80, 'rgba(70,68,62,0.22)', 1)); }
-  commit(GROUND.CONCRETE, 0.10, 0.10, 0.07, 40, (j) => (W2[j] < 0.012 ? 0.8 : 1));
+  yield* commit(GROUND.CONCRETE, 0.10, 0.10, 0.07, 40, (j) => (W2[j] < 0.012 ? 0.8 : 1));
 
   // ---- interlocking concrete block paving (20 × 10 cm, stretcher bond)
   {
@@ -133,7 +125,7 @@ export function buildGroundTextures() {
       }
     }
     for (let i = 0; i < 6; i++) { const x = R() * N, y = R() * N, r = 30 + R() * 50; wrap9(ctx, N, () => blob(x, y, r, 'rgba(70,66,60,0.09)')); }
-    commit(GROUND.PAVER, 0.11, 0.09, 0.05, 90);
+    yield* commit(GROUND.PAVER, 0.11, 0.09, 0.05, 90);
   }
 
   // ---- stone / granite slab paving (50 × 25 cm)
@@ -147,7 +139,7 @@ export function buildGroundTextures() {
         ctx.fillRect(x + 1, y + 1, 63, 31); if (x < 0) ctx.fillRect(x + N + 1, y + 1, 63, 31);
       }
     }
-    commit(GROUND.STONE, 0.14, 0.08, 0.05, 150, (j) => (W2[j] < 0.03 ? 0.86 : 1));
+    yield* commit(GROUND.STONE, 0.14, 0.08, 0.05, 150, (j) => (W2[j] < 0.03 ? 0.86 : 1));
   }
 
   // ---- compacted soil / fine gravel
@@ -157,7 +149,7 @@ export function buildGroundTextures() {
     ctx.fillStyle = v < 0.5 ? 'rgba(226,216,196,0.55)' : v < 0.8 ? 'rgba(120,104,82,0.5)' : 'rgba(150,146,138,0.6)';
     ctx.beginPath(); ctx.arc(x, y, r, 0, 6.3); ctx.fill();
   }
-  commit(GROUND.SOIL, 0.16, 0.16, 0.13, 210);
+  yield* commit(GROUND.SOIL, 0.16, 0.16, 0.13, 210);
 
   // ---- grass
   ctx.fillStyle = '#92bd6b'; ctx.fillRect(0, 0, N, N);
@@ -168,7 +160,7 @@ export function buildGroundTextures() {
     ctx.strokeStyle = v < 0.4 ? 'rgba(150,196,96,0.5)' : v < 0.8 ? 'rgba(70,118,52,0.5)' : 'rgba(186,190,110,0.4)';
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
   }
-  commit(GROUND.GRASS, 0.30, 0.24, 0.20, 270);
+  yield* commit(GROUND.GRASS, 0.30, 0.24, 0.20, 270);
 
   // ---- rail track bed: ballast, concrete sleepers every 60 cm, fastenings, rust under the rails (x along, y across 3.2 m)
   {
@@ -192,7 +184,7 @@ export function buildGroundTextures() {
         ctx.fillStyle = '#4b4743'; ctx.fillRect(x + 8, ry - 15, 36, 30);
       }
     }
-    commit(GROUND.TRACK, 0.16, 0.10, 0.06, 330);
+    yield* commit(GROUND.TRACK, 0.16, 0.10, 0.06, 330);
   }
 
   // ---- strip layer: 4 bands of 128 px laid along a way (x): granite kerb · stone steps · yellow tactile blocks · planks
@@ -233,13 +225,13 @@ export function buildGroundTextures() {
       ctx.fillStyle = 'rgba(60,48,36,0.22)';
       for (let q = 0; q < 3; q++) ctx.fillRect(k * 32 + 6 + R() * 22, 384, 1, 128);
     }
-    commit(GROUND.STRIP, 0.09, 0.07, 0.04, 400);
+    yield* commit(GROUND.STRIP, 0.09, 0.07, 0.04, 400);
   }
 
   // ---- road paint (thermoplastic line): slightly worn white, tinted by the vertex colour
   ctx.fillStyle = '#f1f1ec'; ctx.fillRect(0, 0, N, N);
   for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => crack(x, y, 90, 'rgba(70,70,72,0.4)', 1)); }
-  commit(GROUND.PAINT, 0.06, 0.05, 0.05, 460, (j) => { const w = B[j] * 0.6 + A[j] * 0.4; return w > 0.68 ? Math.max(0.72, 1 - (w - 0.68) * 2.2) : 1; });
+  yield* commit(GROUND.PAINT, 0.06, 0.05, 0.05, 460, (j) => { const w = B[j] * 0.6 + A[j] * 0.4; return w > 0.68 ? Math.max(0.72, 1 - (w - 0.68) * 2.2) : 1; });
 
   // ---- river wall: cast concrete in lifts of 1.5 m and bays of 3 m, tie holes, weep pipes with their stains, rain
   //      streaks (6 × 6 m, the canvas' top is the wall's top)
@@ -263,7 +255,7 @@ export function buildGroundTextures() {
         ctx.strokeStyle = 'rgba(210,208,200,0.7)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 5.6, 0, 6.3); ctx.stroke();
       });
     }
-    commit(GROUND.REVET, 0.10, 0.12, 0.10, 520);
+    yield* commit(GROUND.REVET, 0.10, 0.12, 0.10, 520);
   }
 
   // ---- castle wall (石垣): courses of large dressed blocks, 45 … 85 cm high and 60 … 150 cm wide, joints without mortar,
@@ -298,7 +290,7 @@ export function buildGroundTextures() {
       y += h;
     }
     for (let i = 0; i < 26; i++) { const x = R() * N, yy = R() * N, r = 8 + R() * 26, c = R() < 0.55 ? 'rgba(84,92,58,0.20)' : 'rgba(214,210,196,0.16)'; wrap9(ctx, N, () => blob(x, yy, r, c)); }
-    commit(GROUND.MASONRY, 0.20, 0.20, 0.10, 580);
+    yield* commit(GROUND.MASONRY, 0.20, 0.20, 0.10, 580);
   }
 
   cv.width = cv.height = 1;
@@ -330,11 +322,11 @@ export function buildRipples(n = 128) {
 // ---------------------------------------------------------------------------------------------
 // Facades
 // ---------------------------------------------------------------------------------------------
-export function buildFacadeTextures() {
+export function* facadeSteps() {
   const N = FN, L = FACADE.COUNT, data = new Uint8Array(N * N * 4 * L);
   const cv = canvas(N, N), mk = canvas(N, N);
   const c = cv.getContext('2d', { willReadFrequently: true }), m = mk.getContext('2d', { willReadFrequently: true });
-  const W = whiteMap(N, 5), B = fbmMap(N, 8, 4, 6), rnd = rng(4242);
+  const W = whiteMap(N, 5), B = yield* fbmMap(N, 8, 4, 6), rnd = rng(4242);
   const px = (v) => Math.round(v * N);
   const box = (ctx, x, y, w, h) => { const x0 = px(x), y0 = px(y); ctx.fillRect(x0, y0, Math.max(1, px(x + w) - x0), Math.max(1, px(y + h) - y0)); };
   const put = (x, y, w, h, color, mask) => { c.fillStyle = color; box(c, x, y, w, h); m.fillStyle = mask; box(m, x, y, w, h); };
@@ -583,7 +575,8 @@ export function buildFacadeTextures() {
 
   // copies the pair of canvases into a layer; wall pixels get grain and faint vertical weather streaks
   const streak = new Float32Array(N);
-  const commit = (layer, grain, streakAmt) => {
+  const commit = function* (layer, grain, streakAmt) {
+    yield;
     const img = c.getImageData(0, 0, N, N).data, msk = m.getImageData(0, 0, N, N).data, o = layer * N * N * 4;
     for (let x = 0; x < N; x++) streak[x] = B[((layer * 37) & (N - 1)) * N + x] - 0.5;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -596,14 +589,14 @@ export function buildFacadeTextures() {
   for (let s = 0; s < styles.length; s++) for (let row = 0; row < 2; row++) {
     c.clearRect(0, 0, N, N); m.fillStyle = '#000'; m.fillRect(0, 0, N, N);
     styles[s](row === 1);
-    commit(s * 2 + row, s === STYLE.STUCCO ? 0.07 : 0.045, s === STYLE.CONCRETE ? 0.12 : 0.06);
+    yield* commit(s * 2 + row, s === STYLE.STUCCO ? 0.07 : 0.045, s === STYLE.CONCRETE ? 0.12 : 0.06);
   }
 
   // ---- plain wall (party walls, short returns, plant rooms): sprayed finish with faint streaks
   m.fillStyle = '#000'; m.fillRect(0, 0, N, N);
   c.fillStyle = WALL; c.fillRect(0, 0, N, N);
   SH(0, 0, 1, P1, 0.08);
-  commit(FACADE.PLAIN, 0.08, 0.10);
+  yield* commit(FACADE.PLAIN, 0.08, 0.10);
 
   // ---- flat roof: waterproofing sheet with lap seams, ponding stains, a few rooftop units (8 m repeat)
   c.fillStyle = '#f0efeb'; c.fillRect(0, 0, N, N);
@@ -620,7 +613,7 @@ export function buildFacadeTextures() {
   };
   unit(40, 50, 26, 26); unit(70, 50, 26, 26); unit(170, 150, 30, 22); unit(120, 210, 22, 22);
   c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(205, 45, 12, 12); c.fillStyle = '#b4b7b9'; c.fillRect(202, 42, 12, 12); m.fillStyle = '#808080'; m.fillRect(202, 42, 12, 12);
-  commit(FACADE.ROOF_FLAT, 0.07, 0);
+  yield* commit(FACADE.ROOF_FLAT, 0.07, 0);
 
   // ---- tiled / sheet house roof: courses every 25 cm up the slope (2 m repeat)
   m.fillStyle = '#000'; m.fillRect(0, 0, N, N);
@@ -631,8 +624,11 @@ export function buildFacadeTextures() {
     const off = (row & 1) ? 16 : 0;
     for (let x = off; x < N; x += 32) { c.fillStyle = 'rgba(0,0,0,0.2)'; c.fillRect(x, y, 1, 32); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(x + 1, y, 1, 32); const v = (rnd() - 0.5) * 0.1; c.fillStyle = v < 0 ? 'rgba(0,0,0,' + (-v) + ')' : 'rgba(255,255,255,' + v + ')'; c.fillRect(x, y, 32, 32); if (x + 32 > N) c.fillRect(x - N, y, 32, 32); }
   }
-  commit(FACADE.ROOF_TILE, 0.05, 0);
+  yield* commit(FACADE.ROOF_TILE, 0.05, 0);
 
   cv.width = cv.height = mk.width = mk.height = 1;
   return { size: N, layers: L, data };
 }
+
+/** The sets by name, as generators (js/meshers.js: paint). */
+export const SETS = { ground: groundSteps, facade: facadeSteps, * ripples() { return buildRipples(); } };

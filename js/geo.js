@@ -29,3 +29,14 @@ export function tileBounds(tx, ty) {
   const a = lonLatToWorld(tileXToLon(tx), tileYToLat(ty)), b = lonLatToWorld(tileXToLon(tx + 1), tileYToLat(ty + 1));
   return { x0: a.x, z0: a.z, x1: b.x, z1: b.z };
 }
+// GSIGEO2011 geoid height (m) as a quadratic in (lon − 139.767, lat − 35.681): used only while the grid of data/dem.json is not
+// there (that is good to 0.03 m, this to about 0.5 m over mainland Tokyo).
+const GEOID_FIT = [36.7147, -4.5486, 6.8181, 3.5448, 6.4657, 6.544];
+/** Geoid height N (m, GSIGEO2011) from the grid g of data/dem.json (or null): elevation = ellipsoidal height − N. */
+export function geoidHeight(g, lon, lat) {
+  if (!g) { const x = lon - 139.767, y = lat - 35.681, c = GEOID_FIT; return c[0] + c[1] * x + c[2] * y + c[3] * x * x + c[4] * x * y + c[5] * y * y; }
+  let fx = (lon - g.lon0) / g.dlon, fy = (lat - g.lat0) / g.dlat;
+  fx = Math.max(0, Math.min(g.nx - 1, fx)); fy = Math.max(0, Math.min(g.ny - 1, fy));
+  const i = Math.min(g.nx - 2, Math.floor(fx)), j = Math.min(g.ny - 2, Math.floor(fy)), u = fx - i, v = fy - j, c = g.cm, q = j * g.nx + i;
+  return ((c[q] * (1 - u) + c[q + 1] * u) * (1 - v) + (c[q + g.nx] * (1 - u) + c[q + g.nx + 1] * u) * v) * 0.01;
+}

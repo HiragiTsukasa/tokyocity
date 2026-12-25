@@ -200,12 +200,6 @@ export class Plateau {
       G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
       if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z));
     }
-    // better elevation data under buildings that are shown: they are seated again (the ground itself is drawn anew by
-    // js/world.js where it changes, which seats them as well)
-    if (G.terrain && G.terrain.on && !this._demHooked) {
-      this._demHooked = true;
-      G.terrain.on('update', (e) => { if (!e.base) { this._groundRev++; this._reseatIn(e, false); } });
-    }
     // back on line / back in the foreground: do not sit out a back-off that a dropped connection caused
     if (typeof window !== 'undefined' && !this._netHooked) {
       this._netHooked = true;

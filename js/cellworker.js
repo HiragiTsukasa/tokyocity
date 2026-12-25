@@ -1,0 +1,37 @@
+// The cell worker: runs the builder of the map cells (js/cellbuilder.js) beside the main thread. Started by js/celllink.js, which also
+// connects it with the two workers its data comes from (js/tileworker.js, js/terrainworker.js).
+// In:  { type: 'init', tiles, dem } (the lines to those two, or null), 'ping', and what CellBuilder.hear() takes.
+// Out: 'hello' (it runs), 'pong', 'broken' (it cannot go on), and what the builder says (a cell packed by js/cellpack.js).
+import { startBuilder } from './cellbuilder.js?v=5';
+import { packCell } from './cellpack.js?v=5';
+
+const SLICE = 12;        // ms of work between two looks at the messages
+const LATER = 100;       // ms until it looks again whether something is due while something is on its way
+let builder = null, timer = 0, asked = false, bad = 0;
+
+// (a message to itself: unlike a timer it is not held back)
+const line = new MessageChannel();
+line.port1.onmessage = () => { asked = false; work(); };
+const soon = () => { if (!asked) { asked = true; clearTimeout(timer); line.port2.postMessage(0); } };
+
+function work() {
+  if (!builder) return;
+  let more = false;
+  try { more = builder.run(SLICE); bad = 0; } catch (e) {
+    console.error('[world] cell worker', e);
+    if (++bad > 3) { builder = null; self.postMessage({ type: 'broken', error: String((e && e.message) || e) }); return; }
+  }
+  if (more) soon(); else if (bad || builder.waiting) timer = setTimeout(soon, LATER);
+}
+function send(m) {
+  if (m.type !== 'cell') { self.postMessage(m); return; }
+  const p = packCell(m.cell);
+  self.postMessage({ type: 'cell', step: m.step, data: p.data, lats: p.lats }, p.transfer);
+}
+self.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'ping') { self.postMessage({ type: 'pong' }); return; }
+  if (m.type === 'init') { builder = startBuilder({ send, wake: soon, tiles: m.tiles, dem: m.dem }); self.postMessage({ type: 'hello' }); }
+  else if (builder) builder.hear(m);
+  soon();
+};

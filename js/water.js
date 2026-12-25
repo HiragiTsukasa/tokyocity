@@ -41,6 +41,8 @@ import { CONFIG } from './config.js?v=5';
 import { BANK } from './lattice.js?v=5';
 import { due } from './step.js?v=5';
 import { SLAB } from './tracks.js?v=5';
+import { deckAt, arcAt, profileY, flowAt } from './levels.js?v=5';
+import { rectDist } from './grid.js?v=5';
 
 const WS = CONFIG.WORLD_SCALE, K = CONFIG.CELLS, KEYM = 1048576;
 const BODY = 12, RUN = 8, LINE = 9, DECK = 13, NODE = 5;
@@ -310,10 +312,9 @@ class TileWater {
     T.open = was;
     return T.L.bst[c] === FIN ? y : NaN;
   }
-  // level of flowing water: a plane fitted to the level points around the place (weights fall off to 0 at R). It may slope
-  // along the river, i.e. the way the points are spread; what they say about a slope across it is noise.
-  _flow(b, x, z) {
-    const B = this.w.body, g = B[b * BODY + 9], W = this.w.key;
+  // the level points of the river that body b is a part of: [point, body, …]
+  _group(b) {
+    const B = this.w.body;
     if (!this.groups) {
       this.groups = new Map();
       for (let q = 0; q < this.nb; q++) {
@@ -324,26 +325,13 @@ class TileWater {
         for (let k = 0; k < B[q * BODY + 4]; k++) l.push(B[q * BODY + 3] + k, q);
       }
     }
-    const l = this.groups.get(g) || [];
-    for (let R = 110 * WS; R < 2000 * WS; R *= 2.5) {
-      let sw = 0, sx = 0, sz = 0, sy = 0, xx = 0, xz = 0, zz = 0, xy = 0, zy = 0, lo = Infinity, hi = -Infinity, n = 0;
-      for (let q = 0; q < l.length; q += 2) {
-        const dx = W[l[q] * 3] - x, dz = W[l[q] * 3 + 1] - z, d2 = (dx * dx + dz * dz) / (R * R);
-        if (d2 >= 1) continue;
-        const y = this._key(l[q], l[q + 1]);
-        if (y !== y) continue;
-        const w = (1 - d2) * (1 - d2);
-        n++; sw += w; sx += w * dx; sz += w * dz; sy += w * y; xx += w * dx * dx; xz += w * dx * dz; zz += w * dz * dz; xy += w * dx * y; zy += w * dz * y;
-        if (y < lo) lo = y; if (y > hi) hi = y;
-      }
-      if (n < 2) continue;
-      const mx = sx / sw, mz = sz / sw, my = sy / sw, a = xx / sw - mx * mx, c = zz / sw - mz * mz, e = xz / sw - mx * mz, f = xy / sw - mx * my, h = zy / sw - mz * my;
-      const th = 0.5 * Math.atan2(2 * e, a - c), ux = Math.cos(th), uz = Math.sin(th);
-      const vu = a * ux * ux + 2 * e * ux * uz + c * uz * uz, vv = a * uz * uz - 2 * e * ux * uz + c * ux * ux;
-      const y = my - (f * ux + h * uz) / (vu + 100 * WS * WS) * (mx * ux + mz * uz) - (h * ux - f * uz) / (vv + 6000 * WS * WS) * (mz * ux - mx * uz);
-      return y < lo ? lo : y > hi ? hi : y;
-    }
-    const y = this._read(x, z, B[b * BODY], RFLOW, true);
+    return this.groups.get(B[b * BODY + 9]) || [];
+  }
+  // level of flowing water: from the level points around the place (js/levels.js)
+  _flow(b, x, z) {
+    const f = flowAt(this.w.key, this._group(b), this._keyAt || (this._keyAt = (k, q) => this._key(k, q)), x, z);
+    if (f === f) return f;
+    const y = this._read(x, z, this.w.body[b * BODY], RFLOW, true);
     if (!this._final(x, z, this.reach)) this.open = true;
     return y === y ? y : this.t.heightAt(x, z) - 0.5;
   }
@@ -367,6 +355,31 @@ class TileWater {
       return y;
     }
     return this._flow(b, x, z);
+  }
+  /** Writes down the levels of the open water of a finished cell, so that js/levels.js (waterY) can tell them without the map tile: cell.levels. */
+  keep(cell) {
+    const W = this.w.key, had = this.open, of = [], flow = [], at = new Map(), R = 110 * WS;
+    for (let i = 0; i < cell.waterBody.length; i++) {
+      const b = cell.waterBody[i], c = this.cls(b), r = cell.water[i], g = this.w.body[b * BODY + 9], st = c === STILL ? this.step(b) : null;
+      if (st) { of.push({ x: st.x, z: st.z, nx: st.nx, nz: st.nz, lo: st.lo, hi: st.hi }); continue; }
+      const y = this.level(b, r[0], r[1]);
+      if (c !== RIVER && c !== LINEW) { of.push(y); continue; }
+      let k = at.get(g);
+      if (k === undefined) {
+        const l = this._group(b), P = [];
+        for (let q = 0; q < l.length; q += 2) {
+          const d = rectDist(cell, W[l[q] * 3], W[l[q] * 3 + 1]);
+          if (!(d < R || (d < 2.5 * R && this.L.kst[l[q]] >= 0))) continue;       // (what is close, and what is known of the rest)
+          const v = this._key(l[q], l[q + 1]);
+          if (v === v) P.push(W[l[q] * 3], W[l[q] * 3 + 1], v);
+        }
+        at.set(g, k = flow.length);
+        flow.push({ W: Float64Array.from(P), l: Int32Array.from({ length: P.length / 3 * 2 }, (v, q) => (q & 1 ? 0 : q >> 1)) });
+      }
+      of.push({ at: k, y });
+    }
+    this.open = had;
+    cell.levels = { of, flow };
   }
 
   // ------------------------------------------------------------------------------------------------ banks
@@ -916,18 +929,8 @@ class TileWater {
   // (js/tileworker.js). The area is level across the bridge and lies at the height of deck d, for as long as that is off the
   // ground or the area over water. Beyond that it is paving on the ground.
   _arc(d, x, z) {
-    const D = this.w.deck, a = D[d * DECK], n = D[d * DECK + 1], C = this.C, c = this.cum[d];
-    let best = Infinity, s = 0;
-    for (let k = 0; k + 1 < n; k++) {
-      const ax = C[a + k * 2], az = C[a + k * 2 + 1], ex = C[a + k * 2 + 2] - ax, ez = C[a + k * 2 + 3] - az, l = c[k + 1] - c[k];
-      if (l < 1e-6) continue;
-      let t = ((x - ax) * ex + (z - az) * ez) / (l * l);
-      if (k > 0 && t < 0) t = 0;
-      if (k + 2 < n && t > 1) t = 1;
-      const e = (x - ax - ex * t) ** 2 + (z - az - ez * t) ** 2;
-      if (e < best) { best = e; s = c[k] + l * t; }
-    }
-    return s;
+    const D = this.w.deck;
+    return arcAt(this.C, D[d * DECK], D[d * DECK + 1], this.cum[d], x, z);
   }
   // where along deck d the area is carried: [from, to]; w0, w1: where it is over water
   _reach(d, w0, w1) {
@@ -937,8 +940,8 @@ class TileWater {
     return [a, b];
   }
   /**
-   * The carried part of such an area in a cell (ar: its record there): { ring, at(x, z): its height, arc(x, z): where along the
-   * deck, parts: [{ ring, a, b }] the same in pieces that are plane, a and b the arc lengths where one was cut from the next
+   * The carried part of such an area in a cell (ar: its record there): { ring, at(x, z): its height, along: the same as data
+   * (js/levels.js: plateY), arc(x, z): where along the deck, parts: [{ ring, a, b }] the same in pieces that are plane, a and b the arc lengths where one was cut from the next
    * (±Infinity: at the end of the area) }, or null.
    */
   carried(ar) {
@@ -966,7 +969,7 @@ class TileWater {
       if (r.length >= 6) parts.push({ ring: r, a: from, b: s });
       from = s;
     }
-    return { ring, parts, arc: (x, z) => this._arc(d, x, z), at: (x, z) => TileWater.yAt(P, this._arc(d, x, z)) };
+    return { ring, parts, arc: (x, z) => this._arc(d, x, z), at: (x, z) => TileWater.yAt(P, this._arc(d, x, z)), along: { p: C.subarray(o, o + n * 2), c, s: P.s, y: P.y } };
   }
   /** Height of a bridge that is mapped as an area at a place, NaN: there is none. */
   plateAt(x, z) {
@@ -1519,14 +1522,7 @@ class TileWater {
     T.open = had;
     return r;
   }
-  static yAt(P, s) {
-    const S = P.s, Y = P.y, n = S.length;
-    if (n === 1 || s <= S[0]) return Y[0];
-    let k = 0;
-    while (k < n - 2 && S[k + 1] < s) k++;
-    const f = S[k + 1] > S[k] ? (s - S[k]) / (S[k + 1] - S[k]) : 0;
-    return Y[k] + (Y[k + 1] - Y[k]) * (f > 1 ? 1 : f);
-  }
+  static yAt(P, s) { return profileY(P, s); }
   /** Height of deck d at arc length s where it is off the ground, NaN where it lies on it. */
   lifted(d, s) {
     const P = this.deck(d);
@@ -1658,22 +1654,6 @@ export function seatDeck(rd, lat, half, wetAt) {
   for (let i = 1; i < n - 1; i++) y[i] = Math.max(y[i], y[i - 1] - RISE * (c[i] - c[i - 1]));
   for (let i = n - 2; i > 0; i--) y[i] = Math.max(y[i], y[i + 1] - RISE * (c[i + 1] - c[i]));
 }
-/** Height of a deck part (or of a viaduct with absolute heights) beside or on its reference line; out.d: distance from it (> 0 left). */
-export function deckAt(p, y, x, z, out) {
-  const n = p.length >> 1;
-  let best = Infinity, r = 0;
-  for (let i = 0; i + 1 < n; i++) {
-    const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l2 = ex * ex + ez * ez;
-    if (l2 < 1e-9) continue;
-    let t = ((x - ax) * ex + (z - az) * ez) / l2;
-    const o = t < 0 ? -t : t > 1 ? t - 1 : 0;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const qx = x - ax - ex * t, qz = z - az - ez * t, d = qx * qx + qz * qz;
-    if (d < best) { best = d; r = y[i] + (y[i + 1] - y[i]) * t; if (out) { const l = Math.sqrt(l2); out.d = (qx * ez - qz * ex) / l; out.e = Math.sqrt(d); out.over = o * l; out.end = i === 0 && t === 0 ? -1 : i === n - 2 && t === 1 ? 1 : 0; out.i = i; out.t = t; } }
-  }
-  return r;
-}
-
 // The stretches of a shore piece { p, n, lv, … } whose land side no other water covers, as pieces of the same kind. waters:
 // [{ r: outline, y: (x, z) → level }]. Where one covers it and lies lower, a step between the two is put into `steps`.
 function uncovered(S, waters, steps) {

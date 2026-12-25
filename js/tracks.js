@@ -22,6 +22,7 @@
 import { CONFIG } from './config.js?v=5';
 import { due, run } from './step.js?v=5';
 import { Streets } from './streets.js?v=5';
+import { isTrack } from './levels.js?v=5';
 
 const K = CONFIG.CELLS, KEYM = 1048576;
 const DS = 6;                 // spacing of the samples (m)
@@ -45,9 +46,6 @@ const RUN = 8;                // samples are looked through in runs of so many: 
 const F = 8;                  // fields of a sample: x, z, direction (2), height, weight, kind, length it stands for
 const GROUND = 0, BRIDGE = 1, UNDER = 2, CABLE = 4;   // kind: on the ground, on a bridge, under one; + cable car
 const FIN = 2147483647;
-
-/** Does this record stand for a visible track without a viaduct profile from the map data? */
-export const isTrack = (r) => (r.cls === 'rail' || r.cls === 'transit') && !r.tunnel && !r.elev;
 
 export class Tracks {
   constructor(world) {
