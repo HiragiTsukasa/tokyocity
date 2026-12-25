@@ -94,5 +94,5 @@ One rule for downloads: a request is given up when NOTHING has arrived for N sec
 - js/tileworker.js builtOutline(): no more than five sides, or at least 80 % of the outline in two directions at right angles, or a circle → a basin or a
   tank (water.body[…, 1] = 2). js/water.js _faceOf: basins get concrete; moats keep their stone wall; ponds in town keep the laid stones (assumed,
   the data does not say); hills and lakes as before.
-- 海の森: 1,376 m of stone wall around the basins → concrete; the ponds of 小石川後楽園, 日比谷公園, 不忍池 unchanged (fl/tools/faces.mjs, geom.mjs).
+- 海の森 (map tile 14554/6456): 2,303 m of stone wall around the basins → concrete; the ponds of 小石川後楽園, 日比谷公園, 不忍池 unchanged (fl/tools/faces.mjs, geom.mjs).
   Pictures fl/shots/basin_sheet.jpg.
