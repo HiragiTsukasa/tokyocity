@@ -154,19 +154,50 @@ Main thread, 東京駅, phone profile, thread time until playable (`cw/tools/sta
 
 | | before | after |
 |---|---|---|
-| normal | 2.66–3.71 s | 0.95–0.99 s |
-| 1.5 Mbit/s, CPU 4 × slower: thread time | 16.4 / 18.1 s | 7.8 / 7.6 s |
+| normal, thread time | 2.66–3.71 s | 0.95–0.99 s |
+| 1.5 Mbit/s, page 4 × slower, workers not: thread time | 16.4 / 18.1 s | 7.8 / 7.6 s |
 | the same: playable after | 41.3 / 50.7 s | 35.4 / 38.6 s |
-| first picture | 1.7–2.4 s | 0.15 s |
+| 1.5 Mbit/s, page **and** new workers 4 × slower (`SLOWCELL=4`), quiet machine: playable after | 24.8 / 26.1 / 25.7 s | 26.1 / 23.1 / 26.1 s |
+| the same: all 16 cells stand after | 48.2 / 39.9 / 40.4 s | 27.2 / 24.1 / 27.3 s |
+| the same: thread time until playable | 10.6–11.6 s | 4.7–5.6 s |
+| first picture (東京駅, not slowed) | 1.7–2.4 s | 0.15 s |
 
-Walking (profile, ms per new cell, 銀座 600 m): `World._tick` 301 → 10 (all frames of the walk; taking a cell over 3.6, wrapping it 0.3).
-With the CPU 4 times slower, 300 m at 渋谷, longest stretch of world / props / ui / traffic: 81 / 97 / 36 / 50 → 27 / 33 / 43 / 32 ms.
+The CPU throttling of the browser slows only the page itself down, not its workers. A phone is slow in both, so the rows with `SLOWCELL=4`
+(cw/tools/slownet.js lets the cell and helper worker wait three times as long as they have worked) are the honest ones: there the time
+until one can walk is about the same as before (download and the first nine cells decide it), what is gained is the free main thread
+and the cells around. On such a link the start button of the title comes later (about 9 instead of 4 s), because map, elevation and
+program share the line from the first moment.
+
+Trip 東京駅 → 渋谷, 1.5 Mbit/s, everything 4 × slower: 29.2 / 23.6 / 19.4 s before, 27.6 / 24.4 / 23.8 s after (the last pairs on the quiet machine): not faster.
+
+Walking (profile, ms per new cell, 銀座 600 m, not slowed): `World._tick` 301 → 10 (all frames of the walk; taking a cell over 3.6, its
+message 1.7, wrapping it 0.3). Props 80 ms per cell in steps of at most 4 ms, as before.
+Longest single stretch with the page 4 × slower, 渋谷 300 m, before → after: world 81 → 27, props 97 → 33, ui 36 → 43, traffic 50 → 32 ms;
+real models 91 → 77 ms, in other runs up to 117: uploading one photo (`initTexture`), and `_openAgain` (when a tile that has been opened
+over a street comes in a sharper edition: its cuts are made again in one go). Those two are the steps above 50 ms that are left.
+
+Memory (`memproc.js`: heaps and arrays of page and workers after a garbage collection, 8 travels, iPhone profile, mean of the last
+four): 239 → 246 MB (+3 %), the page alone 157 → 104 MB; private memory of the renderer process 619 → 590 MB.
+
+Same results: `same.mjs`, 16 places, 165 cells, 93.9 million values: identical (elevation facade of the main thread: ≤ 3e-7 m rounding).
+Fields that no longer travel, because nobody asked for them: `roads/tracks/walks.parts`, `roads.elevRel`, `areas.nrm`, `shores.P`, `shores.room`.
+Openings of real models: 149 tiles, 21,778 buildings at 8 places, no difference (`open_same.sh`). Signs of stations identical. Painted
+textures identical, except the layer of the castle walls: the canvas of a worker smooths the edges of clipped shapes a little differently
+(4 % of the values, at most 25 of 255).
+
+Seen, and the same in the published version: the shadow of the player at 御茶ノ水 begins some centimetres behind his feet (shadow bias; his feet
+are on the road to the millimetre).
 
 ## STATE
 
 Done: everything in sections 1–7. Left: see the end of this list (kept current).
 
-- [ ] memory over 8 travels; behaviour (late elevation, change of quality, data saver, offline start); same results again; boots at 8 places; gate programs; README
+- [x] memory; late elevation, change of quality, data saver, loss of the network (`t_behave.js` 15 / 0); failing workers (`t_workers.js` 34 / 0); same results
+- [x] gate programs on d3d49f6 or shortly before it: controls touch 19 / 0, keys 23 / 0; train 24 / 0; travel list 23 / 0; save 24 / 0; ramming 歌舞伎町 12 / 0; outages 89 / 0
+- [ ] map (expects five workers now: `gate_tools/t_map.js` changed), boots at 8 places, 1 km walk
 - [ ] merge origin/main once the roofs release is published (section 6)
 
-Scratch tools: `/tmp/claude-0/s/543019230490/scratchpad/cw/tools` (copies in `.github/dev-tools/cells/`).
+Not pushed since d3d49f6: struct-heights has pushed to the shared branch. It takes the local branch `wt-cell-worker`.
+
+Scratch tools: `/tmp/claude-0/s/543019230490/scratchpad/cw/tools` (copies in `.github/dev-tools/cells/`), walk with timings per module: `cw/fp`
+(copies in `.github/dev-tools/cells/walk`).

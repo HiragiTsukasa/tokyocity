@@ -103,7 +103,7 @@ const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
     await H.boot('autostart=1&nosave=1&q=' + q);
     await H.settle(120000, 3);
     const glib0 = await pg.evaluate(() => ({ lib: typeof window.maplibregl, css: !!document.querySelector('link[data-maplibre]'), gl: window.__glLive(), workers: window.__workers.filter((w) => w.alive).map((w) => w.url) }));
-    C.ok(glib0.lib === 'undefined' && !glib0.css && glib0.gl.length === 1 && glib0.workers.length === 3, 'before the map is opened: no map library, one WebGL context, three workers (map tiles, elevation, real buildings)', glib0);
+    C.ok(glib0.lib === 'undefined' && !glib0.css && glib0.gl.length === 1 && glib0.workers.length === 5, 'before the map is opened: no map library, one WebGL context, five workers (map tiles, elevation, cells, helper, real buildings)', glib0);
     const n0 = H.reqLog.length;
     // ---- points taken from the loaded world around the start (丸の内): the carriageway of a main road, the inside of a big building
     const near = await pg.evaluate(async () => {
@@ -234,7 +234,7 @@ const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
     ui = await F.ui();
     const pos1 = await F.where();
     C.ok(ui.open === null && !ui.paused && !ui.noRender && Math.hypot(pos1.x - pos0.x, pos1.z - pos0.z) < 0.5, '× closes the map: the game goes on where it was', ui);
-    C.ok(end.lib === 'undefined' && !end.script && end.gl.length === 1 && end.workers.length === 3 && end.canvasKids === 0 && end.hidden, 'after closing: the library is gone, one WebGL context, the three game workers', end);
+    C.ok(end.lib === 'undefined' && !end.script && end.gl.length === 1 && end.workers.length === 5 && end.canvasKids === 0 && end.hidden, 'after closing: the library is gone, one WebGL context, the five game workers', end);
     const st2 = await H.stat();
     C.ok(st2.calls > 10, 'the 3D view draws again', { calls: st2.calls });
     await shot('9_closed');
