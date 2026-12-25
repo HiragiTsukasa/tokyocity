@@ -28,7 +28,7 @@ def tile(z, x, y):
 def merc(lon, lat, z):
     n = 2 ** z; r = math.radians(lat)
     return (lon + 180) / 360 * n * 256, (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * n * 256
-PX = 300
+PX = int(os.environ.get("PX", "300"))
 def panel(r):
     S = max(70, min(420, max(r['bw'], r['bd']) + 36)); z = 18 if S <= 220 else 17
     lon, lat = LON0 + r['x'] / MX, LAT0 - r['z'] / MZ
@@ -56,7 +56,7 @@ def panel(r):
     im = Image.alpha_composite(im.convert('RGBA'), ov).convert('RGB'); d = ImageDraw.Draw(im)
     lb = L.get((r['place'], r['key'], r['i']), {}); o = lb.get('osm', {}); t1 = max(o, key=o.get) if o else '?'
     return im, '%s k%d h%.1f %dx%d %s p%.1f' % (r['place'][:12], r['kind'], r['top'] - r['dip'], r['len'], r['wid'], t1[:7], lb.get('plat', 0))
-COLS, ROWS = 6, 4
+COLS, ROWS = int(os.environ.get("COLS", "6")), int(os.environ.get("ROWS", "4"))
 for s in range(0, len(U), COLS * ROWS):
     sheet = Image.new('RGB', (COLS * PX, ROWS * (PX + 14)), (0, 0, 0)); d = ImageDraw.Draw(sheet)
     for j, r in enumerate(U[s:s + COLS * ROWS]):

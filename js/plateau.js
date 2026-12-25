@@ -20,7 +20,7 @@ import { CONFIG } from './config.js?v=5';
 import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=5';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=5';
 import { stamp, fill, rasterize, planOpening, planMargin, wallCuts, closings, clip, split } from './cutout.js?v=5';
-import { roofKind, roofPlan, roofFrame, railZone, platforms, overTracks } from './roofs.js?v=5';
+import { roofKind, roofPlan, roofFrame, railZone, platforms, overTracks, ROOF_REACH, ARCADE_MAX_H } from './roofs.js?v=5';
 
 const VER = '?v=5';
 // Per quality preset (distances in metres: the world is at true scale):
@@ -1106,6 +1106,10 @@ export class Plateau {
     }
     if (did) {   // what was opened below: again, from the ground as it is now (unless nothing has changed for it)
       let anew = false;
+      for (const [i, C] of t.cut) if (did[i] && C.bed && C.bed.length) {   // (what a model over tracks is depends on its height over the rails)
+        const y = this._railY(t, C.bed);
+        if (y === y && !(Math.abs(y - C.rails) < 0.5) && t.seen) { C.rails = y; t.seen[i] = 0; t.wi = 0; t.wRev = -1; this._wallDirty.add(t); }
+      }
       for (const [i, C] of t.cut) if (did[i] && (this._levels(t, i, C) || D[i] !== 0)) { if (C.plan) { this._cut(t, i, C); anew = true; } else this._raise(t, i, C); if (C.roof) { this._frame(t, i, C); anew = true; } S.reopened++; }
       if (anew) { this._compile(t); this._line(t); }
     }
@@ -1334,8 +1338,9 @@ export class Plateau {
       let first = B[o + 8], cnt = B[o + 9];
       if (C) { segs.set(C.lines, more); first = more / 4; cnt = C.lines.length / 4; more += C.lines.length; }
       if (!cnt || B[o + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;
-      items.push(B[o], B[o + 1], B[o + 2], B[o + 3], first, cnt);
-      if (B[o] < x0) x0 = B[o]; if (B[o + 1] < z0) z0 = B[o + 1]; if (B[o + 2] > x1) x1 = B[o + 2]; if (B[o + 3] > z1) z1 = B[o + 3];
+      const e = C && C.roof ? ROOF_REACH : 0;   // (a post may stand beside its roof)
+      items.push(B[o] - e, B[o + 1] - e, B[o + 2] + e, B[o + 3] + e, first, cnt);
+      if (B[o] - e < x0) x0 = B[o] - e; if (B[o + 1] - e < z0) z0 = B[o + 1] - e; if (B[o + 2] + e > x1) x1 = B[o + 2] + e; if (B[o + 3] + e > z1) z1 = B[o + 3] + e;
     }
     this.stats.walls += items.length / 6 - (t.walls || 0); t.walls = items.length / 6;
     world.setWalls('plateau:' + t.key, items.length ? { x0, z0, x1, z1, ox: t.ox, oz: t.oz, items: new Float64Array(items), segs } : null);
@@ -1445,6 +1450,7 @@ export class Plateau {
     const lim = Math.round((B[o + 4] + 0.3) * 10) + 1, F = this._F && this._F.length >= N ? this._F.fill(0, 0, N) : (this._F = new Uint8Array(Math.max(N, 4096)));
     map(F, w, 0, 0);
     let all = 0, ns = 0, nRoad = 0, nRail = 0, nWay = 0;
+    const bed = [];   // its cells over a track bed (some of them)
     for (let r = 0, q = 0; r < w.nz; r++) for (let c = 0, p = (r + r0) * h.nx + c0; c < w.nx; c++, p++, q++) {
       const v = d[p] & 32767, f = F[q];
       if (!v || v > lim) { F[q] = 0; continue; }
@@ -1452,6 +1458,7 @@ export class Plateau {
       if (!mapped && !(f & MAPPED)) { F[q] = 0; continue; }
       F[q] |= 128; ns++;   // (128: a cell of the model on the map)
       if (f & TRACKS) nRail++; if (f & (STREET | FOOTWAY)) nRoad++; if (f & CARRIAGE) nWay++;
+      if ((f & TRACKBED) && (nRail & 3) === 1 && bed.length < 96) bed.push(p);
     }
     if (!nWay && !(low && ns >= 6 && (nRail || nRoad >= ns * 0.55))) return null;   // none of the rules below can apply
     houses(F, w, 0, 0);
@@ -1466,10 +1473,22 @@ export class Plateau {
     // (principal axes of the cells: how long and how wide the model is, and which way it lies)
     const mx = sx / ns, mz = sz / ns, pa = sxx / ns - mx * mx, pc = szz / ns - mz * mz, pb = sxz / ns - mx * mz;
     const pm = (pa + pc) / 2, pe = Math.sqrt(Math.max(0, (pa - pc) * (pa - pc) / 4 + pb * pb)), len = Math.sqrt(12 * Math.max(0, pm + pe)) * res, wid = Math.sqrt(12 * Math.max(0.01, pm - pe)) * res;
+    // how high it is over the rails under it (a station on an embankment stands on lower ground beside it): what it is depends on that
+    const rails = this._railY(t, bed), above = rails === rails ? (t.seat ? t.seat[i] : 0) + B[o + 4] - rails : top;
+    // the streets and footways that run under it (metres of their centre lines)
+    const streetsUnder = () => {
+      let m = 0;
+      for (const k of near) if (ways[k + 5] !== 1) {
+        const ax = ways[k], az = ways[k + 1], ex = ways[k + 2] - ax, ez = ways[k + 3] - az, l = Math.hypot(ex, ez), n = Math.max(1, Math.round(l / res));
+        for (let j = 0; j < n; j++) { const c = Math.floor((ax + ex * (j + 0.5) / n - w.x0) / res), r = Math.floor((az + ez * (j + 0.5) / n - w.z0) / res); if (c >= 0 && r >= 0 && c < w.nx && r < w.nz && (F[r * w.nx + c] & 128)) m += l / n; }
+      }
+      return m;
+    };
     let whole = 0;   // what is opened as a whole: 1 a roof on posts over tracks, 2 an arcade, 3 a storey over tracks (js/roofs.js)
     if (low && ns >= 6 && ns >= all * 0.5) {
-      if (nRail >= ns * 0.25 && (top < CANOPY_SHED_H || nMap <= ns * 0.3)) whole = roofKind({ rail: true, top, len, wid, ang: 0.5 * Math.atan2(2 * pb, pa - pc), ways, near });   // platform shed, roof, deck or station building over the tracks
-      else if (top < CANOPY_ROAD_H && ns >= 10 && nRoad >= ns * 0.55 && nMap <= ns * 0.3 && len >= 10 && len >= wid * 2.5) whole = 2;     // long and narrow along a street: an arcade
+      if (nRail >= ns * 0.25 && (above < CANOPY_SHED_H || nMap <= ns * 0.3)) whole = roofKind({ rail: true, top: above / HS, len, wid, ang: 0.5 * Math.atan2(2 * pb, pa - pc), ways, near });   // platform shed, roof, deck or station building over the tracks
+      else if (ns >= 10 && len >= 10 && len >= wid * 2.5 && (top < CANOPY_ROAD_H || (top < ARCADE_MAX_H * HS && nWay <= ns * 0.3))
+        && ((nRoad >= ns * 0.55 && nMap <= ns * 0.3) || (top >= CANOPY_ROAD_H && streetsUnder() >= len * 0.8))) whole = 2;   // long and narrow along a street: an arcade (a high one does not lie over a carriageway; its roof may be wider than the street of the map and reach over the houses, but then a street runs under it from end to end)
     }
     if (!whole && !nWay && !(low && nPart * res * res >= CANOPY_PART_M2)) return null;
     // the model itself (the height map does not say whose roof it holds)
@@ -1480,7 +1499,7 @@ export class Plateau {
       rasterize(own, { ...w, x0: w.x0 + dx, z0: w.z0 + dz }, tris, 1);
       for (let r = 0, q = 0; r < w.nz; r++) for (let c = 0, p = (r + r0) * h.nx + c0; c < w.nx; c++, p++, q++) if (own[q] && (d[p] & 32767) <= lim) cells.push(p);
       const R = roofPlan({ mode, ways, near, dx, dz, tris, box: [bx0 + dx, bz0 + dz, bx1 + dx, bz1 + dz] });
-      return { kind: 2, cells, lim, lines: R ? R.lines : new Float32Array(0), nStand: 0, roof: R };
+      return { kind: 2, cells, lim, lines: R ? R.lines : new Float32Array(0), nStand: 0, roof: R, bed, rails };
     };
     if (whole === 1 || whole === 2) return roof(whole);
     const over = nRail >= ns * 0.25;   // it lies over a railway: it is opened over all of the railway zone, platforms included
@@ -1513,7 +1532,7 @@ export class Plateau {
       const v = d[p] & 32767;
       if (v && v <= lim && plan.lab[(pad + r * m + (m >> 1)) * W.nx + pad + c * m + (m >> 1)] > 0) cells.push(p);
     }
-    const C = { kind: part ? 3 : 4, cells, lim, lines: null, nStand: 0, plan, w: W, tris, from: null, shut: closings(W, plan, tris), cuts: new Map(), res: null, ceil: null, close: null };
+    const C = { kind: part ? 3 : 4, cells, lim, lines: null, nStand: 0, plan, w: W, tris, bed: nRail >= ns * 0.25 ? bed : null, rails, from: null, shut: closings(W, plan, tris), cuts: new Map(), res: null, ceil: null, close: null };
     this._stand(t, i, C);
     if (over && part && (C.roof = roofPlan({ mode: 3, ways, near, dx, dz, w: W, lab: plan.lab }))) {   // the columns of a storey over tracks block as its walls do
       const L = new Float32Array(C.lines.length + C.roof.lines.length);
@@ -1841,6 +1860,12 @@ export class Plateau {
     }
     C.lifts = null; C.plain = null;
   }
+  // the ground under the rails below a model (bed: cells of the height map over a track bed), NaN where it is not known
+  _railY(t, bed) {
+    const h = t.hm; let y = -Infinity;
+    for (const p of bed) { const c = p % h.nx, g = this._ground(h.x0 + (c + 0.5) * h.res, h.z0 + ((p - c) / h.nx + 0.5) * h.res); if (g > y) y = g; }
+    return y > -Infinity ? y : NaN;
+  }
   // THE height that a post, a column or anything else put under a roof stands on: the walking surface where the map has
   // one (a pavement, a platform), else the drawn ground. Whatever is stood under a roof asks here and nowhere else, so
   // that it follows what it stands on (a platform that is raised later answers here).
@@ -1852,7 +1877,7 @@ export class Plateau {
     if (!R) return;
     const n = R.posts.length / 2, foot = new Float32Array(n), top = new Float32Array(n), seat = t.seat ? t.seat[i] : 0, h = t.hm, d = h.data, w = C.w;
     for (let k = 0; k < n; k++) {
-      const lx = R.posts[k * 2], lz = R.posts[k * 2 + 1], x = lx + t.ox, z = lz + t.oz, y = this._foot(x, z);
+      const y = this._foot(R.posts[k * 2] + t.ox, R.posts[k * 2 + 1] + t.oz), lx = R.under[k * 2], lz = R.under[k * 2 + 1], x = lx + t.ox, z = lz + t.oz;   // (the height is read under the roof: a post may stand beside it)
       foot[k] = y === y ? y : C.plan ? seat : C.lo;
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
       else { const c = Math.floor((x - h.x0) / h.res), r = Math.floor((z - h.z0) / h.res), v = c >= 0 && r >= 0 && c < h.nx && r < h.nz ? d[r * h.nx + c] & 32767 : 0; top[k] = v && v <= C.lim ? Math.min(C.y0, Math.max(C.hi + CANOPY_LEAST, seat + (v - 1) / 10 - CANOPY_SLAB)) : C.y0; }

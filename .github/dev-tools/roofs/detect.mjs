@@ -12,6 +12,7 @@
 // One line per roof of at least 8 m², one line { place, done, … } per place.
 import fs from 'fs';
 import { bench, triIndex, ROOT } from './rig.mjs';
+import { fitPlace } from './fit.mjs';
 const [, , listFile, first = '0', count = '4', outFile] = process.argv;
 const places = JSON.parse(fs.readFileSync(listFile, 'utf8')).slice(+first, +first + +count);
 const done = new Set();
@@ -20,7 +21,7 @@ const STEP = 2, RAD = 260;
 for (const P of places) {
   if (done.has(P.id)) continue;
   const t0 = Date.now(), B = await bench({ lat: P.lat, lon: P.lon, R: 300, pr: RAD }), { pl, W, X, Z } = B;
-  const ix = triIndex(pl, X, Z, RAD + 40), n = Math.ceil(2 * RAD / STEP), x0 = X - RAD, z0 = Z - RAD;
+  const ix = triIndex(pl, X, Z, 300), n = Math.ceil(2 * RAD / STEP), x0 = X - RAD, z0 = Z - RAD;
   const gY = new Float32Array(n * n), under = new Float32Array(n * n).fill(NaN), who = new Array(n * n), sup = new Float32Array(n * n).fill(-Infinity), supWho = new Array(n * n);
   const name = (o) => o[0].key + '#' + o[1];
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const x = x0 + (c + 0.5) * STEP, z = z0 + (r + 0.5) * STEP; let g = W.groundY(x, z); if (!(g === g)) g = W.terrainY ? W.terrainY(x, z) : 0; gY[r * n + c] = g; }
@@ -73,6 +74,10 @@ for (const P of places) {
     if (!carried) plates++; if (!own) ownless++; if (span > 15) far++;
   }
   for (const r of rows) fs.appendFileSync(outFile, JSON.stringify(r) + '\n');
+  // what the game has made of every model it has opened, and whether trains and walkers fit (fit.mjs)
+  for (const t of pl._shown) if (t.cut) for (const [i, C] of t.cut) { const o = i * 12, b = t.bld; if (Math.hypot(Math.max(b[o] - X, 0, X - b[o + 2]), Math.max(b[o + 1] - Z, 0, Z - b[o + 3])) > RAD) continue;
+    fs.appendFileSync(outFile, JSON.stringify({ place: P.id, model: t.key + '#' + i, cv: t.cv[i], mode: C.roof ? C.roof.mode : 0, posts: C.roof ? C.roof.posts.length / 2 : 0, top: +(b[o + 4] - (t.dip ? t.dip[i] : 0)).toFixed(1), rails: C.rails === C.rails && C.rails !== undefined ? +((t.seat ? t.seat[i] : 0) + b[o + 4] - C.rails).toFixed(1) : null, y0: C.y0 !== undefined ? +(C.y0 - C.hi).toFixed(1) : C.plan.ways.map((w) => +(w.y0 - w.hi).toFixed(1)) }) + '\n'); }
+  fs.appendFileSync(outFile, JSON.stringify({ place: P.id, fit: fitPlace(P, B, ix) }) + '\n');
   fs.appendFileSync(outFile, JSON.stringify({ place: P.id, name: P.name, done: 1, roofs: rows.length, plates, ownless, far, tris: ix.n, ms: Date.now() - t0 }) + '\n');
   console.log(P.id, P.name, 'roofs', rows.length, 'plates', plates, 'ownless', ownless, 'far', far, 'ms', Date.now() - t0);
 }
