@@ -109,15 +109,15 @@
 ## 2026-12-25 19:27 UTC — DATA IN THE REPO, ITEM 5 LAUNCHED (no notification, as the owner asked)
 - sd-join returned 19:12 (workflow wf_815acaec-1ec completed; its report: st/struct-data/REPORT-join.txt). out/ copied into /home/user/tokyocity after a fast-forward to the remote work branch (wt-cell-worker as of 347253a); struct-wip removed; notes added (decisions.md in Japanese, shape-audit/, workflows/). Test in the repo layout: 10,282 of 10,282. `?v=6` in comments of the readers changed to `?v=N` (one version check stays clean: 158 × ?v=5).
 - Commit 6abf0f1 "Structure data for roadmap 5 and the shape audit" pushed to the work branch (NOT main). From now on wt-cell-worker can no longer be pushed there fast-forward: expected.
-- LAUNCHED 19:27: wf/structures-c.js = task wdrzzcr82, run wf_8b2f859b-dd5. First agent struct-heights (standard model) in /home/user/tokyocity. Do NOT commit in /home/user/tokyocity while it works (notes wait in wf/).
-- Running now: roofs-2 (wfjp181k7 / wf_71c5da5f-4ea), cell-worker-2 (w00valj9b / wf_dff12c4e-53a), struct-heights (wdrzzcr82 / wf_8b2f859b-dd5). All on the standard model. Budget rule: sum at most about $40/h; when the three builders of item 5 start (struct-shapes on the larger model), nothing else heavy may run.
+- LAUNCHED 19:27: wf/structures-c.js = task wdrzzcr82, run wf_8b2f859b-dd5. First agent struct-heights (opus) in /home/user/tokyocity. Do NOT commit in /home/user/tokyocity while it works (notes wait in wf/).
+- Running now: roofs-2 (wfjp181k7 / wf_71c5da5f-4ea), cell-worker-2 (w00valj9b / wf_dff12c4e-53a), struct-heights (wdrzzcr82 / wf_8b2f859b-dd5). All opus. Budget rule: sum at most about $40/h; when the three builders of item 5 start (struct-shapes on fable), nothing else heavy may run.
 - TO DO when roofs-2 has written "What comes next" in wt/roofs/.github/dev-notes/roofs.md: plan the leftover roofs kinds (J05 elevated tracks through closed buildings, J06 tracks and streets through invented blocks, J15 arcades the models lack, …) as an extra builder of item 5 or a second roofs round.
 
 ## 2026-12-25 20:46 UTC — THE MACHINE RESTARTED (cause unknown); all three workflows resumed by themselves
 - Uptime before: about 22 h 20 min (booted 12/24 22:26 UTC). Load was 18-21 with three agents and their browsers; memory was not measured, so running out of memory is possible but not shown. From now on wf/memlog.txt gets one line every 30 s (wf/memlog.sh, started detached by me; start it again after a restart).
 - Nothing lost on disk: git fsck clean, no lock files, scratch files and both worktrees there. Lost: the agents' contexts and their background runs. New agents started at 20:46 with the same labels: roofs-2:2 (afdde7f…), cell-worker-2:3 (a44d044…), struct-heights (ac24b11…). struct-heights committed the unfinished files of its predecessor (d8c689d) and noted the restart in its hand-over log.
 - BEFORE the restart: roofs-2 pass 1 returned 19:51 finished=false ("can go to the gate", 484 → 17 unsupported plates on the audit's detector; open: 10 small tram-stop roofs, 12 roofs with posts under a part only, J17 39 cases need the piers of item 5, time at 東京 11.3 ms). cell-worker-2 passes 1 and 2 returned finished=false only because the roofs release is not on main yet (plus: photo upload step 66-77 ms on the software GPU; start not faster when the workers are slowed too).
-- Usage 20:24 UTC: five-hour window 25 % (resets 22:40 UTC), week 22 % (resets 12/29 20:00 UTC; +5 % in 4.7 h with three agents → the week, not the window, is what limits us: about 73 h of this fleet), larger model scope 16 %.
+- Usage 20:24 UTC: five-hour window 25 % (resets 22:40 UTC), week 22 % (resets 12/29 20:00 UTC; +5 % in 4.7 h with three opus agents → the week, not the window, is what limits us: about 73 h of this fleet), Fable scope 16 %.
 - ORDER stays: roofs gate → I publish roofs → cell worker merges it (its gate waits 40 min per pass, three passes) → I publish the cell worker. Item 5 runs beside them.
 
 ## 2026-12-25 21:20 UTC — ITEM 5 GETS ONE MORE BUILDER; the swap waits for the end of struct-heights
@@ -132,7 +132,7 @@
 - Old workflow task wdrzzcr82 stopped at 23:35 (struct-merge had run 20 s under the old text); `wf/structures-c.js` is now the extended script (old one: `wf/keep/structures-c.old.js`); resumed as task **wl0n33oiu**, same run id wf_8b2f859b-dd5. Checked: no second start of struct-heights (cache hit), struct-merge started with the new text (agent ab50a221dee06b839, prompt has "UPDATE OF 2026-12-25 21:15").
 - Still to copy into the repository when nobody works in /home/user/tokyocity: wf/structures-c.js -> .github/dev-notes/workflows/.
 - roofs: builder finished=true at 22:01 (tip b49dbf8), roofs-gate running since 22:01 (has set query version 6, fixes posts/portals itself). cell worker: builder pass 3 returned 22:17 (merge with roofs open), cell-worker-gate running since 22:17 (waits for origin/main to move, 3 passes of at most 40 min each).
-- Usage 22:23 UTC: five-hour 41 % (window ends 22:40), week 24 % (+1 %/h), larger model scope 17 %.
+- Usage 22:23 UTC: five-hour 41 % (window ends 22:40), week 24 % (+1 %/h), Fable scope 17 %.
 
 ## 2026-12-26 00:48 UTC — ROOFS RELEASE PUBLISHED (v=6), main = 1f52d84
 - roofs-gate returned PASS at 00:35 (workflow wfjp181k7 / wf_71c5da5f-4ea finished). The gate fixed three faults itself (posts above the roof at 東村山/上石神井, posts through a roof at 仙川, portals across the carriageway at 小岩/大森).
@@ -161,7 +161,7 @@
 ## 2026-12-26 08:40 UTC — ITEM 5: FIRST PASSES OF WALLS AND SHAPES RETURNED "NOT FINISHED", SECOND PASSES RUN
 - Run wf_8b2f859b-dd5 (task wl0n33oiu) still running. Journal: struct-walls pass 1 ended 07:53 UTC (finished:false,
   tip cf6d586), struct-shapes pass 1 ended 08:10 UTC (finished:false, tip 89cf588); second passes started at once:
-  struct-walls:2 = agent ae5dc6a646fefeac2, struct-shapes:2 = agent ae01864e189a1c5e1 (the larger model).
+  struct-walls:2 = agent ae5dc6a646fefeac2, struct-shapes:2 = agent ae01864e189a1c5e1 (fable).
   struct-levels pass 1 (af382422f1e35bb0d) still running (final measurements at 08:33).
 - The three builders merge each other through origin/claude/dazzling-albattani-mkq9ta (89cf588 holds all three up to cf6d586).
 - Open after pass 1 (from the returned "open" texts; full texts in the journal lines 10 and 12):
@@ -193,24 +193,24 @@
   I answered: possible, about +3 days; sources = operators' station maps, ja.wikipedia "駅構造", free photos (Commons);
   no Street View; operators' sites only where terms allow; facts only, no pictures copied. User (19:4x JST): 「追加はしたい」.
   -> recorded in README roadmap ("外装と並行して進める準備") and decisions.md, commit 9724770 on the work branch.
-- User asked about models ("is the lightest model ok where it fits, need not all be the standard model/the larger model?"). Told them the plan, applied from item 6:
-  the larger model = shape-critical building + fidelity review; the standard model = implementation, merges, reviews, final verification;
-  the lighter model = narrow fixes, running fixed test suites and tabulating, tools, docs; the lightest model = bulk simple work (first reading of
-  station material, pre-sorting wall photos) with the standard model spot checks; escalate to the stronger model when a check fails;
-  before each launch look at the allowance and move the larger model work to the standard model when the larger model scope is short. Item 5 is not changed.
-  the lighter model/the lightest model are untested in this project's workflows: try in the first small jobs (opts.model with their names).
+- User asked about models ("is Haiku ok where it fits, need not all be Opus/Fable?"). Told them the plan, applied from item 6:
+  fable = shape-critical building + fidelity review; opus = implementation, merges, reviews, final verification;
+  sonnet = narrow fixes, running fixed test suites and tabulating, tools, docs; haiku = bulk simple work (first reading of
+  station material, pre-sorting wall photos) with opus spot checks; escalate to the stronger model when a check fails;
+  before each launch look at the allowance and move fable work to opus when the fable scope is short. Item 5 is not changed.
+  sonnet/haiku are untested in this project's workflows: try in the first small jobs (opts.model 'sonnet' / 'haiku').
 - TO DO when the three builders of item 5 have finished (struct-roofs running = one agent only): launch
-  (a) wf/facade-prep.js (roadmap 6 preparation; add the standard model to every agent call),
+  (a) wf/facade-prep.js (roadmap 6 preparation; add model:'opus' to every agent call),
   (b) a station-material trial workflow: terms + robots.txt of every operator's site, inventory of sources per station
       (650 stations, data/rail.json), draft format of the station sheet (what 6/9/12/13 need), read ~20 stations of mixed
-      kinds with the lightest model and with the standard model, compare with each other and with the real geometry (data/struct, js/stationdata.js),
+      kinds with haiku and with opus, compare with each other and with the real geometry (data/struct, js/stationdata.js),
       measure minutes and allowance per station, report. Read-only in the repository; output under scratchpad/stn/.
   A self-reminder is scheduled for this (send_later).
 
 ## 2026-12-26 11:00 UTC — USER: 「では職人は順次切り替えるように」 (model mix approved, apply to workers as they are launched)
 - Coordinator stays on the larger model (user asked; I recommended keeping it). Workers: apply the mix of the 10:45 entry to
-  every workflow launched from now on. First use: tonight's preparation workflows (station-material trial: the lightest model readers
-  with the standard model checks; facade-prep: the standard model). Item 5's running workflow is NOT edited: what is left in it (merge of the three
+  every workflow launched from now on. First use: tonight's preparation workflows (station-material trial: haiku readers
+  with opus checks; facade-prep: opus). Item 5's running workflow is NOT edited: what is left in it (merge of the three
   checkouts + roofs, dependents, review, fixes, final verification) belongs to the strong models in the mix anyway, and a
   stop now would throw away the running second passes.
 - No extra agents before 13:40 UTC: the five-hour window (24 % at 10:03, three builders) would run out.
@@ -250,13 +250,13 @@
   8 saved results served from cache", the tail ran fresh. In the first run the second passes were issued in the order
   z:2, y:2, x:2; after the resume the script issues them x:2, y:2, z:2: the cache does NOT mind the order of calls that run side
   by side. -> A stop of wf_8b2f859b-dd5 after the builders keeps every finished builder pass (same prompts, same opts).
-  Also proven: opts.model with the names of the two lighter models are accepted for workflow agents (8 agents, 0 errors). A workflow agent
+  Also proven: opts.model 'haiku' and 'sonnet' are accepted for workflow agents (8 agents, 0 errors). A workflow agent
   starts with about 60k tokens of context whatever it does.
-- 12:55 UTC: PREPARED, NOT LAUNCHED: wf/stn-trial.js (station sheets, trial: stn-terms the standard model, stn-format the standard model, stn-inventory the lighter model
-  -> stn-fetch the lighter model -> 34 readers (22 stations on the lightest model; six of them also on the two stronger ones) -> stn-check
-  the standard model; 39 agents, all small except five; output scratchpad/stn/). Before launch: make the read-only copy
+- 12:55 UTC: PREPARED, NOT LAUNCHED: wf/stn-trial.js (station sheets, trial: stn-terms opus, stn-format opus, stn-inventory sonnet
+  -> stn-fetch sonnet -> 34 readers (22 stations on the lightest model; six of them also on the two stronger ones) -> stn-check
+  opus; 39 agents, all small except five; output scratchpad/stn/). Before launch: make the read-only copy
   git -C /home/user/tokyocity archive origin/claude/dazzling-albattani-mkq9ta | tar -x -C scratchpad/stn/snap   (mkdir first).
-  wf/facade-prep.js now names model 'the standard model' for every agent and holds the wait rule (old: wf/keep/facade-prep.before-models.js).
+  wf/facade-prep.js now names model 'opus' for every agent and holds the wait rule (old: wf/keep/facade-prep.before-models.js).
   Both pass wf/dry-c.js. LAUNCH RULE (told the user 21:45 JST): only when the three builders have ended AND the week leaves room
   for the rest of item 5 (rest of item 5 after the builders: about $200-450; the two preparations: about $70-110 and $100-150).
   Known before the start: www.jreast.co.jp and www.tokyometro.jp answer 403 (Akamai "Access Denied") to a plain client even for
@@ -302,7 +302,7 @@
 - Coordinator's checks since the hourly schedule: 3 checks, 9 requests, $0.9 together = about $0.3 a check (about $2.8 before).
 - LARGER-MODEL SCOPE: about 18 points are left for workers if 16 are kept for the coordinator until the reset. If shapes goes to a
   third pass (about 7 points with the wait rule, 13 without) and review-fidelity (5-10) both stay on the larger model it is
-  tight. RULE: at the Review boundary, if the scope is at 80 % or more, set review-fidelity to the standard model (stop, edit only that
+  tight. RULE: at the Review boundary, if the scope is at 80 % or more, set review-fidelity to opus (stop, edit only that
   call's model, resume: the test of 12:50 shows finished calls stay cached).
 - The user has not yet answered the question about naming the game's address towards Wikimedia (asked 22:55 JST).
 
@@ -371,3 +371,61 @@
   the owner's decision, would raise stations with an operator's map from 187 to 332); らくらくおでかけネット (93 stations by
   name; terms unclear); ODPT open data needs a registration (not made).
 - (The NEWS block in the script is dated 16:55 UTC, four minutes ahead of the real time; left as it is so that the prompts of the running calls stay unchanged.)
+
+## 2026-12-26 17:14 UTC — all-stations photo survey launched (owner's request)
+
+- Owner (about 01:50–01:55 JST 12/27), verbatim: 「全ての駅精査して、無理な駅だけまとめて教えてくれ。こっちで用意して渡す」「無理っていうのは自己補完がね」「大丈夫？」
+  → examine ALL 650 stations and report, as ONE list, only the stations whose look we cannot complete ourselves; the owner
+  prepares material for exactly those. Answered: yes, started.
+- Reading of "cannot complete ourselves": no usable present-day picture of the OUTSIDE (station building / entrance; an exit for
+  underground stations; the stop for tram stops), neither in the station's ja.wikipedia article nor on Wikimedia Commons.
+  Stations that lack only a further side are counted, not listed (their list on request). Gates and platforms: numbers only
+  (the look there is mostly the operator's standard; the exact need comes with the interior stages).
+- Workflow: S/wf/stn-survey.js, task w3a72w5fd, run wf_0ed69a23-f7d (launched 17:14 UTC). No worker on the largest model.
+  Package (the lighter model: articles + pictures of all 650 from the offline package → S/stn/all/<id>/judge.txt, sheets)
+  → Judge (650 × the lightest model, one station each → S/stn/survey/judge/<id>.json)
+  → Commons (index of Commons from the download server's tables, built beside the first stages by the standard model;
+    thumbnails for the stations without an outside picture; second judgement by the lighter model)
+  → Check (standard model: second look at every "enough" station with a change since 2008 and at a sample of 40 of the others;
+    final check of every station that would go on the list; report → S/stn/survey/LIST.md in Japanese, list.json, all.json).
+- Why the index comes from tables: commons.wikimedia.org refused 5 of 13 page requests of the trial's photo agent
+  (429, Retry-After 1), also after minutes of silence → category pages for hundreds of stations are not possible.
+  The Commons tables of the download server: the run of 2026-10-01 is the newest with categorylinks (12.55 GB) and
+  linktarget (2.15 GB); page 7.38 GB; later runs lack the first two. Speed measured: 4.6 MB/s per connection
+  (150 MB sample, status 206). The ja.wikipedia package does not carry the link to the Commons category (0 of 22 articles).
+- New tool S/stn/tools/wmget.py: the one guarded door to commons.wikimedia.org (Category/File pages) and thumb.wikimedia.org
+  (sizes 330/500/960/1280): allow-list in code, one request at a time for the whole machine, gap 3 s / 1.2 s, cache, log
+  (S/stn/wm-requests.log), growing waits after refusals (5, 20, 80, 320 s), host closed after five refusals in a row.
+  Tested: three wrong addresses refused locally, one category page 200, one thumbnail 200, second fetch from cache.
+- Dry runs (S/wf/dry-survey.js mixed | allok): 738 / 677 calls, no leftovers. Old copy: S/wf/keep/stn-survey.before-dumps.js.
+- Expected: about 3.5–4 hours (package 40 min, judges 60 min, index 80–100 min beside them, thumbnails 50 min, second
+  judgement 30 min, final check and report 30 min). Told the owner: the list comes in the morning (JST).
+
+## 2026-12-26 18:01 UTC — the thumbnail host refuses too; the survey's later stages rebuilt and the run resumed
+
+- Check of 17:51 UTC (self-reminder): item 5: struct-shapes ended in pass 3 (finished: true), struct-roofs started (17:4x).
+  Station trial: stn-photoguide and stn-fetch done, stn-photos still running. facade-prep NOT launched (week 63 % at 17:14).
+- Usage at 17:14 UTC: five-hour 73 % (resets 18:40 UTC), week 63 % (resets 12/29 20:00 UTC), largest-model scope 73 %.
+  Last 90 minutes before 17:15: $79 = $53/h — coordinator $21, struct-shapes:2 $19, struct-shapes:3 $13, trial and package
+  tools $26. Told the owner (02:20 JST) with the note that the coordinator's share was the preparation of the survey.
+- FINDING: thumb.wikimedia.org answers "429 Too many requests" to 17 of 40 requests (commons.wikimedia.org 10 of 27), also
+  after a 13-minute rest; the error page names the outgoing address of this machine, which is shared with other users →
+  the limit is per address, a request is a lottery ticket whatever our own pace. The trial's photo agent (which had adopted
+  the shared door's state files on its own) closed the host after five refusals in a row at 17:27; no 1280 px picture was
+  fetched for the trial.
+- tools/wmget.py is version 2: rests 10/20/40/80/160/300/300 s after refusals, 20 minutes at the 8th in a row, closed after
+  three long rests in a row; gaps 4 s (thumb) and 15 s (commons); never holds the lock while resting; own state file
+  locks/<host>.v2.json (the older .stopped/.refusals files of the trial's script are ignored, its .pause is respected).
+  Tested with simulated refusals (S/stn/tools/test-wm/harness.py): 14 requests over the whole ladder, then closed;
+  a success or a 4xx answer ends a run of refusals; wrong addresses are refused locally.
+- Survey script changed (old copy S/wf/keep/stn-survey.before-lottery.js): after the index, a tool step (the standard model)
+  rebuilds commons.py (--rank offline for all 650, --fetch only picked files, --file), names judges (the lighter model, six
+  stations each, no network) pick at most two to four files per station from the NAMES, one patient loop fetches the picks
+  in three passes (cap 150 minutes), the second judges look; a station whose picks could not be fetched is judged from
+  names and reported apart ("names_only"). The first three calls (index, package, judges) are byte-identical
+  (fingerprints 007fa03cd248, 985915032802, 70ca97136e3a): the resume reused the package and 130 finished judges.
+- Stopped task w3a72w5fd at 17:59 UTC, resumed the same run wf_0ed69a23-f7d as task waikpn5yc at 18:00 UTC. The index
+  agent's transfers were detached and kept running; a coordinator note in its log tells the new instance to skip the
+  48-picture test. Judges: 160 of 650 at 18:01 (10.5 a minute → done about 18:50 UTC).
+- New estimate for the list: about 22:45 UTC = 07:45 JST (told the owner "about 06:00" at 02:20 JST: tell them the slip
+  when they ask or with the list).
