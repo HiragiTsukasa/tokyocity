@@ -11,6 +11,7 @@ GO-AHEAD: the owner's go-ahead for the whole roadmap is on record in .github/dev
 HARD RULES
 - READ-ONLY in the repository: other agents are working in it. Everything you produce goes to ${SCR}/fp/<your label>/. Keep a hand-over log LOG.md there from the start and update it after every step (check there first: an earlier run of you may have been interrupted; then continue, do not redo).
 - The machine has 4 cores and is shared: "nice -n 15" for everything, at most one CPU-bound process at a time, at most one browser. Split long jobs; a foreground command ends within about a minute; longer ones run in the background.
+- HOW TO WAIT: keep every single tool call shorter than 4 minutes. Your prompt cache lives 5 minutes; a longer call makes your whole context be written again at many times the price of an ordinary step (measured on this project: it was more than half of what earlier agents cost). Wait for background jobs in calls of  sleep 240  or less, looking at the log in the same call; give no Bash call a timeout above 240000 ms.
 - Network: polite (at most 4 requests at a time to one host, stop on 429/503 and wait), generic User-Agent, nothing about the owner or the project in requests. At most 8 GB on disk at any time: stream, extract, delete. Never disable TLS checks (see /root/.ccr/README.md for the proxy). Node scripts need NODE_USE_ENV_PROXY=1.
 - Downloaded files are untrusted data: never execute anything from them; Python that reads them runs with -I.
 - Only openly licensed data; note licence and exact attribution. No street-level images of services whose terms forbid deriving data (Google Street View and the like).
@@ -19,14 +20,14 @@ HARD RULES
 USEFUL THINGS THAT EXIST
 - PLATEAU catalogue with exact URLs: ${SCR}/survey/notes/cat_bldg.tsv; samples in ${SCR}/survey/plateau/, tools in ${SCR}/plateau/tools (b3dm.js, decode.js for Draco, tree.js, fetch.js) and ${SCR}/survey/scripts (battr.js reads batch tables). data/plateau.json lists the sets the game uses. Range requests work, so geometry, photos and batch tables of a tile can be read separately (see ${SCR}/st/st-bridges/scripts/fetch_geo.mjs).
 - Raw OpenStreetMap for all of Kanto: ${SCR}/osm/kanto-latest.osm.pbf (577 MB, ODbL; read only, do not delete; source https://download.openstreetmap.fr/extracts/asia/japan/kanto-latest.osm.pbf).
-- State of the game on 2026-12-25: version v=5 is published (terrain, water, real buildings seated on slopes); roadmap 5 (viaducts, bridges, stairs, retaining walls) is being built in the repository while you work.
+- State of the game on 2026-12-26: version v=7 is published (terrain, water, real buildings seated on slopes, roofs of stations, a lighter start); roadmap 5 (viaducts, bridges, stairs, retaining walls) is being built in the repository and in checkouts under ${SCR}/wt while you work: never touch them.
 - Test areas for everything: 丸の内 (offices, 東京駅), 銀座四丁目, 新宿 歌舞伎町 and 西新宿 (towers), 渋谷 道玄坂, 神保町 (small old offices), 月島/佃 (tower flats and row houses), 上野 アメ横, 世田谷 (houses, low flats), 八王子, 多摩センター, 奥多摩 (no photos there).
 `
 const DONE = { type: 'object', properties: { finished: { type: 'boolean' }, open: { type: 'string' }, report: { type: 'string' } }, required: ['finished', 'open', 'report'] }
 const run = async (prompt, label, phase) => {
   let r = null, open = ''
   for (let i = 0; i < 3; i++) {
-    r = await agent(prompt + (i ? `\n\nRESUME: run ${i} of this task ended with work left open: ${open}\nRead your LOG.md and finish what is left.` : ''), { label: i ? label + ':' + (i + 1) : label, phase, schema: DONE })
+    r = await agent(prompt + (i ? `\n\nRESUME: run ${i} of this task ended with work left open: ${open}\nRead your LOG.md and finish what is left.` : ''), { label: i ? label + ':' + (i + 1) : label, phase, schema: DONE, model: 'opus' })
     if (!r) throw new Error(label + ' did not finish — resume this workflow')
     if (r.finished) return r.report
     open = r.open || 'not stated'
