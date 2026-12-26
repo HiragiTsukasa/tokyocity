@@ -27,7 +27,7 @@ const [pf, names, count = '2'] = process.argv.slice(2), PP = JSON.parse(fs.readF
       if (!rows.length) console.log(JSON.stringify({ name, none: true }));
       for (const r of rows) {
         const [sx, sz] = r.s, [ax, az] = r.e, hdg = Math.atan2(ax - sx, -(az - sz));
-        await pg.evaluate(([x, z, h]) => { const G = window.__tw; G.player.teleport(x, z, h); G.followCam.yaw = h; G.followCam.snap(); window.__p = []; window.__r = setInterval(() => { const p = G.player.pos; window.__p.push([p.x, p.z, p.y, G.plateau.heightAt(p.x, p.z)]); }, 100); }, [sx, sz, hdg]);
+        await pg.evaluate(([x, z, h]) => { const G = window.__tw; G.player.teleport(x, z, h); G.followCam.yaw = h; G.followCam.snap(); window.__p = []; window.__r = setInterval(() => { const p = G.player.pos; window.__p.push([p.x, p.z, G.player.groundY, G.plateau._shown.some((t) => { const h = t.hm; if (!t.open || p.x < h.x0 || p.x >= h.x1 || p.z < h.z0 || p.z >= h.z1) return false; return (t.open[Math.floor((p.z - h.z0) / h.res) * h.nx + Math.floor((p.x - h.x0) / h.res)] & 127) > 0; })]); }, 100); }, [sx, sz, hdg]);
         await pg.waitForTimeout(400); await pg.keyboard.down('ShiftLeft'); await pg.keyboard.down('KeyW');
         for (let t0 = Date.now(), last = [sx, sz], still = 0; Date.now() - t0 < 60000;) { await pg.waitForTimeout(200); const p = await pg.evaluate(() => { const q = window.__tw.player.pos; return [q.x, q.z]; }); if (Math.hypot(p[0] - ax, p[1] - az) < 1.5) break; if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.05) { if (++still >= 10) break; } else still = 0; last = p; }
         await pg.keyboard.up('KeyW'); await pg.keyboard.up('ShiftLeft');
