@@ -74,7 +74,9 @@ game cannot open yet (roadmap item 5), and it is judged by the streets alone.
 **Roof on posts over a railway (mode 1: platform shed, roof over depot tracks).** The roof triangles of the model are not
 touched: where the model is LOD2 the real roof form stays (gable, monitor, butterfly). Every corner of a wall or of the
 underside is raised to 0.45 m under the roof at that corner (`_raise`): what remains is the roof, as thick as an eaves
-board, drawn as a plain wall instead of a squeezed facade photo. Nothing of it stays lower than 4.6 m over the highest
+board, drawn as a plain wall instead of a squeezed facade photo; at least 0.15 m stay (`CANOPY_THIN`) also where the highest ground
+beside a station in a cutting (仙川) asks for more room, and posts and beams end under the roof there too. A post at the very edge of
+the roof, over a cell of the height map with no roof in it, takes the height of the roof beside it. Nothing of it stays lower than 4.6 m over the highest
 rail under the model: a roof corner lower than that is raised to 5.05 m over it (a roof that low lies over the track
 only because map and model do not fit, or because the game's ground is not the ground it stands on). Steel posts (0.22 m square, light grey) stand at a
 pitch of about 7.5 m along the tracks, a beam (0.16 × 0.30 m) across under the roof at every row:
@@ -99,7 +101,9 @@ no such place within 3.2 m, the roof is raised as before.
 
 **Arcade and any other roof along a street (mode 2).** As above (roof kept, underside raised), posts (0.20 m) at both
 edges of the roof at a pitch of about 6 m with a beam across; a roof narrower than 3.2 m along one side of a street
-(pavement arcade) gets one row on the side of the carriageway (the kerb). An arcade over more than one street, or over
+(pavement arcade) gets one row on the side of the carriageway (the kerb). A portal across the whole way is built only where the
+roof itself reaches over at least half of it: a pavement arcade with no room for a post at the kerb (小岩) rests on the houses beside it and has
+no beam over the carriageway; only if no house stands there either it gets the portal (`across`), so that nothing hangs in the air. An arcade over more than one street, or over
 a bent one (wider than 14 m by its principal axes), is followed street by street: a pair of posts every 6 m along each
 street or footway under it, none where another street joins. Where a building reaches under the edge of the roof the
 post stands in front of it.
@@ -376,7 +380,7 @@ The piers of the line itself (`t.shapes`) should carry them and replace the port
   `low` in it asks the world for the height of a track (`railDeck`, `terrainY`): the worker needs these heights, or `low` stays with `roofPlan` on
   the main thread. `C.slid` (how far a shelter was moved, `_slide`) has to be copied in `_preopen` as `C.roof` is.
 
-- `js/roofs.js` is a new file: it is imported as `./roofs.js?v=5` from `js/plateau.js` and imports `./cutout.js?v=5`.
+- `js/roofs.js` is a new file: it is imported as `./roofs.js?v=6` from `js/plateau.js` and imports `./cutout.js?v=6`.
   When the query version is raised, raise both.
 - Edits outside the new file: `js/plateau.js` (import line, constants, `railDeck`, `_ways` (`.plats`, `.decks`), `_survey`,
   `_cut` (`C.lids`), `_levels`, `_raise`/`_lower`, `_railY`, `_foot`, `_frame`, `_decide`/`_openAgain`/`_seat` calls,
