@@ -20,6 +20,7 @@ const THIN = 2.6;                      // m: what is left beside the zone and is
 const SHED_W = 13, SHED_M2 = 420;      // a guess no wider or no larger than this over tracks is a shed
 const DECK = 1.4, ROOM = 2.6;          // m from the rail down to the underside of a viaduct (where nothing better is known), the lowest room under it
 const PLAT = 14;                       // m: platforms so near to the tracks belong to the zone
+const BIT = 60;                        // m²
 const COL = 0.35, COL_STEP = 9, COL_TRACK = 2.35;
 
 export function railHouses(builder, cell) {
@@ -48,9 +49,9 @@ export function railHouses(builder, cell) {
     const b = list[i];
     if (b.at || !b.ring || b.ring.length < 6) continue;
     const roof = b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5;
-    if (b.minH > 2.4 && !roof) continue;
+    if (b.minH > 2.4 && !roof) { if (b.h - b.minH > 2.2 && !borne(cell, b)) b.minH = 0; continue; }
     const S = tracks();
-    if (!S.length) return;
+    if (!S.length) continue;
     if (roof) { if (lifted(cell, b, S)) { list.splice(i--, 1); } continue; }
     const inside = within(b, S, builder.tracks);
     if (!inside) continue;
@@ -65,6 +66,24 @@ export function railHouses(builder, cell) {
     }
     if (hit) { list.splice(i, 1, ...out); i += out.length - 1; }
   }
+}
+
+// Does anything stand under a house that the map begins above the ground (a tower on its podium), or a way run through below it? If not, the part
+// below it is missing on the map: it goes down to the ground.
+function borne(cell, b) {
+  const P = [b.cx, b.cz];
+  for (let k = 0; k < b.ring.length; k += 2) P.push(b.ring[k] + (b.cx - b.ring[k]) * 0.1, b.ring[k + 1] + (b.cz - b.ring[k + 1]) * 0.1);
+  for (const o of cell.buildings) if (o !== b && o.ring && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad && o.h > b.minH - 2 && (o.minH || 0) < b.minH - 2) for (let k = 0; k < P.length; k += 2) if (has(o, P[k], P[k + 1])) return true;
+  for (const rd of cell.roads) {
+    if (rd.tunnel) continue;
+    const q = rd.pts, m = b.rad + (rd.width || 3) / 2;
+    for (let k = 0; k + 3 < q.length; k += 2) {
+      const l = Math.hypot(q[k + 2] - q[k], q[k + 3] - q[k + 1]), n = Math.max(1, Math.ceil(l / 2));
+      if (Math.min(q[k], q[k + 2]) > b.cx + m || Math.max(q[k], q[k + 2]) < b.cx - m || Math.min(q[k + 1], q[k + 3]) > b.cz + m || Math.max(q[k + 1], q[k + 3]) < b.cz - m) continue;
+      for (let i = 0; i <= n; i++) if (has(b, q[k] + (q[k + 2] - q[k]) * i / n, q[k + 1] + (q[k + 3] - q[k + 1]) * i / n)) return true;
+    }
+  }
+  return b.cx - b.rad < cell.x0 || b.cx + b.rad > cell.x1 || b.cz - b.rad < cell.z0 || b.cz + b.rad > cell.z1;      // (what lies in the next cell is not known here)
 }
 
 const floorOf = (cell, b) => {      // (as js/cellmesh.js: buildingBase puts it, near enough to decide)
@@ -148,7 +167,7 @@ function divide(cell, b, Z, base, S) {
     }
     p.minH = over + CLEAR; p.h = Math.max(b.h, p.minH + STOREY); p.at = [Z.y + CLEAR, Math.max(base + b.h, Z.y + CLEAR + STOREY)];
     p.cols = columns(cell, p, Z, S);
-    out.push(p);
+    if (p.cols.length || p.area > BIT) out.push(p);      // (a bit of a storey that finds no place for a column: left out)
   }
   return out.length ? out : [];
 }
@@ -179,8 +198,7 @@ function columns(cell, p, Z, S) {
       const x = u * Z.ux + v * Z.uz, z = u * Z.uz - v * Z.ux;
       if (!free(x, z)) continue;
       last = v;
-      const y = x > cell.x0 && x < cell.x1 && z > cell.z0 && z < cell.z1 ? cell.lat.heightAt(x, z) : NaN;
-      if (y !== y) continue;             // (the cell beside this one is not asked: the house is drawn by this one, its columns stand here)
+      const y = x > cell.x0 && x < cell.x1 && z > cell.z0 && z < cell.z1 ? cell.lat.heightAt(x, z) : Z.low - 0.7;      // (over the edge of the cell, whose ground is not asked: from below the rails)
       out.push(x, z, y, COL);
       cell.columns.push({ x, z, ux: Z.ux, uz: Z.uz, a: COL, w: COL, y1: p.at[0] });
     }

@@ -130,7 +130,7 @@ function freeGround(cell, S, x, z) {
  * tracks there), hw (half the width), H (the floor over the bed), roof (the scan has seen one over that platform), back (0: trains stop on both
  * sides; else the side of its back, 1: on (dz, −dx) of the direction from a to b), x0, z0, x1, z1 }]. A platform gives each cell the pieces whose middle lies in it.
  */
-const HALL_STEP = 5;
+const HALL_STEP = 5, HALL_HIGH = 1.2;      // m
 export function hallsOf(cell, struct) {
   const out = [], st = struct && struct.tile(cell.tx, cell.ty), t = st && st.stations, ST = globalThis.TWStations, seen = new Set();
   if (!t || !ST) return out;
@@ -151,7 +151,8 @@ export function hallsOf(cell, struct) {
       const A = Q[i], B = Q[e], mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2, bed = (A.y + B.y) / 2, hw = Math.max(A.w, B.w);
       i = e;
       if (mx < cell.x0 || mx >= cell.x1 || mz < cell.z0 || mz >= cell.z1 || !(hw > 0.5)) continue;
-      if (!struct.deckAt(mx, mz, bed, 2.5) && !(cell.lat && bed - cell.lat.heightAt(mx, mz) > 3)) continue;
+      const high = cell.lat ? bed - cell.lat.heightAt(mx, mz) : 9;
+      if (high < HALL_HIGH || (high < 3 && !struct.deckAt(mx, mz, bed, 2.5))) continue;      // (on the ground, or where a viaduct comes down to it: js/openings.js opens the model there)
       out.push({ ax: A.x, az: A.z, bx: B.x, bz: B.z, ya: A.y, yb: B.y, hw, H, roof: p.roofs.length > 0, back: p.tracks.length > 1 ? 0 : (B.z - A.z) * A.nx - (B.x - A.x) * A.nz > 0 ? 1 : -1, x0: Math.min(A.x, B.x) - hw, z0: Math.min(A.z, B.z) - hw, x1: Math.max(A.x, B.x) + hw, z1: Math.max(A.z, B.z) + hw });
     }
   });

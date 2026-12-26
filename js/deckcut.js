@@ -262,7 +262,7 @@ export function liningOf(bands, at, side, lid) {
     for (let i = 0; i < c; i++) {
       const e0 = B.a + w * i, e1 = e0 + w, e = (e0 + e1) / 2;
       for (let j = 0, from = -1; j <= n; j++) {
-        const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s, on = j < n && at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.2;
+        const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s, on = j < n && at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.04;
         if (on && from < 0) from = j;
         if (from >= 0 && (!on || (Math.abs(B.k) > 0.002 && j - from >= 4))) {
           const s0 = from * d - LAP, s1 = j * d + LAP, P = (u, v) => [B.x + B.ux * u + B.uz * v, B.z + B.uz * u - B.ux * v];
