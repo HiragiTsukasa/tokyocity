@@ -18,6 +18,7 @@
 import { GB } from './meshwriter.js?v=7';
 import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=7';
 import { due } from './step.js?v=7';
+import { pointInRing } from './grid.js?v=7';
 import { platformRoofs, buildPlatforms } from './platforms.js?v=7';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
@@ -47,7 +48,9 @@ class Pen {
     if (flip) { gx = -gx; gy = -gy; gz = -gz; }
     // what looks down is lit by the ground alone: a weak and brown light (js/sky.js: 0x8f8676), in which concrete turns to dark timber.
     // Its colour is taken out and the face lifted, so that the underside of a deck is concrete or painted steel in the shade
-    const dn = gy < -0.5 ? 1 : gy < -0.15 ? 0.5 : 0, r = Math.min(255, this.r * (1 + 0.6 * dn)), gr = Math.min(255, this.gr * (1 + 0.85 * dn)), bl = Math.min(255, this.b * (1 + 1.4 * dn));
+    const dn = gy < -0.5 ? 1 : gy < -0.15 ? 0.5 : 0;
+    let r = this.r, gr = this.gr, bl = this.b;
+    if (dn) { r *= 1 + 0.6 * dn; gr *= 1 + 0.85 * dn; bl *= 1 + 1.4 * dn; const m = Math.max(r, gr, bl); if (m > 255) { r *= 255 / m; gr *= 255 / m; bl *= 255 / m; } }      // (a light colour cannot be lifted: its hue is kept all the same)
     for (let i = 0; i < n; i++) { const p = P[i], v = g.v(p[0] - this.ox, p[1], p[2] - this.oz, gx, gy, gz, r, gr, bl); if (uv) g.uv(v, uv[i * 2], uv[i * 2 + 1]); }
     for (let i = 1; i + 1 < n; i++) { if (flip) g.tri(i0, i0 + i + 1, i0 + i); else g.tri(i0, i0 + i, i0 + i + 1); }
   }
@@ -100,6 +103,19 @@ function settle(b, S) {
   if (b.src !== 'assumed' || !b.cols.length) return b;
   const FL = F(), hw = b.width / 2;
   if (b.kind !== 'abutment') { const keep = b.cols.filter((c) => !(c.flags & (FL.road | FL.track))); if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; } }
+  // … nor in a carriageway of the map as the game draws it: moved under its deck, away from the street beside it, as far as 2.5 m, else left out
+  if (b.kind !== 'abutment' && b.cols.length) {
+    const R = S.lanes || (S.lanes = carriageways(S.cell)), inRoad = (o) => { const p = plan(b, 0, o); for (let i = 0; i < R.length; i += 5) { const dx = R[i + 2] - R[i], dz = R[i + 3] - R[i + 1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((p[0] - R[i]) * dx + (p[1] - R[i + 1]) * dz) / l2)); if (Math.hypot(p[0] - R[i] - dx * t, p[1] - R[i + 1] - dz * t) < R[i + 4] - 0.05) return true; } return false; };
+    if (R.length) {
+      const keep = [];
+      for (const c of b.cols) {
+        if (!inRoad(c.o)) { keep.push(c); continue; }
+        const sg = c.o < 0 ? -1 : 1;
+        for (let d = 0.5; d <= 2.5 && Math.abs(c.o) - d >= 0; d += 0.5) { const o = c.o - sg * d; if (!inRoad(o) && !b.cols.some((q) => q !== c && Math.abs(q.o - o) < 1)) { c.o = o; keep.push(c); break; } }
+      }
+      if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; }
+    }
+  }
   if (b.kind !== 'frame') return b;
   for (const c of b.cols) { const m = hw - c.b / 2 - 0.08; if (c.o > m) c.o = m; else if (c.o < -m) c.o = -m; }
   if (b.capRight > hw) b.capRight = hw; if (b.capLeft < -hw) b.capLeft = -hw;
@@ -119,7 +135,7 @@ export function* planSpans(builder, cell) {
   const it = T.inBox(cell.x0, cell.z0, cell.x1, cell.z1), FL = F();
   let deckOf = T._deckOf;
   if (!deckOf) { deckOf = T._deckOf = new Int32Array(T.count.bents).fill(-1); for (let d = 0; d < T.count.decks; d++) { const k = T.deck(d); for (let i = k.first; i < k.first + k.count; i++) deckOf[i] = d; } }
-  const S = cell.spans = { T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
+  const S = cell.spans = { cell, T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
     arches: [], bent(i) { let b = this.B.get(i); if (!b) this.B.set(i, b = settle(T.bent(i), this)); return b; } };
   yield;
   // the spans of brick arches in and around the cell: [x, z, along x, along z, length, from, to (across), deck, …]
@@ -135,10 +151,20 @@ export function* planSpans(builder, cell) {
     const b = S.bent(i), d = deckOf[i];
     if (d < 0 || b.flags & FL.end || b.flags & FL.beam || !b.cols.length || T.deck(d).cls === 'foot') continue;
     const head = b.y - b.depth, put = (o, a, w, y1) => { const p = plan(b, 0, o); cell.columns.push({ x: p[0], z: p[1], ux: b.dx, uz: b.dz, a: a / 2, w: w / 2, y1 }); S.n.columns++; };
-    if (b.kind === 'abutment') put(0, b.cols[0].a, b.width, head);
+    if (b.kind === 'abutment') { if (!buried(cell, b, head)) put(0, b.cols[0].a, b.width, head); }
     else if (b.kind === 'wall' || b.kind === 'arch') for (const c of b.cols) put(c.o, c.a, c.b, head);
     else for (const c of b.cols) if (c.foot < head - b.capRoot - 0.1) put(c.o, c.a, c.b, head - b.capRoot);
   }
+}
+
+// An abutment that nobody can run into: the ground behind it reaches its top (the street goes on over it) and in front of it is water or
+// ground as high (the bank of a river under a street bridge). Without this test its box would stand under the roadway, where a walker
+// on the bridge is above it, but whoever asks without a height (the bots, the people of the street) is stopped.
+function buried(cell, b, top) {
+  const lat = cell.lat, W = cell.water || [], d = b.cols[0].a / 2 + 2.5;
+  const side = (s) => { const x = b.x + b.dx * s, z = b.z + b.dz * s; for (let i = 0; i < W.length; i++) if (pointInRing(W[i], x, z)) return Infinity; return lat.heightAt(x, z); };
+  const g0 = side(-d), g1 = side(d), hi = (g) => g > top - 0.6;
+  return (hi(g0) && hi(g1)) && !(g0 === Infinity && g1 === Infinity);
 }
 
 /** Is the body under the deck part p (a piece of a way with its heights p.ey) in the data, or in a landmark or survey model? */
@@ -356,6 +382,16 @@ function wayBelow(cell, a, b, foot) {
     if (o0 * o1 <= 0 || Math.min(Math.abs(o0), Math.abs(o1)) < hw * 0.6) { const t = Math.abs(o0 - o1) > 1e-6 ? o0 / (o0 - o1) : 0.5, s = s0 + (s1 - s0) * Math.max(0, Math.min(1, t)); if (s > 0.6 - r && s < l - 0.6 + r) return true; }
   }
   return false;
+}
+// the carriageways on the ground, [ax, az, bx, bz, half width]×n: where no column may stand that the data only assumes
+function carriageways(cell) {
+  const out = [];
+  for (const rd of cell.roads) {
+    if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || rd.cls === 'path' || !(rd.width > 0)) continue;
+    const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.width / 2); };
+    if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
+  }
+  return out;
 }
 function groundWays(cell) {
   const out = [];

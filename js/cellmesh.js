@@ -29,7 +29,7 @@ import { SLAB } from './tracks.js?v=7';
 import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=7';
 import { buildStairs } from './stairs.js?v=7';
 import { buildLow } from './lowways.js?v=7';
-import { footDeck, girders, buildFootBents } from './footways.js?v=7';
+import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=7';
 import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=7';
 import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=7';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=7';
@@ -1325,11 +1325,19 @@ function buildSpan(g, p, cell) {
   if (rail || p.sub === 'pier' || p.sub === 'platform') return;
   const h = strHash((p.name || '') + '|' + p.cls + '|' + (p.name ? '' : p.sub)), big = p.cls === 'motorway' || p.cls === 'trunk' || p.cls === 'primary' || p.cls === 'secondary';
   const solid = !path && (p.cls === 'motorway' || h % 100 < (big ? 55 : 30)), rc = RAIL_COL[(h >>> 8) % RAIL_COL.length];
+  const steps = path && cell.decks.some((d) => { if (!d.stair || d.under) return false; for (let i = 0; i + 1 < n; i++) if (d.x1 > Math.min(p.pts[i * 2], p.pts[i * 2 + 2]) - l - 1 && d.x0 < Math.max(p.pts[i * 2], p.pts[i * 2 + 2]) + l + 1 && d.z1 > Math.min(p.pts[i * 2 + 1], p.pts[i * 2 + 3]) - l - 1 && d.z0 < Math.max(p.pts[i * 2 + 1], p.pts[i * 2 + 3]) + l + 1) return true; return false; });
+  if (path) for (let e = 0; e < 2; e++) if (!p.touch[e]) {      // an end that leads nowhere (a door on the upper floor of a house, a bridge of another builder)
+    const i = e ? n - 1 : 0, k = e ? n - 2 : 0, dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.hypot(dx, dz), f = e ? 1 : -1;
+    if (L < 1e-3 || !deadEnd(cell, LP[i * 2] + ox, LP[i * 2 + 1] + oz, ys[i], dx / L * f, dz / L * f, hw)) continue;
+    const lx = dz / L, lz = -dx / L, X = (o) => LP[i * 2] + lx * o - dx / L * f * 0.05, Z = (o) => LP[i * 2 + 1] + lz * o - dz / L * f * 0.05;
+    railPiece(g, X(-r), ys[i] + road, Z(-r), X(l), ys[i] + road, Z(l), 0, l + r, foot ? foot.rail : 1.1, foot ? foot.paint : rc);
+  }
+  const run = path ? [0, 1].map(() => railRun((ax, ay, az, bx, by, bz, sa, sb) => railPiece(g, ax, ay, az, bx, by, bz, sa, sb, foot ? foot.rail : 1.1, foot ? foot.paint : rc))) : null;
   let arc = p.s0;
   for (let i = 0; i < n - 1; i++) {
     const L = CUM[i + 1] - CUM[i];
     if (L < 0.02) { arc += L; continue; }
-    const dx = (LP[i * 2 + 2] - LP[i * 2]) / L, dz = (LP[i * 2 + 3] - LP[i * 2 + 1]) / L, m = Math.max(1, Math.ceil(L / 5));
+    const dx = (LP[i * 2 + 2] - LP[i * 2]) / L, dz = (LP[i * 2 + 3] - LP[i * 2 + 1]) / L, m = Math.max(1, Math.ceil(L / (steps ? 0.8 : 5)));
     for (let s = 1; s >= -1; s -= 2) {
       const e = s > 0 ? l : r, nx = dz * s, nz = -dx * s, top = s > 0 ? tl : tr;
       let from = -1;
@@ -1339,6 +1347,7 @@ function buildSpan(g, p, cell) {
           const t = (q + 0.5) / m, x = LP[i * 2] + dx * L * t + ox, z = LP[i * 2 + 1] + dz * L * t + oz, y = ys[i] + (ys[i + 1] - ys[i]) * t;
           open = dropBeside(cell, x + nx * (e + 0.5), z + nz * (e + 0.5), y);
           for (const o of p.swSide === 1 && s < 0 ? [0.4, 2.5, 5, 8] : [0.4, 2.5]) open = open && !cell.tw.beside(p.di, x + nx * (e + o), z + nz * (e + o), y, 0.1);
+          if (open && steps) open = !floorAt(cell, x + nx * (e + 0.45), z + nz * (e + 0.45), y, true);
         }
         if (open) { if (from < 0) from = q; continue; }
         if (from < 0) continue;
@@ -1348,7 +1357,7 @@ function buildSpan(g, p, cell) {
         const at = (t, o, y) => { const mx = MXS[i] + (MXS[i + 1] - MXS[i]) * t, mz = MZS[i] + (MZS[i + 1] - MZS[i]) * t; return [LP[i * 2] + dx * L * t + mx * s * o, ys[i] + (ys[i + 1] - ys[i]) * t + y, LP[i * 2 + 1] + dz * L * t + mz * s * o]; };
         if (path) {
           const a = at(t0, e + 0.04, top), b = at(t1, e + 0.04, top);
-          railPiece(g, a[0], a[1], a[2], b[0], b[1], b[2], arc + L * t0, arc + L * t1, foot ? foot.rail : 1.1, foot ? foot.paint : rc);
+          run[s > 0 ? 0 : 1].add(a[0], a[1], a[2], b[0], b[1], b[2], arc + L * t0, arc + L * t1);
           continue;
         }
         const H = top + (solid ? PARA_H : 0.2);

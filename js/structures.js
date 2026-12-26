@@ -39,7 +39,11 @@ export class Structures {
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uLm = m.userData.uLm;
       sh.fragmentShader = sh.fragmentShader.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform vec3 uLm;')
-        .replace('#include <fog_fragment>', `#ifdef USE_FOG
+        .replace('#include <fog_fragment>', `  {                                                          // what looks down gets the weak brown light from below alone (js/sky.js): lifted and un-browned, as in js/spans.js
+    vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+    gl_FragColor.rgb *= mix(vec3(1.0), vec3(1.24, 1.36, 1.58), smoothstep(0.15, 0.6, -wn.y));
+  }
+#ifdef USE_FOG
   {                                                          // the haze of js/sky.js, by the true distance and up to where the bridge is seen from
     float fd = length(vFogP), ff = smoothstep(uLm.y, uLm.z, fd / uLm.x);
     if (ff > 0.0) {
@@ -52,7 +56,7 @@ export class Structures {
   }
 #endif`);
     };
-    m.customProgramCacheKey = () => 'tw-landmark';
+    m.customProgramCacheKey = () => 'tw-landmark2';
     return m;
   }
   _mesh(it, item) {
@@ -234,18 +238,16 @@ export class Structures {
     if (cell.wallMesh === undefined) cell.wallMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'roads' && o.userData.near)) || null;
     return cell.wallMesh;
   }
-  // the roofs at the head of a mesh: all held by models: the mesh is drawn from behind them; some: their triangles are folded away
+  // the roofs over platforms at the head of a mesh: is each still held by a real model (modelRoof)? Looked at once a second
   _roofs(m) {
-    const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array;
-    let held = 0, changed = false;
-    if (!u.fold) u.fold = new Array(R.length / 4).fill(null);
-    for (let i = 0, k = 0; i < R.length; i += 4, k++) {
-      const h = this.modelRoof(R[i], R[i + 1]);
-      if (h) held++;
-      if (h && !u.fold[k]) { u.fold[k] = A.slice(R[i + 2], R[i + 3]); A.fill(A[R[i + 2]], R[i + 2], R[i + 3]); changed = true; }
-      else if (!h && u.fold[k]) { A.set(u.fold[k], R[i + 2]); u.fold[k] = null; changed = true; }
-    }
-    if (changed) ix.needsUpdate = true;
-    u.start = held * 4 === R.length ? u.roofEnd : 0;
+    // the pieces a model holds are moved to the head of the roof block and the drawing starts behind them: what is not drawn costs nothing
+    const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array, n = R.length / 4;
+    if (!u.held) { u.held = new Uint8Array(n); u.block = A.slice(0, u.roofEnd); u.start = 0; }
+    let changed = false, off = 0;
+    for (let i = 0, k = 0; k < n; i += 4, k++) { const h = this.modelRoof(R[i], R[i + 1]) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
+    if (!changed) return;
+    let a = 0, b = off;
+    for (let i = 0, k = 0; k < n; i += 4, k++) { const part = u.block.subarray(R[i + 2], R[i + 3]); if (u.held[k]) { A.set(part, a); a += part.length; } else { A.set(part, b); b += part.length; } }
+    ix.needsUpdate = true; u.start = off;
   }
 }

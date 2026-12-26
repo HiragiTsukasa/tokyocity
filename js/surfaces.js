@@ -73,7 +73,7 @@ export function setupSurfaces(textured) {
     bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
     // bodies of viaducts and bridges (js/spans.js): cast concrete, soffits, brick of the old viaducts, stone, the plain top of a slab
-    spConc: W(G.FORM, 0xa9a7a0), spSoffit: W(G.FORM, 0x777c85), spBrick: W(G.BRICK, 0x8a4c3b), spStone: W(G.MASONRY, 0x9a948a), spTop: W(G.CONCRETE, 0x8f8e8b),
+    spConc: W(G.FORM, 0xa9a7a0), spSoffit: W(G.FORM, 0x93948f), spBrick: W(G.BRICK, 0x8a4c3b), spStone: W(G.MASONRY, 0x9a948a), spTop: W(G.CONCRETE, 0x8f8e8b),
     spBallast: W(G.SOIL, 0x7f766b), spDark: W(G.PAINT, 0x2b2c2f), spWire: W(G.PAINT, 0x4f5357), spTactile: W(G.PAINT, 0xe0b62c), spZinc: W(G.PAINT, 0xa9aeb0), spPipe: W(G.PAINT, 0xb9b8b2), spGlass: W(G.PAINT, 0xb7c9cf),
     luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183), luDam: W(G.CONCRETE, 0x9a988f),
   });

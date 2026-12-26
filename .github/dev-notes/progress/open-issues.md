@@ -80,3 +80,14 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    (struct-heights) 71 of 26,697 now, up to 5.75 m: stairs that turn back over themselves, where the walker changes from one flight to the other (多摩センター (−30992.9, 6338.9), (−30889.6, 6567.4); 台場 (443, 6062); (3222, −6010.6)). The share rose from 0.18 to 0.27 %, and the largest ones are higher (3.5 → 5.75 m).
 18. (coordinator, 2026-12-25) **Humpy ground in the gaps between buildings**: behind 道玄坂 at (−6327.7, 2585.2) the paving between two houses is a dune of 1 to 2 m, where in reality there is level paving
    with a wall or steps. Item 5 (retaining walls, level lots). Picture: scratchpad `rel/shots/02_dogenzaka_down.png`.
+19. (struct-shapes, 2026-12-26) **Pavement roofs and raised walkways of the real models are still solid** (audit J16: 浅草 雷門通り (35.71073, 139.79669), 品川セントラルガーデン (35.62741, 139.74144),
+   都庁 都民広場 (35.69010, 139.69267)). Not built. Why it is not a small hook: `survey()` of js/openings.js looks at a model only when a way of the map passes its box (`near`, band = carriageway + the pavement the game assumes),
+   and opens it as an arcade when 55 % of it lies on that band and it is long, narrow and not on a house of the map. A roof over a pavement that is wider than the assumed one has no way under it, so it stays a building.
+   Widening the band for low narrow models would also open single-storey shop rows that the map does not have as houses; telling the two apart needs the building line behind the roof (taller models on the far side).
+   Raised walkways: the model is the deck itself pulled to the ground; where the data has a deck of class `foot` over 55 % of the model, the model should be hidden (js/plateau.js `_decide`) and the deck of struct-levels stand alone.
+20. (struct-shapes, 2026-12-26) **Measured piers in a carriageway of the map**: about 400 piers that were read from the real models or the survey (0.5 % of all columns) stand where the game draws a carriageway, because the map
+   has no median there (首都高速1号上野線 over 昭和通り at 秋葉原: 42 of 66). They stay at their real place; cars and people of the street pass through them. Columns that the data only assumes are moved under their deck or left out.
+21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
+   seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
+22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways, railway signals, walkways beside the tracks, night lights (the game has no night); the shops in the arches and under the viaducts are
+   fronts only (roadmap 7; interface `cell.spans.under`). The automatic picture views of `ss/tools/mk.mjs` often end inside or behind a house: about a third of the eye-level pictures show a wall.
