@@ -1,0 +1,7 @@
+// steepest slope of the ground (over 1 m) within R m of each open point that no wall face explains, and walls there: before (ROOT) / after
+import { place } from './h.mjs';
+const A={'10a tama1':'35.63891,139.43815','10a tama2':'35.63765,139.43844','10a akasaka':'35.67833,139.73707','10a ueno':'35.72265,139.77913','10a shokuan1':'-6108.7,-1862.5','10a shokuan2':'-6085.8,-1884.2','10a meguro':'-4528,4631','10e ueno3153':'645,-3375','13 koenguchi1':'831,-3676','13 koenguchi2':'836,-3683','13 koenguchi3':'813,-3639.6','18 dogenzaka':'-6327.7,2585.2','ab komagome':'-1054.7,-6572.8','ab ikebukuro1':'-4455.9,-5915.7','ab ikebukuro2':'-4842,-4182','ab nakagawa1':'9284,-5282','ab nakagawa2':'9037,-5788'};
+for(const [n,p] of Object.entries(A)){const r=await place(p,30),h=(x,z)=>{for(const c of r.cells)if(x>=c.x0&&x<c.x1&&z>=c.z0&&z<c.z1)return c.lat.heightAt(x,z);return NaN;};
+ let s={g:0},steep=0,cnt=0,R=12;for(let z=-R;z<=R;z+=1)for(let x=-R;x<=R;x+=1){const a=h(r.w.x+x,r.w.z+z),g=Math.hypot(h(r.w.x+x+.5,r.w.z+z)-h(r.w.x+x-.5,r.w.z+z),h(r.w.x+x,r.w.z+z+.5)-h(r.w.x+x,r.w.z+z-.5));if(!(g>=0))continue;cnt++;if(g>.5&&g<2)steep++;if(g>s.g)s={g,x,z};}
+ const W=r.cells[0]&&r.cells[0].tileOf.walls,L=[];if(W)W.each(r.w.x-R,r.w.z-R,r.w.x+R,r.w.z+R,(q)=>{const t=W.nearest(r.w.x,r.w.z,R,(o)=>o===q);if(t)L.push(`m${W.mark[q]}${W.bank(q)?'b':''} H${W.look(q).height.toFixed(1)}`);});
+ console.log(n.padEnd(14),'steepest 1 m',s.g.toFixed(1),' ground 0.5-2 per m',(100*steep/cnt).toFixed(0)+'%',' walls',L.join(', ')||'none');}

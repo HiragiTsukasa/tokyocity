@@ -1,0 +1,4 @@
+// how much of the ground beside walls of each mark is off the survey (0.3 m from the wall … 4 m), and how long they are
+import { place } from './h.mjs';
+const A={hama:'35.66421,139.76458',ginza:'35.6690,139.7690',akasaka:'35.67833,139.73707',iidabashi:'35.7020,139.7450',yotsuya:'35.6860,139.7300',oji:'35.7528,139.7380',shibaura:'35.6500,139.7550',takaido:'35.6830,139.6150'};
+for(const [n,p] of Object.entries(A)){const r=await place(p,300);const M={};for(const c of r.cells){const W=c.tileOf.walls;if(!W)continue;W.each(c.x0,c.z0,c.x1,c.z1,(q)=>{if(W.bank(q))return;let l=0;for(let i=0;i+1<W.count[q];i++){const k=W.first[q]+i;l+=Math.hypot(W.P[k*2+2]-W.P[k*2],W.P[k*2+3]-W.P[k*2+1]);}const m=M[W.mark[q]]||(M[W.mark[q]]={m:0,hi:0});m.m+=l;m.hi=Math.max(m.hi,W.look(q).height);});}console.log(n,Object.entries(M).map(([k,v])=>`mark ${k}: ${v.m.toFixed(0)} m, up to ${v.hi.toFixed(1)}`).join(' | '));}
