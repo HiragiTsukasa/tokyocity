@@ -42,4 +42,30 @@ One browser at a time. Every tool writes one line of JSON per place, so a run th
   landmark bridges and lets them take one step after the camera has been moved (they are shown by where the camera stands); the
   detector counts the landmark meshes as carriers. `python3 -I j07.py <sweep.ndjson>` counts by the rule of the audit.
 
+## Added in the second run
+
+- `runner.sh`: runs the jobs `ss/q/*.sh` one after the other, lowest name first (one browser at a time on a shared machine); output of
+  each in `ss/q/done/<name>.out`, `touch ss/q/STOP` ends it. A job that is added with a lower name runs next.
+- `mk2.mjs <out.json> <tag> <name:lat:lon[:class[:nameRegexp[:kind]]]> …` and `eye.js <job.json>`: pictures from cameras that are found
+  in the running game (places from which the target is really seen: eye level on both sides, from below, 55–70 m beside, from above;
+  `extra`: cameras given as `[x, y, z, tx, ty, tz]`). `fx.json`: the two places of the street bots' findings. `sheet2.py`, `sheet3.py`:
+  contact sheets.
+- `what.js <lat> <lon> "<x,y,z,dx,dy,dz;…>"`: what a ray hits first (mesh, distance, normal, colour).
+- `ramwall.js <name> <lat> <lon> [count]`: runs with the real keyboard into the lines that close the rooms under a viaduct, from a side
+  with a free run; `INSIDE=n`: puts the walker into n closed rooms and looks whether he gets out, whether `isBlocked` is true there, and
+  whether he stays out when he walks backwards (he does not where he left along the viaduct into the half metre between two rooms).
+- `ram.js`: a walker that can step back less than 0.4 m is no longer called held at once: eight headings are tried from there
+  (`way`: the first that gives 1.2 m).
+- `room_probe.js <lat> <lon> <x> <z>`: the room lines and boxes within 9–12 m of a point and a map of 13 × 13 m of what pushes there.
+  `stall_probe.js <lat> <lon> <x> <z> [r]`: the same for a place where a street bot stalls, with every line of `cell.barriers` (rooms
+  have `bay`, walls and railings of other modules `run` or `y`) and the streets of the map there with their points.
+- `walkway_probe.js <lat> <lon> "x,z;x,z"`: the real models over a place and what the rule for walkways (js/deckcut.js) sees there.
+- `plat2.mjs`, `plat3.mjs <x> <z> [r]`: heights along the platforms of the shipped data; every corner of a floor against its axis.
+- `t_rooms.mjs`: `ROADS='[{"cls":"minor","width":3.2,"sidewalk":0,"pts":[x,z,x,z]}]'` lays real street lines through the cell (the two
+  cases of the bots are in the log). `sum16.sh <root> [x0 z0]`: the triangles of the module over 16 cells (bodies, near part), to compare
+  two trees without a browser.
+- `m4_new_tokyo.json`: the cost job with 2.2 s of wait per direction (under load 0.9 s was shorter than a frame);
+  `cost3.py <old.ndjson> <new.ndjson>`: the table, per direction. `calls.js <tag> <name> <lat> <lon>` and `calls_cmp.py <name> <tagOld>
+  <tagNew>`: the draw calls of each direction by the name of the mesh (whose work a difference is).
+
 The street bot and the start cost are tools of earlier stages (`fxt/tools/pass_all.sh`, `cw/tools/startcost.js`).

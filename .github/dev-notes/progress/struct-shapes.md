@@ -204,6 +204,19 @@ Start: checkout clean at 89cf588 = the shared head; struct-levels and struct-wal
   - After the fix: 丸の内 A 0 of 258, B 0 of 181 (as before run 2); 高円寺 A 11 of 684: the 11 of before run 2 (all in the arcades 高円寺ルック, エトアール通り, 南中央通り, inside real models; not this work).
 - 13:05 **What run 2 added in triangles** (node, the 16 cells of 248 m around 東京駅 without ways = every bay that can be closed is closed): end of run 1 84,591 (bodies 50,711, near part 33,880) → 128,120 (64,812 / 63,308). Of the 43,500: posts of the panel fences 25,160 (3,145 posts of 8 triangles), walls of the rooms 3,960, beams and columns under platform floors 10,192 (392 beams, 784 columns), undersides of floors 166. In the browser the turn at 東京駅 came to +64.7k / +62.4k / +61.4k in three directions against the tree before this work (limit 60k; the tree holds the work of the other agents too). **Changed**: a post is a cover strip of 2 triangles on the outer face of the fence, 7 cm wide, where its panels meet (the posts of such a fence stand behind it): 128,120 → 109,250 in the same count. The cost table is measured again on this tree (`m4`, 2.2 s of wait per direction instead of 0.9: under load a sample of the first run was taken before the frame of its direction).
 
+- 13:15–13:50 **Cost, final tree of run 2** (`m4`: desktop 1280 × 720, preset mid, cars, people and trains hidden, eight directions from where the walker starts, 2.2 s per direction; old = `ss/base2` = 17b06ee, the shared head before this work; new = this tree, which holds the work of the other agents since then too; old and new in turn):
+  | Place | old: most calls / triangles | new | worst direction, calls | worst direction, triangles |
+  |---|---|---|---|---|
+  | 東京駅 | 115 / 313,510 | 115 / 358,852 | +6 | +56,581 |
+  | 秋葉原 | 122 / 347,917 | 123 / 351,931 | +2 | +10,676 |
+  | 日本橋 | 108 / 415,374 | 115 / 420,451 | **+17** | +24,387 |
+  | 渋谷 | 116 / 424,889 | 116 / 444,558 | +7 | +24,645 |
+  | 箱崎 | 92 / 222,248 | 92 / 235,865 | +2 | +30,151 |
+  Each direction: 東京 calls +6 0 0 +1 +2 −4 −2 0, triangles +45.3k +39.5k +38.8k +44.6k +56.6k +44.2k +51.6k +30.4k; 日本橋 calls +11 +17 +12 +2 +2 +2 +7 +3.
+  - **日本橋, who makes the calls** (`calls.js`: every drawn mesh in the frustum by its name; its count equals the renderer's in every direction; two runs of each tree; old → new per direction 80–85 → 86, 81 → 83–88, 78 → 83, 70 → 77, 85 → 87–92, 92 → 99, 99 → 115, 106 → 109): the meshes `elevated` 0 0 0 +1 +1 +1 +2 0 (cells that had no raised way of the old rule), the landmark bridges +1 +2 +2 +1 +1 +1 +2 +2 (日本橋, 江戸橋, 常盤橋: one call each) — **this work +1 to +4**; `props` (not this work: the entrances of the underground stations of struct-levels, 1c753e6, five calls where a group of them is in view) 0 to +5, +10 towards the west; the tiles of the real models +2 and +1 in two directions. The +17 of the table is the same thing seen with the samples of the cost tool (its runs differ by 5 calls in the first directions, the tool `calls.js` by 5 in one).
+  - Limits (+8 calls, +60,000 triangles for this work): kept. The whole tree, with everybody's work since 17b06ee, is over 8 calls in one direction at 日本橋 (+16) and under it elsewhere.
+  - The first run of this table (`m3`, before the fence posts became strips, 0.9 s per direction) had 東京 at +64.7k / +62.4k / +61.4k in three directions.
+
 ## Tools (scratch, `ss/tools/`; copies in `.github/dev-tools/structures/shapes/game/`)
 
 Environment: `export NODE_PATH=$(npm root -g) NODE_USE_ENV_PROXY=1 NODE_NO_WARNINGS=1`; `ROOT` = the checkout that is served. All of them use the harness of the gate (`scratchpad/gate/tools/g.js`, cached real responses) and write one line of JSON per place.

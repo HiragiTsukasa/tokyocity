@@ -10,7 +10,7 @@ const t = await store.load(tx, ty);
 const { planSpans, buildSpans, roomsBelow } = await import(ROOT + 'js/spans.js?v=7');
 const { GB } = await import(ROOT + 'js/meshwriter.js?v=7');
 const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=7'); setupSurfaces(true);
-const roads = process.env.WAY ? [{ cls: 'minor', width: 6, sidewalk: 0, pts: [X - 200, Z, X + 200, Z] }] : [];
+const roads = process.env.ROADS ? JSON.parse(process.env.ROADS) : process.env.WAY ? [{ cls: 'minor', width: 6, sidewalk: 0, pts: [X - 200, Z, X + 200, Z] }] : [];
 const cell = { tx, ty, x0: X - 124, z0: Z - 124, x1: X + 124, z1: Z + 124, ox: X, oz: Z, roads, columns: [], barriers: [], buildings: [], water: [], lat: { heightAt: () => 3 } };
 const P = { tile: () => ({ shapes: t.shapes, stations: t.stations }), deckAt: () => null };
 for (const _ of planSpans({ struct: P }, cell));

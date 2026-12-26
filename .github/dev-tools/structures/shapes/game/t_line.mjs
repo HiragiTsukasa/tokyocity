@@ -10,7 +10,7 @@ const [X, Z] = process.argv.slice(2).map(Number), tt = TW.tileAt(X, Z), tx = Mat
 const t = await store.load(tx, ty);
 const { planSpans } = await import(ROOT + 'js/spans.js?v=7');
 const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=7'); setupSurfaces(true);
-const run = (roads) => { const cell = { tx, ty, x0: X - 124, z0: Z - 124, x1: X + 124, z1: Z + 124, ox: X, oz: Z, roads, columns: [], water: [], lat: { heightAt: () => 3 } }; for (const _ of planSpans({ struct: { tile: () => ({ shapes: t.shapes }), deckAt: () => null } }, cell)); return cell.columns; };
+const run = (roads) => { const cell = { tx, ty, x0: X - 124, z0: Z - 124, x1: X + 124, z1: Z + 124, ox: X, oz: Z, roads, columns: [], barriers: [], buildings: [], water: [], lat: { heightAt: () => 3 } }; for (const _ of planSpans({ struct: { tile: () => ({ shapes: t.shapes }), deckAt: () => null } }, cell)); return cell.columns; };
 const base = run([]);
 // a column that is not a wall (small box), nearest to the middle
 const small = base.filter((c) => c.a < 1.6 && c.w < 1.6).sort((p, q) => Math.hypot(p.x - X, p.z - Z) - Math.hypot(q.x - X, q.z - Z))[0];
