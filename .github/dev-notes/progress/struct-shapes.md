@@ -151,6 +151,39 @@ Start: checkout clean at 89cf588 = the shared head; struct-levels and struct-wal
   - Not solved by this rule: the walk along the towers of 品川 (the line of the map lies 4 m beside the ledge of the model: the game's deck stands in front of the wall of the ledge), 都庁 都民広場 (the block is the colonnade of the assembly hall, no way of the map), 天王洲 (no run found near the station).
 - 10:30 «sloped bottoms of the platforms at 中目黒» (seen in a ray test at 09:10): not a fault. `plat3.mjs`: the corners of the floors follow the heights of the platform within 0.01 m, steepest edge 1.1 %; the faces with a pitch of 4–6° are the undersides of the platform roofs. The plywood-coloured undersides over the street there are faces of the real model of the station (photo texture), not of this work. The closing measurements wait in a queue that runs one browser at a time (`ss/tools/runner.sh`, jobs in `ss/q/`, results in `ss/q/done/` and `ss/out2/`): pictures at 20 places and 7 landmark bridges, ramming (4 places + known answer + the room lines at 御徒町), piers against the data at 5 places, cost at the 5 places. If the machine restarts: start `runner.sh` again, the jobs that are left are still in `ss/q/`.
 
+- 10:57 the two brown tones of the bay walls (`BAY_PAINT`) became painted-mortar tones (dirty cream, warm grey): in the shade under a deck the brown read as plywood (秋葉原, 御徒町).
+- 11:31 merged the shared head (9724770: struct-levels, struct-walls, the roadmap) without conflicts between two jobs of the queue, `?v=7` only (256), boots after it at パンダ橋, 渋谷, 昭和通り with 0 errors, pushed as f1e89b5.
+- 10:28–11:53 **Closing pictures** (`fin_*`: `eye.js` on 20 places, cameras found by rays: two at eye level, one from below, one 55–70 m beside, one 55 m above; `lm7_*`: `look.js` on seven landmark bridges; sheets `*_sheet3.jpg`, `lm7_sheet_a/b.jpg` in `ss/out2/`). All 27 boots: 0 errors, 0 warnings. Judged against the real places (from knowledge of them, no reference photo was loaded):
+  | Place | What the pictures show | Differs from the real place |
+  |---|---|---|
+  | 有楽町 | brick arches with closed fronts, one arch open where the street passes, catenary masts, platform roofs from above | fronts are blind walls (no shops, signs, shutters) |
+  | 新橋 | brick arches beside the concrete girder viaduct on wall piers | the view from beside ends at a house |
+  | 神田 | concrete girders on heavy piers over the street, the brick viaduct behind | – |
+  | 秋葉原 (総武線) | rigid frames, beams and slab with formwork joints, bays closed by painted walls | the real bays hold shops |
+  | 御徒町 | long viaduct, every bay a wall of its own tone | as above; a generated house of the map stands in one bay |
+  | 中目黒 | viaduct over 山手通り on wall piers, platforms with roofs | undersides of the real station model are photo-brown; one view half inside a house |
+  | 赤羽 | two viaducts one above the other (新幹線 over 埼京線), columns in rows, fenced bays | – |
+  | 西日暮里 | tracks on the bank between retaining walls | the target there is only 0.8 m over the ground: not a viaduct view |
+  | 高円寺 | RC viaduct over the streets, houses of the map below it | – |
+  | 天王洲 | two monorail beams on T piers over the street, station box | – |
+  | 多摩センター | the monorail station (real model, blurred texture) on columns, decks and stairs | a slab of the real model stands on the plaza (not of this work) |
+  | 汐留 | guideway of ゆりかもめ on piers between the towers | – |
+  | 台場 | guideway and station over the street | – |
+  | 日本橋 | the expressway on its girders over the river and over the stone bridge | – |
+  | 箱崎 | piers and decks of the junction | three of five views show the street and houses only |
+  | 渋谷 | 首都高速3号 over 玉川通り, footbridges around it | – |
+  | 下高井戸 | T piers in the middle of 甲州街道, with islands | cars pass through the islands |
+  | 上野 パンダ橋 | the foot deck on slim posts over the tracks, stairs | – |
+  | 渋谷 歩道橋 | footbridge on steel posts, railings, paving | – |
+  | 昭和通り (秋葉原) | concrete portals of 首都高速1号上野線 astride the street, rain marks and patches, islands at the legs | – |
+  | 永代橋 | blue tied arch with bracing, from the bank, above and the water | – |
+  | 清洲橋 | blue suspension bridge, towers and chains | the game lays a footway inside the chains as well |
+  | 勝鬨橋 | two arches, the bascule span between them, the machine houses on the piers | – |
+  | 吾妻橋 | three red arches, 首都高速6号 behind | – |
+  | 聖橋 | the deck across the valley of the 神田川 with the arch below | one camera stands in a wall |
+  | 日本橋 (bridge) | the two stone arches under the expressway, seen from the water | – |
+  | レインボーブリッジ | tower, main cables and hangers in the haze from above; approach viaduct | two of four cameras stand at a wall (job of run 1); the view from the beach is taken again (`rb2`) |
+
 ## Tools (scratch, `ss/tools/`; copies in `.github/dev-tools/structures/shapes/game/`)
 
 Environment: `export NODE_PATH=$(npm root -g) NODE_USE_ENV_PROXY=1 NODE_NO_WARNINGS=1`; `ROOT` = the checkout that is served. All of them use the harness of the gate (`scratchpad/gate/tools/g.js`, cached real responses) and write one line of JSON per place.
