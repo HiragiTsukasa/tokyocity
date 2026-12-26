@@ -10,3 +10,4 @@ Paths in them point to the scratch folder they were written in. `ROOT=<checkout>
 - `area.mjs`, `crack4.mjs`, `wood20.js`: woods (drawn completely, slots between layers, streaks with only the ground drawn).
 - `air_*.js`: the detector of the shape audit, adapted to the cell worker; faces in the mesh `roads` count as drawn.
 - `snap.sh`: fresh copy of the worktree for browser runs. `pics.js` + `views.json`: pictures. `paint.js`, `setavg.py`: textures and their averages.
+- Run 2: `heads.mjs` (streets that dip before bridges), `pit.mjs x z` and `dk2.mjs` (one of them), `plan.mjs outdir name:x,z:R` (plan of the ground, the 0.5 m grid, the difference), `wverify.mjs` (walls against the 0.5 m grid; `wverify_ctl.mjs` with SHIFT= as control), `wlist.mjs x,z:R` (walls near a point), `nf.mjs` (walls joined along building fronts), `tunq.js` (a walk through 山王隧道), `a4.sh` (street bot), `v2.json`, `v3.json` (views). ROOT must be absolute and without `..`.
