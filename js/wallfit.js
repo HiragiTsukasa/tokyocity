@@ -14,11 +14,13 @@
   function fit(T, roads) {
     var G = new Map(), S = [], i, j, k, p, u, v, l, out = { moved: 0, cut: 0, most: 0 };
     for (i = 0; i < roads.length; i++) {
-      var R = roads[i], q = R.pts, L = R.width / 2 + R.sw, M = L + 1.5; if (R.skip) continue;
+      var R = roads[i], q = R.pts, L = R.width / 2 + R.sw, M = L + 1.5, own = 0; if (R.skip) continue;
+      // (a street that goes on over a bridge is on top of the abutment, not in its way)
+      own = overBridge(T, q, R.n);
       for (k = 0; k + 1 < R.n; k++) {
         var ax = q[k * 2], az = q[k * 2 + 1], ex = q[k * 2 + 2] - ax, ez = q[k * 2 + 3] - az, e = Math.sqrt(ex * ex + ez * ez); if (e < 1e-3) continue;
         for (u = Math.floor((Math.min(ax, ax + ex) - M) / CELL); u <= Math.floor((Math.max(ax, ax + ex) + M) / CELL); u++) for (v = Math.floor((Math.min(az, az + ez) - M) / CELL); v <= Math.floor((Math.max(az, az + ez) + M) / CELL); v++) { l = G.get(u * 65537 + v); if (!l) G.set(u * 65537 + v, l = []); l.push(S.length); }
-        S.push([ax, az, ex / e, ez / e, e, L, R.swSide === 1 ? R.width / 2 : L, i, R.width / 2]);
+        S.push([ax, az, ex / e, ez / e, e, L, R.swSide === 1 ? R.width / 2 : L, i, R.width / 2, own]);
       }
     }
     if (!S.length) return out;
@@ -27,7 +29,7 @@
     function depth(x, z) {
       var l = G.get(Math.floor(x / CELL) * 65537 + Math.floor(z / CELL)), i, s, t, cr, d, w, b = null, lane = 0, sg; D = -1e9; FAR = MID = false; if (!l) return;
       for (i = 0; i < l.length; i++) {
-        s = S[l[i]]; t = (x - s[0]) * s[2] + (z - s[1]) * s[3]; if (t < 0 || t > s[4]) continue; cr = (x - s[0]) * s[3] - (z - s[1]) * s[2]; w = cr > 0 ? s[5] : s[6]; d = w - Math.abs(cr);
+        s = S[l[i]]; if (HEAD && s[9]) continue; t = (x - s[0]) * s[2] + (z - s[1]) * s[3]; if (t < 0 || t > s[4]) continue; cr = (x - s[0]) * s[3] - (z - s[1]) * s[2]; w = cr > 0 ? s[5] : s[6]; d = w - Math.abs(cr);
         if (d > D) { D = d; NX = cr > 0 ? s[3] : -s[3]; NZ = cr > 0 ? -s[2] : s[2]; FAR = d > Math.min(DEEP, SHARE * w); b = s; lane = s[8] - Math.abs(cr); }
       }
       if (!FAR) return;
@@ -68,9 +70,22 @@
       for (var q = 0, far = 0; q <= m; q++) { depth(ax + ex * q / m, az + ez * q / m); if (FAR) far++; }
       if (far > 0 && far >= m * 0.25) { (gone = gone || new Uint8Array(n))[k] = 1; out.cut += L; }
     });
+    // a short piece between two that stay is no way through: it stays, too (an abutment is taken back at its ends only)
+    if (gone) for (p = 0, i = null, l = 0; p < T.parts; p++) {
+      if (!p || T.end1[p - 1] !== 7) i = null;
+      for (k = first[p]; k < first[p] + count[p] - 1; k++) {
+        if (gone[k]) { if (i) { i.push(k); l += Math.sqrt(Math.pow(P[k * 2 + 2] - P[k * 2], 2) + Math.pow(P[k * 2 + 3] - P[k * 2 + 1], 2)); } continue; }
+        if (i && (l < 3 || T.mark[p] === 4)) for (j = 0; j < i.length; j++) gone[i[j]] = 0;
+        i = []; l = 0;
+      }
+    }
     if (gone) cut(T, gone);
     T._idx = null; T._bank = null;
     return out;
+  }
+  function overBridge(T, q, n) {
+    for (var k = 0, h; T.heads && k < T.heads.length; k++) { h = T.heads[k]; if (Math.abs(h.x - q[0]) + Math.abs(h.z - q[1]) < 3 || Math.abs(h.x - q[n * 2 - 2]) + Math.abs(h.z - q[n * 2 - 1]) < 3) return 1; }
+    return 0;
   }
   // takes pieces out of the parts: what is left of a part are parts of their own, with free ends at the gap
   function cut(T, gone) {
@@ -95,11 +110,12 @@
     var span = function (ax, az, bx, bz, f) { for (var u = Math.floor(Math.min(ax, bx) / CELL); u <= Math.floor(Math.max(ax, bx) / CELL); u++) for (var v = Math.floor(Math.min(az, bz) / CELL); v <= Math.floor(Math.max(az, bz) / CELL); v++) f(u * 65537 + v); };
     for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) { i = B.length; B.push([p, k]); span(P[k * 2], P[k * 2 + 1], P[k * 2 + 2], P[k * 2 + 3], function (c) { l = G.get(c); if (l) l.push(i); else G.set(c, [i]); }); }
     for (i = 0; i < ways.length; i++) {
-      var W = ways[i], q = W.pts, h = Math.max(0.9, W.width / 2) + 0.4; if (W.skip) continue;
+      var W = ways[i], q = W.pts, h = Math.max(0.9, W.width / 2) + 0.4; if (W.skip) continue; var own = overBridge(T, q, W.n);
       for (k = 0; k + 1 < W.n; k++) {
         var ax = q[k * 2], az = q[k * 2 + 1], ex = q[k * 2 + 2] - ax, ez = q[k * 2 + 3] - az, e = Math.sqrt(ex * ex + ez * ez), seen = new Set(); if (e < 1e-3) continue;
         span(ax, az, ax + ex, az + ez, function (c) { var L = G.get(c), z; if (L) for (z = 0; z < L.length; z++) seen.add(L[z]); });
         seen.forEach(function (b) {
+          if (own && T.mark[B[b][0]] === 4) return;
           var m = B[b][1], cx = P[m * 2], cz = P[m * 2 + 1], fx = P[m * 2 + 2] - cx, fz = P[m * 2 + 3] - cz, x = ex * fz - ez * fx, f = Math.sqrt(fx * fx + fz * fz); if (f < 0.01 || Math.abs(x) < 0.2 * e * f) return;
           var t = ((cx - ax) * fz - (cz - az) * fx) / x, s = ((cx - ax) * ez - (cz - az) * ex) / x; if (t < 0 || t > 1 || s < 0 || s > 1) return;
           num++; open(B[b][0], m, s * f, h * e * f / Math.abs(x));
@@ -178,16 +194,16 @@
   // street down to the ground below the bridge. So a wall that crosses the street there is led around it to the end of the deck, and where
   // only the walls beside the street are known they are joined across it. heads: [{ x, z, ux, uz, w, y, long }]: end of the deck, the direction
   // from there on to the land, half the width, height, length of the deck. Run before fit() and gaps(). Tells how many abutments it made.
-  var BACK = 0.8, AHEAD = 7, UNDER = 10, SIDEWAYS = 6.5;
+  var BACK = 0.8, AHEAD = 7, UNDER = 10, SIDEWAYS = 6.5, SHORT = 14;
   function heads(T, list) {
     var P = T.P, C = 16, G = new Map(), new_ = [], done = [], num = 0, p, k, i, j, key = function (a, b) { return a * 65537 + b; }, at = [];
     for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) {
       var gx0 = Math.floor(Math.min(P[k * 2], P[k * 2 + 2]) / C), gx1 = Math.floor(Math.max(P[k * 2], P[k * 2 + 2]) / C), gz0 = Math.floor(Math.min(P[k * 2 + 1], P[k * 2 + 3]) / C), gz1 = Math.floor(Math.max(P[k * 2 + 1], P[k * 2 + 3]) / C);
       for (var u = gx0; u <= gx1; u++) for (var v = gz0; v <= gz1; v++) { var l = G.get(key(u, v)); if (!l) G.set(key(u, v), l = []); l.push([p, k]); }
     }
-    list = list.slice().sort(function (a, b) { return b.w - a.w || a.x - b.x || a.z - b.z; });
+    T.heads = list; list = list.slice().sort(function (a, b) { return b.w - a.w || a.x - b.x || a.z - b.z; });
     for (i = 0; i < list.length; i++) {
-      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], on = [0, 0], a0, a1, reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + W + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
+      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], on = [0, 0], wing = [null, null], met = -1, a0, a1, b1, reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + W + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
       for (a = c0; a <= c1; a++) for (b = r0; b <= r1; b++) { var L = G.get(key(a, b)); if (L) for (k = 0; k < L.length; k++) {
         p = L[k][0]; var q = L[k][1]; if (seen.has(q)) continue; seen.add(q);
         var ax = P[q * 2] - h.x, az = P[q * 2 + 1] - h.z, bx = P[q * 2 + 2] - h.x, bz = P[q * 2 + 3] - h.z, s0 = ax * h.ux + az * h.uz, s1 = bx * h.ux + bz * h.uz, t0 = ax * dx + az * dz, t1 = bx * dx + bz * dz, e = Math.sqrt((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)); if (e < 0.02) continue;
@@ -199,9 +215,15 @@
         var w = -(ax * (bx - ax) + az * (bz - az)) / (e * e); w = Math.max(0, Math.min(1, w)); var d = Math.sqrt(Math.pow(ax + (bx - ax) * w, 2) + Math.pow(az + (bz - az) * w, 2)); if (d < best) { best = d; side = [low, p]; }
         // (how much of the walls beside the street goes on beside the deck)
         if (Math.abs(t1 - t0) < 0.5 * e && Math.abs(t0) < SIDEWAYS + W) { a0 = Math.max(-UNDER, -h.long, Math.min(s0, s1)); a1 = Math.min(-back, Math.max(s0, s1)); if (a1 > a0) on[t0 < 0 ? 0 : 1] += a1 - a0; }
+        // a wall beside the street that stops short of the deck (its last metres are not measured below it): it goes on to the abutment
+        if (Math.abs(t1 - t0) < 0.4 * e) {
+          j = s1 < s0 && q + 2 === T.first[p] + T.count[p] && t1 < 0 ? 0 : s1 > s0 && q === T.first[p] && t0 > 0 ? 1 : -1;
+          if (j >= 0) { a0 = j ? s0 : s1; a1 = Math.abs(j ? t0 : t1); b1 = j ? q : q + 1; if (a0 > -back && a0 < SHORT && a1 > 2.5 && a1 < W + 1 && (!wing[j] || a0 < wing[j][4]) && (j ? T.end0 : T.end1)[p] < 3) wing[j] = [P[b1 * 2], P[b1 * 2 + 1], T.F[b1], T.H[b1], a0, a1, p]; }
+        }
         // … and how far it is along the end of the deck to a wall beside the street
         if ((s0 + back) * (s1 + back) <= 0 && s0 !== s1) { w = (-back - s0) / (s1 - s0); d = t0 + (t1 - t0) * w; j = d < 0 ? 0 : 1; if (Math.abs(d) >= W - 0.4 && Math.abs(d) < Math.max(W, h.w + 3)) reach[j] = Math.abs(d); }
       } }
+      for (j = 0; j < 2 && !side; j++) if (wing[j]) side = [wing[j][2], wing[j][6]];
       // (the measured one stands below the deck, across most of the street: the ground goes on up to it)
       if (under > 1.2 * h.w) continue;
       // (nothing is measured there, but the carriageway or the footway beside it has got its abutment: one more, as deep as that one)
@@ -211,12 +233,16 @@
       if (!across.length && !side) { if (!h.again) { h.again = true; list.push(h); } continue; }
       // (beside another bridge: up to that one; on it, as a footway is: nothing)
       for (k = 0, a = false; k < done.length; k++) {
-        var o = done[k][0], ox = o.x - h.x, oz = o.z - h.z, ot = ox * dx + oz * dz; if (Math.abs(ox) + Math.abs(oz) > 40 || Math.abs(o.y - h.y) > 1.5 || o.ux * h.ux + o.uz * h.uz < 0.7 || Math.abs(ox * h.ux + oz * h.uz) > 5) continue;
-        b = Math.abs(ot) - done[k][1][ot > 0 ? 0 : 1]; if (b < 0.3) { a = true; break; } j = ot > 0 ? 1 : 0; if (b < reach[j]) reach[j] = b;
+        var o = done[k][0], ox = o.x - h.x, oz = o.z - h.z, ot = ox * dx + oz * dz; if (Math.abs(ox) + Math.abs(oz) > 40 || Math.abs(o.y - h.y) > 1.5 || o.ux * h.ux + o.uz * h.uz < 0.7 || Math.abs(ox * h.ux + oz * h.uz) > 8) continue;
+        b = Math.abs(ot) - done[k][1][ot > 0 ? 0 : 1]; j = ot > 0 ? 1 : 0;
+        // (its middle lies in one that is there: only what stands out on the far side, as where a wall beside the street says how far)
+        if (b < 0.3) { if (across.length || !wing[1 - j] || wing[1 - j][5] + b < 1) { a = true; break; } met = j; }
+        if (b < reach[j]) reach[j] = b;
       }
       if (a) continue;
       // (no wider than what is measured: beyond that the ground may be low)
       if (across.length) { if (lo > -W + 0.02) reach[0] = Math.min(reach[0], Math.max(0.5, -lo)); if (hi < W - 0.02) reach[1] = Math.min(reach[1], Math.max(0.5, hi)); }
+      if (!across.length) for (j = 0; j < 2; j++) if (wing[j] && j !== met) { ends[j] = wing[j]; reach[j] = wing[j][5]; }
       var F0 = Infinity, F1 = Infinity, from = across.length ? across[0][0] : side[1];
       across.forEach(function (x) {
         var q = x[1], y0, t; at.push([q, x[2], x[3]]);
@@ -226,7 +252,9 @@
       if (F0 > 1e8) F0 = F1 < 1e8 ? F1 : side[0]; if (F1 > 1e8) F1 = F0;
       var A = [h.x - h.ux * back - dx * reach[0], h.z - h.uz * back - dz * reach[0], F0, h.y], B = [h.x - h.ux * back + dx * reach[1], h.z - h.uz * back + dz * reach[1], F1, h.y], far = function (a, b) { return Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) > 0.04; }, run = [];
       if (ends[0] && far(ends[0], A)) run.push([[ends[0], A], T.mark[from] === 4 ? 4 : 0]);
-      run.push([[A, B], 4]);
+      // (in pieces of a metre: fit() takes out what of it stands in a street beside the deck, and leaves the rest)
+      var line = [A]; for (k = 1, j = Math.floor(Math.sqrt(Math.pow(A[0] - B[0], 2) + Math.pow(A[1] - B[1], 2))); k < j; k++) line.push([0, 1, 2, 3].map(function (i) { return A[i] + (B[i] - A[i]) * k / j; }));
+      line.push(B); run.push([line, 4]);
       if (ends[1] && far(ends[1], B)) run.push([[B, ends[1]], T.mark[from] === 4 ? 4 : 0]);
       new_.push([run, from, T.kind[from]]); done.push([h, reach, Math.max(F0, F1), from]); num++;
     }
