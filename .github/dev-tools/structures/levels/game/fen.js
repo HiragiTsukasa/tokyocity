@@ -1,0 +1,7 @@
+const G0 = require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js');
+(async () => { const g = await import(process.env.ROOT + '/js/geo.js'), H = await G0.start({ mobile: true, dpr: 1 }); let first = true;
+ for (const s of process.argv.slice(2)) { const [x, z, y] = s.split(',').map(Number), q = g.worldToLonLat(x, z), la = q.lat ?? q[1], lo = q.lon ?? q[0];
+  if (first) { await H.boot(`autostart=1&nosave=1&q=low&plateau=1&lite=0&lat=${la}&lon=${lo}`, 400000); first = false; } else await H.page.evaluate(([x, z]) => window.__tw.player.teleport(x, z, 0), [x, z]);
+  await H.settle(240000, 4);
+  console.log('==', s, await H.page.evaluate(([x, z]) => { const W = window.__tw.world, o = []; for (const [k, c] of W.cells) for (const f of c.barriers) { const p = f.pts; for (let i = 0; i + 3 < p.length; i += 2) { const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - p[i]) * ex + (z - p[i + 1]) * ez) / l)), d = Math.hypot(x - p[i] - ex * t, z - p[i + 1] - ez * t); if (d < 1.2) o.push(d.toFixed(2) + ' y ' + (f.y ? f.y[i >> 1].toFixed(2) : '-') + (f.top ? ' top ' + f.top[i >> 1].toFixed(2) : '') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(f).filter((e) => typeof e[1] !== 'object'))) + ' ' + [p[i], p[i + 1], p[i + 2], p[i + 3]].map((v) => v.toFixed(1))); } } return '\n  ' + o.join('\n  '); }, [x, z])); }
+ await H.close(); process.exit(0); })().catch((e) => { console.log(e); process.exit(1); });

@@ -1,0 +1,19 @@
+# Checks of the ways on several levels in the game
+
+For `js/stairs.js`, `js/entrances.js`, `js/footways.js`, `js/lowways.js`, `js/plates.js` and the edge rules of `js/world.js`. Nothing here is deployed.
+The paths inside point to the scratch folder they were written in (harness `gate/tools/g.js`, test places `st/st-levels/places.json`, map tiles
+of `h.mjs`, results in `slv/out/`): set them to yours. `ROOT=<checkout>` chooses the tree. One browser at a time.
+
+## In Node, without a browser
+- `xpall.sh <prefix>`, `xpass.mjs`, `sumx.py <logs>`: a walker with the rules of js/world.js follows every mapped way of 110 map tiles, looks for a way round
+  when he is stopped, and notes steps higher than 0.7 m. 13 minutes with three processes. `refail.mjs`: only the failed places again.
+- `stw.mjs <place> …`: every stair up and down. `ends.mjs <place> …`: raised ends that meet nothing. `lowend.mjs`, `lw.mjs`: ways below the ground.
+- `stnear.mjs`, `rds.mjs`, `bar.mjs`, `two.mjs <x,z>`: stairs, decks, columns; ways; barriers; the versions of a stair in two map tiles. `R=` is the radius.
+- `jw.mjs <x,z,y,x2,z2>`: one step, what holds it. `entr.mjs`, `j09.mjs`: entrances of stations, and guessed towers beside them (audit case J09).
+- `drawn.mjs <place> …`: triangles that would be drawn from there. `pl.mjs`: name plates. `gaps.mjs`: openings of the ground without a floor.
+
+## In the browser
+- `real.js <out.jsonl> [ids | from-to]`: the REAL player over all stairs, decks and low ways around the 79 test places, both directions, walking and running.
+  A walk that ends at a lift shaft or a column is counted apart. It must wait until the start is loaded, else it reports blocks that do not exist.
+- `probe.js <x,z,y> …`: what stops him in 16 directions (fence, column, wall of a real model, house, edge). `arr.js`: arrivals by a tap on the map, the camera in
+  tunnels. `sav.js`: storing and resuming inside a tunnel. `pics.js` + `views.js`: pictures. `boots.sh <tag> name:lat:lon …`: boots.

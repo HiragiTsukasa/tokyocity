@@ -1,0 +1,3 @@
+import { world, H } from './w.mjs'; const g=await import(process.env.ROOT+'/js/geo.js?v=7');
+for(const a of process.argv.slice(2)){const {W,cells}=await world(a,200);const [la,lo]=a.split(',').map(Number),c=g.lonLatToWorld(lo,la);console.log('==',a,c.x.toFixed(0),c.z.toFixed(0));for(const k of cells)for(const s of k.stairs){if(!s.own||!s.under)continue;const L=s.L,n=L.n-1,t=L.y[0]>L.y[n]?0:n,b=n-t,d=Math.hypot(L.x[t]-c.x,L.z[t]-c.z);if(d<230)console.log(d.toFixed(0),s.name||'-',s.roof?'ROOF':'open',(s.mapped?'MAPPED ':'')+(s.indoors?'INDOORS':''),'top',L.x[t].toFixed(1),L.z[t].toFixed(1),L.y[t].toFixed(1),'to',L.x[b].toFixed(1),L.z[b].toFixed(1),L.y[b].toFixed(1));}}
+process.exit(0)

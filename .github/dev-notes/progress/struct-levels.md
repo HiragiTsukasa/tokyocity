@@ -16,3 +16,29 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels`, branch wt-
 - Bodies of footbridges, stairs, lifts: a writer of my own into the mesh `elevated` (no draw call more), from `t.shapes`. js/cellmesh.js `buildSpan` stays the affair of struct-shapes for everything but paths.
 - 04:00 stairs (js/stairs.js), girders and columns of footbridges (js/footways.js), ways below the ground (js/lowways.js: ramps, tunnels with both mouths known, portals) work in Node and in the browser; first commit.
   Crossing test with a search for a way round (slv/tools/xpass.mjs), 上野: 762 walks, 6 blocked.
+- 09:10 finished as far as it goes (below); every number is from the code of the last commit unless it says otherwise.
+
+## What was built
+- `js/stairs.js` stairs, escalators, lift shafts (real steps, landings, turns, stringers, handrails; feet led to the ground; flights that meet are joined). `js/entrances.js` entrances of underground
+  stations from the map's points where no stair was measured (**assumed**: direction along the street, width, 23 steps, a closed gate at the foot; real: place and name). `js/footways.js` girders and columns of footbridges.
+  `js/lowways.js` ramps, tunnels, portals. `js/plates.js` name plates. `js/waysteps.js` one line per stair where map and survey both have it.
+- `js/world.js`: who is on a level stays on it (`_keep`, DROP); retaining walls of the survey do not hold who is on a stair, a bridge or below the ground (`_fencePush`), and the railing of an opening does not bar a bridge over it (`_carried`).
+- `js/ui.js`: a tap on a deck arrives on it. `js/save.js`, `js/main.js`: the height of the feet is stored. `js/props.js`: nothing stands on steps or in openings. `js/tileworker.js`: small guessed towers at entrances are gone (J09).
+- The parts of stairs that one sees only near by are in the near-only tail of the mesh `elevated` (70 m). No draw call more.
+
+## Checks
+- Real player, 79 test places, both directions, walk and run (4,646 walks): 93.1 % arrive, 2.4 % end at a lift shaft or a column, 4.4 % (206, 96 spots) fail; 0 page errors. A later fix (walls below bridges) brought eight of the worst places
+  from 101 to 83 failures; the other 71 were not walked again after it.
+- The real models matter: at 上野 パンダ橋 the walks fail while the model of the station is not loaded, because the guessed house (10.9 + 15 m) stands across the deck.
+- Touch (finger on the joystick): 中十条, 愛宕 男坂, 上野, 乃木坂トンネル, there and back, all arrive.
+
+## Causes of what still fails
+- Decks and stairs that end at or in a building: 立川 (−32035.6,−1957.6), (−32026.7,−1953.2), (−31981.1,−1779.7); 上野駅前 (852.3,−3426.1), (831.2,−3412.7); 大崎 (−3490.8,7024.6), (−3582.5,6779.2); 汐留 (−474.6,1915.4), (−530.3,1928.1);
+  多摩センター (−31011,6284.2); 四ツ谷 (−3274.5,−521.4); 王子 (−2614,−8001). They open with the interiors (item 11).
+- Two measured decks or flights that cross or lie side by side: 東十条 (−3769.5,−9533.5), 品川神社 (−2405.4,6968.7), 愛宕 (−1654.4,1916.6), 多摩センター (−30981.2,6376.1), 王子 (−2711.9,−8055.4).
+- 渋谷 銀座線 (−5680.6,2400.7) is the track itself: closed on purpose.
+- The stair at 愛宕 that starts inside the lift tower (−1657.9,1916.1) shows a jump of 18 m in the run: the test starts inside the shaft.
+- Narrow ways without a level at 奥多摩駅 (open point 10d) and the ground at two-level places (16) are as before.
+- Crossing test, 110 map tiles, final code: 33,577 walks, 100 blocked (0.30 %), 34 at lifts, 681 found a way round, 30 steps of 0.7 to 1.2 m, the largest at (−9.8,−384.6) and (10842.9,−996).
+- Seen in pictures: at 高尾山 near (−46815,6080) a flight stands free of the slope with a bare block at its top (the ground of 10 m data does not follow the hillside).
+- NOT checked: `holes.js` finds no water cell in this tree (0 views at 上野, 台場, 隅田川), so it says nothing; `gaps.mjs` (openings without a floor) was last run before the last changes: 144 of 195,094 samples.

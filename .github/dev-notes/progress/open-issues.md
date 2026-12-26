@@ -63,6 +63,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 14. (fix-tracks, 2026-12-25, from review:walk) **お台場 (770.4, 5707.4)**: steps that the map has as a bridge cross a footway on the ground, 0.7 m above it with a slab of 0.5 m; whoever walks there goes through
    the slab with his legs. The real heights of the steps (item 5) decide whether one passes below or over them. The jump at the edge is eased.
    (struct-heights) the largest step within 2 m on a way there is 0.09 m now (0.15 before).
+   (struct-levels) SOLVED: the stair stands at its measured height (12 m), about 7 m above the footway; one walks below it.
 15. (fix-tracks, 2026-12-25) **Railways until item 5**: tracks on banks without a bridge in the map are lifted over a street by the rule of 3.5 m and may be up to 3.3 m too high there (`fix-tracks.md`, 05:34); short humps
    of up to 18 % at 秋葉原 (636…658, −2567…−2450); railway bridges have no piers; real underpasses that the map has as tunnels (浜松町, 大崎, 蒲田 環八通り and 多摩堤通り, 両国, 吉祥寺, 北野街道) are not dug out;
    the ground has spikes at the abutments of 駒込 (−1054.7,−6572.8) and 池袋 (−4455.9,−5915.7). Of 2,687 walks across a railway 12 on footways and service roads still end at a fence; 22 footways have less than 2.6 m below a track.
@@ -75,9 +76,13 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    2.4 m, 中川 (9037, −5788) 2.2 m, 隼町 (−2244, −64) 2.0 m; beside the underpass at 四面道 (−13777, −3025) 1.9 m. Ground too high (a lower street that is covered by the one above it): 汐留 (−786, 2159),
    環七 (−9616, 4292), 平和島 (−2097, 11125), 新河岸 (−10993, −12747), 中川 (9284, −5282). Item 5: the upper street becomes a deck, the lower one is dug. Program: scratchpad `tv/tools/miss.mjs`, `dips2.mjs`.
    (struct-heights) better: 新河岸 4.5 → 0.2 m, 台場 1.6 → 0.15, 江戸川区 1.4 → 0.3, 汐留 5.6 → 2.6, 環七 4.3 → 2.2. Unchanged: 柴又 5.5, 隼町 1.3. Worse: 中川 (9284, −5282) 2.3 → 3.9, (9037, −5788) 0.9 → 1.1 (the bank of a flyover beside a side street whose drawn width overlaps it: retaining wall). (Largest step on a way within 2 m; the total over 110 tiles was NOT measured again: `miss.mjs` does not run with the cell worker.)
+   (struct-levels) unchanged at all the coordinates listed: none of them is a way that the structure data has below or above the ground, so nothing opens or lifts it there.
+   Also still filled up: 代田橋 (the east-bound ramp), 道玄坂 (−6250, 2604) (a minor street: the rule of the exits does not open it), 目黒 (−4528, 4631) (a ramp of an expressway).
 17. (release gate, 2026-12-25) **Steps at the ends of footbridges**: 27 of 14,623 walks along a way over tracks, bridges and water meet a step of 0.7 to 3.5 m, nearly all of them where a footbridge or a cycle way
    ends at a bank or a quay (上野駅 (834, −3512), 築地大橋 (265, 2321), 池袋 (−5210, −5126), 有明 (1575, 6051)); 182 cannot be walked (22 streets, most of them minor ones in the mountains). Item 5 (stairs and ramps).
    (struct-heights) 71 of 26,697 now, up to 5.75 m: stairs that turn back over themselves, where the walker changes from one flight to the other (多摩センター (−30992.9, 6338.9), (−30889.6, 6567.4); 台場 (443, 6062); (3222, −6010.6)). The share rose from 0.18 to 0.27 %, and the largest ones are higher (3.5 → 5.75 m).
+   (struct-levels) of 163 ends of raised footways at the eight places listed 137 meet a floor at their height; the 26 others end at a closed railing (上野 (873,−3545), (865,−3491), 築地大橋 (264.9,2321.3),
+   池袋 (−5211.5,−5133.4), 有明 (1586.8,6085.6), 多摩センター (−30935,6541) …): most lead into a building, which opens with item 11 (interiors). `node .github/dev-tools/structures/levels/game/ends.mjs x,z`
 18. (coordinator, 2026-12-25) **Humpy ground in the gaps between buildings**: behind 道玄坂 at (−6327.7, 2585.2) the paving between two houses is a dune of 1 to 2 m, where in reality there is level paving
    with a wall or steps. Item 5 (retaining walls, level lots). Picture: scratchpad `rel/shots/02_dogenzaka_down.png`.
 19. (struct-shapes, 2026-12-26) **Pavement roofs and raised walkways of the real models are still solid** (audit J16: 浅草 雷門通り (35.71073, 139.79669), 品川セントラルガーデン (35.62741, 139.74144),
