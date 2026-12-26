@@ -216,14 +216,23 @@ export class Structures {
     let n = 0;
     for (const cell of this.G.world.cells.values()) {
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
+      const w = this._wallMesh(cell);
+      if (!m && !w) continue;
+      const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR;
+      if (w) { const all = here ? w.geometry.index.count : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
       if (!m) continue;
-      const u = m.userData, dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), on = !u.near || dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR;
+      const u = m.userData, on = !u.near || here;
       if (u.roofEnd && (ask || u.start === undefined)) this._roofs(m);
       const start = u.start || 0, count = (on ? m.geometry.index.count : u.near) - start, r = m.geometry.drawRange;
       if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
       if (on && u.near) n++;
     }
     this.stats.details = n;
+  }
+  // rails, posts and plants of retaining walls, in a cell without any rigid thing: at the end of its mesh of the streets (js/wallfaces.js)
+  _wallMesh(cell) {
+    if (cell.wallMesh === undefined) cell.wallMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'roads' && o.userData.near)) || null;
+    return cell.wallMesh;
   }
   // the roofs at the head of a mesh: all held by models: the mesh is drawn from behind them; some: their triangles are folded away
   _roofs(m) {

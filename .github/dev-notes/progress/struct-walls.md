@@ -26,3 +26,8 @@ Hand-over log (roadmap 5). Checkout `/tmp/claude-0/s/543019230490/scratchpad/wt/
 - Faces stand 8 cm before the edge of the ground, never without a rim of 3 cm.
 - Measured (ws/tools/wood20.js, only the ground drawn, 20 cameras, 12 of them see wood): streak pixels 1,168 before, 458 now, of 1.17 million wood pixels. The rest is on the narrow lawn between wood and path in the four pictures looked at (六義園, 清滝, 上野, 井の頭). A first version of the count without hiding trees was worthless (it counted tree crowns).
 - Merged with struct-levels and struct-shapes (dd6e391): conflicts in js/surfaces.js (their layers BRICK, STEEL, FORM keep 11-13, mine are now KENCHI 14 ... FRAME 18, painted after theirs, averages measured again) and js/cellbuilder.js (both lists of fields). Boots 渋谷 (phone), 多摩センター, 東京 (phone): 0 errors, 0 warnings; draw calls at most 99, 96, 96.
+
+## 04:59 UTC: cost of the walls
+- Walls in view at the worst of 25 positions and 16 directions, view distance 360 m, 75 degrees (ws/tools/view.mjs), before / after thinning: 道玄坂 30,486 / 17,800; 宮益坂 17,788 / 9,786; 神楽坂 30,250 / 20,666; 九段 23,844 / 14,536; 目白台 36,354 / 20,100; 本郷 31,488 / 16,692; 麻布 49,432 / 33,822; 田園調布 48,198 / 22,266; 多摩 32,240 / 19,802; 八王子 27,994 / 18,230. The limit of 20,000 is NOT kept at 麻布 and, by a little, at 田園調布, 神楽坂, 目白台.
+- How: rails, posts, plants and the copings of walls under 3 m are written last into the mesh and drawn within 70 m only (the way struct-shapes made for viaducts; js/structures.js `_details`, `_wallMesh`). No draw call more.
+- Still open in the pictures: 浜離宮 (bowl with grass flanks), 新宿駅西口広場 (grass at the foot of the walls).

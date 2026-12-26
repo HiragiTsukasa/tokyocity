@@ -35,8 +35,19 @@ function skin(m, r) {
 }
 const clamp = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
 
-/** Draws the walls of a cell into g. walls: those of its map tile. A generator (one step per some walls); → number of triangles */
-export function* buildWalls(g, cell, walls) {
+/** Behind what g holds: all of `fine` */
+export function append(g, fine) {
+  const base = g.nv;
+  for (let v = 0, k = 0; v < fine.nv; v++, k += 3) {
+    g.mt = fine.m[v]; g.rk = fine.r[v]; g.av = null;
+    const i = g.v(fine.p[k], fine.p[k + 1], fine.p[k + 2], 0, 0, 0, fine.c[k], fine.c[k + 1], fine.c[k + 2]), j = i * 3;
+    g.n[j] = fine.n[k]; g.n[j + 1] = fine.n[k + 1]; g.n[j + 2] = fine.n[k + 2]; g.t[i * 2] = fine.t[v * 2]; g.t[i * 2 + 1] = fine.t[v * 2 + 1];
+  }
+  for (let k = 0; k < fine.ni; k += 3) g.tri(base + fine.i[k], base + fine.i[k + 1], base + fine.i[k + 2]);
+  g.rk = 0;
+}
+/** Draws the walls of a cell into g, and into `fine` what is seen from near by only (rails, posts, plants). walls: those of its map tile. A generator (one step per some walls); → number of triangles */
+export function* buildWalls(g, fine, cell, walls) {
   const n0 = g.ni, list = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1;
   walls.each(x0 - 2, z0 - 2, x1 + 2, z1 + 2, (p) => { const m = walls.mark[p]; if ((m === 0 || m >= 4) && !walls.bank(p)) list.push(p); });
   // the mouths of tunnels in these walls
@@ -49,7 +60,7 @@ export function* buildWalls(g, cell, walls) {
     const L = walls.look(p), k = walls.first[p], e = walls.end1[p] > 2 && walls.end1[p] < 7 ? k + walls.count[p] - 1 : k, sx = walls.P[e * 2], sz = walls.P[e * 2 + 1];
     // (a chain of parts is one wall: it keeps the look of its place)
     const r = hash2(sx * 7.31, sz * 3.17), r2 = hash2(sz * 5.77, sx * 2.39), S = skin(walls.mark[p] === 5 ? 0 : L.material, r);
-    walls.strip(p, x0, z0, x1, z1, (s) => { const q = plain(s); face(g, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5) stop(cell, walls, p, q); });
+    walls.strip(p, x0, z0, x1, z1, (s) => { const q = plain(s); face(g, fine, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5) stop(cell, walls, p, q); });
   }
   return (g.ni - n0) / 3;
 }
@@ -67,12 +78,13 @@ function stop(cell, W, p, S) {
   end();
 }
 // The strip without the points that change nothing (less than THIN to the side, up or down): fewer triangles, the same wall
-const THIN = 0.05, AHEAD = 0.08;
+const THIN = 0.06, AHEAD = 0.08, SLACK = [0.5, 0.25, 0.5, 1, 1, 1];
 function plain(S) {
+  // (the foot is in the ground, 0.5 m or more: its height may be out by a good part of that)
   const n = S.length / 9, keep = [0], off = (a, b, i) => {
     const t = (S[i * 9 + 8] - S[a * 9 + 8]) / (S[b * 9 + 8] - S[a * 9 + 8] || 1);
     let m = 0;
-    for (let q = 0; q < 6; q++) m = Math.max(m, Math.abs(S[a * 9 + q] + (S[b * 9 + q] - S[a * 9 + q]) * t - S[i * 9 + q]));
+    for (let q = 0; q < 6; q++) m = Math.max(m, Math.abs(S[a * 9 + q] + (S[b * 9 + q] - S[a * 9 + q]) * t - S[i * 9 + q]) * SLACK[q]);
     return m;
   };
   const cut = (a, b) => { let m = THIN, k = -1; for (let i = a + 1; i < b; i++) { const d = off(a, b, i); if (d > m) { m = d; k = i; } } if (k > 0) { cut(a, k); cut(k, b); } else keep.push(b); };
@@ -105,7 +117,7 @@ function abutted(cell, W, p) {
   return false;
 }
 
-function face(g, cell, W, p, S, L, skn, r, r2, mouths) {
+function face(g, fine, cell, W, p, S, L, skn, r, r2, mouths) {
   const n = S.length / 9, ox = cell.ox, oz = cell.oz, [c, layer, size] = skn, inside = W.mark[p] === 5, H = L.height, m = L.material;
   const lift = inside || W.mark[p] === 4 ? 0.03 : LIFT[m], deep = COPE[m], P = layer >= 0 ? GROUND_PERIOD[layer] * size : 1;
   // tone: lighter or darker, older ones greyer and greener
@@ -133,23 +145,24 @@ function face(g, cell, W, p, S, L, skn, r, r2, mouths) {
     // (the strip goes on 0.5 m or 1 m into the ground; just above that rain and earth have made it darker)
     const D = W.run[p] < 0.5 ? 0.5 : 1;
     put(1, inside ? 0.9 : 1.04);
-    if (H > 1.2 && !inside) put(0.32, 0.96, D);
+    if (H > 2.2 && !inside) put(0.32, 0.96, D);
     put(0, inside ? 0.8 : 0.62, D * 0.6);
     if (low) { const v = []; for (const [o, u] of [[a, ua], [b, ub]]) v.push(vert(S[o] + (S[o + 3] - S[o]) * 0.5, Math.max(low, S[o + 1]), S[o + 2] + (S[o + 5] - S[o + 2]) * 0.5, nx, ny, nz, 0.8, u, v0 - Math.max(low, S[o + 1]) / P)); rows.length = 1; rows.push(v); }
     for (let k = 0; k + 1 < rows.length; k++) { const [ta, tb] = rows[k], [ba, bb] = rows[k + 1]; g.tri(ba, bb, tb); g.tri(ba, tb, ta); }
     if (inside || W.mark[p] === 4) continue;
     if (lift > 0 && ex * ex + ez * ez > 4e-4) {
-      // the coping: its top, and its back down to the ground behind
+      // the coping: its top, and its back down to the ground behind (25 cm: from afar only that of a high wall is seen)
+      const cg = H > 3 ? g : fine;
       const k = m === 3 ? C.oya : C.coping, z = f * 1.05, cx0 = S[a + 3] + (S[a + 6] - S[a + 3]) * deep / 0.25, cz0 = S[a + 5] + (S[a + 7] - S[a + 5]) * deep / 0.25, cx1 = S[b + 3] + (S[b + 6] - S[b + 3]) * deep / 0.25, cz1 = S[b + 5] + (S[b + 7] - S[b + 5]) * deep / 0.25;
-      g.use(C.coping);
-      const V = (x, y, zz, mx, my, mz, q0) => g.v(x - ox, y, zz - oz, mx, my, mz, clamp(k === C.oya ? C.coping[0] * z * 0.96 * q0 : C.coping[0] * z * q0), clamp(C.coping[1] * z * q0), clamp((k === C.oya ? 0.84 : 1) * C.coping[2] * z * q0));
+      cg.use(C.coping);
+      const V = (x, y, zz, mx, my, mz, q0) => cg.v(x - ox, y, zz - oz, mx, my, mz, clamp(k === C.oya ? C.coping[0] * z * 0.96 * q0 : C.coping[0] * z * q0), clamp(C.coping[1] * z * q0), clamp((k === C.oya ? 0.84 : 1) * C.coping[2] * z * q0));
       const ya = S[a + 4] + lift, yb = S[b + 4] + lift, t0 = V(S[a + 3], ya, S[a + 5], 0, 1, 0, 1), t1 = V(S[b + 3], yb, S[b + 5], 0, 1, 0, 1), t2 = V(cx1, yb, cz1, 0, 1, 0, 1), t3 = V(cx0, ya, cz0, 0, 1, 0, 1);
-      g.tri(t0, t1, t2); g.tri(t0, t2, t3);
-      if (lift > 0.07) { const w0 = V(cx0, ya, cz0, dz, 0, -dx, 0.85), w1 = V(cx1, yb, cz1, dz, 0, -dx, 0.85), w2 = V(cx1, yb - lift - 0.12, cz1, dz, 0, -dx, 0.8), w3 = V(cx0, ya - lift - 0.12, cz0, dz, 0, -dx, 0.8);
-      g.tri(w0, w1, w2); g.tri(w0, w2, w3); }
+      cg.tri(t0, t1, t2); cg.tri(t0, t2, t3);
+      if (lift > 0.07) { const V2 = (x, y, zz, mx, my, mz, q0) => fine.v(x - ox, y, zz - oz, mx, my, mz, clamp(C.coping[0] * z * q0), clamp(C.coping[1] * z * q0), clamp(C.coping[2] * z * q0)); fine.use(C.coping); const w0 = V2(cx0, ya, cz0, dz, 0, -dx, 0.85), w1 = V2(cx1, yb, cz1, dz, 0, -dx, 0.85), w2 = V2(cx1, yb - lift - 0.12, cz1, dz, 0, -dx, 0.8), w3 = V2(cx0, ya - lift - 0.12, cz0, dz, 0, -dx, 0.8);
+      fine.tri(w0, w1, w2); fine.tri(w0, w2, w3); }
       g.use(c);
     }
-    if (ex * ex + ez * ez > 0.04) { above(g, cell, S, a, b, L, lift, f, r, dx, dz, l); plants(g, cell, W, p, S, a, b, L, lift, dx, dz, l, H); g.use(c); }
+    if (ex * ex + ez * ez > 0.04) { above(g, fine, cell, S, a, b, L, lift, f, r, dx, dz); plants(fine, cell, W, p, S, a, b, L, lift, dx, dz, l, H); g.use(c); }
   }
 }
 // a board standing between two places: front, top and back. w: how thick, in: how far behind the edge
@@ -182,18 +195,18 @@ function posts(g, cell, S, a, b, gap, h, w, back, c, f, dx, dz) {
   }
 }
 // what stands on a wall: walldata.js look().onTop
-function above(g, cell, S, a, b, L, lift, f, r, dx, dz) {
+function above(g, fine, cell, S, a, b, L, lift, f, r, dx, dz) {
   const h = L.topH * (0.9 + 0.2 * r), y = lift;
   // (that there is a fence or a rail is an assumption, unless the map has it: below 1.5 m most lots have none)
   if (L.onTop !== 2 && L.onTop !== 6 && !(L.given & 2) && L.height < 1.5 && r > 0.35) return;
   switch (L.onTop) {
     case 2: board(g, cell, S, a, b, y - 0.02, y + Math.round(h / 0.2) * 0.2, 0.12, 0.06, C.hollow, 0.9 + 0.2 * r, dx, dz, GROUND_PERIOD[GROUND.BLOCK]); break;
-    case 3: { const c = r < 0.5 ? C.mesh : C.railingDark; for (const q of [0.12, 0.97]) board(g, cell, S, a, b, y + h * q - 0.02, y + h * q + 0.02, 0.02, 0.1, c, 1, dx, dz, 0); posts(g, cell, S, a, b, 2.5, y + h, 0.025, 0.11, c, 0.95, dx, dz); break; }
-    case 4: board(g, cell, S, a, b, y + h - 0.35, y + h, 0.04, 0.12, C.railing, 1, dx, dz, 0); posts(g, cell, S, a, b, 2, y + h - 0.05, 0.05, 0.18, C.railing, 0.9, dx, dz); break;
-    case 5: for (const q of [0.55, 0.97]) board(g, cell, S, a, b, y + h * q - 0.025, y + h * q + 0.025, 0.02, 0.12, C.railing, 1, dx, dz, 0); posts(g, cell, S, a, b, 2, y + h, 0.03, 0.13, C.railing, 0.92, dx, dz); break;
+    case 3: { const c = r < 0.5 ? C.mesh : C.railingDark; for (const q of [0.12, 0.97]) board(fine, cell, S, a, b, y + h * q - 0.02, y + h * q + 0.02, 0.02, 0.1, c, 1, dx, dz, 0); posts(fine, cell, S, a, b, 2.5, y + h, 0.025, 0.11, c, 0.95, dx, dz); break; }
+    case 4: board(fine, cell, S, a, b, y + h - 0.35, y + h, 0.04, 0.12, C.railing, 1, dx, dz, 0); posts(fine, cell, S, a, b, 2, y + h - 0.05, 0.05, 0.18, C.railing, 0.9, dx, dz); break;
+    case 5: for (const q of [0.55, 0.97]) board(fine, cell, S, a, b, y + h * q - 0.025, y + h * q + 0.025, 0.02, 0.12, C.railing, 1, dx, dz, 0); posts(fine, cell, S, a, b, 2, y + h, 0.03, 0.13, C.railing, 0.92, dx, dz); break;
     case 6: board(g, cell, S, a, b, 0, h, 0.45 + 0.2 * r, 0.18, C.hedge, 0.85 + 0.3 * r, dx, dz, 0); break;
-    case 7: for (const q of [0.02, 0.5, 0.99]) board(g, cell, S, a, b, y + h * q - 0.02, y + h * q + 0.02, 0.02, 0.3, C.mesh, 0.9, dx, dz, 0); posts(g, cell, S, a, b, 3, y + h, 0.05, 0.31, C.mesh, 0.85, dx, dz); break;
-    case 8: board(g, cell, S, a, b, y + h - 0.18, y + h, 0.14, 0.05, C.coping, 0.95, dx, dz, 0); posts(g, cell, S, a, b, 0.9, y + h - 0.1, 0.08, 0.12, C.coping, 0.9, dx, dz); break;
+    case 7: for (const q of [0.02, 0.5, 0.99]) board(fine, cell, S, a, b, y + h * q - 0.02, y + h * q + 0.02, 0.02, 0.3, C.mesh, 0.9, dx, dz, 0); posts(fine, cell, S, a, b, 3, y + h, 0.05, 0.31, C.mesh, 0.85, dx, dz); break;
+    case 8: board(fine, cell, S, a, b, y + h - 0.18, y + h, 0.14, 0.05, C.coping, 0.95, dx, dz, 0); posts(fine, cell, S, a, b, 0.9, y + h - 0.1, 0.08, 0.12, C.coping, 0.9, dx, dz); break;
     default: break;
   }
 }
