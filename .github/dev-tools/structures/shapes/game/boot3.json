@@ -1,0 +1,1 @@
+{ "tag": "boot3", "q": "mid", "places": [ { "name": "tokyo", "lat": 35.6812, "lon": 139.7671 }, { "name": "yurakucho", "lat": 35.6751, "lon": 139.7630 }, { "name": "nihonbashi", "lat": 35.6840, "lon": 139.7745 }, { "name": "nakameguro", "lat": 35.6440, "lon": 139.6990 } ] }

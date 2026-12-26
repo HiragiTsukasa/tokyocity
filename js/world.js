@@ -1200,12 +1200,12 @@ export class World {
       if (!bad && this._nDecks && y !== undefined) {
         // too little room below a bridge, or the bed of a railway bridge in the way: only the ways that the map leads there pass
         if (((D.roof - g < HEAD && D.roof > g - 0.5) || D.slab > g + 0.35) && !this._onWay(cell, x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
-        if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
+        if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = drop = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
         else if (g < y - DROP) bad = drop = true;
       }
       // beside a way below the ground: nobody walks into its wall, or over the edge above it
       if (!bad && this._nDecks && y !== undefined && g > y + STEP_UP && this._lowNear(x, z, y)) bad = drop = true;
-      if (!bad && D && y !== undefined && g > y - DROP) { D = this._decksAt(x, z, y, 0); if (D.open && D.top < y - DROP) { out.x = x; out.z = z; out.stop = true; return out; } }
+      if (!bad && D && y !== undefined && g > y - DROP) { D = this._decksAt(x, z, y, 0); if (D.top > -Infinity && D.top < y - DROP && (D.open || this.floorY(x, z, y) < y - DROP)) { out.x = x; out.z = z; out.stop = true; return out; } }
       // the wall beside a railway: nobody climbs it or falls down it
       if (!bad && y !== undefined && (g > y + STEP_UP || g < y - DROP) && this._walled(x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
     }

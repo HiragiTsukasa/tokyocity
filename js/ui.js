@@ -464,6 +464,22 @@ export class UI {
     return ok;
   }
 
+  // The footbridge or the deck for walkers under the finger (at most 2.5 m beside it), if one can walk on from there; else null.
+  _deckSpot(x, z) {
+    const w = this.G.world, pl = this.G.player;
+    try {
+      if (!w.isReadyAt(x, z)) return null;
+      for (const r of [0, 1.2, 2.5]) for (let k = 0; k < (r ? 8 : 1); k++) {
+        const px = x + Math.sin(k * Math.PI / 4) * r, pz = z + Math.cos(k * Math.PI / 4) * r, d = w._decksAt(px, pz, undefined, 0).deck;
+        if (!d || d.stair || !(d.path || d.ring) || d.low) continue;
+        const y = w.floorY(px, pz), c = w.collide(px, pz, 0.45, y);
+        if (y - w.terrainY(px, pz) < 1.6 || c.stop || Math.hypot(c.x - px, c.z - pz) > 0.02 || w.isBlocked(px, pz, 0.4, true, y)) continue;
+        if (pl._canLeave(px, pz, y, 4, 0)) return { x: px, z: pz };
+      }
+    } catch (e) { console.error(e); }
+    return null;
+  }
+
   /**
    * Where a trip to a freely chosen map point (x,z) ends: on or beside a street, the standing place of that street;
    * on open ground that is not walled in, the point itself; otherwise the nearest pavement, path or open ground.
@@ -473,6 +489,8 @@ export class UI {
   _pointSpot(x, z, known) {
     const G = this.G, world = G.world;
     if (!world || !world.cells || !world.cells.forEach) return null;
+    const up = this._deckSpot(x, z);
+    if (up) return up;
     const inTokyo = (px, pz) => { if (!G.places) return true; const l = worldToLonLat(px, pz); return !!G.places.wardAt(l.lon, l.lat); };
     try {
       const s = this._streetSpot(x, z, inTokyo, known);
@@ -1370,7 +1388,7 @@ export class UI {
     }
     // remember where we are
     if (G.save && !G.paused && !this.holding) {
-      G.save.setPos(ll.lon, ll.lat, p.heading || 0, (ward ? ward.name : '') + (town ? ' ' + town : ''), G.world.floorY(p.pos.x, p.pos.z) > p.terrainY + 0.65);
+      G.save.setPos(ll.lon, ll.lat, p.heading || 0, (ward ? ward.name : '') + (town ? ' ' + town : ''), G.world.floorY(p.pos.x, p.pos.z) > p.terrainY + 0.65, p.terrainY);
       G.save.tick(G.time);
     }
   }

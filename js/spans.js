@@ -11,6 +11,7 @@
 //   buildSpans(ge, cell)       writes the bodies into the mesh 'elevated' of the cell (no draw call more), and behind them what is
 //                              seen from near by only (railings, pipes, masts and wires, lamps, joints); it has to be the last
 //                              that writes into the mesh
+//   roomsBelow(cell)           the rooms under the viaducts of the cell, for whoever fills them (roadmap 7)
 //   nearPart(cell)             after the mesh is handed over: marks where that last part begins (mesh.near; js/meshers.js keeps it,
 //                              js/structures.js draws the mesh up to there when the camera is not near the cell), and where the
 //                              roofs over platforms lie at its head (mesh.roofs, mesh.roofEnd: js/platforms.js)
@@ -98,8 +99,46 @@ function lookOf(S, d) {
 
 // What is drawn of a support whose columns were set by rule (not measured): a rigid frame stands inside its own deck (where the slab
 // was laid under the ways afterwards its rows of columns can reach into the viaduct beside it: 新橋 – 有楽町, into the brick arches),
-// and no such column stands in a carriageway or on a track of the map (17 + 0 of 73,057 in the data; measured piers stay where they are)
-function settle(b, S) {
+// and no such column stands in a carriageway or on a track of the map (17 + 0 of 73,057 in the data; measured piers stay where they are,
+// offLine() apart)
+function settle(b, S) { return offLine(byRule(b, S), S); }
+// No column, measured or not, on the line along which a street of the map is walked and driven (the survey and the map differ by a metre
+// or two, and the map draws no median): it moves along its bent, under the same cap, as far as 2.5 m, else it is left out. In the middle
+// of a street with traffic both ways and a lane's room on either side it stays: that is the median it really stands in
+function offLine(b, S) {
+  if (!b.cols.length || b.kind === 'abutment' || b.kind === 'wall' || b.kind === 'arch') return b;
+  const R = S.lines || (S.lines = centreLines(S.cell));
+  if (!R.length) return b;
+  const hw = b.width / 2, on = (c, o) => { const p = plan(b, 0, o); return onLine(R, p[0], p[1], b.dx, b.dz, c.a / 2 + 0.6, c.b / 2 + 0.6, Math.max(c.a, c.b) / 2 + 3); };
+  let keep = null;
+  for (const c of b.cols) {
+    if (!on(c, c.o)) { if (keep) keep.push(c); continue; }
+    if (!keep) keep = b.cols.slice(0, b.cols.indexOf(c));
+    const lo = Math.min(-hw, b.capLeft || 0) + c.b / 2, hi = Math.max(hw, b.capRight || 0) - c.b / 2;
+    search: for (let d = 0.5; d <= 2.5; d += 0.5) for (let sg = -1; sg <= 1; sg += 2) {
+      const o = c.o + sg * d;
+      if (o < lo || o > hi || on(c, o) || b.cols.some((q) => q !== c && Math.abs(q.o - o) < (q.b + c.b) / 2 + 0.2)) continue;
+      c.o = o; keep.push(c); break search;
+    }
+  }
+  if (keep && keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; }
+  return b;
+}
+// does one of the lines R ([x0, z0, x1, z1, room] …) pass through the box at (cx, cz), half sizes ha along (ux, uz) and hb across?
+// (a line with at least `need` of room on either side is that of a wide street with traffic both ways: not asked)
+function onLine(R, cx, cz, ux, uz, ha, hb, need) {
+  for (let i = 0; i < R.length; i += 5) {
+    if (R[i + 4] >= need) continue;
+    const ax = R[i] - cx, az = R[i + 1] - cz, bx = R[i + 2] - cx, bz = R[i + 3] - cz;
+    const s0 = ax * ux + az * uz, o0 = az * ux - ax * uz, s1 = bx * ux + bz * uz, o1 = bz * ux - bx * uz;
+    if (s0 < -ha && s1 < -ha || s0 > ha && s1 > ha || o0 < -hb && o1 < -hb || o0 > hb && o1 > hb) continue;
+    let t0 = 0, t1 = 1;
+    const clip = (p, q) => { if (Math.abs(p) < 1e-9) return q >= 0; const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; };
+    if (clip(s0 - s1, s0 + ha) && clip(s1 - s0, ha - s0) && clip(o0 - o1, o0 + hb) && clip(o1 - o0, hb - o0)) return true;
+  }
+  return false;
+}
+function byRule(b, S) {
   if (b.src !== 'assumed' || !b.cols.length) return b;
   const FL = F(), hw = b.width / 2;
   if (b.kind !== 'abutment') { const keep = b.cols.filter((c) => !(c.flags & (FL.road | FL.track))); if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; } }
@@ -136,7 +175,7 @@ export function* planSpans(builder, cell) {
   let deckOf = T._deckOf;
   if (!deckOf) { deckOf = T._deckOf = new Int32Array(T.count.bents).fill(-1); for (let d = 0; d < T.count.decks; d++) { const k = T.deck(d); for (let i = k.first; i < k.first + k.count; i++) deckOf[i] = d; } }
   const S = cell.spans = { cell, T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
-    arches: [], bent(i) { let b = this.B.get(i); if (!b) this.B.set(i, b = settle(T.bent(i), this)); return b; } };
+    arches: [], bent(i) { const B = this.B || (this.B = new Map()); let b = B.get(i); if (!b) B.set(i, b = settle(T.bent(i), this)); return b; } };
   yield;
   // the spans of brick arches in and around the cell: [x, z, along x, along z, length, from, to (across), deck, …]
   for (const i of T.inBox(cell.x0 - 30, cell.z0 - 30, cell.x1 + 30, cell.z1 + 30).bents) {
@@ -359,7 +398,7 @@ function archSpan(pen, det, S, a, b, L, cell) {
     }
   }
   // what is under the arch: open where a way passes, else a front set back from the face (the shops of the viaducts belong there)
-  const room = { kind: 'arch', x: mid.x, z: mid.z, dx: mid.dx, dz: mid.dz, clear: (u1 - u0) * len, depth: (ca.b + cb.b) / 2, y0: foot, y1: ys + rise, spring: ys, state: way ? 'open' : 'closed', line: L.name, sides: (openL ? 0 : 1) | (openR ? 0 : 2) };
+  const room = { kind: 'arch', x: mid.x, z: mid.z, dx: mid.dx, dz: mid.dz, clear: (u1 - u0) * len, depth: (ca.b + cb.b) / 2, y0: foot, y1: ys + rise, spring: ys, state: way ? 'open' : 'closed', line: L.name, cls: L.dk.cls, sides: (openL ? 0 : 1) | (openR ? 0 : 2) };
   S.under.push(room);
   if (way) return;
   for (const [on, s] of [[!openL, -1], [!openR, 1]]) if (on) {
@@ -383,12 +422,59 @@ function wayBelow(cell, a, b, foot) {
   }
   return false;
 }
+/**
+ * The rooms under the viaducts of a cell, for whoever fills them (roadmap 7: shops, stores, parking, fences). To be asked in the cell
+ * builder after buildSpans() (cell.spans stays there: js/cellpack.js does not send it). One record for every span of a railway, a road
+ * or an expressway that starts in the cell and has 2.2 m of room below it:
+ *   { kind: 'arch' | 'frame' | 'girder', x, z (its middle), dx, dz (along the line), clear (m between its supports), depth (m through
+ *     the viaduct), y0 (the ground), y1 (the underside; the crown of an arch), state, line (name), cls, sides (bit 1 left, 2 right: free faces) }
+ * state: 'open'   a way of the map passes below: it has to stay free
+ *        'closed' a brick arch with the blind front that archSpan() drew 0.45 m behind its face: the front is replaced there
+ *        'water'  it stands in a river
+ *        'free'   nothing stands there
+ */
+export function roomsBelow(cell) {
+  const S = cell.spans, out = [];
+  if (!S) return out;
+  for (const r of S.under) out.push(r);
+  const T = S.T, FL = F();
+  for (const i of S.bents) {
+    const d = S.deckOf[i];
+    if (d < 0) continue;
+    const L = lookOf(S, d);
+    if (L.dk.cls === 'foot' || L.mono) continue;
+    const a = S.bent(i), j = T.next(i), b = j >= 0 ? S.bent(j) : null;
+    if (!b || !a.cols.length || !b.cols.length || (a.flags & FL.sup)) continue;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len <= 0.3 || len >= 330 || (a.kind === 'arch' && b.kind === 'arch' && len < 17)) continue;      // (arches: in S.under already)
+    let foot = -1e9, ta = 0, tb = 0, wet = false;
+    for (const c of a.cols) { foot = Math.max(foot, c.foot); ta = Math.max(ta, c.a); wet = wet || !!(c.flags & FL.water); }
+    for (const c of b.cols) { foot = Math.max(foot, c.foot); tb = Math.max(tb, c.a); wet = wet || !!(c.flags & FL.water); }
+    const y1 = Math.min(a.y, b.y) - a.depth, clear = len - (ta + tb) / 2;
+    if (y1 - foot < 2.2 || clear < 1) continue;
+    out.push({ kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
+      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : wayBelow(cell, a, b, foot) ? 'open' : 'free', line: L.name, cls: L.dk.cls, sides: 3 });
+  }
+  S.B = null; S.ways = null; S.lanes = null; S.lines = null;
+  return out;
+}
 // the carriageways on the ground, [ax, az, bx, bz, half width]×n: where no column may stand that the data only assumes
 function carriageways(cell) {
   const out = [];
   for (const rd of cell.roads) {
     if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || rd.cls === 'path' || !(rd.width > 0)) continue;
     const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.width / 2); };
+    if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
+  }
+  return out;
+}
+// the lines along which the streets on the ground are walked and driven, with the room beside them: 0 where the traffic goes one way
+// (the line lies in a lane), else half the width of the street
+function centreLines(cell) {
+  const out = [];
+  for (const rd of cell.roads) {
+    if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || rd.cls === 'path' || !(rd.width > 0)) continue;
+    const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.oneway ? 0 : rd.width / 2); };
     if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
   }
   return out;
@@ -546,7 +632,7 @@ export function* buildSpans(ge, cell) {
   const base = ge.nv - gd.nv;
   for (let k = 0; k < gd.ni; k += 3) ge.tri(base + gd.i[k], base + gd.i[k + 1], base + gd.i[k + 2]);
   ge.rk = 0;
-  S.B = null; S.ways = null;
+  S.B = null; S.ways = null; S.lanes = null; S.lines = null;
 }
 /** After emit(cell, 'elevated', …): where the part for near by begins in that mesh. */
 export function nearPart(cell) {

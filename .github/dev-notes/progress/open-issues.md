@@ -86,8 +86,16 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    Widening the band for low narrow models would also open single-storey shop rows that the map does not have as houses; telling the two apart needs the building line behind the roof (taller models on the far side).
    Raised walkways: the model is the deck itself pulled to the ground; where the data has a deck of class `foot` over 55 % of the model, the model should be hidden (js/plateau.js `_decide`) and the deck of struct-levels stand alone.
 20. (struct-shapes, 2026-12-26) **Measured piers in a carriageway of the map**: about 400 piers that were read from the real models or the survey (0.5 % of all columns) stand where the game draws a carriageway, because the map
-   has no median there (首都高速1号上野線 over 昭和通り at 秋葉原: 42 of 66). They stay at their real place; cars and people of the street pass through them. Columns that the data only assumes are moved under their deck or left out.
+   has no median there (首都高速1号上野線 over 昭和通り at 秋葉原: 41 of 66). They stay at their real place; the cars of the street pass through them. Columns that the data only assumes are moved under their deck or left out.
+   One case is taken away: a column on the centre line of a street with traffic one way, or of a street too narrow to pass it on either side (the line the street bot walks), moves along its bent by 0.5 to 2.5 m, under the
+   same cap, or is left out (`offLine` in js/spans.js; 道玄坂上: 5 measured columns of 首都高速3号渋谷線 on the lines of 玉川通り moved by 0.5 to 1.5 m, 秋葉原: 1). In the middle of a wide street with traffic both ways it
+   stays: that is the median.
 21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
    seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
 22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways, railway signals, walkways beside the tracks, night lights (the game has no night); the shops in the arches and under the viaducts are
-   fronts only (roadmap 7; interface `cell.spans.under`). The automatic picture views of `ss/tools/mk.mjs` often end inside or behind a house: about a third of the eye-level pictures show a wall.
+   fronts only, and the room under a rigid frame or a girder is always open: no shops, no fences, no parked cars (roadmap 7; interface `roomsBelow(cell)` of js/spans.js). The automatic picture views of
+   `ss/tools/mk.mjs` often end inside or behind a house: about a third of the eye-level pictures show a wall.
+23. (struct-shapes, 2026-12-26) **Platforms of raised stations have no columns of their own**: js/platforms.js lays the floor from the station data beside the deck of the viaduct. Where the deck of the data is as wide
+   as the station (measured supports) the floor lies on it; where the supports are only assumed (the width of the tracks) the floor hangs beside the viaduct with nothing below it (台場, 渋谷, 上野 in the sweep of
+   the audit: 61 small plates at 18 of 60 places, 2,857 m² in all, with the beams of the monorail inside its station boxes and stair flights of the footways). Columns there would have to keep out of the
+   streets and tracks below, as the assumed ones of js/spans.js do.

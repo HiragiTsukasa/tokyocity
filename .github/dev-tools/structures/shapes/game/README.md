@@ -1,0 +1,43 @@
+# Checks of the shapes of viaducts, bridges and raised platforms in the game
+
+For `js/spans.js`, `js/platforms.js`, `js/structures.js`. Nothing here is deployed. The paths inside point to the scratch folder they were
+written in (the harness `gate/tools/g.js` with its cache of real responses, `ss/out/` for results): set them to yours.
+
+Environment: `export NODE_PATH=$(npm root -g) NODE_USE_ENV_PROXY=1 NODE_NO_WARNINGS=1`; `ROOT=<checkout>` chooses the tree that is served.
+One browser at a time. Every tool writes one line of JSON per place, so a run that is cut off keeps what it has.
+
+## In Node, without a browser
+
+- `probe.mjs <x> <z> [r]`: what the shipped files hold around a place (decks, supports with their columns, source, flags).
+  `ll.mjs <lat> <lon>` / `ll.mjs -w <x> <z>`: degrees and world metres.
+- `flags.mjs`: census of the columns of all tiles by kind, source and flag. `plat.mjs`: the raised platforms of a station.
+- `t_rooms.mjs <x> <z>`: plans and builds the spans of a cell of 248 m around a place and lists the rooms below (`roomsBelow`);
+  `WAY=1` lays a street through it.
+- `t_line.mjs <x> <z>`: the known answer for the rule that keeps columns off the centre line of a street (`offLine`): a street is laid
+  through a column, one way (moved), both ways and narrow (moved), both ways and wide (stays), in a tunnel (stays).
+- `t_lmbox.mjs <key> <lat> <lon> …`: the pier boxes of a landmark bridge near places.
+
+## In the browser
+
+- `look.js <job.json>`: boots at each place of the job, waits until settled, writes draw calls, triangles, errors and a picture for
+  each view. Options of a job: `turn` (eight directions), `still` (traffic hidden), `eval` (an expression run in the page),
+  views `[x, y, z, tx, ty, tz]` or `{ "to": [x, y, z], "off": [dx, dy, dz] }` (from the player). Jobs: `boot3.json` (東京, 有楽町,
+  日本橋, 中目黒), `set20.json` (the 21 places of the pictures), `m2_new.json` (the five places of the cost limits, eight directions),
+  `rb.json` (レインボーブリッジ from the beach of お台場), `who.json` (what pushes a walker around a point: columns or fences).
+- `mk.mjs <out.json> <tag> <name:lat:lon[:class[:nameRegexp]]> …`: writes a job with four views (eye level, from below, 60 m beside,
+  from above) of the nearest support of that class. `sheet.py`: contact sheet of the pictures of a place.
+- `ram.js <name> <lat> <lon> [count]`: runs with the real keyboard into boxes of `cell.columns` from a free side and looks after every
+  frame (never deeper than 5 cm inside, free to walk back). `BREAK=1`: the known answer (the boxes taken away: everybody is found
+  inside). `LM=1`: the piers of landmark bridges only.
+- `pier.js <name> <lat> <lon>`: every column of the shipped files in the loaded cells against the nearest collision box, against the
+  carriageways and tracks of the game (`cleared`: moved away or left out; `median`: in the middle of a two-way street; `onLine`: its box
+  on the centre line of a one-way or narrow street, which the rule brings to 0).
+- `steps.js <tag> <lat> <lon>`: phone profile, CPU four times slower: the longest calls on the main thread (`world._take`,
+  `world._tick`, `plateau.update` with its parts, `structures.update` with its parts, `render`) during the start and six jumps of 120 m.
+  `prof.py <file.cpuprofile>`: self time by file.
+- `air_sweep.js`, `air_measure.js`, `j07.py`, `points_j07_60.json`: the detector of the shape audit for case J07 (decks that nobody
+  carries) at its 60 places. Against the audit's own files: the sweep no longer reads fields the world has lost, it waits for the
+  landmark bridges and lets them take one step after the camera has been moved (they are shown by where the camera stands); the
+  detector counts the landmark meshes as carriers. `python3 -I j07.py <sweep.ndjson>` counts by the rule of the audit.
+
+The street bot and the start cost are tools of earlier stages (`fxt/tools/pass_all.sh`, `cw/tools/startcost.js`).
