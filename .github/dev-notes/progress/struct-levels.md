@@ -48,9 +48,9 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels`, branch wt-
   Every number of run 1 that came from Node (crossing test 33,577 / 100, ends 26 of 163, gaps, step at 16) was measured WITHOUT the walls that the game has. Repaired in both; to be measured again.
 - `slv/run_real.sh <root> <out> <ids>` runs the real player on a snapshot (`slv/snap0` = 7f323b2), so that editing does not disturb it. Baseline of the whole list: `slv/out/r2base.jsonl`; `fl.py` lists the failures, `why.js` says what stops him.
 - `humps.mjs` (new): dips and humps along the finished streets of the 110 tiles, the general form of open point 16; `houses.mjs`: raised ways through houses; `prof.mjs`, `near2.mjs`, `nodes.mjs`: profile, data, bridge ends near a point.
-- 11:00 Real player on the state before today's work (79 places): 4,536 walks, 183 failures (4.0 %). Fixed since: retaining walls at bridge heads (js/water.js, js/wallfit.js), walls beside flights (js/tileworker.js),
+- 10:22 Real player on the state before today's work (79 places): 4,536 walks, 183 failures (4.0 %). Fixed since: retaining walls at bridge heads (js/water.js, js/wallfit.js), walls beside flights (js/tileworker.js),
   guessed houses across decks (js/clearhouses.js, new), fences and walls below crossing decks (js/world.js), flights that begin in the middle of a deck (js/stairs.js fromEdge).
-- 11:10 FOUND, the cause of most pits before bridges (open point 16): js/wallground.js let the slope at the free end of a wall run across a street whose way the wall had been opened for. The ends now take the level of the street there.
+- 10:22 FOUND, the cause of most pits before bridges (open point 16): js/wallground.js let the slope at the free end of a wall run across a street whose way the wall had been opened for. The ends now take the level of the street there.
   js/streets.js: of two streets that compete for a place the one with no wall in between wins; the last metres before a bridge keep to the elevation data (HEAD); an expressway's ramp high above the ground does not lift the street it comes down in (`high`).
   js/water.js: a viaduct piece whose ends are joints with other bridge pieces no longer takes the filled ground for a bank (目黒, open point 10).
 - A filter for short dips (`_spikes`) was tried and taken out again: no effect.
