@@ -5,7 +5,7 @@
 // different queries, or when a versioned reference does not carry the expected version.
 const fs = require('fs'), path = require('path');
 const ROOT = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : '/home/user/tokyocity';
-const EXPECT = process.env.EXPECT || 'v=5';
+const EXPECT = process.env.EXPECT || 'v=7';
 const UNWIRED = new Set(['js/terrain.js', 'js/terrainworker.js']);       // research files, not loaded by the game
 const inclUnwired = process.argv.includes('--include-unwired');
 const files = ['index.html', ...fs.readdirSync(path.join(ROOT, 'css')).filter((f) => f.endsWith('.css')).map((f) => 'css/' + f),

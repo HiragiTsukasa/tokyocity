@@ -1,10 +1,10 @@
 // UI: HUD (place name, station hint, minimap, compass, buttons), menus (fast travel, help, quality, credits),
 // train boarding flow, loading / error overlays, toasts.
-import { CONFIG, QUALITY, setQuality } from './config.js?v=5';
-import { worldToLonLat } from './geo.js?v=5';
-import { Minimap } from './minimap.js?v=5';
-import { TrainRide } from './trainride.js?v=5';
-import { due, run } from './step.js?v=5';
+import { CONFIG, QUALITY, setQuality } from './config.js?v=7';
+import { worldToLonLat } from './geo.js?v=7';
+import { Minimap } from './minimap.js?v=7';
+import { TrainRide } from './trainride.js?v=7';
+import { due, run } from './step.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -855,7 +855,7 @@ export class UI {
     const t = this._mapTry || (this._mapTry = [0, 0]);
     const again = (i) => (t[i] ? '&r=' + t[i] : '');
     const got = (i, p) => p.catch((e) => { t[i]++; throw e; });
-    return Promise.all([got(0, import('./mapview.js?v=5' + again(0))), got(1, import('./mapstyle.js?v=5' + again(1)))]);
+    return Promise.all([got(0, import('./mapview.js?v=7' + again(0))), got(1, import('./mapstyle.js?v=7' + again(1)))]);
   }
 
   /** The panel over the map: wait = true shows a spinner, false a message with 「一覧からえらぶ」「再試行」; no title hides it. */

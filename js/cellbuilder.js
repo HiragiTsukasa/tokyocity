@@ -19,25 +19,25 @@
 //   buildCellMeshes (js/cellmesh.js)   the arrays of its meshes: cell.meshes, cell.mask
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
-import { CONFIG } from './config.js?v=5';
-import { LON0, LAT0 } from './geo.js?v=5';
-import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=5';
-import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=5';
-import { begin, due } from './step.js?v=5';
-import { Terrain, windowHeight } from './terrain.js?v=5';
-import { Hydro, seatDeck } from './water.js?v=5';
-import { Tracks } from './tracks.js?v=5';
-import { trackBeds, fenceOn } from './beds.js?v=5';
-import { Streets, REACH } from './streets.js?v=5';
-import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=5';
-import { setupSurfaces } from './surfaces.js?v=5';
-import { buildCellMeshes } from './cellmesh.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { LON0, LAT0 } from './geo.js?v=7';
+import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=7';
+import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=7';
+import { begin, due } from './step.js?v=7';
+import { Terrain, windowHeight } from './terrain.js?v=7';
+import { Hydro, seatDeck } from './water.js?v=7';
+import { Tracks } from './tracks.js?v=7';
+import { trackBeds, fenceOn } from './beds.js?v=7';
+import { Streets, REACH } from './streets.js?v=7';
+import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
+import { setupSurfaces } from './surfaces.js?v=7';
+import { buildCellMeshes } from './cellmesh.js?v=7';
 // (the structures of the real city: ordinary scripts that put TWStruct and its readers on globalThis)
-import './structdata.js?v=5';
-import './structlevels.js?v=5';
-import './structshapes.js?v=5';
-import './walldata.js?v=5';
-import './stationdata.js?v=5';
+import './structdata.js?v=7';
+import './structlevels.js?v=7';
+import './structshapes.js?v=7';
+import './walldata.js?v=7';
+import './stationdata.js?v=7';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;      // their files
 
@@ -125,7 +125,7 @@ export class CellBuilder {
     this._areaKey = '';                // what the terrain was last asked for
     this._baseSerial = 0;              // counts the arrivals of coarse stand-in data (see _startRebuild)
     // what is known about the structures of a map tile that has come in: this.struct.tile(tx, ty), near(x, z, r), deckAt(x, z, y) (js/structdata.js)
-    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=5', marks: 12 }) : null;
+    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=7', marks: 12 }) : null;
     // water and decks
     this.hydro = new Hydro(this);
     this.tracks = new Tracks(this);
@@ -1322,8 +1322,8 @@ export class CellBuilder {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=5', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=5'), import('./waysplit.js?v=5').catch(() => null),
+      fetch(new URL('./tileworker.js?v=7', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=7'), import('./waysplit.js?v=7').catch(() => null),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT; fake.TWStruct = globalThis.TWStruct; fake.TWWays = globalThis.TWWays;
       new Function('self', src)(fake);

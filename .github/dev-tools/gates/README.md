@@ -12,4 +12,6 @@ of the build machine can be lost. Nothing in this folder is deployed or used by 
 - `fg_tools` streets and banks, `fxt_tools` tracks, fences, clearances, piers, `fm_tools` opened models, camera, `fl_tools` + `fl_prof` loading, start cost, longest steps
 - `rf_tools`, `rw_tools` the reviewers' own measurements (fidelity, walking)
 
+- `air-sweep` part of every release gate from 2026-12-25 on: does anything hang in the air? See its README (usage and baseline numbers)
+
 Run with `NODE_USE_ENV_PROXY=1 NODE_PATH=$(npm root -g)`.

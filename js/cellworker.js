@@ -2,27 +2,27 @@
 // connects it with the two workers its data comes from (js/tileworker.js, js/terrainworker.js).
 // In:  { type: 'init', tiles, dem } (the lines to those two, or null), 'ping', and what CellBuilder.hear() takes.
 // Out: 'hello' (it runs), 'pong', 'broken' (it cannot go on), and what the builder says (a cell packed by js/cellpack.js).
-import { startBuilder } from './cellbuilder.js?v=5';
-import { packCell } from './cellpack.js?v=5';
+import { startBuilder } from './cellbuilder.js?v=7';
+import { packCell } from './cellpack.js?v=7';
 // (what those two import, and what that imports: named here, too, it is all asked for at once and not one layer after the other)
-import './cellmesh.js?v=5';
-import './water.js?v=5';
-import './tracks.js?v=5';
-import './beds.js?v=5';
-import './streets.js?v=5';
-import './terrain.js?v=5';
-import './drape.js?v=5';
-import './opening.js?v=5';
-import './meshwriter.js?v=5';
-import './surfaces.js?v=5';
-import './levels.js?v=5';
-import './lattice.js?v=5';
-import './grid.js?v=5';
-import './structdata.js?v=5';
-import './structlevels.js?v=5';
-import './structshapes.js?v=5';
-import './walldata.js?v=5';
-import './stationdata.js?v=5';
+import './cellmesh.js?v=7';
+import './water.js?v=7';
+import './tracks.js?v=7';
+import './beds.js?v=7';
+import './streets.js?v=7';
+import './terrain.js?v=7';
+import './drape.js?v=7';
+import './opening.js?v=7';
+import './meshwriter.js?v=7';
+import './surfaces.js?v=7';
+import './levels.js?v=7';
+import './lattice.js?v=7';
+import './grid.js?v=7';
+import './structdata.js?v=7';
+import './structlevels.js?v=7';
+import './structshapes.js?v=7';
+import './walldata.js?v=7';
+import './stationdata.js?v=7';
 
 const SLICE = 12;        // ms of work between two looks at the messages
 const LATER = 100;       // ms until it looks again whether something is due while something is on its way

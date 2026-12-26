@@ -5,7 +5,7 @@
 //   fillPoly     an outline (with holes) as a level surface; triangulate: the same as indices only
 //   hash2        a number that belongs to a place (for whatever is to look different from place to place, but always the same)
 // Colours come from js/surfaces.js (C, col): a colour there carries the code of its surface texture along, GB.use(c) switches to it.
-import { TEXTURED } from './surfaces.js?v=5';
+import { TEXTURED } from './surfaces.js?v=7';
 
 // ---------------------------------------------------------------------------------------------
 // Ear-clipping triangulator with hole bridging (earcut-style, linked list, no spatial index)

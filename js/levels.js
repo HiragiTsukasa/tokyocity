@@ -1,7 +1,7 @@
 // Heights that both sides need: the builders of the map cells (js/cellbuilder.js, in the cell worker) to lay things out, the main
 // thread to walk, drive and place things on what they have built. Free of state; no three.js, no DOM.
-import { CONFIG } from './config.js?v=5';
-import { pointInRing } from './grid.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { pointInRing } from './grid.js?v=7';
 
 // ---- layers of a street above the ground (m)
 export const ROAD_Y = { motorway: 0.05, trunk: 0.05, primary: 0.045, secondary: 0.04, tertiary: 0.035, minor: 0.03, service: 0.025 };

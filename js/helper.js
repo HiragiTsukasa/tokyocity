@@ -1,5 +1,5 @@
 // What is worked out away from the main thread beside the map cells (js/helperworker.js): the generated textures, the sign boards, and
-// what a real model over a street or tracks is. ask(m) gives a slip { done, value }: value is there as soon as done is true, or null
+// what a real model over a street or tracks is and what stands under it. ask(m) gives a slip { done, value }: value is there as soon as done is true, or null
 // if the worker could not do it. ask() gives null when there is no such worker: a browser without module workers (Chrome before 80,
 // Firefox before 114, Safari before 15) or one whose worker has failed or gone silent, and for painting also a browser that has no
 // canvas in workers (Chrome before 69, Firefox before 105, Safari before 16.4). Whoever asked then does it himself, in small steps.
@@ -23,10 +23,10 @@ function wait() { clearTimeout(timer); if (slips.size) { due = Date.now() + SILE
 
 /** m: what js/helperworker.js takes; transfer: buffers in it that are handed over. */
 export function ask(m, transfer) {
-  if (gone || (!CANVAS && !m.survey)) return null;
+  if (gone || (!CANVAS && !m.survey && !m.posts)) return null;
   try {
     if (!w) {
-      w = new Worker(new URL('./helperworker.js?v=5', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./helperworker.js?v=7', import.meta.url), { type: 'module' });
       w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); quit(); };
       w.onmessage = (e) => {
         const s = slips.get(e.data.id);

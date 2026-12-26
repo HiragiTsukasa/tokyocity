@@ -18,7 +18,7 @@
 
 // What is known about the structures of the real city (js/structdata.js): the heights of all ways that are not simply on the ground.
 // Without these scripts, or without the file of a map tile, the tile is made from the map alone.
-try { importScripts('structdata.js?v=5', 'structlevels.js?v=5', 'structshapes.js?v=5', 'walldata.js?v=5', 'stationdata.js?v=5', 'waysplit.js?v=5'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
+try { importScripts('structdata.js?v=7', 'structlevels.js?v=7', 'structshapes.js?v=7', 'walldata.js?v=7', 'stationdata.js?v=7', 'waysplit.js?v=7'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
 var KNOW_WAIT = 2500;             // a map tile waits this long for its structure data (ms)
 var known = null;                 // the loader of the structure data
 
@@ -1277,6 +1277,55 @@ function processTile(buf, tx, ty, known) {
         });
       }
     }
+  })();
+
+  // ---- shelters. A footprint without a mapped height, no wider than a platform, whose centre lies on one, or whose outline
+  //      runs for the most part (60 %) right beside surface tracks (3.4 m from their centre: nothing but a platform is that
+  //      near), is the roof of a platform (a tram stop, a station the real models do not have), not a house: a thin roof on
+  //      posts, 2.9 to 3.2 m over the ground, or 4.7 to 5.1 m where it reaches over the cars (js/meshers.js draws the
+  //      posts). It is no frontage. So is a narrow one (up to about 3.5 m, longer than twice its width, 8 to 60 m²) with its
+  //      centre or a corner on the pedestrian area of a square: the shelter of a bus stop (赤羽).
+  (function () {
+    var L = roads.filter(function (r) { return r.sub === 'platform' && !r.tunnel; }), a, i, k, any = false;
+    var T = new SegGrid(16), S = T.s, nT = 0, x, z, d;
+    for (i = 0; i < roads.length; i++) if (roads[i].ci >= 8 && !roads[i].tunnel && roads[i].sub !== 'platform' && !(roads[i].layer > 0)) { T.addRoad(roads[i], i); nT++; }
+    var squares = areas.filter(function (q) { return q.kind === 'pedestrian'; });
+    if (!platforms.length && !L.length && !nT && !squares.length) return;
+    function dist(o) { d = Math.min(d, segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3])); }
+    // [share of an outline within 3.4 m of a track, the nearest it comes to one]
+    function beside(r) {
+      var m = r.length >> 1, all = 0, by = 0, mn = 9;
+      for (k = 0; k < m; k++) {
+        var n = (k + 1) % m, dx = r[n * 2] - r[k * 2], dz = r[n * 2 + 1] - r[k * 2 + 1], c = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 3)), w = Math.hypot(dx, dz) / c;
+        for (i = 0; i < c; i++) { x = r[k * 2] + dx * (i + 0.5) / c; z = r[k * 2 + 1] + dz * (i + 0.5) / c; d = 9; T.each(x - 4, z - 4, x + 4, z + 4, dist); all += w; if (d < 3.4 * WS) by += w; if (d < mn) mn = d; }
+      }
+      return [by / (all || 1), mn];
+    }
+    function onPlatform(x, z) {
+      for (i = 0; i < platforms.length; i++) if (pointInRing(platforms[i], platforms[i].length >> 1, x, z)) return true;
+      for (i = 0; i < L.length; i++) for (k = 0; k + 1 < L[i].n; k++) if (segDist(x, z, L[i].pts[k * 2], L[i].pts[k * 2 + 1], L[i].pts[k * 2 + 2], L[i].pts[k * 2 + 3]) < Math.max(1.5, L[i].hw) * WS) return true;
+      return false;
+    }
+    function busStop(B) {
+      var w = meanWidth(B.src) / WS, m2 = B.src.a / WS / WS, r = B.src.o;
+      if (w > 2.6 || m2 < 8 || m2 > 60 || m2 < 4.65 * w * w) return false;
+      for (i = 0; i < squares.length; i++) for (k = -2; k < r.length; k += 2) if (pointInRing(squares[i].ring, squares[i].ring.length >> 1, k < 0 ? B.cx : r[k], k < 0 ? B.cz : r[k + 1])) return true;
+      return false;
+    }
+    for (a = 0; a < blds.length; a++) {
+      var B = blds[a];
+      if (B.est !== 1 || B.minH > 0 || meanWidth(B.src) > 12 * WS) continue;
+      var near = nT ? beside(B.src.o) : [0, 9];
+      if (near[0] < 0.6 && !onPlatform(B.cx, B.cz) && !busStop(B)) continue;
+      if (near[1] < 1.9 * WS) { B.minH = 4.7; B.h = 5.1; } else { B.minH = 2.9; B.h = 3.2; }
+      B.guess = false;
+      if (B.src.f >= 0 && fronts[B.src.f]) { fronts[B.src.f] = null; any = true; }
+    }
+    if (!any) return;
+    var nf = [], na = [], to = [];
+    for (a = 0; a < fronts.length; a++) if (fronts[a]) { to[a] = nf.length; nf.push(fronts[a]); na.push(frontArea[a]); }
+    for (a = strips.length - 1; a >= 0; a--) if (to[strips[a].f] === undefined) strips.splice(a, 1); else strips[a].f = to[strips[a].f];
+    fronts = nf; frontArea = na;
   })();
 
   // ---- structures over a street. A footprint no wider than a wall (a strip of 1.5 m at most) that lies right across
@@ -2712,7 +2761,7 @@ self.onmessage = function (e) {
   if (m.type === 'init') {
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
-    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=5' });
+    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=7' });
     return;
   }
   if (m.type === 'cancel') { if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); } return; }

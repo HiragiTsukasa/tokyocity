@@ -66,7 +66,7 @@ export class CellLink {
     this._data();
     if (this.restarts > 1) { this.mode = 'here'; this._here(again); return; }
     try {
-      const w = this.worker = new Worker(new URL('./cellworker.js?v=5', import.meta.url), { type: 'module' });
+      const w = this.worker = new Worker(new URL('./cellworker.js?v=7', import.meta.url), { type: 'module' });
       w.onmessage = (e) => { if (this.worker === w) this._hear(e.data); };
       w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this.worker === w && !this._up) this._gone(String((e && e.message) || 'not loaded')); };
       const a = this._line(this.tiles), b = this._line(this.dem);
@@ -79,7 +79,7 @@ export class CellLink {
   _data() {
     const make = (name) => {
       try {
-        const w = new Worker(new URL(name === 'dem' ? './terrainworker.js?v=5' : './tileworker.js?v=5', import.meta.url));
+        const w = new Worker(new URL(name === 'dem' ? './terrainworker.js?v=7' : './tileworker.js?v=7', import.meta.url));
         // (it could not be loaded, or something went wrong in it. The builder then decodes map tiles itself; the elevation it can only do
         // without, so that worker is left alone: if it runs at all, it goes on after an error, see Terrain.lost)
         w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this[name] !== w) return; if (name === 'tiles') { this.tiles = null; w.terminate(); } this.post({ type: 'lost', what: name }); };
@@ -127,7 +127,7 @@ export class CellLink {
   _here(again) {
     this.builder = null; this._queue.length = 0;
     if (again) this._adopt();
-    import('./cellbuilder.js?v=5').then((M) => {
+    import('./cellbuilder.js?v=7').then((M) => {
       if (this.mode !== 'here' || this.builder) return;
       const send = (m) => { if (m.type !== 'cell') { this.say(m); return; } const C = this.codec, p = C.packCell(m.cell); this.say({ type: 'cell', cell: C.unpack(p), step: m.step }); };
       const B = this.builder = M.startBuilder({ send, wake: null, tiles: this._line(this.tiles), dem: this._line(this.dem) });

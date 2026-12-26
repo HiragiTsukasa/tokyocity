@@ -17,16 +17,16 @@
 // a mask of them (groundCut), and the ground and all flat layers on it are drawn with a material that leaves out what lies
 // inside (js/meshers.js: patchCut). Bank walls, track beds and their slopes go into the 'elevated' mesh, in absolute heights. Any other
 // opening of the ground (stairs, an underpass) works the same way: outlines into the mask, walls and floor into that mesh.
-import { CONFIG } from './config.js?v=5';
-import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=5';
-import { maskSteps, openBlocks } from './opening.js?v=5';
-import { due } from './step.js?v=5';
-import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=5';
-import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=5';
-import { SLAB } from './tracks.js?v=5';
-import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=5';
-import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=5';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=7';
+import { maskSteps, openBlocks } from './opening.js?v=7';
+import { due } from './step.js?v=7';
+import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
+import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=7';
+import { SLAB } from './tracks.js?v=7';
+import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=7';
+import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=7';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=7';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
 // below, which reason about real buildings and real lane widths, stay right if the layout is ever compressed.
@@ -387,8 +387,53 @@ function pickStyle(b, hv, urban, lu) {
   _ps.style = style; _ps.tint = tint;
   return _ps;
 }
+// The roof of a platform that the map has as a footprint only (js/tileworker.js, "shelters"): a thin plate on steel posts, one row
+// down the middle, two on a wide one, about 5 m apart, none on a track (the posts are an estimate: the map has only the outline).
+function buildShelter(g, b, ox, oz, tb, cell) {
+  const ring = b.ring, n = ring.length >> 1, y0 = b.minH, y1 = b.h, P = PLAIN_PERIOD, c = [214, 216, 214], post = [205, 208, 206];
+  let ux = 1, uz = 0, best = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2], az = ring[j * 2 + 1], dx = ring[i * 2] - ax, dz = ring[i * 2 + 1] - az, l = Math.hypot(dx, dz);
+    if (l < 0.05) continue;
+    if (l > best) { best = l; ux = dx / l; uz = dz / l; }
+    const nx = dz / l, nz = -dx / l, V = (e, y) => g.vf(ax + dx * e - ox, y, az + dz * e - oz, nx, 0, nz, c[0], c[1], c[2], e * l / P, y / P, -1);
+    const b0 = V(0, y0), b1 = V(1, y0), t1 = V(1, y1), t0 = V(0, y1);
+    g.tri(b1, b0, t0); g.tri(b1, t0, t1);
+  }
+  roofPoly(g, ring, b.holes, ox, oz, y1, ROOF_FLAT[0], false, -2);
+  roofPoly(g, ring, b.holes, ox, oz, y0, ROOF_BOTTOM, true, -1);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
+  const toTrack = (x, z) => {   // m to the middle of the nearest track
+    let d = 99;
+    for (const rd of cell.roads) if ((rd.cls === 'rail' || rd.cls === 'transit') && !rd.tunnel) for (let i = 0, p = rd.pts; i + 3 < p.length; i += 2) {
+      const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (dx * dx + dz * dz || 1)));
+      d = Math.min(d, Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t));
+    }
+    return d;
+  };
+  for (let i = 0; i <= k; i++) {
+    const u = u0 + end + (L - 2 * end) * i / k, X = (v) => b.cx + u * ux - v * uz, Z = (v) => b.cz + u * uz + v * ux;
+    let any = false;
+    const put = (v, inside) => {
+      const x = X(v), z = Z(v);
+      if (inside && !pointInRingAbs(ring, x, z)) return;
+      any = true;
+      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
+    };
+    for (const v of row) if (toTrack(X(v), Z(v)) >= 2.2) put(v, true);
+    if (any) continue;
+    // too near to a track: where the roof is farthest from it, or, with tracks under all of it, beside it on both sides
+    let bv = 0, bd = 1.7;
+    for (let v = v0 + 0.15; v <= v1 - 0.1; v += 0.4) { const d = toTrack(X(v), Z(v)); if (d > bd && pointInRingAbs(ring, X(v), Z(v))) { bd = d; bv = v; } }
+    if (bd > 1.7) { put(bv, true); continue; }
+    for (const sg of [-1, 1]) for (let o = 0.1; o < 2.6; o += 0.4) { const v = sg < 0 ? v0 - o : v1 + o; if (toTrack(X(v), Z(v)) > 1.9) { put(v, false); break; } }
+  }
+}
 // sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
 function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
+  if (b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) { buildShelter(g, b, ox, oz, tb, cell); return; }
   const ring = b.ring, n = ring.length >> 1, hv = hash2(b.cx, b.cz);
   const ps = pickStyle(b, hv, urban, cell.landuse.length ? landuseAt(cell, b.cx, b.cz) : 0), style = ps.style, tint = ps.tint;
   const shade = b.colour >= 0 ? 0.95 + ((hv >>> 20) & 255) / 255 * 0.05 : 0.9 + ((hv >>> 20) & 255) / 255 * 0.14;

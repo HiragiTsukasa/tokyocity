@@ -8,10 +8,10 @@
 // The textures of the first four (js/textures.js: ground set) and of the buildings (facade set) are painted while the title is shown
 // (js/helper.js). Until they are there every layer is drawn in its average colour.
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=5';
-import { asked } from './helper.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { asked } from './helper.js?v=7';
 import { GROUND, GROUND_PERIOD, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, GROUND_AVG, BAND_AVG, CUT_SIZE, CUT_RANGE,
-  TEXTURED, ALIGNED, MT_BASE, C, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, STYLE_TINTS, setupSurfaces } from './surfaces.js?v=5';
+  TEXTURED, ALIGNED, MT_BASE, C, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, STYLE_TINTS, setupSurfaces } from './surfaces.js?v=7';
 
 // ---------------------------------------------------------------------------------------------
 // Shared materials
@@ -110,7 +110,7 @@ function patchBuilding(mat, tex) {
     sh.uniforms.twFx = { value: STYLE_FX.map((f) => new THREE.Vector4(f[0], f[1], f[2], f[3])) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 fuv;\nvarying vec3 vFuv;\nvarying float vTwy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = fuv.z > -0.5 ? fuv.y * 3.2 : 0.0;');   // height above the building's own floor (m)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFuv = fuv;\nvTwy = fuv.z > -0.5 ? fuv.y * 3.2 : 0.0;\nif (normal.y < -0.9) vColor *= 2.6;');   // height above the building's own floor (m); undersides get the light that the sunlit ground throws up, or a roof one walks under is a black plate
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform highp sampler2DArray twFacade;
@@ -264,7 +264,7 @@ async function paint(names, on) {
   const there = names.map((name) => asked({ set: name }).then((set) => { if (set) on(name, set); else left.push(name); }));
   await Promise.all(there);
   if (!left.length) return;
-  const T = await import('./textures.js?v=5');
+  const T = await import('./textures.js?v=7');
   for (const name of left) {
     const g = T.SETS[name]();
     let r, t0 = performance.now();

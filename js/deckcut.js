@@ -10,7 +10,7 @@
 //
 // A band: { x, z (its start), ux, uz (direction), l (length), a, b (how far it reaches to the left (−) and to the right), y0, k (height
 // of the underside at the start, its slope), h (height of the opening), box (what it covers: [x0, y0, z0, x1, y1, z1]) }; heights are world heights, places relative to (ox, oz).
-import { clip } from './cutout.js?v=5';
+import { clip } from './cutout.js?v=7';
 
 const UNDER = 0.25;                    // m left free below the underside of a deck
 const ROOM_RAIL = 4.4, ROOM_MOTOR = 4.6, ROOM_ROAD = 4.6, ROOM_PATH = 2.6;   // height of the opening above the way

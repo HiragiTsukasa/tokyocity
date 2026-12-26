@@ -1,7 +1,7 @@
 // Coordinate helpers. World: in-game meters, +x east, -z north, origin at Tokyo Station.
 // One real metre on the map is CONFIG.WORLD_SCALE in-game metres; the shipped scale is 1 (true scale), so world
 // distances are real distances (local equirectangular projection around Tokyo Station).
-import { CONFIG } from './config.js?v=5';
+import { CONFIG } from './config.js?v=7';
 export const WORLD_SCALE = CONFIG.WORLD_SCALE;
 export const LON0 = 139.7671, LAT0 = 35.6812;
 export const TILE_Z = 14;
