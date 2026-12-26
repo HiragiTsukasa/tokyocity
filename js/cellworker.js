@@ -29,6 +29,12 @@ import './structdata.js?v=7';
 import './structlevels.js?v=7';
 import './structshapes.js?v=7';
 import './walldata.js?v=7';
+import './wallground.js?v=7';
+import './wallsquares.js?v=7';
+import './cellwalls.js?v=7';
+import './wallfaces.js?v=7';
+import './greenedge.js?v=7';
+import './fill.js?v=7';
 import './stationdata.js?v=7';
 
 const SLICE = 12;        // ms of work between two looks at the messages

@@ -42,6 +42,8 @@ import './structlevels.js?v=7';
 import './structshapes.js?v=7';
 import './walldata.js?v=7';
 import './stationdata.js?v=7';
+import { CellWalls, hasWalls } from './cellwalls.js?v=7';
+import { softenGreen, roughGreen } from './greenedge.js?v=7';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;      // their files
 
@@ -58,6 +60,7 @@ const REDO_HOLD = 6000;     // ms a cell with elevation tiles still failing wait
 const REDO_SETTLE = 1500;   // ms without further news before any rebuild starts (tiles arrive in bursts: one rebuild, not one per tile)
 const Q_FULL = 3;          // terrain QUALITY.FULL
 const HEAD = 1.9;           // room somebody needs below a deck (m)
+const WALLS_FAR = 280;      // retaining walls count this far around a cell (m), what its streets need
 const CM = 4;               // js/water.js works a cell's pixels out this many beyond its border
 const PIER_H = 1.2;         // a pier that does not touch the land stands this far above the water (m)
 const lineLen = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l; };
@@ -343,7 +346,7 @@ export class CellBuilder {
       if (!cell.lat) cell.lat = flatLattice(this._cellRect(cell.gx, cell.gy));
       try { this._collision(cell); } catch (e) { console.error('[world] cell collision failed', e); cell._col = null; }
     }
-    cell.demY = cell.beyond = cell.waysBy = cell.tw = cell.shapes = null;      // (they answer from the scratch window of this build)
+    cell.demY = cell.beyond = cell.waysBy = cell.tw = cell.wallsNear = cell.walls = cell.shapes = null;      // (they answer from the scratch window of this build)
     const old = this.cells.get(key), s = this._stand(cell);
     this._redo.delete(key); this._unsettled.delete(key);
     if (old) this.terrainStats.rebuilds++;
@@ -578,8 +581,8 @@ export class CellBuilder {
         if (rd.x1 + m > cell.x0 && rd.x0 - m < cell.x1 && rd.z1 + m > cell.z0 && rd.z0 - m < cell.z1) ways.push(rd);
       }
     }
-    const rails = this._railsBy(cell, TRACK_FLAT + TRACK_BLEND);
-    if (!ways.length && !rails.length) return null;
+    const rails = this._railsBy(cell, TRACK_FLAT + TRACK_BLEND), walls = cell.wallsNear;
+    if (!ways.length && !rails.length && !walls) return null;
     // before a bridge a street stays on the line on which it comes (js/water.js: abut)
     const rise = !ends.length ? null : (x, z, y) => {
       for (const q of ends) {
@@ -593,11 +596,13 @@ export class CellBuilder {
       }
       return y;
     };
-    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY, rise, ways, around, mouths, over }) : null;
+    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY, rise, ways, around, mouths, over, walls }) : null;
     return {
-      divide: S ? (maps) => S.divide(maps) : null,
+      street: S && walls ? (x, z, y) => { const v = S.levelAt(x, z); return v === v ? v : y; } : null,
+      divide: S ? (maps) => S.divide(maps, walls ? walls.marks : null) : null,
       adjust: function* (lat) {
         if (S) yield* S.adjust(lat);
+        else if (walls) for (let j = 0, N1 = lat.n + 1; j < N1; j++) { if ((j & 7) === 0 && due()) yield; for (let i = 0; i < N1; i++) { const k = j * N1 + i; if (lat.free[k]) lat.h[k] = walls.node(lat.nodeX(i), lat.nodeZ(j), lat.h[k]); } }
         if (rails.length) yield* W._trackBeds(lat, rails, cell, S);
       },
     };
@@ -680,14 +685,18 @@ export class CellBuilder {
   }
   // block division of a cell (js/lattice.js: quadtree): from its own elevation pixels where water has touched them,
   // else from the elevation window of the cell being built
-  _mapOf(win, gx, gy, P, ck, keep) {
+  _mapOf(win, gx, gy, P, ck, keep, walls) {
     const key = gx * KEYM + gy;
     let m = this._nCache.get(key);
     if (m !== undefined) return m;
     const n = P + 2 * CM, NB = P >> 1, fine = new Uint8Array(NB * NB);
     // (along tracks the smallest blocks, so that every node beside them can take their level)
     if (!this.tracks.corridor(gx, gy, this._cellRect(gx, gy), NB, RAIL_HW + TRACK_FLAT, fine)) keep = false;
-    m = quadtree(ck ? { i0: gx * P - CM, j0: gy * P - CM, w: n, h: n, data: ck.d, voids: ck.v } : win, gx * P, gy * P, P, this.tracks.hit ? fine : null);
+    let hit = this.tracks.hit;
+    // (and where a retaining wall passes: those get a step, js/cellwalls.js)
+    if (walls && walls.squares(this._cellRect(gx, gy), fine)) hit = true;
+    if (keep && this.struct) for (let q = 0; q < 9 && keep; q++) { const t = this._tiles.get(Math.floor((gx + q % 3 - 1) / K) * KEYM + Math.floor((gy + Math.floor(q / 3) - 1) / K)); if (!t || t.state !== 'ready') keep = false; }
+    m = quadtree(ck ? { i0: gx * P - CM, j0: gy * P - CM, w: n, h: n, data: ck.d, voids: ck.v } : win, gx * P, gy * P, P, hit ? fine : null);
     if (keep) {                        // (all of it final data: nothing in it will change any more)
       if (this._nCache.size > 1500) this._nCache.clear();
       this._nCache.set(key, m);
@@ -747,12 +756,24 @@ export class CellBuilder {
         ts.latticeMs += now() - t0; yield; t0 = now();
       }
       cell.cooked = cooks.get(gx * KEYM + gy).ck;
+      if (cell.green.length) softenGreen(cell.green, cell.tileRect, (x, z) => {
+        const g = cellCoord(x, z, { gx: 0, gy: 0 }), a = this._tiles.get(Math.floor(g.gx / K) * KEYM + Math.floor(g.gy / K));
+        return a && a.state === 'ready' ? this._records(a, g.gx, g.gy).green : null;
+      });
+      roughGreen(cell.green, cell);
+      // the retaining walls around it
+      const near = [];
+      for (let q = 0; q < 9; q++) { const a = this._tiles.get(Math.floor((gx + (q % 3 - 1) * 2) / K) * KEYM + Math.floor((gy + (Math.floor(q / 3) - 1) * 2) / K)); if (a && a.state === 'ready' && a.walls && near.indexOf(a.walls) < 0) near.push(a.walls); }
+      let walls = near.length ? new CellWalls(near, win, rect, WALLS_FAR) : null;
+      if (walls && !walls.any) walls = null;
+      cell.wallsNear = walls; cell.walls = walls && own ? own.walls : null;
+      ts.latticeMs += now() - t0; yield; t0 = now();
       // the block divisions of the cell and of its four neighbours (most of them known from earlier cells)
       const final = win.quality >= Q_FULL, maps = new Map();
       const at = (ax, ay) => {
         const k = ax * KEYM + ay;
         let m = maps.get(k);
-        if (!m) { const c = cooks.get(k); m = this._mapOf(win, ax, ay, P, c.ck, final && c.known && (!c.ck || c.ck.full)); maps.set(k, m); }
+        if (!m) { const c = cooks.get(k); m = this._mapOf(win, ax, ay, P, c.ck, final && c.known && (!c.ck || c.ck.full), walls); maps.set(k, m); }
         return m;
       };
       at(gx, gy); at(gx, gy - 1);
@@ -765,9 +786,12 @@ export class CellBuilder {
       const u0 = (gx - 1) * P, u1 = (gx + 2) * P - 1, v0 = (gy - 1) * P, v1 = (gy + 2) * P - 1;
       cell.demY = (x, z) => { const u = t._u(x, z), v = t._v(x, z); return u >= u0 && u <= u1 && v >= v0 && v <= v1 ? windowHeight(win, u, v) : h.groundAt(x, z); };
       ts.latticeMs += now() - t0; yield; t0 = now();
+      if (walls) walls.marks = [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0]].map((q) => walls.squares(this._cellRect(gx + q[0], gy + q[1]), null));
+      if (walls) { const plain = cell.demY; cell.demY = (x, z) => walls.at(x, z, plain(x, z)); }      // (that has a wall as a slope)
       const bed = this._bedOf(cell, cell.demY, win);
       if (due()) { ts.latticeMs += now() - t0; yield; t0 = now(); }
       cell.lat = yield* latticeSteps(win, gx, gy, P, at, rect, bed && bed.adjust, bed && bed.divide);
+      if (walls) yield* walls.steps(cell.lat, bed && bed.street);
       cell.terrainQuality = cell.lat.quality = win.quality;
     } else {
       const lat = cell.lat = flatLattice(rect);
@@ -1328,9 +1352,9 @@ export class CellBuilder {
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
       fetch(new URL('./tileworker.js?v=7', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=7'), import('./waysplit.js?v=7').catch(() => null),
+      import('./mvt.js?v=7'), import('./waysplit.js?v=7').catch(() => null), import('./wallfit.js?v=7').catch(() => null),
     ]).then(([src, mvt]) => {
-      fake.decodeMVT = mvt.decodeMVT; fake.TWStruct = globalThis.TWStruct; fake.TWWays = globalThis.TWWays;
+      fake.decodeMVT = mvt.decodeMVT; fake.TWStruct = globalThis.TWStruct; fake.TWWays = globalThis.TWWays; fake.TWWallFit = globalThis.TWWallFit;
       new Function('self', src)(fake);
       fake.onmessage({ data: init });
       this._worker = { postMessage: (m) => fake.onmessage({ data: m }) };
@@ -1355,7 +1379,7 @@ export class CellBuilder {
     if (!tile || tile.state !== 'loading' || m.id !== tile.req) return; // answer to a request that was made again (main-thread fallback, retry)
     this._inflight = Math.max(0, this._inflight - 1);
     if (m.ok) {
-      tile.state = 'ready'; tile.data = m.data; tile.error = null; if (m.struct && this.struct) this.struct.take(m.struct); this.hydro.serial++;
+      tile.state = 'ready'; tile.data = m.data; tile.error = null; if (m.struct && this.struct) { const s = this.struct.take(m.struct); tile.walls = s && hasWalls() ? s.walls : null; } this.hydro.serial++;
       this.o.send({ type: 'places', key, list: m.data.places });
       // cells that were built without this tile's share of their ground layers get it now
       for (const c of this.cells.values()) if (c.overMissing && c.overMissing.indexOf(key) >= 0) { c.overRedo = true; this._redo.set(c.key, now()); }
@@ -1464,7 +1488,8 @@ export class CellBuilder {
         const p = fs[i].pts;
         let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
         for (let k = 0; k < p.length; k += 2) { if (p[k] < ax) ax = p[k]; if (p[k] > bx) bx = p[k]; if (p[k + 1] < az) az = p[k + 1]; if (p[k + 1] > bz) bz = p[k + 1]; }
-        fb[i * 4] = ax; fb[i * 4 + 1] = az; fb[i * 4 + 2] = bx; fb[i * 4 + 3] = bz;
+        const e = fs[i].run || 0;        // (a retaining wall is as thick as it leans)
+        fb[i * 4] = ax - e; fb[i * 4 + 1] = az - e; fb[i * 4 + 2] = bx + e; fb[i * 4 + 3] = bz + e;
       }
     }
     cell._cbb = null;

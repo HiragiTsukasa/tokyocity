@@ -2,9 +2,9 @@
 // materials (js/meshers.js, on the main thread), and the layers of the generated textures (painted in js/textures.js). No
 // three.js, no DOM.
 
-export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, REVET: 9, MASONRY: 10, BRICK: 11, STEEL: 12, FORM: 13, COUNT: 14 };
+export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, REVET: 9, MASONRY: 10, BRICK: 11, STEEL: 12, FORM: 13, KENCHI: 14, OYA: 15, RUBBLE: 16, BLOCK: 17, FRAME: 18, COUNT: 19 };
 // metres covered by one repeat (world-anchored layers must divide 64 m; TRACK and STRIP are laid along the way)
-export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4, 6, 6, 3.2, 4, 4];
+export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4, 6, 6, 3.2, 4, 4, 2.75, 2.4, 3, 1.6, 4];
 export const TRACK_ACROSS = 3.2;                       // metres covered across the track by the TRACK layer
 export const BAND = { KERB: 0, STEPS: 1, TACTILE: 2, PLANKS: 3 }; // quarter-height bands of the STRIP layer
 export const TACTILE_PERIOD = 1.2;                     // metres per repeat of the tactile band (4 blocks of 30 cm)
@@ -19,7 +19,8 @@ export const PLAIN_PERIOD = 4, ROOF_FLAT_PERIOD = 8, ROOF_TILE_PERIOD = 2;
 // average colour (linear) of the ground layers and of the four bands of the STRIP layer. Written down here, because the cells are
 // coloured while the textures are still being painted; js/meshers.js compares them with the painted ones and says so if they differ.
 export const GROUND_AVG = [[0.139729, 0.145539, 0.154376], [0.46693, 0.444351, 0.39591], [0.504001, 0.475605, 0.422922], [0.540141, 0.511676, 0.459851], [0.569905, 0.466715, 0.317537], [0.288574, 0.51187, 0.145348], [0.234277, 0.202074, 0.168571], [0.492488, 0.397816, 0.245797], [0.875861, 0.875861, 0.835145], [0.398444, 0.383169, 0.34014], [0.301491, 0.2784, 0.232238],
-  [0.244265, 0.101124, 0.071495], [0.697039, 0.709838, 0.688823], [0.547063, 0.534135, 0.491603]];      // (BRICK, STEEL, FORM: js/spans.js)
+  [0.244265, 0.101124, 0.071495], [0.697039, 0.709838, 0.688823], [0.547063, 0.534135, 0.491603],      // (BRICK, STEEL, FORM: js/spans.js; walls: js/walltextures.js)
+  [0.443033, 0.432152, 0.405332], [0.476964, 0.466498, 0.352187], [0.360152, 0.342138, 0.315412], [0.471098, 0.460296, 0.43608], [0.312888, 0.349426, 0.199956]];
 export const BAND_AVG = [[0.525584, 0.514837, 0.480553], [0.407407, 0.3825, 0.33571], [0.738579, 0.480275, 0.039826], [0.298383, 0.213654, 0.1271]];
 // the mask of what is open in the ground of a cell (js/opening.js): points along its side, and how far distances are kept (m)
 export const CUT_SIZE = 513, CUT_RANGE = 1;
@@ -67,6 +68,8 @@ export function setupSurfaces(textured) {
     deck: W(G.CONCRETE, 0x9a9c9e), deckSide: W(G.CONCRETE, 0x8a8c8f), deckUnder: W(G.CONCRETE, 0x6f7174), pillar: W(G.CONCRETE, 0x9d9e9f), deckRoad: W(G.ASPHALT, 0x4c4e52),
     park: W(G.GRASS, 0x86b765), wood: W(G.GRASS, 0x4b603a), grass: W(G.GRASS, 0x97c070), farm: W(G.SOIL, 0xa9a56f), sand: W(G.SOIL, 0xd8cb9f),
     revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
+    kenchi: A(G.KENCHI, 0xa3a097), kenchiStone: A(G.KENCHI, 0x958d7f), oya: A(G.OYA, 0xaba88f), rubble: A(G.RUBBLE, 0x8e897d), hollow: A(G.BLOCK, 0xaaa79f), pattern: A(G.BLOCK, 0xb3aa98), frame: A(G.FRAME, 0x96997a),
+    sprayed: W(G.CONCRETE, 0x8f8d86), rock: W(G.SOIL, 0x84765c), ivy: W(G.GRASS, 0x5a6b42), hedge: W(G.GRASS, 0x527238), railing: W(G.PAINT, 0xc9ccca), railingDark: W(G.PAINT, 0x5b5148), mesh: W(G.PAINT, 0x7f9a86),
     bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
     // bodies of viaducts and bridges (js/spans.js): cast concrete, soffits, brick of the old viaducts, stone, the plain top of a slab

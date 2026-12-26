@@ -7,6 +7,7 @@
 // Facade alpha:  0 = wall that takes the building's colour,  0.5 = fixed-colour detail (frames, doors, railings),  1 = glass.
 
 import { GROUND, TRACK_ACROSS, STYLE, FACADE } from './surfaces.js?v=7';
+import { wallLayers } from './walltextures.js?v=7';
 
 const GN = 512, FN = 256;
 
@@ -367,6 +368,7 @@ export function* groundSteps() {
     for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => crack(x, y, 50 + R() * 70, 'rgba(40,40,36,0.22)', 1)); }
     yield* commit(GROUND.FORM, 0.07, 0.10, 0.09, 760);
   }
+  yield* wallLayers({ ctx, N, R, wrap9, blob, commit });
 
   cv.width = cv.height = 1;
   return { size: N, layers: L, data, avg, bandAvg };

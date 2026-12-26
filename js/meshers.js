@@ -79,7 +79,7 @@ function patchGround(mat, tex) {
           float tlim = abs(tl - ${GROUND.STRIP}.0) < 0.5 ? 0.012 : 1000.0;
           vec4 tx = textureGrad(twGround, vec3(vTuv, tl), clamp(tdx, -tlim, tlim), clamp(tdy, -tlim, tlim));
           if (tb) {                                 // (21° … 27°)
-            float ts = 1.0 - smoothstep(0.891, 0.934, vNy);
+            float ts = (1.0 - smoothstep(0.891, 0.934, vNy)) * smoothstep(0.42, 0.55, vNy);      // (steeper than 60° nothing grows: the short pieces between the ends of walls)
             if (ts > 0.0) tx.rgb = mix(tx.rgb, textureGrad(twGround, vec3(vTuv, ${GROUND.GRASS}.0), tdx, tdy).rgb * twSteep, ts);
           }
           if (tm > 39.5 && tm < 40.5) {
