@@ -6,6 +6,7 @@
 // js/streets.js and js/cellbuilder.js what the ground is there.
 //
 // Everything is a pure function of the place, of the wall files and of the elevation data: two cells agree on their common border.
+import './structdata.js?v=7';         // (first: the others hang themselves up in it)
 import './walldata.js?v=7';
 import './wallground.js?v=7';
 import { attach } from './wallsquares.js?v=7';
@@ -13,13 +14,15 @@ import { attach } from './wallsquares.js?v=7';
 const HOT = 8, NEAR = 9;       // m: side of the squares in which it is noted whether a wall is near; nearer than this to a wall the ground is worked out with it
 const SIDE = 32;               // squares with triangles of their own along a cell (7.75 m)
 
+/** Is the part p of a tile's walls one of ours? Those of rivers and of tracks (marks 1, 2) are made with their beds. (Expressways in a cut, mark 3, have no bed of their own.) */
+export const stands = (T, p) => T.mark[p] !== 1 && T.mark[p] !== 2;
 export const hasWalls = () => !!(globalThis.TWWalls && globalThis.TWWallGround);
 
 export class CellWalls {
   /** tiles: the wall files that are here around the cell; win: its elevation window; rect: of the cell; R: how far around it questions are asked (m) */
   constructor(tiles, win, rect, R) {
     this.tiles = tiles; this.rect = rect; this.win = win;
-    this.F = globalThis.TWWalls.field(tiles, { i0: win.i0, j0: win.j0, w: win.w, h: win.h, data: win.data });
+    this.F = globalThis.TWWalls.field(tiles, { i0: win.i0, j0: win.j0, w: win.w, h: win.h, data: win.data }, stands);
     this.street = this.F.tiles.map((t, q) => this.F._notHouse(q));
     this.x0 = rect.x0 - R; this.z0 = rect.z0 - R; this.w = Math.ceil((rect.x1 - rect.x0 + 2 * R) / HOT); this.h = Math.ceil((rect.z1 - rect.z0 + 2 * R) / HOT);
     this.near = new Uint8Array(this.w * this.h);

@@ -20,7 +20,7 @@
 import { CONFIG } from './config.js?v=7';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=7';
 import { maskSteps, openBlocks } from './opening.js?v=7';
-import { buildWalls } from './wallfaces.js?v=7';
+import { buildWalls, append } from './wallfaces.js?v=7';
 import { fillArea, takenSquares } from './fill.js?v=7';
 import { due } from './step.js?v=7';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
@@ -1787,20 +1787,31 @@ export function* buildCellMeshes(cell) {
   }
   yield;
   // … and laid on the surface
+  let wallFine = null;
   {
     const gf = new GB(false, 8192);
+    let roadsNear = 0;
     yield* drape(sf, gf, lat, ox, oz, { skip });
     // tracks and their fences have heights of their own: with the roads, or outside of the mask where the ground is open for them
     const g = beds ? ge : gf;
     if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' || L.kind === 'flat' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
     // retaining walls: with the rigid things where the cell has some, else no mesh of their own for them
-    if (cell.walls) cell.wallTris = yield* buildWalls(ge.ni ? ge : gf, cell, cell.walls);
+    // (what is seen of them from near by only comes last in the mesh: js/structures.js draws it near by only)
+    if (cell.walls) {
+      const w = ge.ni ? ge : gf, fine = new GB(false, 1024);
+      cell.wallTris = yield* buildWalls(w, fine, cell, cell.walls); cell.wallFine = fine.ni / 3;
+      if (fine.ni && w === ge) wallFine = fine; else if (fine.ni) { roadsNear = gf.ni; append(gf, fine); }
+    }
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
+    if (roadsNear) cell.meshes[cell.meshes.length - 1].near = roadsNear;
   }
   if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
+  const wallsNear = wallFine ? ge.ni : 0;
+  if (wallFine) append(ge, wallFine);
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
   nearPart(cell);
+  if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; }
   yield;
 
   // ---- buildings: rigid, each on its own floor level
