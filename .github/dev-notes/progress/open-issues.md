@@ -126,3 +126,11 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 27. (struct-shapes, 2026-12-26, for struct-levels / struct-walls) **新尾張橋 (35.66435, 139.7647)**: the street bot (bot A of `pass_all.sh shimbashi`) stalls at the west end of the bridge over 首都高速都心環状線 since the
    merge of 9724770 (not at 89cf588): heads of walls of the cutting (lines of `cell.barriers` with `run` 2 to 2.75 and tops at 3.9–4.0 m) cross the street there. No line of a room of js/spans.js is near. The same since the merge of 3edd551 at the mouth of 築地虎ノ門トンネル, 環二通り 35.66412, 139.75603 (bot A of `pass_all.sh shimbashi:35.6690:139.7600`): edges of the cutting and heads of
    walls (`bay` 0, with `y` and `top`) cross the dipping carriageway.
+28. (struct-roofs, 2026-12-26, **J15, for roadmap 8**) **Covered shopping streets are open to the sky** (a few dozen: 中野サンモール, ハッピーロード大山, 吉祥寺サンロード, 阿佐ヶ谷パールセンター, 武蔵小山パルム …): their roofs are neither in
+   PLATEAU nor in the map tile. Data: OSM extract `covered=yes`, `arcade=*`, `building=roof` along a street; else a list of names with start and end; width from the frontages (`fronts` in js/tileworker.js); height an
+   assumption of 8 to 10 m. Code: a small file under `data/` and a builder in js/roofs.js beside `alongStreets` (it already places a pair of posts every 6 m along a street and leaves junctions free); new are the surface of the
+   roof (vault or gable, translucent) and the name board. It belongs to the cell (js/cellbuilder.js / js/cellmesh.js), and gives way to a real model where there is one (大森, 蒲田, 佐竹). Check: share of the street under a roof at the
+   five arcades (today 0 m of 1,790 to 2,810 m).
+29. (struct-roofs, 2026-12-26, **J31, for roadmap 6**) **Buildings that have been pulled down** (東村山, the old station building 13213:28#1469; more after every rebuilt station): PLATEAU is a survey of one year. No automatic
+   source. Data: a list of model ids checked by eye against the newest air photo of 国土地理院 (seamlessphoto, with its date), e.g. `data/gone.json` { "13213:28": [1469] }. Code: js/plateau.js where a tile gets its
+   list of buildings (the worker returns `bld`): a listed one is taken out there (triangles, wall lines, height map), so that nothing later has to know it. Until then 13213:28#1469 stands as a roof on posts.

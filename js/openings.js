@@ -25,6 +25,7 @@ const BST = 12;                         // numbers per building in a tile's list
 export const CANOPY_SHED_H = 11.6 * HS, CANOPY_SLAB = 0.45, CANOPY_CLEAR = 4.6, CANOPY_LEAST = 2.4;
 export const CANOPY_THIN = 0.15;       // m: a roof stays at least this thick, and no post reaches higher, also where the ground beside it is so high that CANOPY_LEAST would ask for more: stations in a cutting
 const STATION_M2 = 400;                // m²: a model over this much track bed is a station: all of its railway zone is opened, platforms too
+const PIER_UNDER = 12;                // m: the head of a pier that carries a station is no more than this below its roof
 const UNDER_DECK = 4;                  // m: a model whose roof is no more than this above the rails of a viaduct stands under it, not over it
 const CANOPY_ROAD_H = 8.4 * HS, CANOPY_MAX_H = 32 * HS, CANOPY_PART_M2 = 60;
 const CANOPY_LONG = 6, CANOPY_LONG_W = 2.2;   // m: a street of at least twice this width that runs this far lengthwise under a model
@@ -52,12 +53,12 @@ function pack(t, ways) {
   for (const p of P) { pts.set(p, np); np += p.length; }
   for (const c of ways.cells) cells.push(c.x0, c.z0, c.x1, c.z1);
   return { ox: t.ox, oz: t.oz, hm: { x0: h.x0, z0: h.z0, res: h.res, nx: h.nx, nz: h.nz, data: h.data.slice() }, bld: t.bld.slice(), dip: t.dip ? t.dip.slice() : null, seat: t.seat ? t.seat.slice() : null, segs: t.segs.slice(),
-    ways: new Float64Array(ways), up: ways.up, pts, lines, houses: new Float64Array(houses), cells, plats, decks: [...ways.decks] };
+    ways: new Float64Array(ways), up: ways.up, pts, lines, houses: new Float64Array(houses), cells, plats, piers: ways.piers || [], decks: [...ways.decks] };
 }
 function unpackWays(job) {
   const P = job.pts, H = job.houses, Z = job.cells, ways = job.ways;
   ways.lines = job.lines.map(([at, n, tight, hw, street, covered]) => [P.subarray(at, at + n), tight, hw, null, street, covered]);
-  ways.houses = []; ways.cells = []; ways.plats = []; ways.decks = new Set(job.decks); ways.up = job.up;
+  ways.houses = []; ways.cells = []; ways.plats = []; ways.piers = job.piers; ways.decks = new Set(job.decks); ways.up = job.up;
   for (const [at, n, hw] of job.plats) ways.plats.push(P.subarray(at, at + n), hw);
   for (let k = 0; k < H.length;) {
     const b = { cx: H[k], cz: H[k + 1], rad: H[k + 2], ring: null, holes: [] }, n = H[k + 3];
@@ -330,13 +331,15 @@ export function posts(t, i, ways, C, rail) {
   if (mode === 3) {
     // (no bed: the tracks beside it do not count for this model; is one of them so close under its ceiling that a girder would be in the way of a train?)
     const y0 = rail ? Math.min(...C.plan.ways.map((W) => W.y0)) : 0, low = C.bed || !rail ? null : (x, z) => { const g = rail(x, z); return y0 > g && y0 - 0.3 < g + GIRDER_CLEAR; };
-    return roofPlan({ mode, ways, near: around(t, i, ways, PORTAL_REACH), dx, dz, w: C.w, lab: C.plan.lab, block, low });
+    return roofPlan({ mode, ways, near: around(t, i, ways, PORTAL_REACH), dx, dz, w: C.w, lab: C.plan.lab, block, low, piers: piersOf(ways, (t.seat ? t.seat[i] : 0) + B[o + 4]) });
   }
   const slid = C.slid, sx = slid ? slid[0] : 0, sz = slid ? slid[1] : 0;
   const R = roofPlan({ mode, shelter: !!slid, ways, near: around(t, i, ways, FAR_REACH), dx: dx - sx, dz: dz - sz, tris, box: [B[o] + dx, B[o + 1] + dz, B[o + 2] + dx, B[o + 3] + dz], block: (x, z, mine) => block(x + sx, z + sz, mine) });
   if (R && slid) for (const [A, n] of [[R.posts, 2], [R.under, 2], [R.beams, 6], [R.lines, 2]]) for (let j = 0; j + 1 < A.length; j += n) { A[j] += sx; A[j + 1] += sz; if (n === 6) { A[j + 2] += sx; A[j + 3] += sz; } }   // (planned where the model came, with the ways moved the other way)
   return R;
 }
+// the piers of the line that reach up to a model whose roof is at the height top: they carry it (a station over a street is built around them)
+function piersOf(ways, top) { const P = ways.piers, out = []; if (P) for (let k = 0; k < P.length; k += 4) if (P[k + 3] > top - PIER_UNDER) out.push(P[k], P[k + 1], P[k + 2]); return out; }
 /** Takes the plan of posts() over: C.roof, and what of it blocks a walker in C.lines. */
 export function setPosts(C, R) {
   C.late = 0; C.tris = null; C.roof = R;
@@ -519,13 +522,14 @@ function passages(t, i, ways, w, own, G, at) {
       }
       if (a2 < 0) continue;
       // 1: no building on the map and the model is low there, 2: the map draws this public street through a building
-      const kind = new Uint8Array(a2 - a1 + 1);
+      // (a public street on the ground that goes on on both sides of the model runs through it, however high it is there)
+      const kind = new Uint8Array(a2 - a1 + 1), through = street && aLo + a1 > 8 && aLo + a2 < nAll - 9;
       for (const [a, e] of per) {
         const hs = e.map((k) => at(M[k])).sort((x, y) => x - y), nc = e.length;
         let nm = 0;
         for (const k of e) if (G[M[k]] & HOUSE) nm++;
         const lowHere = (hs[hs.length >> 1] - 1) / 10 - dip < CANOPY_CUT_H;
-        kind[a - a1] = street ? (nm >= nc * 0.66 ? 2 : lowHere ? 1 : 0) : nm <= nc * 0.34 && lowModel && lowHere ? 1 : 0;
+        kind[a - a1] = street ? (nm >= nc * 0.66 ? 2 : lowHere || through ? 1 : 0) : nm <= nc * 0.34 && lowModel && lowHere ? 1 : 0;
       }
       // (up to 3 m that are neither, between two stretches that are, do not close the way)
       for (let a = 1, last = kind[0] ? 0 : -1; a < kind.length; a++) {

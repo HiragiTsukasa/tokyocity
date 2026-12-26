@@ -1506,30 +1506,40 @@ export class Plateau {
   // .houses: the buildings of the map there; .cells: the map cells that are there
   _ways(t, reach) {
     const out = [], up = [], h = t.hm, pad = reach || PORTAL_REACH + 4;
-    out.up = up; out.lines = []; out.houses = []; out.cells = []; out.plats = []; out.decks = new Set();   // (.plats: the platforms of the map, see platforms in js/roofs.js; .decks: the tracks that lie on the deck of a bridge or viaduct)
+    out.up = up; out.lines = []; out.houses = []; out.cells = []; out.plats = []; out.piers = []; out.decks = new Set();   // (.piers: the piers of viaducts, [x, z, half their size, height of their head]×n)
+    // (.plats: the platforms of the map, see platforms in js/roofs.js; .decks: the tracks that lie on the deck of a bridge or viaduct)
     for (const c of this.G.world.cells.values()) {
       if (!overlap(h, c, pad)) continue;
       out.cells.push(c);
       const box = roadBoxes(c), roads = c.roads, lines = [];
       if (!reach) for (const b of c.buildings) if (b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
       if (!reach) for (const a of c.areas) if (a.kind === 'platform') out.plats.push(a.ring, 0);
+      if (!reach && c.columns) for (const p of c.columns) if (p.y1 - this.G.world.terrainY(p.x, p.z) > 3.5) out.piers.push(p.x, p.z, Math.max(p.a, p.w), p.y1);
       for (let r = 0; r < roads.length; r++) {
         const rd = roads[r];
         if (box[r * 4] > h.x1 + pad || box[r * 4 + 2] < h.x0 - pad || box[r * 4 + 1] > h.z1 + pad || box[r * 4 + 3] < h.z0 - pad) continue;
-        if (rd.tunnel || rd.cls === 'motorway') continue;
+        if (rd.tunnel || (rd.cls === 'motorway' && (reach || rd.high || rd.bridge))) continue;      // (an expressway on the ground, or in a cut, is a street like the others)
         const path = rd.cls === 'path', rail = rd.cls === 'rail' || rd.cls === 'transit' ? 1 : path ? 2 : 0, p = rd.pts;   // 2 = footway
         if (rd.sub === 'platform' && !reach) out.plats.push(p, Math.max(1.5, rd.width / 2));
         if (rd.sub === 'platform' || rd.sub === 'steps') continue;
         const hw = rd.width / 2 + (rail === 1 ? 1 : (rd.sidewalk || 0) + 0.3), tight = rail ? rd.width / 2 + 1 : Math.max(1.2, rd.width / 2 - 0.3);
-        let used = false;
+        // (a street that is on a structure for a part of its length: how far each piece of it is above, or below, the ground)
+        const off = (k) => { const e = rail === 1 || !rd.on || !rd.on[k >> 1] ? NaN : (rd.ey[k >> 1] + rd.ey[(k >> 1) + 1]) / 2; return e === e ? e - this.G.world.terrainY((p[k] + p[k + 2]) / 2, (p[k + 1] + p[k + 3]) / 2) : 0; };
+        const part = !reach && rail !== 1 && !rd.high && !!rd.on;
+        let used = false, from = -1;
+        const line = (a, b) => { if (rail === 0 && a >= 0 && b > a) lines.push([a === 0 && b === p.length - 2 ? p : p.slice(a, b + 2), tight, hw, null, rd.cls !== 'service', !!rd.covered, rd]); };
         for (let k = 0; k + 3 < p.length; k += 2) {
+          const o = part ? off(k) : 0;
+          if (o < -3) { if (part) { line(from, k); from = -1; } continue; }      // (it runs below the floor)
+          if (part) { if (o > 3) { line(from, k); from = -1; } else if (from < 0) from = k; }
           const ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3];
           if (Math.max(ax, bx) < h.x0 - pad || Math.min(ax, bx) > h.x1 + pad || Math.max(az, bz) < h.z0 - pad || Math.min(az, bz) > h.z1 + pad) continue;
           if (rail === 1 && (rd.di >= 0 || rd.bridge)) out.decks.add(out.length);
           out.push(ax, az, bx, bz, hw, rail, tight); used = true;
-          up.push(rd.high && !reach ? Math.max(0.1, (rd.ey[k >> 1] + rd.ey[(k >> 1) + 1]) / 2 - this.G.world.terrainY((ax + bx) / 2, (az + bz) / 2)) : 0);
+          up.push(o > 3 ? o : rd.high && !reach ? Math.max(0.1, (rd.ey[k >> 1] + rd.ey[(k >> 1) + 1]) / 2 - this.G.world.terrainY((ax + bx) / 2, (az + bz) / 2)) : 0);
         }
-        if (used && rail === 0 && !rd.high) lines.push([p, tight, hw, null, rd.cls !== 'service', !!rd.covered, rd]);
+        if (part) line(from, p.length - 2);
+        else if (used && !rd.high) line(0, p.length - 2);
       }
       for (const L of joined(lines)) out.lines.push(L);
     }

@@ -12,3 +12,8 @@
     gaps up to 4.5 m between them get ONE ceiling (the lower roofs of the model less 0.4 m, 2.9 m over the platform to 5.8 m over the bed). Below the deck the rooms and the walls stay as they are. Posts stand on platforms (`Plateau._platformY`).
   - `Structures.modelRoof(x, z, y)` asks `Plateau.roofOver`: a model roof counts only if it is still there (not taken out with a band) and 2 m above the platform; the map's own thin roof is asked on the main thread, too (`_mapRoof`).
   - **J06/J26**: new js/railhouses.js in the cell builder after clearHouses.  **J30**: `_shift` takes the bed of a cutting for the foot of the foundation walls only; the seat of the building does not change.
+- 18:08 UTC seen in pictures (21 stations): halls right at 葛西, 高島平, 石神井公園, 青砥, 亀有, 自由が丘, 浮間舟渡, 山下; mended after them: double posts (two records of one platform), ceilings in strips, posts that went from a viaduct roof
+  down to the street, doubled linings of two models that overlap, a ground track that passes below a viaduct and through the model under it (`js/openings.js`: `carried`).
+  Built, being measured: **J17** `ways.piers` (cell.columns higher than 3.5 m) count as supports in `roofPlan` mode 3 (`borne`: within 12 m along, head no more than 12 m below the roof). **J24** `_ways`: pieces of a street more than
+  3 m over the ground are raised, more than 3 m below it they do not count, expressways on the ground are streets; a public street that goes on on both sides of a model runs through it whatever its height (`through`).
+  First full sweep of the new tree (snapshot sr/snap/n1, without J17/J24) is running → res/n1.ndjson. J15 and J31 are in open-issues.md (28, 29).

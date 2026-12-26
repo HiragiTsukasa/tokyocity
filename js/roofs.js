@@ -262,6 +262,12 @@ export function roofPlan(o) {
     if (o.low) for (const k of o.near) if (ways[k + 5] === 1) for (let v = v2; v <= v3 + 1; v += 1) if (away(ways, k, gx + v * vx, gz + v * vz) < 2.2 && o.low(gx + v * vx, gz + v * vz)) return true;
     return false;
   };
+  // is a slice of a storey carried by a pier of the line that stands under it (o.piers: [x, z, half its size]×n)?
+  const borne = (u, lo, hi) => {
+    const P = o.piers;
+    if (mode === 3 && P) for (let k = 0; k < P.length; k += 3) { const x = P[k] + dx - w.x0, z = P[k + 1] + dz - w.z0, v = x * vx + z * vz; if (v > lo - P[k + 2] - 1.5 && v < hi + P[k + 2] + 1.5 && Math.abs(x * ux + z * uz - u) < SPAN + P[k + 2]) return true; }
+    return false;
+  };
   for (let b = 0; b <= bays; b++) {
     const u = L > 2.4 ? u0 + end + (L - 2 * end) * b / bays : u0 + L / 2;
     if (b && L <= 2.4) break;
@@ -313,7 +319,7 @@ export function roofPlan(o) {
       }
       // (a storey is carried by the parts of the model that stand beside the way; where none stands within SPAN, columns at its edges)
       const stLo = mode === 3 && j > 0 && (S[j - 1] & 8), stHi = mode === 3 && e < ns - 1 && (S[e + 1] & 8);
-      if (posts.length / 2 === first && (mode !== 3 || !((stLo && stHi) || ((stLo || stHi) && (e - j + 1) * step < SPAN)))) {
+      if (posts.length / 2 === first && !borne(u, at(j), at(e)) && (mode !== 3 || !((stLo && stHi) || ((stLo || stHi) && (e - j + 1) * step < SPAN)))) {
         // nothing stands yet: posts at the edges of the roof, moved outwards off a way where the roof ends over one
         const lo = at(j), hi = at(e), wide = hi - lo + step;
         // a post at an edge of the roof, moved outwards (by `reach` at most) off what `mask` forbids
