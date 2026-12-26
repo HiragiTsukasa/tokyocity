@@ -58,7 +58,7 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at, ground) {
   const out = [];
   for (const c of cells) for (const d of c.decks) {
     if (d.ring || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
-    const p = d.pts, room = d.rail ? ROOM_RAIL : d.motor ? ROOM_MOTOR : d.path ? ROOM_PATH : ROOM_ROAD, w = Math.max(d.l, d.r);
+    const p = d.pts, room = d.rail ? ROOM_RAIL : d.motor ? ROOM_MOTOR : d.path ? ROOM_PATH : ROOM_ROAD, w = Math.max(d.l, d.r), runs = [];
     for (let k = 0, e = 0; k + 3 < p.length; k = e) {
       e = reach(p, d.ey, k);
       const ax = p[k], az = p[k + 1], bx = p[e], bz = p[e + 1], ya = d.ey[k >> 1], yb = d.ey[e >> 1];
@@ -71,7 +71,7 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at, ground) {
       let deep = false, inside = false;
       for (let q = 0, n = Math.ceil(l / 2); q <= n && (d.path || !deep); q++) { const s = l * q / n, v = at(ax + ux * s, az + uz * s) - ya - (yb - ya) * q / n; deep = deep || v > -d.th - UNDER; inside = inside || v > 0.8; }
       const walk = ground && d.path && deep ? walkwayPiece(d, ax, az, ux, uz, l, ya, yb, y0, at) : null;
-      if (walk) { const B = { x: ax + ux * walk.s0 - ox, z: az + uz * walk.s0 - oz, ux, uz, l: walk.s1 - walk.s0, a: -d.r - walk.r, b: d.l + walk.l, y0: y0 - 1, k: 0, h: walk.top - y0 + 1, box: null, ground: true, over: walk.over }; B.box = boxOf(B); out.push(B); continue; }
+      if (walk) { const B = { x: ax + ux * walk.s0 - ox, z: az + uz * walk.s0 - oz, ux, uz, l: walk.s1 - walk.s0, a: -d.r - walk.r, b: d.l + walk.l, y0: y0 - 1, k: 0, h: walk.top - y0 + 1, box: null, ground: true, over: walk.over }; B.box = boxOf(B); out.push(B); runs.push({ B, k, e, s0: walk.s0, s1: walk.s1, l }); continue; }
       if (d.path && (!deep || inside)) continue;      // (only a roof that reaches a little into a footbridge; a corridor or stairs inside a station: the model stays closed)
       let there = deep;      // (or stands at its edges at least)
       for (let q = 0, n = Math.ceil(l / 1.5); q <= n && !there; q++) { const s = l * q / n, y = ya + (yb - ya) * q / n - d.th - UNDER, x = ax + ux * s, z = az + uz * s; for (const e of [d.l - EDGE, d.l / 2, -d.r / 2, EDGE - d.r]) if (at(x + uz * e, z - ux * e) > y) { there = true; break; } }
@@ -80,6 +80,16 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at, ground) {
       const B = { x: ax - ox, z: az - oz, ux, uz, l, a: -cut(d.r), b: cut(d.l), y0: ya - d.th - UNDER, k: (yb - ya) / l, h: d.th + UNDER + room, box: null };
       B.box = boxOf(B);
       out.push(B);
+    }
+    // two runs of a walkway that meet at a bend of the way: each goes on past the corner, so that no wedge of the model is left standing
+    // on the outer side between them
+    for (let i = 0; i + 1 < runs.length; i++) {
+      const A = runs[i], N = runs[i + 1];
+      if (A.e !== N.k || A.s1 < A.l - 0.7 || N.s0 > 0.7) continue;
+      const c = A.B.ux * N.B.ux + A.B.uz * N.B.uz, add = Math.min(4, Math.sqrt(Math.max(0, (1 - c) / (1 + c + 1e-9))) * (w + 1.2));
+      if (!(add > 0.05)) continue;
+      A.B.l += add; N.B.x -= N.B.ux * add; N.B.z -= N.B.uz * add; N.B.l += add;
+      A.B.box = boxOf(A.B); N.B.box = boxOf(N.B);
     }
   }
   const all = out.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];      // (around all of them)

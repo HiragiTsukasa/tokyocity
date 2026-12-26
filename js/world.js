@@ -80,6 +80,15 @@ function patchBoxes(cell, pt) {
   return B;
 }
 
+// Is a raised way of the map a flight: one that climbs, stairs or a ramp? (its foot counts too: the model of a station stands around it)
+function climbs(d) {
+  if (d.up === undefined) {
+    let lo = Infinity, hi = -Infinity;
+    if (d.path && !d.motor && !d.rail && !d.low && d.ey) for (const v of d.ey) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    d.up = hi - lo > 0.8;
+  }
+  return d.up;
+}
 export class World {
   /** link: the line to the builder of the cells, if it is at work already (js/early.js). */
   constructor(G, link) {
@@ -235,6 +244,7 @@ export class World {
             if (b._q === qid || b.pass) continue;   // (pass: a real model stands in its place and brings its own collision)
             b._q = qid;
             if (y !== undefined && b.baseY + b.h < y - 0.3) continue;   // (a roof below the bridge somebody walks on)
+            if (b.thru && this._aloft(px, pz, y)) continue;             // (a raised floor leads through it: js/clearhouses.js)
             if (px + r < b._x0 || px - r > b._x1 || pz + r < b._z0 || pz - r > b._z1) continue;
             const res = this._probe(b, cell.tileRect, px, pz);
             if (res.d === Infinity) continue;
@@ -302,6 +312,7 @@ export class World {
           b._q = qid;
           if (x + r < b._x0 || x - r > b._x1 || z + r < b._z0 || z - r > b._z1) continue;
           if (y !== undefined && b.baseY + b.h < y - 0.3) continue;   // (a roof below the bridge at height y)
+          if (b.thru && this._aloft(x, z, y)) continue;
           const res = this._probe(b, cell.tileRect, x, z);
           if (res.inside || res.d < r) return true;
         }
@@ -1207,7 +1218,7 @@ export class World {
   _aloft(x, z, y) {
     if (y === undefined || !this._nDecks) return false;
     const D = this._decksAt(x, z, y, 0);
-    return D.top >= y - DROP && ((D.deck && D.deck.stair === 1) || D.top - this.terrainY(x, z) > 1.6);
+    return D.top >= y - DROP && ((D.deck && (D.deck.stair === 1 || climbs(D.deck))) || D.top - this.terrainY(x, z) > 1.6);
   }
   // Keeps somebody on what carries him (feet at height y, or unknown): null when (x, z) is fine, else the nearest spot that
   // is, on the bank or on the deck he walks on; stop = true where the way under a deck becomes too low.

@@ -54,3 +54,13 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels`, branch wt-
   js/streets.js: of two streets that compete for a place the one with no wall in between wins; the last metres before a bridge keep to the elevation data (HEAD); an expressway's ramp high above the ground does not lift the street it comes down in (`high`).
   js/water.js: a viaduct piece whose ends are joints with other bridge pieces no longer takes the filled ground for a bank (目黒, open point 10).
 - A filter for short dips (`_spikes`) was tried and taken out again: no effect.
+- 11:40 Real player, all 79 places on the merged state (snap6): 4,462 walks, 155 failures; 36 of them at 上野 (deck-06) only while the real model of the station is not loaded, 34 at flights that run into real models.
+  Both fixed after it: js/clearhouses.js `thru` + js/world.js (a map house with a measured raised floor through it lets pass who is on that floor), js/world.js `climbs` (the foot of a flight counts as raised, so the model around it does not stop him).
+  The same 14 worst places again: 94 → 60 failures; 立川駅北口 20 → 0. The whole list on this code is running (`slv/out/r8all.jsonl`).
+- Crossing test with the walls that the game has, 110 tiles, snap6: 33,415 walks, 107 blocked (0.32 %), 52 at lifts, 826 found a way round, 81 steps higher than 0.7 m (the run-1 number of 30 was measured without walls). `xp0` = the same for the state before run 2.
+- Dips and humps over 1.2 m on main streets, the same 14 tiles: 40 before the change of js/wallground.js, 28 after it.
+- 10d (奥多摩駅): the ground round the station is level across now (below 3 %), nothing to do.
+- Build time of a cell: unchanged (user time of the same 2 places 24.0 / 22.8 s before, 22.1 s after).
+- 12:12 FINAL real player, all 79 places, code of commit "the foot of a flight counts as raised" (snap8, `slv/out/r8all.jsonl`): 4,646 walks, 4,453 arrive (95.8 %), 107 end at a lift shaft or a column, 86 fail (1.85 %, 46 spots; before run 2: 183 = 4.0 %), 0 page errors. Causes: `why.js`, tables in the report below.
+- Crossing test before run 2 with the repaired harness (snap0): 33,326 walks, 140 blocked, 105 steps over 0.7 m, 1,046 detours; now 107 / 81 / 826.
+- `gaps.mjs` at 12 places: 69 of 1.29 million samples of open ground have nothing below, at (-6090,4092), (834,-3504), (-606,1662). `ends.mjs`: 26 of 209 raised ends meet a closed railing (nearly all lead into a building).
