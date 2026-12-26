@@ -427,7 +427,7 @@ function railBelow(cell, a, b, y) {
   return false;
 }
 // the walls of a closed bay under a rigid frame: each bay of its own tone (the fronts of what is in them: roadmap 7)
-const BAY_PAINT = [0xc9c2ae, 0x9da1a0, 0xa9b5a6, 0x8a7b6a, 0xd4d3cc, 0x7f8a94, 0xb5a48c, 0x8f9488];
+const BAY_PAINT = [0xc9c2ae, 0x9da1a0, 0xa9b5a6, 0xbdb8a6, 0xd4d3cc, 0x7f8a94, 0xc4c0b2, 0x8f9488];
 function shutFrame(pen, det, r, L) {
   const Q = r.ring, n = Q.length, h = hashN(Q[0][0], Q[0][1]), blind = r.front === 'blind';
   let cx = 0, cz = 0;
