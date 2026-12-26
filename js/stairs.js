@@ -104,7 +104,7 @@ export function* stairSteps(B, cell, tile) {
     let path = s.path.map((p) => ({ x: p.x, z: p.z, y: p.y, steps: p.steps }));
     if (path.some((p) => !(p.y === p.y))) continue;
     const st = { kind: s.kind, build: s.build, under, half, left: s.left, right: s.right, center: s.center, ramp: s.ramp, covered: s.covered, name: s.name, problem: s.problem, shut: null, color: null };
-    if (under && !clearOf(lanes, path, half, ground)) continue;
+    let inner = false;
     // ---- its two ends: on a deck, on another stair, or on the ground
     for (let e = 0; e < 2; e++) {
       const k = e ? path.length - 1 : 0, j = e ? k - 1 : 1, p = path[k], o = path[j], l = Math.hypot(p.x - o.x, p.z - o.z) || 1, ux = (p.x - o.x) / l, uz = (p.z - o.z) / l;
@@ -122,6 +122,7 @@ export function* stairSteps(B, cell, tile) {
       const g = ground(p.x, p.z), lowEnd = p.y < path[e ? 0 : path.length - 1].y;
       if (under && lowEnd) { if (!deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) st.shut = e; continue; }                       // (its foot is below the ground: js/lowways.js knows what is there)
       if (Math.abs(p.y - g) <= TIP) continue;
+      if (under && g - p.y > 1.6 && !deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) { inner = true; break; }      // (begins well below the street: a stair inside the station)
       // led on until it meets the ground
       let far = 0, y = p.y;
       const down = p.y > g ? -1 : 1, slope = RISE / TREAD;
@@ -131,6 +132,7 @@ export function* stairSteps(B, cell, tile) {
       if (Math.abs(y - p.y) / far > slope * 1.4) { st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       if (e) path.push(w); else { path.unshift(w); path[1].steps = c; w.steps = 0; }
     }
+    if (inner || (under && !clearOf(lanes, path, half, ground))) continue;
     const L = lineOf(path, half);
     if (!L || L.c[L.n - 1] < 0.3) continue;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;

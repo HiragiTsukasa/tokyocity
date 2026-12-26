@@ -539,7 +539,8 @@ export class World {
     if (!this._nDecks) return g;
     const D = this._decksAt(x, z, y, 0), t = D.top;
     // (a floor below the ground: a stair, a way that is dug in, a tunnel. The ground is open above it, or out of reach)
-    if (D.low > -Infinity && (y === undefined ? D.open : D.open || g > y + STEP_UP)) return t;
+    if (D.low > -Infinity && (y === undefined ? D.open : D.open || (g > y + STEP_UP && D.low > y - 1.5))) return t;
+    if (D.deck && D.deck.lid) return t;                               // (the cover of a tunnel: the ground is open around it)
     return t > g || (t > -Infinity && this._wetAt(x, z)) ? t : g;
   }
   // heights of the bridges at a place that can carry somebody, the highest first (those a step apart count as one)
@@ -1175,7 +1176,7 @@ export class World {
     }
     const wet = this._wetAt(x, z), out = this._tmp;
     out.stop = false;
-    let near = null, bad = wet;
+    let near = null, bad = wet, drop = false;
     if (!bad) {
       const g = this.terrainY(x, z), cell = this._cellAt(x, z);
       near = this._shoreNear(x, z, EDGE);
@@ -1185,10 +1186,10 @@ export class World {
         // too little room below a bridge, or the bed of a railway bridge in the way: only the ways that the map leads there pass
         if (((D.roof - g < HEAD && D.roof > g - 0.5) || D.slab > g + 0.35) && !this._onWay(cell, x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
         if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
-        else if (g < y - DROP) bad = true;
+        else if (g < y - DROP) bad = drop = true;
       }
       // beside a way below the ground: nobody walks into its wall, or over the edge above it
-      if (!bad && this._nDecks && y !== undefined && g > y + STEP_UP && this._lowNear(x, z, y)) bad = true;
+      if (!bad && this._nDecks && y !== undefined && g > y + STEP_UP && this._lowNear(x, z, y)) bad = drop = true;
       if (!bad && D && y !== undefined && g > y - DROP) { D = this._decksAt(x, z, y, 0); if (D.open && D.top < y - DROP) { out.x = x; out.z = z; out.stop = true; return out; } }
       // the wall beside a railway: nobody climbs it or falls down it
       if (!bad && y !== undefined && (g > y + STEP_UP || g < y - DROP) && this._walled(x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
@@ -1205,6 +1206,8 @@ export class World {
       const tx = S.qx + nx * (EDGE + 0.002), tz = S.qz + nz * (EDGE + 0.002), m = Math.hypot(tx - x, tz - z);
       if (m < best && (y === undefined || !this._nDecks || best === Infinity || this.terrainY(tx, tz) >= y - DROP)) { best = m; out.x = tx; out.z = tz; }
     }
+    // (over the edge between two levels, and no better place beside it: no step further)
+    if (drop && !wet && (best === Infinity || Math.abs(this.floorY(out.x, out.z, y) - y) > DROP + 0.1)) { out.x = x; out.z = z; out.stop = true; return out; }
     return best < Infinity ? out : null;
   }
   // is there a floor below the ground beside a place, at about the height of the feet?

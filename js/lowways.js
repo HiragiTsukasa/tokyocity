@@ -22,8 +22,8 @@ const HIGH = 4.7, LOWH = 2.5;         // clear height for cars, for people
 const ROOM = 2.6;                     // a tunnel with less ground above its floor than this all along is a way on the ground, below a house or a railway
 const OFF = [0.5, 1, 1.6, 2.4, 3.4, 4.6, 6];
 
-let WALLC, CEIL, LAMP, CAP, BLACK, KERB, BED;
-function paints() { if (WALLC) return; WALLC = paint(0xb3b1a9); CEIL = paint(0x8d8c86); LAMP = paint(0xfffbe8); CAP = paint(0xa9a69e); BLACK = paint(0x050506); KERB = paint(0xa3a19b); BED = paint(0x55565a); }
+let WALLC, CEIL, LAMP, CAP, BLACK, KERB, BED, ROADC;
+function paints() { if (WALLC) return; WALLC = paint(0xb3b1a9); CEIL = paint(0x8d8c86); LAMP = paint(0xfffbe8); CAP = paint(0xa9a69e); BLACK = paint(0x050506); KERB = paint(0xa3a19b); BED = paint(0x55565a); ROADC = paint(0x4b4c50); }
 
 const isLow = (r) => r.pr && !r.pr.rel && r.cls !== 'rail' && r.cls !== 'transit' && (r.pr.kind === 7 ? r.tunnel : r.pr.kind === 6 && !r.tunnel);
 export const lowKind = isLow;
@@ -166,10 +166,26 @@ export function* lowWays(B, cell, tile) {
     }
     // (near its mouths a small tunnel whose roof would stand in the street above like a box: a cutting there, its real mouth lies further in)
     if (tun && (foot || r.cls === 'service' || r.cls === 'minor')) {
-      const out = (k) => Y[k] + H + 0.45 - Math.max(G[0][k], G[1][k]) > 0.9;
+      const out = (k) => Math.max(G[0][k], G[1][k]) - Y[k] < 2.05;
       for (let k = 0; k + 1 < N; k++) if (lid[k] === 1 && out(k) && out(k + 1)) { on[k] = 1; lid[k] = 0; }
       for (let a = 0; a < N - 1;) { let b = a; while (b < N - 1 && on[b] === on[a]) b++; if (S[b] - S[a] < 5 && a > 0 && b < N - 1) for (let k = a; k < b; k++) { on[k] = 3 - on[k]; lid[k] = on[k] === 2 ? 1 : 0; } a = b; }
     }
+    // (a street that crosses above an open cutting has a bridge there, whatever the map says of it: the cutting is covered as wide as the street)
+    const over = new Uint8Array(N - 1);
+    for (const o of near9) {
+      if (o === r || o.tunnel || o.cls === 'rail' || o.cls === 'transit' || (o.di >= 0 && o.bridge) || (o.pr && o.pr.kind > 0 && o.pr.kind !== 4 && o.pr.kind !== 5) || o.x1 < bx0 || o.x0 > bx1 || o.z1 < bz0 || o.z0 > bz1 || joins(o, r)) continue;
+      const q = o.pts, w = o.width / 2 + (o.sidewalk || 0) + 0.4;
+      for (let i = 0; i + 3 < q.length; i += 2) for (let k = 0; k + 1 < N; k++) {
+        if (on[k] !== 1) continue;
+        const ax = X[k], az = Z[k], rx = X[k + 1] - ax, rz = Z[k + 1] - az, ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], det = rx * ez - rz * ex;
+        if (Math.abs(det) < 1e-6) continue;
+        const t = ((q[i] - ax) * ez - (q[i + 1] - az) * ex) / det, u = ((q[i] - ax) * rz - (q[i + 1] - az) * rx) / det, sin = Math.abs(det) / (Math.hypot(rx, rz) * Math.hypot(ex, ez) || 1);
+        if (t < 0 || t > 1 || u < 0 || u > 1 || sin < 0.35) continue;
+        const s = S[k] + (S[k + 1] - S[k]) * t, m = w / sin + half * Math.sqrt(1 - sin * sin) / sin;
+        for (let v = 0; v + 1 < N; v++) if (on[v] === 1 && S[v + 1] > s - m && S[v] < s + m && Math.min(Math.max(G[0][v], G[1][v]) - Y[v], Math.max(G[0][v + 1], G[1][v + 1]) - Y[v + 1]) > 2.5) over[v] = 1;
+      }
+    }
+    for (let k = 0; k + 1 < N; k++) if (over[k]) { on[k] = 2; lid[k] = 1; }
     for (let k = 0, off = -1; k <= N - 1; k++) if (k < N - 1 && !on[k]) { if (off < 0) off = k; } else { if (off > 0 && k < N - 1 && S[k] - S[off] < 12) on.fill(1, off, k); off = -1; }
     if (!on.some((v) => v)) continue;
     // ---- the record of the way in pieces: on the ground, low
@@ -183,7 +199,11 @@ export function* lowWays(B, cell, tile) {
       if (on[a]) { q.ey = ey.slice(a, b + 1); q.touch = [0, 0]; q.lowPart = true; q.dark = on[a] === 2; }
       rd.parts.push(q);
       if (on[a]) {
-        const W = { rd: q, tun: on[a] === 2, foot, half, H, X: X.slice(a, b + 1), Z: Z.slice(a, b + 1), Y: Y.slice(a, b + 1), S: S.slice(a, b + 1), NX: NX.slice(a, b + 1), NZ: NZ.slice(a, b + 1), M: M.slice(a, b + 1), G: [G[0].slice(a, b + 1), G[1].slice(a, b + 1)], E: [E[0].slice(a, b + 1), E[1].slice(a, b + 1)], lid: lid.slice(a, b), n: b - a + 1, mouth: [0, 0], dark: [0, 0], len: pr.s[pr.s.length - 1], wide: [0, 0] };
+        const W = { rd: q, tun: on[a] === 2, foot, half, H, road: !tun, X: X.slice(a, b + 1), Z: Z.slice(a, b + 1), Y: Y.slice(a, b + 1), S: S.slice(a, b + 1), NX: NX.slice(a, b + 1), NZ: NZ.slice(a, b + 1), M: M.slice(a, b + 1), G: [G[0].slice(a, b + 1), G[1].slice(a, b + 1)], E: [E[0].slice(a, b + 1), E[1].slice(a, b + 1)], lid: lid.slice(a, b), n: b - a + 1, mouth: [0, 0], dark: [0, 0], len: pr.s[pr.s.length - 1], wide: [0, 0] };
+        // (how high it is inside: below a street no higher than leaves the street where it is; a road tunnel into a hill has its full height up to its mouth)
+        W.small = tun && (foot || r.cls === 'service' || r.cls === 'minor');
+        W.C = new Float64Array(W.n).fill(H);
+        if (W.road || W.small) { let low = H; for (let k = 0; k < W.n; k++) { W.C[k] = Math.max(2.05, Math.min(H, Math.min(W.G[0][k], W.G[1][k]) - W.Y[k] - 0.32)); low = Math.min(low, W.C[k]); } if (W.road) W.C.fill(low); }
         for (const e of [0, 1]) {
           const j = e ? b : a, x = X[j], z = Z[j];
           if (j !== (e ? N - 1 : 0) && on[a] === 2 && on[e ? j : j - 1] === 1) { W.mouth[e] = 1; continue; }
@@ -225,7 +245,7 @@ export function* lowWays(B, cell, tile) {
     }
     // ---- its floor, the plate above it where the ground is cut, and what nobody steps over
     const floor = (a, b, low) => {
-      const n = b - a + 1, d = { pts: new Float64Array(n * 2), ey: new Float32Array(n), l: W.half, r: W.half, th: 0.3, path: W.foot, rail: false, motor: W.rd.cls === 'motorway', low, rd: W.rd, clear: W.tun ? W.H : 0, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+      const n = b - a + 1, d = { pts: new Float64Array(n * 2), ey: new Float32Array(n), l: W.half, r: W.half, th: 0.3, path: W.foot, rail: false, motor: W.rd.cls === 'motorway', low, rd: W.rd, clear: W.tun ? Math.min(...W.C) : 0, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
       for (let k = 0; k < n; k++) { const x = d.pts[k * 2] = W.X[a + k], z = d.pts[k * 2 + 1] = W.Z[a + k]; d.ey[k] = W.Y[a + k]; d.x0 = Math.min(d.x0, x); d.x1 = Math.max(d.x1, x); d.z0 = Math.min(d.z0, z); d.z1 = Math.max(d.z1, z); }
       const m = W.half + 0.1; d.x0 -= m; d.z0 -= m; d.x1 += m; d.z1 += m;
       cell.decks.push(d); return d;
@@ -246,11 +266,12 @@ export function* lowWays(B, cell, tile) {
       }
       end();
     }
+    for (const e of [0, 1]) if (W.mouth[e]) { const k = e ? W.n - 1 : 0, a = side(k, 0, W.half + WALL + 0.25), b = side(k, 1, W.half + WALL + 0.25), y = lidY(W, k); cell.barriers.push({ pts: Float64Array.from([a[0], a[1], b[0], b[1]]), y: Float32Array.from([y, y]) }); }
     for (const e of [0, 1]) if (W.dark[e]) { const k = e ? W.n - 1 : 0, a = side(k, 0, W.half + WALL), b = side(k, 1, W.half + WALL); cell.barriers.push({ pts: Float64Array.from([a[0], a[1], b[0], b[1]]), y: Float32Array.from([W.Y[k] + 0.5, W.Y[k] + 0.5]) }); }
   }
 }
 // the plate above a tunnel near its mouth: level with the ground around it, but above its room
-const lidY = (W, k) => Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 3, (W.G[0][k] + W.G[1][k]) / 2));
+const lidY = (W, k) => W.road || W.small ? Math.max(W.Y[k] + W.C[k] + 0.3, (W.G[0][k] + W.G[1][k]) / 2) : Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 3, (W.G[0][k] + W.G[1][k]) / 2));
 
 export function* buildLow(g, cell) {
   const L = cell.low && cell.low.ways, ox = cell.ox, oz = cell.oz;
@@ -268,9 +289,9 @@ export function* buildLow(g, cell) {
         const v = s ? -1 : 1, nx = W.NX[k] * v, nz = W.NZ[k] * v;
         if (!W.foot) face(g, tint(KERB, f), P(k, s, hw - 0.02, y0 + 0.02), P(k + 1, s, hw - 0.02, y1 + 0.02), P(k + 1, s, hf, y1 + 0.03), P(k, s, hf, y0 + 0.03), 0, 1, 0);
         if (W.tun) {
-          if (!W.open[s][k]) face(g, tint(WALLC, f), P(k, s, hf, y0 - 0.1), P(k + 1, s, hf, y1 - 0.1), P(k + 1, s, hf, y1 + W.H), P(k, s, hf, y0 + W.H), -nx, 0, -nz);
-          else if (k % 2 === 0) box(g, tint(WALLC, f), ...P(k, s, hf + 0.15, 0).filter((q, i) => i !== 1), 0.3, 0.25, W.NZ[k], -W.NX[k], y0 - 0.1, y0 + W.H);
-          if (k % 3 === 1) { const c = P(k, s, hf - 0.45, 0); box(g, LAMP, c[0], c[2], 0.6, 0.09, -W.NZ[k], W.NX[k], (y0 + y1) / 2 + W.H - 0.12, (y0 + y1) / 2 + W.H, true); }
+          if (!W.open[s][k]) face(g, tint(WALLC, f), P(k, s, hf, y0 - 0.1), P(k + 1, s, hf, y1 - 0.1), P(k + 1, s, hf, y1 + W.C[k + 1]), P(k, s, hf, y0 + W.C[k]), -nx, 0, -nz);
+          else if (k % 2 === 0) box(g, tint(WALLC, f), ...P(k, s, hf + 0.15, 0).filter((q, i) => i !== 1), 0.3, 0.25, W.NZ[k], -W.NX[k], y0 - 0.1, y0 + W.C[k]);
+          if (k % 3 === 1) { const c = P(k, s, hf - 0.45, 0); box(g, LAMP, c[0], c[2], 0.6, 0.09, -W.NZ[k], W.NX[k], (y0 + W.C[k] + y1 + W.C[k + 1]) / 2 - 0.12, (y0 + W.C[k] + y1 + W.C[k + 1]) / 2, true); }
           if (W.lid[k] === 1 && !W.open[s][k]) { const g0 = lidY(W, k), g1 = lidY(W, k + 1); face(g, CAP, P(k, s, hf + WALL, y0 - 0.4), P(k + 1, s, hf + WALL, y1 - 0.4), P(k + 1, s, hf + WALL, g1), P(k, s, hf + WALL, g0), nx, 0, nz); shoulder(g, W, k, s, P); }
           continue;
         }
@@ -284,8 +305,8 @@ export function* buildLow(g, cell) {
         shoulder(g, W, k, s, P);
       }
       if (W.tun) {
-        face(g, tint(CEIL, f * 0.9), P(k, 0, hf + WALL, y0 + W.H), P(k + 1, 0, hf + WALL, y1 + W.H), P(k + 1, 1, hf + WALL, y1 + W.H), P(k, 1, hf + WALL, y0 + W.H), 0, -1, 0);
-        if (W.lid[k] === 1) face(g, CAP, P(k, 0, hf + WALL, lidY(W, k)), P(k + 1, 0, hf + WALL, lidY(W, k + 1)), P(k + 1, 1, hf + WALL, lidY(W, k + 1)), P(k, 1, hf + WALL, lidY(W, k)), 0, 1, 0);
+        face(g, tint(CEIL, f * 0.9), P(k, 0, hf + WALL, y0 + W.C[k]), P(k + 1, 0, hf + WALL, y1 + W.C[k + 1]), P(k + 1, 1, hf + WALL, y1 + W.C[k + 1]), P(k, 1, hf + WALL, y0 + W.C[k]), 0, -1, 0);
+        if (W.lid[k] === 1) face(g, W.road ? ROADC : CAP, P(k, 0, hf + WALL, lidY(W, k)), P(k + 1, 0, hf + WALL, lidY(W, k + 1)), P(k + 1, 1, hf + WALL, lidY(W, k + 1)), P(k, 1, hf + WALL, lidY(W, k)), 0, 1, 0);
       }
     }
     // the ends of the shoulders
@@ -301,17 +322,17 @@ export function* buildLow(g, cell) {
       const k = e ? W.n - 1 : 0, dx = -W.NZ[k] * (e ? 1 : -1), dz = W.NX[k] * (e ? 1 : -1), y = W.Y[k], w = hf + WALL + 0.25;
       if (W.mouth[e]) {
         const t = lidY(W, k) + PARA, q = (s, o, h, d) => { const p = P(k, s, o, h); p[0] += dx * d; p[2] += dz * d; return p; };
-        face(g, WALLC, q(0, w, y + W.H, 0.25), q(1, w, y + W.H, 0.25), q(1, w, t, 0.25), q(0, w, t, 0.25), dx, 0, dz);
-        face(g, WALLC, q(0, w, y + W.H + 0.4, -0.1), q(1, w, y + W.H + 0.4, -0.1), q(1, w, t, -0.1), q(0, w, t, -0.1), -dx, 0, -dz);
+        face(g, WALLC, q(0, w, y + W.C[k], 0.25), q(1, w, y + W.C[k], 0.25), q(1, w, t, 0.25), q(0, w, t, 0.25), dx, 0, dz);
+        face(g, WALLC, q(0, w, y + W.C[k] + 0.4, -0.1), q(1, w, y + W.C[k] + 0.4, -0.1), q(1, w, t, -0.1), q(0, w, t, -0.1), -dx, 0, -dz);
         face(g, CAP, q(0, w, t, 0.25), q(1, w, t, 0.25), q(1, w, t, -0.1), q(0, w, t, -0.1), 0, 1, 0);
-        face(g, CEIL, q(0, w, y + W.H, 0.25), q(1, w, y + W.H, 0.25), q(1, w, y + W.H, -0.1), q(0, w, y + W.H, -0.1), 0, -1, 0);
-        for (const s of [0, 1]) if (!W.open[s][e ? W.n - 2 : 0]) { const v = Math.max(w, W.wide[e] + WALL); face(g, WALLC, q(s, hf - 0.06, y - 0.3, 0.25), q(s, v, y - 0.3, 0.25), q(s, v, v > w ? t : y + W.H, 0.25), q(s, hf - 0.06, v > w ? t : y + W.H, 0.25), dx, 0, dz); }
+        face(g, CEIL, q(0, w, y + W.C[k], 0.25), q(1, w, y + W.C[k], 0.25), q(1, w, y + W.C[k], -0.1), q(0, w, y + W.C[k], -0.1), 0, -1, 0);
+        for (const s of [0, 1]) if (!W.open[s][e ? W.n - 2 : 0]) { const v = Math.max(w, W.wide[e] + WALL); face(g, WALLC, q(s, hf - 0.06, y - 0.3, 0.25), q(s, v, y - 0.3, 0.25), q(s, v, v > w ? t : y + W.C[k], 0.25), q(s, hf - 0.06, v > w ? t : y + W.C[k], 0.25), dx, 0, dz); }
       } else if (!W.dark[e] && W.wide[e] > hf + 0.25) {            // (the next piece is wider: its corner)
         for (const s of [0, 1]) if (!W.open[s][e ? W.n - 2 : 0]) { const v = W.wide[e] + WALL, t = Math.max(W.G[s][k], y) + (W.tun ? 0.1 : PARA); if (t - y > DEEP) face(g, WALLC, P(k, s, hf - 0.06, y - 0.3), P(k, s, v, y - 0.3), P(k, s, v, t), P(k, s, hf - 0.06, t), dx, 0, dz); }
       } else if (W.dark[e]) {
-        const t = Math.max(y + W.H + 0.4, (W.G[0][k] + W.G[1][k]) / 2 + PARA);
-        face(g, BLACK, P(k, 0, hf, y - 0.1), P(k, 1, hf, y - 0.1), P(k, 1, hf, y + W.H), P(k, 0, hf, y + W.H), -dx, 0, -dz);
-        face(g, WALLC, P(k, 0, w, y + W.H), P(k, 1, w, y + W.H), P(k, 1, w, t), P(k, 0, w, t), -dx, 0, -dz);
+        const t = Math.max(y + W.C[k] + 0.4, (W.G[0][k] + W.G[1][k]) / 2 + PARA);
+        face(g, BLACK, P(k, 0, hf, y - 0.1), P(k, 1, hf, y - 0.1), P(k, 1, hf, y + W.C[k]), P(k, 0, hf, y + W.C[k]), -dx, 0, -dz);
+        face(g, WALLC, P(k, 0, w, y + W.C[k]), P(k, 1, w, y + W.C[k]), P(k, 1, w, t), P(k, 0, w, t), -dx, 0, -dz);
       }
     }
   }
