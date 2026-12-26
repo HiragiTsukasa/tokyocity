@@ -199,7 +199,7 @@ const NETLOG = /Failed to load resource|net::ERR_|ERR_INTERNET_DISCONNECTED|ERR_
         p = await mapPanel(pg);
         const m = ready ? await F.mapState() : null, me = await pg.evaluate(() => !!document.querySelector('#map-canvas .map-me'));
         C.ok(ready && !p.open && p.lib === 'object' && p.canvases === 1 && m && m.map && me, `[maplib: ${label}] once it can be loaded again the map opens normally`, { p, zoom: m && m.zoom });
-        const dup = H.reqLog.filter((r) => /^\/js\//.test(r.path) && !/mapview|mapstyle/.test(r.path) && r.query !== (process.env.VQ || 'v=5')).map((r) => r.path + '?' + r.query);
+        const dup = H.reqLog.filter((r) => /^\/js\//.test(r.path) && !/mapview|mapstyle/.test(r.path) && r.query !== (process.env.VQ || 'v=7')).map((r) => r.path + '?' + r.query);
         C.ok(dup.length === 0, `[maplib: ${label}] no game module was requested under a second address (one instance each)`, dup.slice(0, 5));
         await F.closeMap();
       } catch (e) { C.ok(false, `[maplib: ${label}] exception: ` + e.message.slice(0, 300)); try { await shot('maplib_FATAL'); } catch (e2) { /* */ } }

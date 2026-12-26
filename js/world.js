@@ -31,13 +31,13 @@
 //   onCellBuilt(fn) / onCellDisposed(fn): a cell whose surface changed (better elevation data, a neighbour's map tile)
 //                             is disposed and built again in the same frame; the new cell has cell.rebuilt = true
 //   cell.lat                  the surface itself (js/lattice.js: heightAt, normalAt, rangeUnder, ymin, ymax, quality)
-import { CONFIG } from './config.js?v=5';
-import { K, KEYM, BUCKET, cellCoord, cellRect, rectDist, pointInRing, clipRing } from './grid.js?v=5';
-import { CellLink } from './celllink.js?v=5';
-import * as codec from './cellpack.js?v=5';
-import { initMeshers, mountCell, disposeCellMeshes, updateMaterials } from './meshers.js?v=5';
-import { drapePolygon } from './drape.js?v=5';
-import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { K, KEYM, BUCKET, cellCoord, cellRect, rectDist, pointInRing, clipRing } from './grid.js?v=7';
+import { CellLink } from './celllink.js?v=7';
+import * as codec from './cellpack.js?v=7';
+import { initMeshers, mountCell, disposeCellMeshes, updateMaterials } from './meshers.js?v=7';
+import { drapePolygon } from './drape.js?v=7';
+import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=7';
 
 const GATE_SLACK = 40;     // the walk gate only waits for neighbours this far inside the view radius (cells are built beyond it: js/grid.js: PREFETCH)
 const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS

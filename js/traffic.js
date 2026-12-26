@@ -9,8 +9,8 @@
 // below. When a cell is built anew because better elevation data has come, all that moves in it goes on where it was, at the
 // new height (_moveOver).
 import * as THREE from '../lib/three.module.min.js';
-import { QUALITY, CONFIG } from './config.js?v=5';
-import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH } from './levels.js?v=5';
+import { QUALITY, CONFIG } from './config.js?v=7';
+import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH } from './levels.js?v=7';
 const WF = CONFIG.WIDTH_SCALE || 1;   // 1 at true scale; lane thresholds and train lengths follow it if the layout is ever compressed
 
 // ---------------------------------------------------------------- constants

@@ -1,0 +1,6 @@
+// models over a point: ROOT=<checkout> node over.mjs lat,lon x,z …
+import { bench } from './rig.mjs';
+const [lat, lon] = process.argv[2].split(',').map(Number), B = await bench({ lat, lon, R: 300, pr: 260 }), { pl, W } = B;
+for (const a of process.argv.slice(3)) { const [x, z] = a.split(',').map(Number); console.log('at', x, z, 'ter', W.terrainY(x, z).toFixed(1)); for (const t of pl._shown) for (let i = 0; i < t.bld.length / 12; i++) { const b = t.bld, o = i * 12; if (!(b[o] < x && b[o + 2] > x && b[o + 1] < z && b[o + 3] > z)) continue; const C = t.cut && t.cut.get(i); let near = 1e9; if (C && C.roof) for (let k = 0; k < C.roof.posts.length; k += 2) near = Math.min(near, Math.hypot(C.roof.posts[k] + t.ox - x, C.roof.posts[k + 1] + t.oz - z));
+  console.log(' ', t.key + '#' + i, 'cv', t.cv[i], 'h', b[o + 4].toFixed(1), 'box', [0, 1, 2, 3].map((k) => +b[o + k].toFixed(0)).join(','), 'seat', t.seat[i].toFixed(1), C ? `mode ${C.roof && C.roof.mode} posts ${C.roof ? C.roof.posts.length / 2 : 0} nearest ${near.toFixed(1)} rails ${C.rails} ways ${C.plan && C.plan.ways ? C.plan.ways.map((w) => w.cells.length + (w.rail ? 'r' : 'w') + (w.y0 && w.y0.toFixed ? w.y0.toFixed(1) : '')).join(' ') : ''}` : ''); } }
+process.exit(0);

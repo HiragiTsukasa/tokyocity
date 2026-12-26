@@ -5,7 +5,7 @@
 // - an object that is referred to from two places is one object on the other side, too (a deck and its area, a track and its way)
 // - functions do not travel, nor do classes, but for the height surfaces (js/lattice.js)
 // Where the builder runs on the main thread a cell goes the same way without the last step: it gets the same record either way.
-import { Lattice } from './lattice.js?v=5';
+import { Lattice } from './lattice.js?v=7';
 
 // What the main thread gets of a cell (its fields: CellBuilder._makeCell). All else stays with the builder and is gone when the cell is.
 const KEEP = ['key', 'id', 'tx', 'ty', 'cx', 'cy', 'gx', 'gy', 'x0', 'z0', 'x1', 'z1', 'ox', 'oz', 'tileRect', 'buildMs',

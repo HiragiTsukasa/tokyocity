@@ -16,14 +16,15 @@
 // Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
 // wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=5';
-import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=5';
-import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=5';
-import { clip, split } from './cutout.js?v=5';
-import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, MODEL, survey, surveyJob, cutsOf } from './openings.js?v=5';
-import { ask as askHelper } from './helper.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=7';
+import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=7';
+import { clip, split } from './cutout.js?v=7';
+import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=7';
+import { ask as askHelper } from './helper.js?v=7';
+import { roofFrame, lidSlab, overTracks, grown, PORTAL_REACH } from './roofs.js?v=7';
 
-const VER = '?v=5';
+const VER = '?v=7';
 // Per quality preset (distances in metres: the world is at true scale):
 //  radius      tiles whose box is nearer than this are loaded, nearest first. It reaches past the end of the fog of
 //              the preset (js/config.js: 325 / 425 / 565 m), so the real shapes cover everything that can be seen and
@@ -96,6 +97,7 @@ const SEAT_MS = 2.5;                   // of these, for seating buildings again 
 const DARK_MS = 12;                    // … while nobody sees the 3D view (title, trips): for either of the two
 const SEAT_PAD = 30;                   // m: new ground this near to a building can change how it stands (the streets on it)
 const DIP_STEP = 0.5;                  // m: a floor that comes to lie this much deeper under the ground, or less deep, is looked at again
+const ROOF_POST = [205, 208, 206];     // the paint of the steel posts under a roof
 const LINER_DEEP = 0.6;                // m: the walls along a way through a building begin this far under the lowest ground of the way
 const ALL = 65535;
 const SURVEYS = 3;                     // tiles whose models are being looked at away from the main thread at a time (see _look)
@@ -128,20 +130,32 @@ function photoMaterial(map) {
   const mat = new THREE.MeshLambertMaterial({ map }), fade = mat.userData.fade = { value: 1 }, lift = mat.userData.lift = { value: 0 };
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.twFade = fade; sh.uniforms.twLiftOn = lift;
+    // (an underside has no photo of its own, what the survey put there is a smear of black: the plain grey of a soffit)
     // twLift: per-vertex brightening of photos taken in deep shadow (byte, 32 = ×1); only read where the geometry has it
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float twLift;\nuniform float twLiftOn;\nvarying float vTwLift;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTwLift = mix(1.0, twLift * 7.96875, twLiftOn);');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTwLift = normal.y < -0.9 ? -1.0 : mix(1.0, twLift * 7.96875, twLiftOn);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float twFade;\nvarying float vTwLift;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         if (twFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > twFade) discard;`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vTwLift;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nif (vTwLift < 0.0) diffuseColor.rgb = vec3(0.22, 0.215, 0.205); else diffuseColor.rgb *= vTwLift;')
       .replace('#include <opaque_fragment>', `outgoingLight = mix(outgoingLight, diffuseColor.rgb * ${PHOTO_FLAT.toFixed(3)}, ${PHOTO_MIX.toFixed(3)});
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = photoKey;
   return mat;
+}
+
+// the level of the rails on the deck that carries a track at a place (not the street or footbridge that crosses above it), NaN where there is none
+function railDeck(w, x, z) {
+  if (w._decksAt) for (let n = 0, y; n < 4; n++) {
+    const D = w._decksAt(x, z, y, 0, true);
+    if (!D.deck) break;
+    if (D.deck.rail) return D.top;
+    y = D.top - 1;
+  }
+  return NaN;
 }
 
 export class Plateau {
@@ -1131,7 +1145,11 @@ export class Plateau {
     }
     if (did) {   // what was opened below: again, from the ground as it is now (unless nothing has changed for it)
       let anew = false;
-      for (const [i, C] of t.cut) if (did[i] && (this._levels(t, i, C) || D[i] !== 0)) { if (C.plan) { this._cut(t, i, C); anew = true; } else this._raise(t, i, C); S.reopened++; }
+      for (const [i, C] of t.cut) if (did[i] && C.bed && C.bed.length) {   // (what a model over tracks is depends on its height over the rails)
+        const y = this._railY(t, C.bed);
+        if (y === y && !(Math.abs(y - C.rails) < 0.5) && t.seen) { C.rails = y; t.seen[i] = 0; t.wRev = -1; if (t.look) { t.look.rev = -1; t.look.skip.add(i); } this._wallDirty.add(t); }
+      }
+      for (const [i, C] of t.cut) if (did[i] && (this._levels(t, i, C) || D[i] !== 0)) { if (C.plan) { this._cut(t, i, C); anew = true; } else this._raise(t, i, C); if (C.roof) { this._frame(t, i, C); anew = true; } S.reopened++; }
       if (anew) { this._compile(t); this._line(t); }
     }
     this._skirt(t);
@@ -1339,6 +1357,7 @@ export class Plateau {
     if (!t.cv) { t.cv = new Uint8Array(n); t.seen = new Uint16Array(n); t.wRev = -1; }
     const cv = t.cv;
     if ((t.look || t.wRev !== (t.came | 0)) && this._look(t, until)) return true;
+    while (this._late(t)) if (performance.now() > until && t.late.length) return true;
     if (t.wNew) { this._compile(t); this._markCells(t.hm); this._line(t); this._skirt(t); }
     if (t.wNew || !t.mapRev) t.mapRev = (t.mapRev | 0) + 1;      // the footprint raster changed (the minimap draws it)
     t.wNew = false;
@@ -1352,8 +1371,9 @@ export class Plateau {
       let first = B[o + 8], cnt = B[o + 9];
       if (C) { segs.set(C.lines, more); first = more / 4; cnt = C.lines.length / 4; more += C.lines.length; }
       if (!cnt || B[o + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;
-      items.push(B[o], B[o + 1], B[o + 2], B[o + 3], first, cnt);
-      if (B[o] < x0) x0 = B[o]; if (B[o + 1] < z0) z0 = B[o + 1]; if (B[o + 2] > x1) x1 = B[o + 2]; if (B[o + 3] > z1) z1 = B[o + 3];
+      const e = C && C.roof ? C.roof.reach + 0.5 : 0;   // (a post may stand beside its roof)
+      items.push(B[o] - e, B[o + 1] - e, B[o + 2] + e, B[o + 3] + e, first, cnt);
+      if (B[o] - e < x0) x0 = B[o] - e; if (B[o + 1] - e < z0) z0 = B[o + 1] - e; if (B[o + 2] + e > x1) x1 = B[o + 2] + e; if (B[o + 3] + e > z1) z1 = B[o + 3] + e;
     }
     this.stats.walls += items.length / 6 - (t.walls || 0); t.walls = items.length / 6;
     world.setWalls('plateau:' + t.key, items.length ? { x0, z0, x1, z1, ox: t.ox, oz: t.oz, items: new Float64Array(items), segs } : null);
@@ -1379,35 +1399,50 @@ export class Plateau {
         if (c > t.seen[i]) ask.push(i, c);
       }
       if (!ask.length) { t.wRev = t.came | 0; return false; }
-      L = t.look = { cv: t.cv, bld: B, hm: t.hm, dip: t.dip ? t.dip.slice() : null, ask, out: null, slip: null, here: false, k: 0, rev: t.came | 0, ways: this._ways(t) };
-      L.slip = this._survey(t, L, ask.map((c, k) => k & 1 ? +(c === ALL) : c), null);
+      L = t.look = { cv: t.cv, bld: B, hm: t.hm, dip: t.dip ? t.dip.slice() : null, ask, out: null, slip: null, here: false, k: 0, rev: t.came | 0, skip: new Set(), ways: this._ways(t) };
+      L.slip = this._survey(t, L, ask.map((c, k) => k & 1 ? +(c === ALL) : c), null, null);
       L.here = !L.slip;
     }
     while (L.slip) {
       if (!L.slip.done) return true;
       const V = L.slip.value;
       L.slip = null;
+      if (L.last) { if (V) for (let k = 0; k < V.length; k++) if (V[k] !== undefined) setPosts(L.out[k], V[k]); break; }
       if (!V) { L.here = true; break; }
-      if (!L.out) L.out = V; else for (let k = 0, j = 0; k < L.out.length; k++) if (L.out[k] === MODEL) L.out[k] = V[j++];
-      const more = [], tris = [];
-      for (let k = 0; k < L.out.length; k++) if (L.out[k] === MODEL) { more.push(L.ask[k * 2], +(L.ask[k * 2 + 1] === ALL)); tris.push(this._standsOn(t, L.ask[k * 2])); }
-      if (more.length && !(L.slip = this._survey(t, L, more, tris))) L.here = true;
+      const more = [], on = [], rails = [], open = [];
+      if (!L.out) { L.out = V; L.on = []; L.rails = []; } else for (let j = 0; j < V.length; j++) L.out[L.open[j]] = V[j];
+      for (let k = 0; k < L.out.length; k++) {
+        const A = L.out[k], i = L.ask[k * 2];
+        if (!A || !A.need) continue;
+        if (A.need === 'model') L.on[k] = this._model(t, i); else L.rails[k] = this._railY(t, A.bed);
+        open.push(k); more.push(i, +(L.ask[k * 2 + 1] === ALL)); on.push(L.on[k]); rails.push(L.rails[k]);
+      }
+      L.open = open;
+      if (more.length) { if (!(L.slip = this._survey(t, L, more, on, rails))) L.here = true; continue; }
+      // … and in the end what stands under what will be opened (whatever has no answer is worked out in _late)
+      if (L.out.some((C) => C && C.late)) {
+        const J = postsJob(t, L.ways, L.out.map((C, k) => [L.ask[k * 2], C, t.cut && t.cut.get(L.ask[k * 2])]));
+        L.last = true; L.slip = askHelper({ posts: J }, [J.hm.data.buffer, J.ways.buffer, J.pts.buffer]);
+      }
     }
     for (let n = 0; L.k < L.ask.length; L.k += 2) {
       if (n++ && performance.now() > until) return true;
+      if (this._late(t) && performance.now() > until) return true;
       const i = L.ask[L.k], c = L.ask[L.k + 1], A = L.out && L.out[L.k / 2];
-      if (L.dip && t.dip[i] !== L.dip[i]) { L.rev = -1; continue; }      // (it stands otherwise by now: asked again)
+      if ((L.dip && t.dip[i] !== L.dip[i]) || L.skip.has(i)) { L.rev = -1; continue; }      // (it stands otherwise by now: asked again)
       t.seen[i] = c;
-      this._decide(t, i, L.here && (!L.out || A === MODEL) ? survey(t, i, L.ways, c === ALL, () => this._standsOn(t, i)) : A, c === ALL);
+      this._decide(t, i, L.here && (!L.out || (A && A.need)) ? survey(t, i, L.ways, c === ALL, () => this._model(t, i), (bed) => this._railY(t, bed)) : A, c === ALL, L.ways);
     }
     t.look = null; t.wRev = L.rev;
     return t.wRev !== (t.came | 0);      // (map cells have come in meanwhile)
   }
   // asks the helper worker what some buildings of a tile are (see surveyJob in js/openings.js) → a slip, or null: there is none
-  _survey(t, L, ask, tris) {
-    const J = surveyJob(t, L.ways, ask, tris);
+  _survey(t, L, ask, on, rails) {
+    const J = surveyJob(t, L.ways, ask, on, rails);
     return askHelper({ survey: J }, [J.hm.data.buffer, J.ways.buffer, J.pts.buffer]);
   }
+  // building i of a tile seen from above, for survey in js/openings.js: { on: what it stands on, up: its roofs }, triangles as in _standsOn
+  _model(t, i) { const on = this._standsOn(t, i), up = this._roofs; return { on, up: up.length === on.length && up.every((v, k) => v === on[k]) ? on : new Float64Array(up) }; }
   // how much of the map under building i of a tile has come in: ALL, or 1 + the number of places (its corners, and
   // places between them if it is larger than a map cell) where it has
   _standing(t, i) {
@@ -1416,31 +1451,34 @@ export class Plateau {
     for (let r = 0; r <= nz; r++) for (let c = 0; c <= nx; c++) if (world.cellAt(B[o] + (B[o + 2] - B[o]) * c / nx, B[o + 1] + (B[o + 3] - B[o + 1]) * r / nz)) n++;
     return n === (nx + 1) * (nz + 1) ? ALL : n + 1;
   }
-  // streets, footways and open railway lines of the map around a tile (reach: how far around, 14 m unless given):
+  // streets, footways and open railway lines of the map around a tile (reach: how far around, 18 m unless given):
   // [ax, az, bx, bz, half width incl. sidewalks, kind (0 street, 1 tracks, 2 footway), half width of the carriageway / track]×n
   // .lines: the streets again as whole lines, [points, half width of the carriageway, half width incl. sidewalks,
   //         (stations, see passages in js/openings.js), a public street (not a service road or driveway), a street that the map calls a tunnel
   //         though it runs level on the surface: it is built over (js/world.js _through)]×n
   // .houses: the buildings of the map there; .cells: the map cells that are there
   _ways(t, reach) {
-    const out = [], h = t.hm, pad = reach || 14;
-    out.lines = []; out.houses = []; out.cells = [];
+    const out = [], h = t.hm, pad = reach || PORTAL_REACH + 4;
+    out.lines = []; out.houses = []; out.cells = []; out.plats = []; out.decks = new Set();   // (.plats: the platforms of the map, see platforms in js/roofs.js; .decks: the tracks that lie on the deck of a bridge or viaduct)
     for (const c of this.G.world.cells.values()) {
       if (!overlap(h, c, pad)) continue;
       out.cells.push(c);
       const box = roadBoxes(c), roads = c.roads;
       if (!reach) for (const b of c.buildings) if (b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
+      if (!reach) for (const a of c.areas) if (a.kind === 'platform') out.plats.push(a.ring, 0);
       for (let r = 0; r < roads.length; r++) {
         const rd = roads[r];
         if (box[r * 4] > h.x1 + pad || box[r * 4 + 2] < h.x0 - pad || box[r * 4 + 1] > h.z1 + pad || box[r * 4 + 3] < h.z0 - pad) continue;
         if (rd.tunnel || rd.cls === 'motorway') continue;
         const path = rd.cls === 'path', rail = rd.cls === 'rail' || rd.cls === 'transit' ? 1 : path ? 2 : 0, p = rd.pts;   // 2 = footway
+        if (rd.sub === 'platform' && !reach) out.plats.push(p, Math.max(1.5, rd.width / 2));
         if (rd.sub === 'platform' || rd.sub === 'steps') continue;
         const hw = rd.width / 2 + (rail === 1 ? 1 : (rd.sidewalk || 0) + 0.3), tight = rail ? rd.width / 2 + 1 : Math.max(1.2, rd.width / 2 - 0.3);
         let used = false;
         for (let k = 0; k + 3 < p.length; k += 2) {
           const ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3];
           if (Math.max(ax, bx) < h.x0 - pad || Math.min(ax, bx) > h.x1 + pad || Math.max(az, bz) < h.z0 - pad || Math.min(az, bz) > h.z1 + pad) continue;
+          if (rail === 1 && (rd.di >= 0 || rd.bridge)) out.decks.add(out.length);
           out.push(ax, az, bx, bz, hw, rail, tight); used = true;
         }
         if (used && rail === 0) out.lines.push([p, tight, hw, null, rd.cls !== 'service', !!rd.covered]);
@@ -1451,7 +1489,7 @@ export class Plateau {
   // Building i of a tile is what C says (survey in js/openings.js: null = a building), and is opened below where it has to be.
   // mapped: the map under it has come in completely. A model that has been opened on part of the map is opened anew when more
   // of it is there.
-  _decide(t, i, C, mapped) {
+  _decide(t, i, C, mapped, ways) {
     const was = t.cut && t.cut.get(i), c = t.cv[i] = C ? C.kind : mapped ? 1 : 0;
     if (was) this._close(t, i, was);
     this.stats.canopies += (c >= 2 ? 1 : 0) - (was ? 1 : 0);
@@ -1462,7 +1500,19 @@ export class Plateau {
     (t.cut || (t.cut = new Map())).set(i, C);
     this._levels(t, i, C);
     if (C.plan) this._cut(t, i, C); else this._raise(t, i, C);
+    if (C.late || C.roof) (t.late || (t.late = [])).push([i, C, ways]);
     t.wNew = true;
+  }
+  // What stands under a roof opened by _decide is built in a step of its own, before the tile is put together, and worked out there if the
+  // helper worker has not done it (C.late: posts in js/openings.js). → false: nothing was left
+  _late(t) {
+    const L = t.late && t.late.pop();
+    if (!L) return false;
+    const [i, C, ways] = L;
+    if (!t.cut || t.cut.get(i) !== C) return true;
+    if (C.late) { const w = this.G.world; setPosts(C, posts(t, i, ways, C, (x, z) => { const y = railDeck(w, x, z); return y === y ? y : w.terrainY(x, z); })); }
+    this._frame(t, i, C);
+    return true;
   }
   // building i of a tile as it was before it was opened
   _close(t, i, C) {
@@ -1485,6 +1535,7 @@ export class Plateau {
       N = p.next = { ox: t.ox, oz: t.oz, hm: m.hm, bld: m.bld, skc: m.skc, seat: p.pre.y, group: B.group, meshes: B.meshes, bids: B.bids, tix: null, stale: null, liner: null, cut: new Map(), src: new Map(), lined: false };
     }
     const late = () => performance.now() >= end;
+    while (t.late && t.late.length) { this._late(t); if (late()) return false; }      // (what stands under its roofs has to be known)
     for (let k = 0; k < N.meshes.length; k++) if (!N.tix || !N.tix[k]) { this._tris(N, k); if (late()) return false; }
     for (const [i, C] of [...N.src]) {
       if (cut && cut.get(i) === C) continue;
@@ -1496,10 +1547,11 @@ export class Plateau {
     if (cut) for (const [i, C] of cut) {
       if (N.src.has(i)) continue;
       // (a copy: the heights in it are changed, and the tile on screen may stay as it is)
-      const D = { ...C, res: null, lifts: null, plan: C.plan ? { ...C.plan, ways: C.plan.ways.map((W) => ({ ...W })) } : C.plan };
+      const D = { ...C, res: null, lifts: null, plain: null, lids: null, lid: null, roof: C.roof ? { ...C.roof, geo: null } : null, plan: C.plan ? { ...C.plan, ways: C.plan.ways.map((W) => ({ ...W })) } : C.plan };
       N.src.set(i, C); N.cut.set(i, D); N.lined = false;
       this._levels(N, i, D);
       if (D.plan) this._cut(N, i, D); else this._raise(N, i, D);
+      this._frame(N, i, D);
       if (late()) return false;
     }
     if (this._compile(N, end)) return false;
@@ -1556,6 +1608,7 @@ export class Plateau {
         else if (ny < -s && Math.min(P[a + 1], P[b + 1], P[c + 1]) - seat < CANOPY_LEAST && Math.max(P[a + 1], P[b + 1], P[c + 1]) - seat < CANOPY_CLEAR) { down.push(P[a], P[a + 2], P[b], P[b + 2], P[c], P[c + 2]); aDown -= ny; }
       }
     }
+    this._roofs = up;   // (its roofs from above, see _model)
     if (lifted) this._raise(t, i, was);
     return new Float64Array(aDown > aUp * 0.5 ? down : up);
   }
@@ -1583,37 +1636,142 @@ export class Plateau {
       set(C, clearance(seat + top - CANOPY_SLAB, out.hi, seat + top - out.hi < CANOPY_SHED_H));
       return changed;
     }
-    const w = C.w, dx = w.x0 + t.ox - h.x0, dz = w.z0 + t.oz - h.z0;
+    const w = C.w, dx = w.x0 + t.ox - h.x0, dz = w.z0 + t.oz - h.z0, rails = C.bed && C.bed.length ? this._railY(t, C.bed) : NaN;
     for (const W of C.plan.ways) {
       look(W.cells.length, (j) => { const q = W.cells[j], c = q % w.nx; return Math.min(h.nz - 1, Math.floor((dz + ((q - c) / w.nx + 0.5) * w.res) / res)) * h.nx + Math.min(h.nx - 1, Math.floor((dx + (c + 0.5) * w.res) / res)); });
       H.sort((a, b) => a - b);
-      set(W, clearance(seat + (H.length ? (H[Math.floor(H.length * 0.1)] - 1) / 10 : top) - CANOPY_SLAB, out.hi, false));   // (its lower roofs there, but for odd corners)
+      const roof = seat + (H.length ? (H[Math.floor(H.length * 0.1)] - 1) / 10 : top) - CANOPY_SLAB, y0 = clearance(roof, out.hi, false);   // (its lower roofs there, but for odd corners)
+      set(W, W.rail ? overTracks(roof, rails > out.hi ? rails : out.hi, y0) : y0);   // (rails: the track may lie on the deck of a bridge, higher than the ground; a roof lower than y0 is raised onto it, see _cut)
     }
     return changed;
   }
-  // opens building i of a tile below as a whole: its corners under the clearance height are raised to it (C.lifts: per mesh
-  // the corners raised, with their heights above the floor of the model)
+  // Opens building i of a tile below as a whole: its roofs stay as they are, and every corner of a wall or of its underside
+  // is raised to CANOPY_SLAB under the roof at that place (the eaves there, or else the top of the wall): what is left is
+  // the roof in its own form, as thick as its eaves board (C.lifts: per mesh the corners raised, with their heights above
+  // the floor of the model; C.plain: per mesh the triangles of the eaves board, which are drawn as a plain wall, with
+  // the facade they had).
   _raise(t, i, C) {
     if (C.lifts) this._lower(t, i, C);
-    const seat = t.seat ? t.seat[i] : 0, y0 = C.y0;
-    C.lifts = [];
-    for (let k = 0; k < t.meshes.length; k++) {
-      const X = this._tris(t, k), pos = t.meshes[k].geometry.attributes.position, P = pos.array, ids = [];
-      for (let u = X.off[i] * 3, e = X.off[i + 1] * 3; u < e; u++) {
-        const f = X.list[(u / 3) | 0] * 3 + u % 3, v = X.I ? X.I[f] : f;
-        if (P[v * 3 + 1] < y0) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = y0; }
+    if (C.slid) this._slide(t, i, C.slid[0], C.slid[1]);
+    const seat = t.seat ? t.seat[i] : 0, slab = seat + t.bld[i * BST + 4] - C.y0, least = C.hi + CANOPY_LEAST, E = new Map(), T = new Map();
+    const key = (P, v) => Math.round(P[v * 3] * 16) * 2097152 + Math.round(P[v * 3 + 2] * 16);
+    // Over tracks nothing of it stays lower than a train is high: a roof that low lies over the track of the map only because
+    // map and model do not fit, or because the ground of the game is not the ground it stands on (a cutting). What is lower
+    // is raised to CANOPY_CLEAR over the highest rail under the model (floor), its roofs CANOPY_SLAB more.
+    const ry = C.bed && C.bed.length ? this._railY(t, C.bed) : NaN, floor = C.floor = ry === ry && !C.slid ? ry + CANOPY_CLEAR : -Infinity, roofAt = (e) => e < floor ? floor + CANOPY_SLAB : e;
+    C.lifts = []; C.plain = [];
+    // the roof at a corner of a wall or of the underside: the roof corner there, or (walls lean, floors are a few cm smaller than the roof) the
+    // nearest one within 0.6 m, or the lowest roof over that place, or the nearest corner of all
+    const U = [];   // the roofs from above, [ax, ay, az, bx, by, bz, cx, cy, cz]×n
+    const roof = (P, v) => {
+      const q = key(P, v), x = P[v * 3], z = P[v * 3 + 2];
+      let e = E.get(q);
+      if (e !== undefined) return e;
+      let d = Infinity, y = Infinity;
+      for (let j = 0; j < U.length; j += 3) { const f = (U[j] - x) * (U[j] - x) + (U[j + 2] - z) * (U[j + 2] - z); if (f < d - 1e-4 || (f < d + 1e-4 && U[j + 1] < e)) { d = Math.min(d, f); e = U[j + 1]; } }
+      if (d > 0.36) for (let j = 0; j < U.length; j += 9) {
+        const n = (U[j + 5] - U[j + 2]) * (U[j + 6] - U[j]) - (U[j + 3] - U[j]) * (U[j + 8] - U[j + 2]), a = ((U[j + 5] - z) * (U[j + 6] - x) - (U[j + 3] - x) * (U[j + 8] - z)) / n, b = ((U[j + 8] - z) * (U[j] - x) - (U[j + 6] - x) * (U[j + 2] - z)) / n;
+        if (a > -0.001 && b > -0.001 && a + b < 1.001) y = Math.min(y, a * U[j + 1] + b * U[j + 4] + (1 - a - b) * U[j + 7]);
+      }
+      if (y < Infinity) e = y;
+      const w = T.get(q);
+      e = w === undefined || w < e ? e : w;   // (a wall that ends higher than the roof beside it: its own top)
+      E.set(q, e === undefined ? P[v * 3 + 1] : e);
+      return E.get(q);
+    };
+    // pass −1: the heights of roofs (E, lowest) and walls (T, highest) at every corner; 0: the roofs under the floor (only over tracks); 1: all that is no roof
+    for (let pass = -1; pass < 2; pass++) for (let k = 0; k < t.meshes.length && (pass || floor > -Infinity); k++) {
+      const X = this._tris(t, k), g = t.meshes[k].geometry, pos = g.attributes.position, P = pos.array, fu = g.attributes.fuv, ids = [], st = [];
+      for (let u = X.off[i]; u < X.off[i + 1]; u++) {
+        const f = X.list[u] * 3, a = X.I ? X.I[f] : f, b = X.I ? X.I[f + 1] : f + 1, c = X.I ? X.I[f + 2] : f + 2, abc = [a, b, c];
+        const ex = P[b * 3] - P[a * 3], ey = P[b * 3 + 1] - P[a * 3 + 1], ez = P[b * 3 + 2] - P[a * 3 + 2], fx = P[c * 3] - P[a * 3], fy = P[c * 3 + 1] - P[a * 3 + 1], fz = P[c * 3 + 2] - P[a * 3 + 2];
+        const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx, up = ny > 0.35 * Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (pass < 0) { for (const v of abc) { const q = key(P, v), M = up ? E : T, e = M.get(q), y = P[v * 3 + 1]; if (e === undefined || (up ? y < e : y > e)) M.set(q, y); if (up) U.push(P[v * 3], y, P[v * 3 + 2]); } continue; }
+        if (!pass) { if (up) for (const v of abc) if (P[v * 3 + 1] < floor) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = floor + CANOPY_SLAB; } continue; }
+        if (up) continue;
+        let any = false;
+        for (const v of abc) {
+          const e = roofAt(roof(P, v)), yt = Math.max(Math.min(e - CANOPY_THIN, Math.max(least, e - slab)), Math.min(floor, e));
+          if (P[v * 3 + 1] < yt - 0.001) { ids.push(v, P[v * 3 + 1] - seat); P[v * 3 + 1] = yt; any = true; }
+        }
+        if (any && fu && fu.array[a * 3 + 2] !== -1) { st.push(a, b, c, fu.array[a * 3 + 2]); fu.array[a * 3 + 2] = fu.array[b * 3 + 2] = fu.array[c * 3 + 2] = -1; }
       }
       if (ids.length) { pos.needsUpdate = true; C.lifts.push(k, ids); }
+      if (st.length) { fu.needsUpdate = true; C.plain.push(k, st); }
     }
   }
   _lower(t, i, C) {
-    const seat = t.seat ? t.seat[i] : 0, L = C.lifts;
-    for (let q = 0; q < L.length; q += 2) {
+    const seat = t.seat ? t.seat[i] : 0, L = C.lifts, S = C.plain || [];
+    for (let q = L.length - 2; q >= 0; q -= 2) {   // (backwards: the first record of a corner holds its height as it came)
       const pos = t.meshes[L[q]].geometry.attributes.position, P = pos.array, ids = L[q + 1];
-      for (let j = 0; j < ids.length; j += 2) P[ids[j] * 3 + 1] = seat + ids[j + 1];
+      for (let j = ids.length - 2; j >= 0; j -= 2) P[ids[j] * 3 + 1] = seat + ids[j + 1];
       pos.needsUpdate = true;
     }
-    C.lifts = null;
+    for (let q = 0; q < S.length; q += 2) {
+      const fu = t.meshes[S[q]].geometry.attributes.fuv, F = fu.array, st = S[q + 1];
+      for (let j = 0; j < st.length; j += 4) F[st[j] * 3 + 2] = F[st[j + 1] * 3 + 2] = F[st[j + 2] * 3 + 2] = st[j + 3];
+      fu.needsUpdate = true;
+    }
+    C.lifts = null; C.plain = null;
+    if (C.slid) this._slide(t, i, -C.slid[0], -C.slid[1]);
+  }
+  // moves building i of a tile sideways (a shelter that lies over the track of the map: besideTrack in js/roofs.js)
+  _slide(t, i, sx, sz) {
+    if (!sx && !sz) return;
+    for (const m of t.meshes.keys()) {
+      const X = this._tris(t, m), pos = t.meshes[m].geometry.attributes.position, P = pos.array, V = new Set();
+      for (let u = X.off[i]; u < X.off[i + 1]; u++) for (let e = 0; e < 3; e++) { const f = X.list[u] * 3 + e; V.add(X.I ? X.I[f] : f); }
+      if (V.size) { for (const v of V) { P[v * 3] += sx; P[v * 3 + 2] += sz; } pos.needsUpdate = true; }
+    }
+  }
+  // the highest rail under a model (bed: the points of survey in js/openings.js; see _railsAt), NaN where it is not known
+  _railY(t, bed) {
+    const S = bed && bed.length ? this._railsAt(t, bed) : null;
+    let y = -Infinity;
+    if (S) for (let k = 2; k < S.length; k += 3) if (S[k] > y) y = S[k];
+    return y > -Infinity ? y : NaN;
+  }
+  // The rails under a model as [x, z (as in its meshes), height]×n (bed: the points of survey in js/openings.js): the ground the track lies
+  // on (with the bed that the game builds under it), or the deck of its bridge; null where nothing is known. A track that
+  // roadmap item 5 raises onto its viaduct or lowers into its cutting has to answer here: what is opened over tracks takes
+  // its heights from this function alone.
+  _railsAt(t, bed) {
+    const w = this.G.world, S = new Float32Array(bed.length);
+    let n = 0;
+    for (let k = 0; k < bed.length; k += 3) {
+      const x = bed[k], z = bed[k + 1];
+      let g = bed[k + 2] ? railDeck(w, x, z) : NaN;
+      if (!(g === g)) g = w.terrainY ? w.terrainY(x, z) : NaN;
+      if (!(g === g)) g = this._ground(x, z);
+      if (g === g) { S[n++] = x - t.ox; S[n++] = z - t.oz; S[n++] = g; }
+    }
+    return n ? S.subarray(0, n) : null;
+  }
+  // THE height that a post, a column or anything else put under a roof stands on: the walking surface where the map has
+  // one (a pavement, a platform), else the drawn ground. Whatever is stood under a roof asks here and nowhere else, so
+  // that it follows what it stands on (a platform that is raised later answers here).
+  _foot(x, z) { const w = this.G.world, y = w.groundY ? w.groundY(x, z) : NaN; return y === y ? y : this._ground(x, z); }
+  // What stands under building i of a tile (C.roof: the plan of js/roofs.js) as triangles for _line: every post from its
+  // foot (_foot) up to the underside of the roof at that place, every column up to the floor over it.
+  _frame(t, i, C) {
+    const R = C.roof;
+    if (!R) return;
+    const n = R.posts.length / 2, foot = new Float32Array(n), top = new Float32Array(n), seat = t.seat ? t.seat[i] : 0, h = t.hm, d = h.data, w = C.w;
+    // the roof of the model over a place, in the units of the height map: that of its cell, or, where the post stands at the very edge and the
+    // cell holds nothing of this model, the lowest one beside it (0: none; without this such a post stood up to the highest roof, out into the air)
+    const mine = C.plan ? null : new Set(C.cells), roofAt = (x, z) => {
+      const c = Math.floor((x - h.x0) / h.res), r = Math.floor((z - h.z0) / h.res), q = r * h.nx + c;
+      if (mine.has(q)) return d[q] & 32767;
+      for (let e = 1; e < 3; e++) { let v = 0; for (let j = -e; j <= e; j++) for (let i = -e; i <= e; i++) { const p = q + j * h.nx + i; if (c + i >= 0 && c + i < h.nx && mine.has(p)) { const y = d[p] & 32767; if (y && (!v || y < v)) v = y; } } if (v) return v; }
+      return 0;
+    };
+    for (let k = 0; k < n; k++) {
+      const y = this._foot(R.posts[k * 2] + t.ox, R.posts[k * 2 + 1] + t.oz), lx = R.under[k * 2], lz = R.under[k * 2 + 1], x = lx + t.ox - (C.slid ? C.slid[0] : 0), z = lz + t.oz - (C.slid ? C.slid[1] : 0);   // (the height is read under the roof: a post may stand beside it)
+      foot[k] = y === y ? y : C.plan ? seat : C.lo;
+      if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
+      else { const v = roofAt(x, z); const e = v && v <= C.lim ? seat + (v - 1) / 10 : NaN; top[k] = Math.max(e === e ? Math.min(C.y0, e - CANOPY_THIN, Math.max(C.hi + CANOPY_LEAST, e - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
+    }
+    R.geo = roofFrame(R, foot, top, C.plan ? [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]] : ROOF_POST, facadeSpec().plain, C.plan && C.bed ? this._railY(t, C.bed) : NaN);
   }
   // Cuts the ways through building i of a tile: whatever of its triangles lies inside a way (C.plan) and below its
   // clearance height is taken away. Works on the triangles as they came; the result (C.res: per mesh the triangles of
@@ -1621,7 +1779,7 @@ export class Plateau {
   // other attributes fit) goes into the meshes in _compile. What is over a way gets a ceiling (C.ceil: polygon, way),
   // what stands beside it a wall (C.close: [ax, az, bx, bz, bottom, top]×n), see _line.
   _cut(t, i, C) {
-    const ways = C.plan.ways, seat = t.seat ? t.seat[i] : 0, res = new Map(), ceil = C.ceil = [], NONE = [];
+    const ways = C.plan.ways, seat = t.seat ? t.seat[i] : 0, res = new Map(), ceil = C.ceil = [], lids = C.lids = [], NONE = [];
     let top = -Infinity, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const W of ways) { const b = W.box; if (W.y0 > top) top = W.y0; if (b[0] < x0) x0 = b[0]; if (b[1] < z0) z0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > z1) z1 = b[3]; }
     // a corner: its place, and its share of the first two corners of the triangle it lies in
@@ -1660,7 +1818,9 @@ export class Plateau {
               for (const p of left) if (split(W, p, () => {}, null, mix)) some = true;
               if (!some) continue;
               const next = [];
-              for (const p of left) split(W, p, (s) => { const o = y2 > y0 ? clip(s, (v) => v.y - y0, mix) : NONE; if (o.length > 2) { (parts || (parts = [])).push(o); if (ny > 0) ceil.push(o, q); } }, (s) => next.push(s), mix);
+              for (const p of left) split(W, p, (s) => { const o = y2 > y0 ? clip(s, (v) => v.y - y0, mix) : NONE; if (o.length > 2) { (parts || (parts = [])).push(o); if (ny > 0) ceil.push(o, q); }
+                if (W.rail && ny > 0 && y1 < y0) { const u = y2 > y0 ? clip(s, (v) => y0 - v.y, mix) : s; if (u.length > 2) lids.push(u, q); }   // (a roof over tracks that is lower than a train: raised to the clearance, in _line)
+              }, (s) => next.push(s), mix);
               left = next; hit = true;
             }
             if (hit) parts = parts ? parts.concat(left) : left;
@@ -1748,7 +1908,12 @@ export class Plateau {
     if (t.liner) { t.liner.geometry.dispose(); if (t.liner.parent) t.liner.parent.remove(t.liner); t.liner = null; }
     if (!t.cut || !t.group) return;
     let n = 0;
-    for (const C of t.cut.values()) if (C.plan) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; }
+    for (const [i, C] of t.cut) {
+      if (C.plan) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; }
+      if (C.roof && C.roof.geo) n += C.roof.geo.pos.length / 3;   // (posts and columns: js/roofs.js)
+      C.lid = C.lids && C.lids.length ? lidSlab(C.lids, C.plan.ways, CANOPY_SLAB, [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]], facadeSpec().soffit, facadeSpec().plain) : null;   // (roofs over tracks raised over the trains)
+      if (C.lid) n += C.lid.pos.length / 3;
+    }
     if (!n) return;
     const pos = new Float32Array(n * 3), nrm = new Int8Array(n * 3), rgb = new Uint8Array(n * 3), fuv = new Float32Array(n * 3), soffit = facadeSpec().soffit, PP = facadeSpec().plain;
     let v = 0;
@@ -1759,7 +1924,7 @@ export class Plateau {
     for (const [i, C] of t.cut) {
       if (!C.plan) continue;
       for (let j = 0; j < C.ceil.length; j += 2) {
-        const p = C.ceil[j], y = C.plan.ways[C.ceil[j + 1]].y0;
+        const p = grown(C.ceil[j], 0.012), y = C.plan.ways[C.ceil[j + 1]].y0;
         for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q + 1], p[q]]) put(e.x, y, e.z, 0, -127, 0, soffit[0], soffit[1], soffit[2], e.x, e.z);
       }
       const r = t.skc[i * 3], g = t.skc[i * 3 + 1], b = t.skc[i * 3 + 2];
@@ -1772,6 +1937,7 @@ export class Plateau {
         }
       }
     }
+    for (const C of t.cut.values()) for (const g of [C.roof && C.roof.geo, C.lid]) if (g) { pos.set(g.pos, v * 3); nrm.set(g.nrm, v * 3); rgb.set(g.rgb, v * 3); fuv.set(g.fuv, v * 3); v += g.pos.length / 3; }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3, true));

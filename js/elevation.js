@@ -1,9 +1,9 @@
 // What the main thread knows of the elevation data. The data itself (js/terrain.js: downloads, the decoded tiles) is kept where the
 // map cells are built, in the cell worker. Every finished cell brings the part under it along: cell.dem, the elevation (m) of its own
 // pixels and of DEM_PAD more on every side, as the data have it (the ground that is drawn is cell.lat: js/lattice.js).
-import { CONFIG } from './config.js?v=5';
-import { worldToLonLat, lonToTileX, latToTileY, geoidHeight } from './geo.js?v=5';
-import { K, DEM_PAD, rectDist } from './grid.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { worldToLonLat, lonToTileX, latToTileY, geoidHeight } from './geo.js?v=7';
+import { K, DEM_PAD, rectDist } from './grid.js?v=7';
 
 export class Elevation {
   constructor(G) {

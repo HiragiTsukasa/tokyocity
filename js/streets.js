@@ -28,8 +28,8 @@
 // All of it is a pure function of the place: of the ways around it (whichever cell asks, the nine cells around it hold all
 // that matter), of the elevation data and of the block division made from it. Two cells therefore agree on their border.
 
-import { PXMIN, FINE, NODE_WINDOW, nodeBetween, diagonal } from './lattice.js?v=5';
-import { due } from './step.js?v=5';
+import { PXMIN, FINE, NODE_WINDOW, nodeBetween, diagonal } from './lattice.js?v=7';
+import { due } from './step.js?v=7';
 
 const RIM = 2;                // the ground goes on at the level of a street this far beyond its edge at most (m): the side of the smallest block
 const EVEN = 5.5, BLEND = 8;  // … and further, over the next stretch less and less, where the data is nearly there:

@@ -1,5 +1,5 @@
 // Ward / city lookup (point-in-polygon on data/wards.json) and landmark list.
-import { lonLatToWorld } from './geo.js?v=5';
+import { lonLatToWorld } from './geo.js?v=7';
 
 async function fetchJSON(url) {
   const r = await fetch(url, { cache: 'no-cache' });

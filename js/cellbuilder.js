@@ -19,19 +19,19 @@
 //   buildCellMeshes (js/cellmesh.js)   the arrays of its meshes: cell.meshes, cell.mask
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
-import { CONFIG } from './config.js?v=5';
-import { LON0, LAT0 } from './geo.js?v=5';
-import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=5';
-import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=5';
-import { begin, due } from './step.js?v=5';
-import { Terrain, windowHeight } from './terrain.js?v=5';
-import { Hydro, seatDeck } from './water.js?v=5';
-import { Tracks } from './tracks.js?v=5';
-import { trackBeds, fenceOn } from './beds.js?v=5';
-import { Streets, REACH } from './streets.js?v=5';
-import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=5';
-import { setupSurfaces } from './surfaces.js?v=5';
-import { buildCellMeshes } from './cellmesh.js?v=5';
+import { CONFIG } from './config.js?v=7';
+import { LON0, LAT0 } from './geo.js?v=7';
+import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=7';
+import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=7';
+import { begin, due } from './step.js?v=7';
+import { Terrain, windowHeight } from './terrain.js?v=7';
+import { Hydro, seatDeck } from './water.js?v=7';
+import { Tracks } from './tracks.js?v=7';
+import { trackBeds, fenceOn } from './beds.js?v=7';
+import { Streets, REACH } from './streets.js?v=7';
+import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
+import { setupSurfaces } from './surfaces.js?v=7';
+import { buildCellMeshes } from './cellmesh.js?v=7';
 
 const MAX_TILES = 8;
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
@@ -1336,8 +1336,8 @@ export class CellBuilder {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=5', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=5'),
+      fetch(new URL('./tileworker.js?v=7', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=7'),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT;
       new Function('self', src)(fake);

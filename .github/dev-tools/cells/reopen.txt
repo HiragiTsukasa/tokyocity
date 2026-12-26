@@ -19,7 +19,7 @@
     const a = hash(t), open = t.open.slice(), lids = [...t.cut.values()].filter((C) => C.plan).length;
     if (t.group.children.length !== t.meshes.length + (t.liner ? 1 : 0)) out.group++;
     for (const [i, C] of t.cut) { if (C.lifts) pl._lower(t, i, C); if (C.res) for (const k of C.res.keys()) (t.stale || (t.stale = new Set())).add(k); }
-    for (const [i, C] of t.cut) { C.res = null; C.lifts = null; pl._levels(t, i, C); if (C.plan) pl._cut(t, i, C); else pl._raise(t, i, C); }
+    for (const [i, C] of t.cut) { C.res = null; C.lifts = null; C.plain = null; pl._levels(t, i, C); if (C.plan) pl._cut(t, i, C); else pl._raise(t, i, C); if (pl._frame) pl._frame(t, i, C); if (C.roof) out.roofs = (out.roofs || 0) + 1; if (C.slid) out.slid = (out.slid || 0) + 1; }
     pl._compile(t); pl._line(t);
     const b = hash(t); if (a !== b) out.bad.push([t.key, a.slice(0, 90), b.slice(0, 90)]);
     out.plans = (out.plans || 0) + lids;
