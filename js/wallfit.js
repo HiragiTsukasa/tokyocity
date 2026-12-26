@@ -23,7 +23,7 @@
     }
     if (!S.length) return out;
     // how deep a place lies in the footprint of a street (D; negative: outside), the way out (NX, NZ), and whether that is too deep to be moved
-    var D = 0, NX = 0, NZ = 0, FAR = false, MID = false, IN = 2.4;
+    var D = 0, NX = 0, NZ = 0, FAR = false, MID = false, IN = 2.4, CARS = 2.95, HEAD = false;      // HEAD: it is an abutment, those stand where heads() has put them
     function depth(x, z) {
       var l = G.get(Math.floor(x / CELL) * 65537 + Math.floor(z / CELL)), i, s, t, cr, d, w, b = null, lane = 0, sg; D = -1e9; FAR = MID = false; if (!l) return;
       for (i = 0; i < l.length; i++) {
@@ -36,14 +36,17 @@
         s = S[l[i]]; if (s[7] === b[7] || Math.abs(s[2] * b[2] + s[3] * b[3]) < 0.9) continue;
         t = (x - s[0]) * s[2] + (z - s[1]) * s[3]; if (t < 0 || t > s[4]) continue; cr = (x - s[0]) * s[3] - (z - s[1]) * s[2]; sg = cr > 0 ? 1 : -1;
         if ((s[3] * NX - s[2] * NZ) * sg > -0.9) continue;            // (it lies on the same side)
-        w = cr > 0 ? s[5] : s[6]; d = w - Math.abs(cr); if (d < -1) continue;
-        t = (D - d) / 2; if (t > DEEP || lane - t > IN || s[8] - Math.abs(cr) + t > IN) continue;      // (it would stand in a lane)
+        w = cr > 0 ? s[5] : s[6]; d = w - Math.abs(cr); if (d < -4) continue;
+        t = (D - d) / 2;
+        // (it would stand in a lane. Where the middle lines of the two are so close together that the widths of their class overlap, the wall
+        // is right and the widths are not: it stays where it is measured, moved no more than cars need to pass on both sides)
+        if (d < -1 || t > DEEP || lane - t > IN || s[8] - Math.abs(cr) + t > IN) { w = b[8] - lane; d = Math.abs(cr); if (HEAD || w + d < 2 * CARS) continue; t = w < CARS ? CARS - w : d < CARS ? d - CARS : 0; }
         FAR = false; MID = true; D = t; return;
       }
     }
     var P = T.P, first = T.first, count = T.count, n = T.vertices, VX = new Float32Array(n), VZ = new Float32Array(n), gone = null, need = function (k, x, z, d) { if (d * d > VX[k] * VX[k] + VZ[k] * VZ[k]) { VX[k] = x * d; VZ[k] = z * d; } };
     var counts = function (p) { return T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6; };
-    var walk = function (f) { for (var p = 0; p < T.parts; p++) { if (!counts(p)) continue; for (var k = first[p]; k < first[p] + count[p] - 1; k++) { var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez); if (L > 1e-3) f(p, k, ax, az, ex, ez, L, Math.max(1, Math.ceil(L / STEP))); } } };
+    var walk = function (f) { for (var p = 0; p < T.parts; p++) { if (!counts(p)) continue; HEAD = T.mark[p] === 4; for (var k = first[p]; k < first[p] + count[p] - 1; k++) { var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez); if (L > 1e-3) f(p, k, ax, az, ex, ez, L, Math.max(1, Math.ceil(L / STEP))); } } };
     walk(function (p, k, ax, az, ex, ez, L, m) {
       var q, r = Math.min(0.6, T.run[p] / 2) + FREE;
       for (q = 0; q <= m; q++) { depth(ax + ex * q / m, az + ez * q / m); if (MID) { need(q <= m * 0.6 ? k : k + 1, NX, NZ, D); continue; } if (D > -r && !FAR) { if (q <= m * 0.6) need(k, NX, NZ, D + r); if (q >= m * 0.4) need(k + 1, NX, NZ, D + r); } }
@@ -54,6 +57,7 @@
       if (T.end1[p] === 7 && p + 1 < T.parts) { k = first[p + 1]; if (VX[k] * VX[k] + VZ[k] * VZ[k] > VX[j] * VX[j] + VZ[j] * VZ[j]) { VX[j] = VX[k]; VZ[j] = VZ[k]; } else { VX[k] = VX[j]; VZ[k] = VZ[j]; } }
       for (k = i; k < j; k++) if (P[k * 2] === P[k * 2 + 2] && P[k * 2 + 1] === P[k * 2 + 3]) { if (VX[k] * VX[k] + VZ[k] * VZ[k] > VX[k + 1] * VX[k + 1] + VZ[k + 1] * VZ[k + 1]) { VX[k + 1] = VX[k]; VZ[k + 1] = VZ[k]; } else { VX[k] = VX[k + 1]; VZ[k] = VZ[k + 1]; } }      // (a step in the height of a wall)
     }
+    HEAD = false;
     for (k = 0; k < n; k++) if (VX[k] || VZ[k]) {
       var x = P[k * 2] + VX[k], z = P[k * 2 + 1] + VZ[k], d; depth(P[k * 2], P[k * 2 + 1]); d = D; j = MID; depth(x, z);
       if (D > 0.1 && D > d && !j && !MID) continue;                    // (no room: it would only come to stand in the next street)
