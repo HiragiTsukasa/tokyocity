@@ -1,6 +1,6 @@
 # struct-merge: cell worker and measured heights together; the interface for new builders
 
-State: `wt-cell-worker` 53cb610 (all of it, with the roofs release of main, 1f52d84, that it contains) and struct-heights are one code on the shared branch, `?v=7`.
+State: `wt-cell-worker` 57ec4d5 (all of it, with the roofs release of main, 1f52d84, that it contains) and struct-heights are one code on the shared branch, `?v=7`.
 Checked against the code, not only against the older notes. More on the worker: `cell-worker.md` sections 1 to 5; on the data: `../structures-data.md` sections 2 to 8; on roofs: `../roofs.md`.
 Where this file and those two differ, this one is right.
 
@@ -78,10 +78,10 @@ Start, phone profile, 5 pairs in turns (load 2 to 7), thread time of the main th
 | 東京 | 714 ms, playable after 7.9 s | 728 ms, 7.7 s | +2.0 % |
 | 渋谷 | 771 ms, 8.6 s | 833 ms, 9.2 s | +8.0 % |
 
-One series scatters by some 5 % (the same comparison one step earlier: 東京 +1 %, 渋谷 +12 % under load 8 to 12): always measure pairs in turns.
-The 10 % allowed for structures are used up: what comes on top has to go to a worker or be paid for by something saved. Tools: `.github/dev-tools/structures/merge/` (cost.sh, mean.sh: pairs; prof.sh, sum.mjs, top.mjs: where the time goes;
+With 57ec4d5 on both sides (load 8 to 12): 東京 835 → 823 ms (−1 %), 渋谷 886 → 937 (+6 %). One series scatters by some 5 % (one step before the last speed-ups: +1 % and +12 %): always measure pairs in turns.
+Most of the 10 % allowed for structures is used up: what comes on top has to go to a worker or be paid for by something saved. Tools: `.github/dev-tools/structures/merge/` (cost.sh, mean.sh: pairs; prof.sh, sum.mjs, top.mjs: where the time goes;
 dump.mjs: checksums of all tile and cell data, before and after a change that must change nothing; worldeq.mjs, cuteq.mjs: the same for the questions of js/world.js and for js/deckcut.js).
- Work per triangle of real models (js/plateau.js `_cut`) is the dearest place: reject by a box first (js/deckcut.js `near`).
+Work per triangle of real models (js/plateau.js `_cut`) is the dearest place: reject by a box first (js/deckcut.js `near`).
 
 ## Log
 Started 2026-12-25 23:37 UTC on e12e6fe. wt-cell-worker 739ee82 (its last commit) was already merged by struct-heights; nothing missing. Task left: check, interface note.
@@ -113,3 +113,5 @@ Started 2026-12-25 23:37 UTC on e12e6fe. wt-cell-worker 739ee82 (its last commit
     crossings on 110 map tiles word for word the same; workers missing or failing 34 of 34; late and broken data 16 of 16; join of the data 10,282 of 10,282; real models in the room over decks 東京 34 m², 上野 13, 渋谷 0.
   - not repeated after the merge of the roofs release: the slow link (before it: first script 1.3 s later, playable about 2 s later on 1.5 Mbit/s). Nothing was tried on a real phone. The audit's own detector and the train rides of roofs were not run on the merged code.
 - Left for struct-levels: raised platforms (the posts of roofs over viaducts go down to the ground between the decks, as at 神田) and rooms that begin at the deck (a station model has one closed box with a tunnel for the trains).
+- 02:50 UTC wt-cell-worker 57ec4d5 merged (only js/props.js: signs of stations first; its own recheck of that was still running then). On this very tree: 12 of 12 boots at the same 6 places with 0 errors, street bot 0 / 2 / 0, start cost as in F.
+  Whatever wt-cell-worker gets after 57ec4d5 has to be merged again.
