@@ -109,3 +109,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 23. (struct-shapes, 2026-12-26) **Platforms of raised stations beside a viaduct of assumed width**: FIXED in run 2 as far as the ground allows. js/platforms.js `planPlatforms()` lays a crossbeam under the floor every
    9 m and stands columns under it where the ground is free (no carriageway with its pavements, no track within 2.4 m, no path, no water, no house of the map); where no column finds a place the beam reaches out
    from the viaduct alone. The places of these columns are assumed. Numbers of the sweep: `struct-shapes.md`, run 2.
+24. (struct-walls run 3, 2026-12-26) **Walls that a driven lane touches**: 23 places on 215 km of lanes in eight areas (walls/carwall.mjs; dogenzaka, kagurazaka, denenchofu, tama: 0; 等々力 around (-10770,8202): 12, most at the mouths of the 環八通り
+   tunnel; 中川 5, 赤坂見附 4, 一之橋 2). A car clips the wall there. The wall stands where the survey has it, the widths of the streets are those of their class. Needs the real widths (point 10 a).
+   Point 10 a itself: 赤坂見附 and the ramp at 中川 (9284,-5290) are FIXED (js/wallfit.js); 多摩センター 35.63765,139.43844 and 目黒 (-4528,4631) are not: the survey has no wall there.
+25. (struct-walls run 3, 2026-12-26) **Openings in the ground at stairs that are wider than the flight in them**: バスタ新宿 (-6114,-872), 代々木八幡 (-7047,1430); js/stairs.js. 387 m2 of holes in the 40 places of the J08 sweep, there before the walls too.
