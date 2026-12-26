@@ -89,7 +89,9 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    has no median there (首都高速1号上野線 over 昭和通り at 秋葉原: 41 of 66). They stay at their real place; the cars of the street pass through them. Columns that the data only assumes are moved under their deck or left out.
    One case is taken away: a column on the centre line of a street with traffic one way, or of a street too narrow to pass it on either side (the line the street bot walks), moves along its bent by 0.5 to 2.5 m, under the
    same cap, or is left out (`offLine` in js/spans.js; 道玄坂上: 5 measured columns of 首都高速3号渋谷線 on the lines of 玉川通り moved by 0.5 to 1.5 m, 秋葉原: 1). In the middle of a wide street with traffic both ways it
-   stays: that is the median.
+   stays: that is the median. Two more cases of the same kind: a measured wall pier that reaches beyond its deck into the street beside it ends 0.6 m before the line (新宿大ガード: 1.65 × 50.5 m under a deck of 42 m);
+   an abutment is left out, drawn and as a box, where a street of the map runs through it on ground below its head (奥多摩あきる野線 35.80713,139.09835: the measured deck lies at 332.3 m, the street of the map at
+   329.3 m; the step between the street and the bridge there is a matter of the levels, not of the shapes).
 21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
    seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
 22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways, railway signals, walkways beside the tracks, night lights (the game has no night); the shops in the arches and under the viaducts are
