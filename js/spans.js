@@ -48,7 +48,9 @@ class Pen {
     if (flip) { gx = -gx; gy = -gy; gz = -gz; }
     // what looks down is lit by the ground alone: a weak and brown light (js/sky.js: 0x8f8676), in which concrete turns to dark timber.
     // Its colour is taken out and the face lifted, so that the underside of a deck is concrete or painted steel in the shade
-    const dn = gy < -0.5 ? 1 : gy < -0.15 ? 0.5 : 0, r = Math.min(255, this.r * (1 + 0.6 * dn)), gr = Math.min(255, this.gr * (1 + 0.85 * dn)), bl = Math.min(255, this.b * (1 + 1.4 * dn));
+    const dn = gy < -0.5 ? 1 : gy < -0.15 ? 0.5 : 0;
+    let r = this.r, gr = this.gr, bl = this.b;
+    if (dn) { r *= 1 + 0.6 * dn; gr *= 1 + 0.85 * dn; bl *= 1 + 1.4 * dn; const m = Math.max(r, gr, bl); if (m > 255) { r *= 255 / m; gr *= 255 / m; bl *= 255 / m; } }      // (a light colour cannot be lifted: its hue is kept all the same)
     for (let i = 0; i < n; i++) { const p = P[i], v = g.v(p[0] - this.ox, p[1], p[2] - this.oz, gx, gy, gz, r, gr, bl); if (uv) g.uv(v, uv[i * 2], uv[i * 2 + 1]); }
     for (let i = 1; i + 1 < n; i++) { if (flip) g.tri(i0, i0 + i + 1, i0 + i); else g.tri(i0, i0 + i, i0 + i + 1); }
   }
