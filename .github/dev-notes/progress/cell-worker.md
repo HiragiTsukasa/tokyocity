@@ -117,6 +117,8 @@ matter, 1000 small objects cost about 0.5 ms.
 
 ## 6. For the branch `wt-roofs` (changes js/plateau.js)
 
+(Done with the release gate, 2026-12-26: ../roofs.md, ../verify-cell-worker.md section 2.)
+
 What a real model is opened for is no longer worked out in js/plateau.js but in js/openings.js, which runs in the helper worker and,
 where there is none, on the main thread. When both branches are merged:
 

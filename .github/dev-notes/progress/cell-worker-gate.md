@@ -13,6 +13,7 @@ Started 2026-12-25 22:17 UTC on wt-cell-worker c9a68eb; origin/main = 29bf321 (?
 - [x] found: the posts of the roofs release cost the main thread 0.1 to 1.1 s at 八王子 and 東京 (busy machine), up to 0.2 s at once: `postsJob` / `postsAll` in js/openings.js have them planned in the helper worker (now 20 to
   30 ms in all). Same posts at 10 stations (160 openings, 1,605 posts), with and without the worker.
 - [x] main carries the roofs release (1f52d84, v6): merged, query 7 everywhere (161 x)
-- [ ] regression once more on the final code (snapshot cwg/snap/m3, `cwg/tools/lane5.sh`, results cwg/out/f), costs, README numbers, ../verify-cell-worker.md, remove the scratch worktree and branch cwg-trial
+- [x] regression once more on the final code (snapshot cwg/snap/m3, `cwg/tools/lane5.sh`, results cwg/out/f), costs, README numbers, ../verify-cell-worker.md, remove the scratch worktree and branch cwg-trial
 - [x] found: name signs of stations came only after the street furniture of every cell (a published version does that behind the loading screen): js/props.js `_signFirst`, a station whose surroundings are complete goes first
-- [ ] recheck of what that touches (snapshot cwg/snap/m4, logs cwg/out/g), then the notes
+- [x] recheck of what that touches (snapshot cwg/snap/m4, logs cwg/out/g), then the notes
+- [x] done: ../verify-cell-worker.md. Left: publication by the coordinator.

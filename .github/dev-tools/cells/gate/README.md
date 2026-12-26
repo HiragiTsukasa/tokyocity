@@ -9,3 +9,4 @@ Paths of the scratch folder are in them; ROOT = the checkout under test (absolut
 - `late.js`, `jobs.js`: what the posts and the questions to the helper worker cost the page.
 - `stress.js <seed> [query]` (`ROUNDS=n`): thrown from place to place faster than cells can be built, then everything that belongs there has to stand, and nothing else.
 - `mdiff.py`: methods that were moved to another file, beside their old form. `mergeq.sh <branch> <N>`: merge with one query number on all sides.
+- `signs.js <lat> <lon>`: when the name signs of stations stand. `scenecmp.js <out.json>`, `scdiff.py <a> <b>`: what the scene holds and one picture draws, two versions compared. `t_dtap.js` (belongs beside `g.js`): double taps on the map, many times.
