@@ -47,6 +47,8 @@ for (const nm of use) {
         const [tx, tz] = at(Math.min(b, s)), d = Math.hypot(tx - x, tz - z); if (s >= b && d < 1.2) break; if (!own(x, z)) break;
         const sx = (tx - x) / d * 0.2, sz = (tz - z) / d * 0.2; let r = W.collide(x + sx, z + sz, 0.3, y);
         if (r.stop) { const q0 = r; r = W.collide(x + sx, z, 0.3, y); if (r.stop) r = W.collide(x, z + sz, 0.3, y); if (r.stop) r = W.isAstray(x, z, y) ? q0 : { x, z }; }
+        if (W.sheer && W.sheer(x, z, sx, sz, y)) { r = !W.sheer(x, z, sx, 0, y) ? W.collide(x + sx, z, 0.3, y) : null; if ((!r || r.stop) && !W.sheer(x, z, 0, sz, y)) r = W.collide(x, z + sz, 0.3, y); if (!r || r.stop) r = { x, z }; }
+        if (W.leaps && W.leaps(x, z, r.x, r.z, y)) r = { x, z };
         const y1 = W.floorY(r.x, r.z, y); if (Math.abs(y1 - y) > 0.7) { if (Math.abs(y1 - y) > jump) jat = [x, z, y, r.x, r.z, y1].map((v) => v.toFixed(2)).join(' '); jump = Math.max(jump, Math.abs(y1 - y)); }
         const m = d - Math.hypot(tx - r.x, tz - r.z); x = r.x; z = r.z; y = y1;
         if (m < 0.02) { if (++stall > 60) { ok = false; break; } } else stall = 0;

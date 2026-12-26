@@ -1,4 +1,9 @@
+// barriers and decks near a point: R=3 node bar.mjs x,z …
 import * as H from './h.mjs';
-for(const s of process.argv.slice(2)){const [x,z,y]=s.split(',').map(Number);const P=await H.place(x+','+z,60);console.log('==',s);
- for(const c of P.cells)for(const f of c.barriers){const p=f.pts;let m=1e9,at=0;for(let k=0;k+3<p.length;k+=2){const ex=p[k+2]-p[k],ez=p[k+3]-p[k+1],l=ex*ex+ez*ez||1,t=Math.max(0,Math.min(1,((x-p[k])*ex+(z-p[k+1])*ez)/l)),d=Math.hypot(x-p[k]-ex*t,z-p[k+1]-ez*t);if(d<m){m=d;at=k>>1;}}if(m<1)console.log(m.toFixed(2),'y',f.y&&f.y[at].toFixed(2),'top',f.top&&f.top[at].toFixed(2),'run',f.run,'guard',f.guard,'di',f.di,'on',f.on,'n',p.length/2,'from',p[0].toFixed(1),p[1].toFixed(1),'to',p[p.length-2].toFixed(1),p[p.length-1].toFixed(1));}}
+const R=+(process.env.R||3);
+const near=(p,x,z)=>{let b=1e9,k=0;for(let i=0;i+3<p.length;i+=2){const ex=p[i+2]-p[i],ez=p[i+3]-p[i+1],t=Math.max(0,Math.min(1,((x-p[i])*ex+(z-p[i+1])*ez)/(ex*ex+ez*ez||1))),d=Math.hypot(p[i]+ex*t-x,p[i+1]+ez*t-z);if(d<b){b=d;k=i;}}return[b,k];};
+const f=(v)=>v===undefined?'-':(+v).toFixed(1);
+for(const a of process.argv.slice(2)){const [x,z]=a.split(',').map(Number),P=await H.place(a,40);console.log('==',a);
+ for(const c of P.cells){for(const b of c.barriers){const [d,k]=near(b.pts,x,z);if(d<R)console.log('bar',d.toFixed(2),b.pts.slice(k,k+4).map(f).join(','),'n',b.pts.length/2,Object.entries(b).filter(q=>q[0]!=='pts').map(q=>q[0]+'='+(typeof q[1]==='number'?q[1].toFixed(1):typeof q[1]==='object'?(q[1]&&q[1].length?[...q[1]].slice(k/2,k/2+2).map(f).join('/'):'o'):q[1])).join(' '));}
+ for(const D of c.decks){if(D.ring)continue;const [d,k]=near(D.pts,x,z);if(d<R+D.l)console.log(D.stair?'STAIR':D.low?'LOW'+D.low:'deck',d.toFixed(2),D.rail?'rail':'',D.motor?'motor':'',D.under?'under':'',D.lid?'lid':'','l',f(D.l),f(D.r),'th',f(D.th),[...D.pts].slice(0,12).map(f).join(','),'ey',[...D.ey].slice(0,6).map(f).join(','));}}}
 process.exit(0)

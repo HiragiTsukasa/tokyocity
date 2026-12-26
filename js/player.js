@@ -314,6 +314,12 @@ export class Player {
         res = w.collide(nx, z, r, y); if (res && res.stop) res = w.collide(x, nz, r, y);
         if (res && res.stop) res = w.isAstray && w.isAstray(x, z, y) ? q : null;       // (where he should not be he can always leave)
       }
+      // a high face in the ground without a railing: along it, not over it
+      if (res && w.sheer && w.sheer(x, z, sx, sz, y)) {
+        res = !w.sheer(x, z, sx, 0, y) ? w.collide(nx, z, r, y) : null;
+        if ((!res || res.stop || !sx) && sz && !w.sheer(x, z, 0, sz, y)) res = w.collide(x, nz, r, y);
+        if (res && (res.stop || (res.x === x && res.z === z))) res = null;
+      }
     } catch (e) { res = null; }
     if (!res || !isFinite(res.x) || !isFinite(res.z)) return null;
     // never let a push-out throw the player further than the step itself plus a small margin
@@ -325,6 +331,7 @@ export class Player {
       const d = w.wallDist(res.x, res.z, r);
       if (d < r && d < w.wallDist(x, z, r) - 1e-4) return null;
     }
+    if (w.leaps && w.leaps(x, z, res.x, res.z, y)) return null;
     return res;
   }
   // Does any walk from (x, z), feet at height y, get `far` metres away? (tried in 16 directions, the one of angle a first; the

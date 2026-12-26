@@ -54,3 +54,30 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels`, branch wt-
   js/streets.js: of two streets that compete for a place the one with no wall in between wins; the last metres before a bridge keep to the elevation data (HEAD); an expressway's ramp high above the ground does not lift the street it comes down in (`high`).
   js/water.js: a viaduct piece whose ends are joints with other bridge pieces no longer takes the filled ground for a bank (目黒, open point 10).
 - A filter for short dips (`_spikes`) was tried and taken out again: no effect.
+- 11:40 Real player, all 79 places on the merged state (snap6): 4,462 walks, 155 failures; 36 of them at 上野 (deck-06) only while the real model of the station is not loaded, 34 at flights that run into real models.
+  Both fixed after it: js/clearhouses.js `thru` + js/world.js (a map house with a measured raised floor through it lets pass who is on that floor), js/world.js `climbs` (the foot of a flight counts as raised, so the model around it does not stop him).
+  The same 14 worst places again: 94 → 60 failures; 立川駅北口 20 → 0. The whole list on this code is running (`slv/out/r8all.jsonl`).
+- Crossing test with the walls that the game has, 110 tiles, snap6: 33,415 walks, 107 blocked (0.32 %), 52 at lifts, 826 found a way round, 81 steps higher than 0.7 m (the run-1 number of 30 was measured without walls). `xp0` = the same for the state before run 2.
+- Dips and humps over 1.2 m on main streets, the same 14 tiles: 40 before the change of js/wallground.js, 28 after it.
+- 10d (奥多摩駅): the ground round the station is level across now (below 3 %), nothing to do.
+- Build time of a cell: unchanged (user time of the same 2 places 24.0 / 22.8 s before, 22.1 s after).
+- 12:12 FINAL real player, all 79 places, code of commit "the foot of a flight counts as raised" (snap8, `slv/out/r8all.jsonl`): 4,646 walks, 4,453 arrive (95.8 %), 107 end at a lift shaft or a column, 86 fail (1.85 %, 46 spots; before run 2: 183 = 4.0 %), 0 page errors. Causes: `why.js`, tables in the report below.
+- Crossing test before run 2 with the repaired harness (snap0): 33,326 walks, 140 blocked, 105 steps over 0.7 m, 1,046 detours; now 107 / 81 / 826.
+- `gaps.mjs` at 12 places: 69 of 1.29 million samples of open ground have nothing below, at (-6090,4092), (834,-3504), (-606,1662). `ends.mjs`: 26 of 209 raised ends meet a closed railing (nearly all lead into a building).
+- 12:22 pushed b99298f (merged with struct-shapes run 2). Boots 東京, 目黒 (desktop), 上野: 0 errors. Dips on main streets of 26 tiles: 79 → 53.
+- Triangles drawn (`drawn.mjs`): 上野 167,333 before run 2, 168,161 now; 多摩センター 251,363 → 251,140 by this step alone (265,889 with the merged shapes). No draw call more.
+- Pictures `slv/shots/r2/` (22 views). Good: 夕やけだんだん, パルテノン大階段, 高尾山 (the flight lies on the slope now, between its walls), roofs on posts at 多摩センター, 目黒, 蔵前橋通り, 湾岸道路, 昭和通り, 中十条, 乃木坂.
+  Seen and left: 上野 (828,−3521): the roof of the real station model lies about 1 m above the measured deck, so he stands in it to the chest; 立川: the real model is the walkway itself pulled to the ground, stairs come out of a dark block (open point 19);
+  乃木坂 (−3762,1688): a wedge of ground of about 0.7 m at the side of the mouth; 中目黒 山手通り: the carriageway is wavy.
+- 13:30 Street bot at 8 areas (needs 0 stalled streets, 渋谷 3, 奥多摩 1): 渋谷, 世田谷, 八王子, 奥多摩 pass; 丸の内 1 (江戸通り 35.68445,139.76835), 銀座 1 (35.6754,139.76449: railing of a subway stair at the edge of a 6 m street),
+  西新宿 3 (35.68971,139.7026; 35.69183,139.70159; 中央通り 35.69086,139.69466 — only with the simple steps, not with the real ones), 歌舞伎町 2 (the first two of these). So the bot's own gate does NOT pass at four areas. They passed on 12/25, before there were structures.
+- FOUND by it and repaired: (1) 甲州街道 over the tracks of 新宿 (-6080,-862): the map has no bridge there, and the platforms of the railway (5.7 m lower) cut holes into the street. js/cellbuilder.js `parts`/`withoutBands`:
+  a platform ends at the edges of a street that lies more than 2.5 m above it. (2) 昭和通り (94,1148): the cover of the tunnel lay in the hollow of the elevation data, 2.4 m below the street. js/lowways.js `tops`: it takes the higher side and has no hollow. 銀座 3 → 1.
+- After these two (snap9): crossing test unchanged (33,415 walks, 107 blocked), 15 places with tunnels and platforms walked again: 1,003 of 1,024 as before, 0 errors. Boots 東京, 新宿, 上野: 0 errors, at most 90 draw calls.
+- Random walks (`roam.js`) at 多摩, 台場, 王子, 目黒: 1,190 walks, 391,330 steps, 0 trapped, 0 page errors, camera inside something 6 of 3,564. 44 falls and 36 climbs over 0.7 m in all; those over 1.2 m are at 22 spots, the feet pass a step in the ground where a retaining wall
+  is opened for a way: 目黒 (-4696,5131) 2.9 m, (-4661,5259) 9.2, (-4632,5280) 6.7; 台場 (747,6120) 4.3; 王子 (-2776,-7970) 3.8, (-2789,-7951) 3.6; 多摩 (-30882,6291) 4.4, (-30981,6375) 3.0, (-31019,6452) 8.3. Mostly solved by the next entry.
+- 14:05 New guard for bare faces in the ground (js/world.js `sheer`, `leaps`, `_led`; js/player.js `_hop`): on foot nobody goes over a face higher than 1.8 m where a retaining wall has no railing; he walks along it. Where a way of the map leads over the wall it stays open
+  for who follows that way. The same random walks: falls 44 → 24, climbs 36 → 16; over 1.8 m they are at 7 spots now, the largest (-4632,5280) 6.7 m, (-2851,-7905) 5.7, (-2776,-7970) 3.8, (-2789,-7951) 3.5, (-4696,5131) 2.9, (-30981,6375) 3.0. 0 trapped.
+- FINAL, on the code merged with struct-walls e6998ab (snap10): real player, all 79 places: 4,644 walks, 4,451 arrive, 107 at a lift shaft or a column, 86 fail (1.85 %), 0 page errors. Crossing test: 33,412 walks, 111 blocked (0.33 %), 52 at lifts, 78 steps over 0.7 m.
+  The four more than before came with the merged walls (the same with the guard switched off; `xpass` at five tiles): 環七通り (-3849,-9493), 奥多摩あきる野線 (-60081,-13436), (579,-3993), (4219,-355), (9,1810), (-5272,-8433), (-32796,-782); three others are gone.
+  Boots 東京, 新宿, 上野: 0 errors, 0 warnings, 0 failed requests, at most 91 draw calls.

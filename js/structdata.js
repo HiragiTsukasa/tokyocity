@@ -240,8 +240,9 @@
     _trim: function (k) { while (this.tiles.size > this.keep) { var o = this.tiles.keys().next().value; if (o === k) break; this.tiles.delete(o); } },
     /** what is here, without waiting and without asking for it */
     peek: function (tx, ty) { if (!this.has(tx, ty)) return null; var e = this.tiles.get(tx + '_' + ty); return e ? e.v : undefined; },
-    /** like load(), but gives undefined when the tile is not here within ms */
-    within: function (tx, ty, ms) { var v = this.peek(tx, ty), p; if (v !== undefined) return Promise.resolve(v); p = this.load(tx, ty); return new Promise(function (ok) { var t = setTimeout(function () { ok(undefined); }, ms); p.then(function (v) { clearTimeout(t); ok(v); }); }); },
+    /** like load(), but gives undefined when the tile is not here within ms. Only the time in which this thread is free
+     *  counts: while it computes other tiles nothing can arrive, and a tile on a slow phone would be built without its data, though that is there */
+    within: function (tx, ty, ms) { var v = this.peek(tx, ty), p; if (v !== undefined) return Promise.resolve(v); p = this.load(tx, ty); return new Promise(function (ok) { var n = 0, t = 0, tick = function () { if (++n > 10) ok(undefined); else t = setTimeout(tick, ms / 10); }; tick(); p.then(function (v) { clearTimeout(t); ok(v); }); }); },
     put: function (t) { var k = t.tx + '_' + t.ty; this.tiles.delete(k); this.tiles.set(k, { p: Promise.resolve(t), v: t, bad: false, t: Date.now() }); this._trim(k); return t; },
     drop: function (tx, ty) { this.tiles.delete(tx + '_' + ty); }
   };
