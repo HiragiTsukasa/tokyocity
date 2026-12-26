@@ -22,7 +22,7 @@ export function packCell(cell) {
   for (const k of KEEP) if (cell[k] !== undefined) o[k] = cell[k];
   // (of the opened ground: whether there is any, and what is walked on in it; of a deck: how wide its way is)
   if (o.beds) o.beds = { cut: !!cell.beds.cut, at: cell.beds.at || null };
-  o.decks = cell.decks.map((d) => (d.rd ? Object.assign({}, d, { rd: { width: d.rd.width, di: d.rd.di } }) : d));
+  o.decks = cell.decks.map((d) => (d.rd ? Object.assign({}, d, { rd: { width: d.rd.width, di: d.rd.di, low: d.rd.lowPart } }) : d));
   for (const m of cell.meshes || []) for (const k in m.a) if (ArrayBuffer.isView(m.a[k])) own.add(m.a[k]);
   if (cell.mask) own.add(cell.mask.data);
   if (cell.dem) own.add(cell.dem);

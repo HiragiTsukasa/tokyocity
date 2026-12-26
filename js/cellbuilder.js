@@ -29,6 +29,8 @@ import { Hydro, seatDeck } from './water.js?v=7';
 import { Tracks } from './tracks.js?v=7';
 import { trackBeds, fenceOn } from './beds.js?v=7';
 import { Streets, REACH } from './streets.js?v=7';
+import { lowWays } from './lowways.js?v=7';
+import { stairSteps } from './stairs.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
 import { setupSurfaces } from './surfaces.js?v=7';
 import { buildCellMeshes } from './cellmesh.js?v=7';
@@ -317,7 +319,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);
@@ -338,7 +340,7 @@ export class CellBuilder {
       if (!cell.lat) cell.lat = flatLattice(this._cellRect(cell.gx, cell.gy));
       try { this._collision(cell); } catch (e) { console.error('[world] cell collision failed', e); cell._col = null; }
     }
-    cell.demY = cell.beyond = cell.waysBy = cell.tw = null;      // (they answer from the scratch window of this build)
+    cell.demY = cell.beyond = cell.waysBy = cell.tw = cell.shapes = null;      // (they answer from the scratch window of this build)
     const old = this.cells.get(key), s = this._stand(cell);
     this._redo.delete(key); this._unsettled.delete(key);
     if (old) this.terrainStats.rebuilds++;
@@ -1249,7 +1251,7 @@ export class CellBuilder {
         swSide: a[i + 10], surface: (fl & 16) ? 'unpaved' : (fl & 32) ? 'paved' : null, di: a[i + 12], s0: a[i + 13], pr: this.hydro.profileOf(tile, a[i + 11]),
       }, sub(a[i], n)));
       const rd = R.roads[R.roads.length - 1];
-      if (rd.tunnel && rd.layer >= -1 && !/^(path|rail|transit|motorway)$/.test(rd.cls)) { rd.tun = true; rd.through = false; rd.throughAt = -1; Object.defineProperty(rd, 'tunnel', { get: () => !this._through(rd) }); }
+      if (rd.tunnel && rd.layer >= -1 && !rd.pr && !/^(path|rail|transit|motorway)$/.test(rd.cls)) { rd.tun = true; rd.through = false; rd.throughAt = -1; Object.defineProperty(rd, 'tunnel', { get: () => !this._through(rd) }); }
     }
     a = list(5); for (let i = 0; i < a.length; i += 3) R.green.push({ ring: sub(a[i], a[i + 1]), kind: GREEN_KIND[a[i + 2]], tone: GREEN_TONE[a[i + 2]] });
     a = list(7); for (let i = 0; i < a.length; i += 6) { if (a[i + 3] < -1) ds.add(-2 - a[i + 3]); R.areas.push({ ring: sub(a[i], a[i + 1]), kind: S[a[i + 2]] }); }
@@ -1389,6 +1391,8 @@ export class CellBuilder {
       // tracks at their own level: lines with heights [{ rd, pts, y, air: only its underside, above a street }], and what
       // the ground opens for beside them (js/beds.js)
       tracks: null, beds: null,
+      // stairs and lifts (js/stairs.js); low: what the ground opens for along stairs and ways below it (js/lowways.js), and shutters
+      stairs: null, lifts: [], shapes: null, low: { cut: { rings: [], quads: [], edges: [] }, gates: [], ways: [] },
       tileRect: { x0: d.xb[0], z0: d.zb[0], x1: d.xb[K], z1: d.zb[K] }, _col: null, _fbb: null, _cbb: null, buildMs: 0,
       // the result (js/cellmesh.js): the arrays of its meshes, the mask of what is open in its ground
       meshes: null, mask: null,

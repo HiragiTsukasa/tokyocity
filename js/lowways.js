@@ -1,0 +1,272 @@
+// Ways below the ground: the ramps of underpasses, road tunnels, passages for pedestrians. Runs in the cell worker with js/cellbuilder.js;
+// no three.js, no DOM.
+//
+//   lowWays(B, cell, tile)   after the decks of a cell (CellBuilder._decks), before its stairs: gives the streets and paths that run below the
+//                            ground a floor of their own (cell.decks: low 1 = open to the sky, 2 = the ground goes on above it) and says
+//                            where the ground opens for them (cell.low.cut)
+//   buildLow(ge, cell)       walls, parapets, ceilings with their lamps, portals, written into the mesh 'elevated' (js/cellmesh.js)
+//
+// The structure data knows where a way is dug in (kind 6) and the floor of a tunnel whose mouths are both known (kind 7, js/waysplit.js: deep).
+// The elevation data, with a value every 4 m, shows a ramp between walls as a soft hollow: the ground is cut away as far as that hollow
+// reaches, the wall stands at the edge of the way, and between the two the ground is level again (the shoulder).
+// A tunnel that leads to where nothing is known ends at a portal, dark behind it. Nobody goes in there, and cars vanish in it.
+import { profileY } from './levels.js?v=7';
+import { due } from './step.js?v=7';
+import { paint } from './surfaces.js?v=7';
+import { inside, face, box, tint, KEYM, K } from './waysteps.js?v=7';
+
+const STEP = 2.5;                     // a place every so many metres along the way
+const DEEP = 0.45;                    // the sides of a ramp have walls from this depth on (m)
+const FOOT = 0.75, WALL = 0.3, PARA = 0.95;   // narrow footway beside the lanes, thickness of the walls, parapet above the street (m)
+const HIGH = 4.7, LOWH = 2.5;         // clear height for cars, for people
+const ROOM = 2.1;                     // a tunnel with less ground above its floor than this all along is a way on the ground, below a house or a railway
+const OFF = [0.5, 1, 1.6, 2.4, 3.4, 4.6, 6];
+
+let WALLC, CEIL, LAMP, CAP, BLACK, KERB, BED;
+function paints() { if (WALLC) return; WALLC = paint(0xb3b1a9); CEIL = paint(0x8d8c86); LAMP = paint(0xfffbe8); CAP = paint(0xa9a69e); BLACK = paint(0x050506); KERB = paint(0xa3a19b); BED = paint(0x55565a); }
+
+const isLow = (r) => r.pr && !r.pr.rel && r.cls !== 'rail' && r.cls !== 'transit' && (r.pr.kind === 7 ? r.tunnel : r.pr.kind === 6 && !r.tunnel);
+export const lowKind = isLow;
+const joins = (a, b) => { const p = a.pts, q = b.pts, e = p.length - 2, f = q.length - 2; return [[0, 0], [0, f], [e, 0], [e, f]].some(([i, j]) => Math.abs(p[i] - q[j]) + Math.abs(p[i + 1] - q[j + 1]) < 0.5); };
+const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l; };
+
+export function* lowWays(B, cell, tile) {
+  const lat = cell.lat, h = B.hydro, R = B._records(tile, cell.gx, cell.gy).roads;
+  const mouthsNear = []; let any = R.some(isLow);
+  const ground = (x, z) => (inside(cell, x, z) ? lat.heightAt(x, z) : h.groundAt(x, z));
+  // the ends of the ways around: where does a tunnel go on, and is it open?
+  const ends = [], near9 = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const gx = cell.gx + dx, gy = cell.gy + dy, t = B._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
+    if (!t || t.state !== 'ready') continue;
+    for (const r of B._records(t, gx, gy).roads) { if (!r.tunnel) near9.push(r); if ((r.tunnel || isLow(r)) && r.cls !== 'rail' && r.cls !== 'transit') { const p = r.pts, e = p.length - 2; ends.push([p[0], p[1], r], [p[e], p[e + 1], r]); if (r.tunnel && isLow(r)) { const L = r.pr.s[r.pr.s.length - 1]; if (r.s0 < 0.3) mouthsNear.push([p[0], p[1], profileY(r.pr, 0), r.cls === 'path', r]); if (r.s0 + run(p) > L - 0.3) mouthsNear.push([p[e], p[e + 1], profileY(r.pr, L), r.cls === 'path', r]); } } }
+  }
+  for (let i = mouthsNear.length - 1; i >= 0; i--) { const q = mouthsNear[i]; if (mouthsNear.some((v) => v[4] !== q[4] && Math.abs(v[0] - q[0]) + Math.abs(v[1] - q[1]) < 0.8)) mouthsNear.splice(i, 1); }      // (one tunnel goes on in the next)
+  if (!any && !mouthsNear.length) return;
+  paints();
+  const at = (x, z, not) => ends.filter((q) => q[2] !== not && Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.8).map((q) => q[2]);
+  const streetsAt = (x, z) => near9.filter((r) => { const p = r.pts, e = p.length - 2; return Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.8 || Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.8; });
+  // A street on the ground that leads to the mouth of a tunnel: the elevation data rises to the hill some metres before it. There it has a
+  // floor of its own, from that of the tunnel to where the ground is down on it.
+  const toMouth = (r, i) => {
+    if (r.tunnel || !mouthsNear.length || r.cls === 'rail' || r.cls === 'transit' || r.sub === 'steps' || (r.di >= 0 && r.bridge)) return null;
+    const p = r.pts, e = p.length - 2, L = run(p);
+    for (const k of [0, 1]) {
+      const x = p[k ? e : 0], z = p[k ? e + 1 : 1];
+      let m = mouthsNear.find((v) => Math.abs(v[0] - x) + Math.abs(v[1] - z) < 0.8), before = 0;
+      if (!m) {                                  // (or begins in the next cell)
+        const o = near9.find((q) => q !== r && !q.tunnel && q.cls === r.cls && q.width === r.width && run(q.pts) < 30 && [0, q.pts.length - 2].some((a) => Math.abs(q.pts[a] - x) + Math.abs(q.pts[a + 1] - z) < 0.1 && ((m = mouthsNear.find((v) => { const b = a ? 0 : q.pts.length - 2; return Math.abs(v[0] - q.pts[b]) + Math.abs(v[1] - q.pts[b + 1]) < 0.8; })) || false)));
+        if (!o || !m) continue;
+        before = run(o.pts);
+      }
+      const at = (d) => { let c = 0; for (let j = 0; j < e; j += 2) { const a = k ? e - j : j, b = k ? a - 2 : a + 2, l = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]) || 1e-6; if (c + l >= d || j + 2 >= e) { const t = Math.min(1, (d - c) / l), u = p[a] + (p[b] - p[a]) * t, v = p[a + 1] + (p[b + 1] - p[a + 1]) * t, nx = (p[b + 1] - p[a + 1]) / l * r.width * 0.45, nz = -(p[b] - p[a]) / l * r.width * 0.45; return Math.max(ground(u, v), ground(u + nx, v + nz), ground(u - nx, v - nz)); } c += l; } return ground(x, z); };
+      let d = before, y = NaN;
+      for (let q = before; q < before + 14 && q - before <= L; q += 1) if (at(q - before) - m[2] >= 0.15 + q * 0.07) d = q + 1;
+      y = at(Math.min(L, d - before));
+      if (d <= before + 0.5) return null;
+      const D = Math.min(d - before, L), y1 = y - m[2] < 0.15 + d * 0.07 ? y : m[2] + d * 0.07, y0 = m[2] + (y1 - m[2]) * before / d;
+      return k ? { s: [r.s0 + L - D, r.s0 + L], y: [y1, y0], kind: 6, from: r.s0 + L - D, to: r.s0 + L } : { s: [r.s0, r.s0 + D], y: [y0, y1], kind: 6, from: r.s0, to: r.s0 + D };
+    }
+    return null;
+  };
+  let n = 0;
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i], rd = cell.roads[i];
+    if (rd.parts) continue;
+    const pr = isLow(r) ? r.pr : toMouth(r, i);
+    if (!pr) continue;
+    if ((++n & 3) === 0 && due()) yield;
+    const tun = pr.kind === 7, foot = r.cls === 'path', hw = r.width / 2, half = hw + (foot ? 0.05 : FOOT);
+    let H = foot ? LOWH : HIGH;
+    // ---- places along it
+    const p = r.pts, m = p.length >> 1, X = [], Z = [], S = [], Y = [];
+    let c = r.s0;
+    for (let k = 0; k + 1 < m; k++) {
+      const dx = p[k * 2 + 2] - p[k * 2], dz = p[k * 2 + 3] - p[k * 2 + 1], l = Math.hypot(dx, dz), q = Math.max(1, Math.ceil(l / STEP));
+      for (let j = k ? 1 : 0; j <= q; j++) { const t = j / q; X.push(p[k * 2] + dx * t); Z.push(p[k * 2 + 1] + dz * t); S.push(c + l * t); Y.push(profileY(pr, c + l * t)); }
+      c += l;
+    }
+    const N = X.length;
+    if (N < 2) continue;
+    const NX = new Float64Array(N), NZ = new Float64Array(N), G = [new Float64Array(N), new Float64Array(N)], E = [new Float64Array(N), new Float64Array(N)], M = new Float64Array(N), A = new Float64Array(N);
+    let most = -Infinity, bx0 = Math.min(...X) - half - 8, bx1 = Math.max(...X) + half + 8, bz0 = Math.min(...Z) - half - 8, bz1 = Math.max(...Z) + half + 8;
+    // (the shoulder ends at the next street, or at the next way that is dug in)
+    const beside = near9.filter((o) => o !== r && o.x1 > bx0 - 8 && o.x0 < bx1 + 8 && o.z1 > bz0 - 8 && o.z0 < bz1 + 8 && !(o.di >= 0 && o.bridge) && (o.cls !== 'path' || isLow(o)) && o.cls !== 'rail' && o.cls !== 'transit' && !(o.width === r.width && o.name === r.name && joins(o, r)));
+    const taken = (x, z) => beside.some((o) => { const p = o.pts, w = o.width / 2 + (isLow(o) ? 0.6 : 0.1); for (let i = 0; i + 3 < p.length; i += 2) { const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((x - p[i]) * ex + (z - p[i + 1]) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(p[i] + ex * t - x, p[i + 1] + ez * t - z) < w) return true; } return false; });
+    for (let k = 0; k < N; k++) {
+      const a = Math.max(0, k - 1), b = Math.min(N - 1, k + 1), dx = X[b] - X[a], dz = Z[b] - Z[a], l = Math.hypot(dx, dz) || 1;
+      NX[k] = dz / l; NZ[k] = -dx / l; M[k] = ground(X[k], Z[k]); A[k] = Infinity;
+      for (const s of [0, 1]) {
+        const f = s ? -1 : 1, v = [];
+        for (const o of OFF) { const x = X[k] + NX[k] * f * (half + o), z = Z[k] + NZ[k] * f * (half + o); if (v.length && taken(x, z)) break; v.push(ground(x, z)); }
+        // the shoulder: where the ground beside it has come up to its own level
+        let top = -Infinity, e = 0;
+        for (let o = 0; o < v.length; o++) if (v[o] > top + 0.12) { top = v[o]; e = o; }
+        if (OFF[e] > 1 && v[e] - v[0] < 0.3) e = 0;
+        G[s][k] = v[e]; E[s][k] = half + OFF[e]; A[k] = Math.min(A[k], v[0]);
+      }
+      A[k] = Math.min(A[k], M[k]); most = Math.max(most, M[k] - Y[k]);
+    }
+    if (tun && most < ROOM && Math.max(...G[0].map((g, k) => Math.min(g, G[1][k]) - Y[k])) < ROOM) { rd.flat = true; continue; }
+    // (a passage with less ground above it than cars need: as high as there is room, not a box in the street above)
+    if (tun) { let deep = 0; for (let k = 0; k < N; k++) deep = Math.max(deep, (G[0][k] + G[1][k]) / 2 - Y[k]); H = Math.max(2.3, Math.min(H, deep - 0.4)); }
+    // evened out: a wall has no teeth
+    for (const s of [0, 1]) for (const T of [G[s], E[s]]) { const o = T.slice(); for (let k = 0; k < N; k++) T[k] = (o[Math.max(0, k - 1)] + 2 * o[k] + o[Math.min(N - 1, k + 1)]) / 4; }
+    // ---- which of it is low, and what is covered by the ground
+    const on = new Uint8Array(N - 1), lid = new Uint8Array(N - 1);
+    for (let k = 0; k + 1 < N; k++) {
+      const d = (j) => Math.max(G[0][j], G[1][j], M[j]) - Y[j];
+      on[k] = tun || (Math.max(d(k), d(k + 1)) > DEEP && !(S[k] < pr.from - 0.1 || S[k + 1] > pr.to + 0.1)) ? 1 : 0;
+      if (tun) lid[k] = Math.min(A[k] - Y[k], A[k + 1] - Y[k + 1]) > H + 0.45 ? 2 : 1;
+    }
+    for (let k = 0, off = -1; k <= N - 1; k++) if (k < N - 1 && !on[k]) { if (off < 0) off = k; } else { if (off > 0 && k < N - 1 && S[k] - S[off] < 12) on.fill(1, off, k); off = -1; }
+    if (!on.some((v) => v)) continue;
+    // ---- the record of the way in pieces: on the ground, low
+    rd.parts = []; rd.low = tun ? 2 : 1;
+    if (tun) { Object.defineProperty(rd, 'tunnel', { value: false, enumerable: true, configurable: true, writable: true }); rd.tun = false; }
+    const pts = new Float64Array(N * 2), ey = new Float32Array(N).fill(NaN), up = new Uint8Array(N);
+    for (let k = 0; k < N; k++) { pts[k * 2] = X[k]; pts[k * 2 + 1] = Z[k]; if (on[k] || (k && on[k - 1])) ey[k] = Y[k]; if (k < N - 1) up[k] = on[k]; }
+    for (let a = 0; a < N - 1;) {
+      let b = a; while (b < N - 1 && on[b] === on[a]) b++;
+      const q = Object.assign({}, rd, { parts: null, pts: pts.slice(a * 2, b * 2 + 2), s0: S[a], len: S[b] - S[a], sidewalk: 0, di: -1, tunnel: false });
+      if (on[a]) { q.ey = ey.slice(a, b + 1); q.touch = [0, 0]; q.lowPart = true; q.dark = tun; }
+      rd.parts.push(q);
+      if (on[a]) {
+        const W = { rd: q, tun, foot, half, H, X: X.slice(a, b + 1), Z: Z.slice(a, b + 1), Y: Y.slice(a, b + 1), S: S.slice(a, b + 1), NX: NX.slice(a, b + 1), NZ: NZ.slice(a, b + 1), M: M.slice(a, b + 1), G: [G[0].slice(a, b + 1), G[1].slice(a, b + 1)], E: [E[0].slice(a, b + 1), E[1].slice(a, b + 1)], lid: lid.slice(a, b), n: b - a + 1, mouth: [0, 0], dark: [0, 0], len: pr.s[pr.s.length - 1], wide: [0, 0] };
+        for (const e of [0, 1]) {
+          const j = e ? b : a, x = X[j], z = Z[j];
+          if (j !== (e ? N - 1 : 0) || (S[j] > 0.3 && S[j] < W.len - 0.3)) continue;       // (cut there only for the cell)
+          const O = at(x, z, r);
+          for (const o of streetsAt(x, z)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
+          for (const o of O) if (isLow(o)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
+          if (tun) W.mouth[e] = O.some((o) => o.tunnel && isLow(o)) ? 0 : 1;
+          else W.dark[e] = O.some((o) => o.tunnel && !(o.pr && o.pr.kind === 7)) ? 1 : 0;
+        }
+        cell.low.ways.push(W);
+      }
+      a = b;
+    }
+    rd.pts = pts; rd.ey = ey; rd.on = up; rd.high = false;
+  }
+  if (!cell.low.ways.length) return;
+  yield;
+  // ---- two of them side by side have one opening: no wall where the other one is
+  const L = cell.low.ways, near = (W, x, z, y) => L.some((V) => { if (V === W) return false; for (let k = 0; k + 1 < V.n; k++) { const ex = V.X[k + 1] - V.X[k], ez = V.Z[k + 1] - V.Z[k], l2 = ex * ex + ez * ez || 1, t = ((x - V.X[k]) * ex + (z - V.Z[k]) * ez) / l2; if (t < -0.01 || t > 1.01) continue; if (Math.abs((x - V.X[k]) * ez - (z - V.Z[k]) * ex) / Math.sqrt(l2) < V.half && Math.abs(V.Y[k] + (V.Y[k + 1] - V.Y[k]) * t - y) < 1.5) return true; } return false; });
+  const cut = cell.low.cut;
+  for (const W of L) {
+    W.open = [new Uint8Array(W.n - 1), new Uint8Array(W.n - 1)];
+    for (let k = 0; k + 1 < W.n; k++) for (const s of [0, 1]) {
+      const f = s ? -1 : 1, x = (W.X[k] + W.X[k + 1]) / 2, z = (W.Z[k] + W.Z[k + 1]) / 2, y = (W.Y[k] + W.Y[k + 1]) / 2;
+      if (near(W, x + W.NX[k] * f * (W.half + 0.35), z + W.NZ[k] * f * (W.half + 0.35), y)) W.open[s][k] = 1;
+    }
+    const side = (k, s, o) => { const f = s ? -1 : 1, v = o === undefined ? Math.max(W.half + WALL * 0.6, W.E[s][k] - 0.1) : o; return [W.X[k] + W.NX[k] * f * v, W.Z[k] + W.NZ[k] * f * v]; };
+    for (let k = 0; k + 1 < W.n; k++) {
+      if (W.lid[k] === 2) continue;
+      // (where the ground beside it is hardly higher, its own edge is the edge)
+      const o = (j, s) => (W.G[s][j] - W.Y[j] > DEEP ? undefined : W.half - 0.02);
+      const a = side(k, 0, o(k, 0)), b = side(k + 1, 0, o(k + 1, 0)), c = side(k + 1, 1, o(k + 1, 1)), d = side(k, 1, o(k, 1));
+      cut.quads.push({ p: [a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]] });
+      if (!W.open[0][k]) cut.edges.push({ p: [a[0], a[1], b[0], b[1]], n: 2 });
+      if (!W.open[1][k]) cut.edges.push({ p: [d[0], d[1], c[0], c[1]], n: 2 });
+      if (k === 0 && Math.abs(W.M[0] - W.Y[0]) < 0.8 && !W.mouth[0]) cut.edges.push({ p: [a[0], a[1], d[0], d[1]], n: 2 });
+      if (k === W.n - 2 && Math.abs(W.M[k + 1] - W.Y[k + 1]) < 0.8 && !W.mouth[1]) cut.edges.push({ p: [b[0], b[1], c[0], c[1]], n: 2 });
+    }
+    // ---- its floor, the plate above it where the ground is cut, and what nobody steps over
+    const floor = (a, b, low) => {
+      const n = b - a + 1, d = { pts: new Float64Array(n * 2), ey: new Float32Array(n), l: W.half, r: W.half, th: 0.3, path: W.foot, rail: false, motor: W.rd.cls === 'motorway', low, rd: W.rd, clear: W.tun ? W.H : 0, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+      for (let k = 0; k < n; k++) { const x = d.pts[k * 2] = W.X[a + k], z = d.pts[k * 2 + 1] = W.Z[a + k]; d.ey[k] = W.Y[a + k]; d.x0 = Math.min(d.x0, x); d.x1 = Math.max(d.x1, x); d.z0 = Math.min(d.z0, z); d.z1 = Math.max(d.z1, z); }
+      const m = W.half + 0.1; d.x0 -= m; d.z0 -= m; d.x1 += m; d.z1 += m;
+      cell.decks.push(d); return d;
+    };
+    for (let a = 0; a < W.n - 1;) {
+      let b = a; while (b < W.n - 1 && W.lid[b] === W.lid[a]) b++;
+      floor(a, b, W.lid[a] === 2 ? 2 : 1);
+      if (W.lid[a] === 1) { const d = floor(a, b, 0); for (let k = a; k <= b; k++) d.ey[k - a] = lidY(W, k); d.l = d.r = W.half + WALL; d.th = 0.45; d.clear = 0; d.path = true; d.lid = 1; delete d.low; d.rd = undefined; }
+      a = b;
+    }
+    for (const s of [0, 1]) {
+      let run = null;
+      const end = () => { if (run && run.pts.length > 2) cell.barriers.push({ pts: Float64Array.from(run.pts), y: Float32Array.from(run.y) }); run = null; };
+      for (let k = 0; k < W.n; k++) {
+        if (W.tun || (W.open[s][Math.min(k, W.n - 2)] && W.open[s][Math.max(0, k - 1)]) || W.G[s][k] - W.Y[k] < DEEP) { end(); continue; }
+        const e = side(k, s, W.half + WALL);
+        (run = run || { pts: [], y: [] }).pts.push(e[0], e[1]); run.y.push(W.G[s][k]);
+      }
+      end();
+    }
+    for (const e of [0, 1]) if (W.dark[e]) { const k = e ? W.n - 1 : 0, a = side(k, 0, W.half + WALL), b = side(k, 1, W.half + WALL); cell.barriers.push({ pts: Float64Array.from([a[0], a[1], b[0], b[1]]), y: Float32Array.from([W.Y[k] + 0.5, W.Y[k] + 0.5]) }); }
+  }
+}
+// the plate above a tunnel near its mouth: level with the ground around it, but above its room
+const lidY = (W, k) => Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 3, (W.G[0][k] + W.G[1][k]) / 2));
+
+export function* buildLow(g, cell) {
+  const L = cell.low && cell.low.ways, ox = cell.ox, oz = cell.oz;
+  if (!L || !L.length) return;
+  for (const W of L) {
+    if (due()) yield;
+    const P = (k, s, o, y) => { const f = s ? -1 : 1; return [W.X[k] + W.NX[k] * f * o - ox, y, W.Z[k] + W.NZ[k] * f * o - oz]; }, hf = W.half, hw = W.rd.width / 2;
+    // how light it is: daylight at the mouths, lamps inside
+    const lit = (k) => { if (!W.tun) return 1; const a = W.mouth[0] || W.S[0] <= 0.3 ? W.S[k] : W.S[k], b = W.len - W.S[k], d = Math.min(a, b); return 0.42 + 0.58 * Math.max(0, 1 - d / 14); };
+    for (let k = 0; k + 1 < W.n; k++) {
+      const f = (lit(k) + lit(k + 1)) / 2, y0 = W.Y[k], y1 = W.Y[k + 1];
+      // (a bed under all that is open: no gap beside the way looks into nothing)
+      { const o = (j, s) => (W.lid[k] !== 2 && W.G[s][j] - W.Y[j] > DEEP ? Math.max(hf + WALL, W.E[s][j]) : hf + 0.05); face(g, tint(BED, f), P(k, 0, o(k, 0), y0 - 0.07), P(k + 1, 0, o(k + 1, 0), y1 - 0.07), P(k + 1, 1, o(k + 1, 1), y1 - 0.07), P(k, 1, o(k, 1), y0 - 0.07), 0, 1, 0); }
+      for (const s of [0, 1]) {
+        const v = s ? -1 : 1, nx = W.NX[k] * v, nz = W.NZ[k] * v;
+        if (!W.foot) face(g, tint(KERB, f), P(k, s, hw - 0.02, y0 + 0.02), P(k + 1, s, hw - 0.02, y1 + 0.02), P(k + 1, s, hf, y1 + 0.03), P(k, s, hf, y0 + 0.03), 0, 1, 0);
+        if (W.tun) {
+          if (!W.open[s][k]) face(g, tint(WALLC, f), P(k, s, hf, y0 - 0.1), P(k + 1, s, hf, y1 - 0.1), P(k + 1, s, hf, y1 + W.H), P(k, s, hf, y0 + W.H), -nx, 0, -nz);
+          else if (k % 2 === 0) box(g, tint(WALLC, f), ...P(k, s, hf + 0.15, 0).filter((q, i) => i !== 1), 0.3, 0.25, W.NZ[k], -W.NX[k], y0 - 0.1, y0 + W.H);
+          if (k % 3 === 1) { const c = P(k, s, hf - 0.45, 0); box(g, LAMP, c[0], c[2], 0.6, 0.09, -W.NZ[k], W.NX[k], (y0 + y1) / 2 + W.H - 0.12, (y0 + y1) / 2 + W.H, true); }
+          if (W.lid[k] === 1 && !W.open[s][k]) { const g0 = lidY(W, k), g1 = lidY(W, k + 1); face(g, CAP, P(k, s, hf + WALL, y0 - 0.4), P(k + 1, s, hf + WALL, y1 - 0.4), P(k + 1, s, hf + WALL, g1), P(k, s, hf + WALL, g0), nx, 0, nz); shoulder(g, W, k, s, P); }
+          continue;
+        }
+        const g0 = W.G[s][k], g1 = W.G[s][k + 1];
+        if (W.open[s][k]) continue;
+        if (Math.max(g0 - y0, g1 - y1) < DEEP) { if (Math.max(g0 - y0, g1 - y1) > 0) face(g, KERB, P(k, s, hf, y0 - 0.1), P(k + 1, s, hf, y1 - 0.1), P(k + 1, s, hf, Math.max(g1, y1) + 0.03), P(k, s, hf, Math.max(g0, y0) + 0.03), -nx, 0, -nz); continue; }
+        const t0 = Math.max(g0, y0) + PARA, t1 = Math.max(g1, y1) + PARA;
+        face(g, WALLC, P(k, s, hf, y0 - 0.1), P(k + 1, s, hf, y1 - 0.1), P(k + 1, s, hf, t1), P(k, s, hf, t0), -nx, 0, -nz);
+        face(g, WALLC, P(k, s, hf + WALL, g0 - 0.5), P(k + 1, s, hf + WALL, g1 - 0.5), P(k + 1, s, hf + WALL, t1), P(k, s, hf + WALL, t0), nx, 0, nz);
+        face(g, CAP, P(k, s, hf, t0), P(k + 1, s, hf, t1), P(k + 1, s, hf + WALL, t1), P(k, s, hf + WALL, t0), 0, 1, 0);
+        shoulder(g, W, k, s, P);
+      }
+      if (W.tun) {
+        face(g, tint(CEIL, f * 0.9), P(k, 0, hf + WALL, y0 + W.H), P(k + 1, 0, hf + WALL, y1 + W.H), P(k + 1, 1, hf + WALL, y1 + W.H), P(k, 1, hf + WALL, y0 + W.H), 0, -1, 0);
+        if (W.lid[k] === 1) face(g, CAP, P(k, 0, hf + WALL, lidY(W, k)), P(k + 1, 0, hf + WALL, lidY(W, k + 1)), P(k + 1, 1, hf + WALL, lidY(W, k + 1)), P(k, 1, hf + WALL, lidY(W, k)), 0, 1, 0);
+      }
+    }
+    // the ends of the shoulders
+    for (const e of [0, 1]) for (const s of [0, 1]) {
+      const k = e ? W.n - 1 : 0, q = e ? W.n - 2 : 0, b = W.E[s][k], y = W.Y[k];
+      if (W.lid[q] === 2 || W.open[s][q] || W.G[s][k] - y < DEEP) continue;
+      const t = W.G[s][k] + (W.tun ? 0.02 : 0), d = e ? 1 : -1;
+      if (b > hf + 0.1) face(g, WALLC, P(k, s, hf, y - 0.1), P(k, s, b, y - 0.1), P(k, s, b, t), P(k, s, hf, t), -W.NZ[k] * d, 0, W.NX[k] * d);
+      if (!W.tun) face(g, WALLC, P(k, s, hf, t), P(k, s, hf + WALL, t), P(k, s, hf + WALL, t + PARA), P(k, s, hf, t + PARA), -W.NZ[k] * d, 0, W.NX[k] * d);
+    }
+    // ---- portals
+    for (const e of [0, 1]) {
+      const k = e ? W.n - 1 : 0, dx = -W.NZ[k] * (e ? 1 : -1), dz = W.NX[k] * (e ? 1 : -1), y = W.Y[k], w = hf + WALL + 0.25;
+      if (W.mouth[e]) {
+        const t = lidY(W, k) + PARA, q = (s, o, h, d) => { const p = P(k, s, o, h); p[0] += dx * d; p[2] += dz * d; return p; };
+        face(g, WALLC, q(0, w, y + W.H, 0.25), q(1, w, y + W.H, 0.25), q(1, w, t, 0.25), q(0, w, t, 0.25), dx, 0, dz);
+        face(g, WALLC, q(0, w, y + W.H + 0.4, -0.1), q(1, w, y + W.H + 0.4, -0.1), q(1, w, t, -0.1), q(0, w, t, -0.1), -dx, 0, -dz);
+        face(g, CAP, q(0, w, t, 0.25), q(1, w, t, 0.25), q(1, w, t, -0.1), q(0, w, t, -0.1), 0, 1, 0);
+        face(g, CEIL, q(0, w, y + W.H, 0.25), q(1, w, y + W.H, 0.25), q(1, w, y + W.H, -0.1), q(0, w, y + W.H, -0.1), 0, -1, 0);
+        for (const s of [0, 1]) if (!W.open[s][e ? W.n - 2 : 0]) { const v = Math.max(w, W.wide[e] + WALL); face(g, WALLC, q(s, hf - 0.06, y - 0.3, 0.25), q(s, v, y - 0.3, 0.25), q(s, v, v > w ? t : y + W.H, 0.25), q(s, hf - 0.06, v > w ? t : y + W.H, 0.25), dx, 0, dz); }
+      } else if (!W.dark[e] && W.wide[e] > hf + 0.25) {            // (the next piece is wider: its corner)
+        for (const s of [0, 1]) if (!W.open[s][e ? W.n - 2 : 0]) { const v = W.wide[e] + WALL, t = Math.max(W.G[s][k], y) + (W.tun ? 0.1 : PARA); if (t - y > DEEP) face(g, WALLC, P(k, s, hf - 0.06, y - 0.3), P(k, s, v, y - 0.3), P(k, s, v, t), P(k, s, hf - 0.06, t), dx, 0, dz); }
+      } else if (W.dark[e]) {
+        const t = Math.max(y + W.H + 0.4, (W.G[0][k] + W.G[1][k]) / 2 + PARA);
+        face(g, BLACK, P(k, 0, hf, y - 0.1), P(k, 1, hf, y - 0.1), P(k, 1, hf, y + W.H), P(k, 0, hf, y + W.H), -dx, 0, -dz);
+        face(g, WALLC, P(k, 0, w, y + W.H), P(k, 1, w, y + W.H), P(k, 1, w, t), P(k, 0, w, t), -dx, 0, -dz);
+      }
+    }
+  }
+}
+// the level strip between the wall and where the ground is whole
+function shoulder(g, W, k, s, P) {
+  const o = W.half + WALL - 0.02, a = Math.max(W.E[s][k], o), b = Math.max(W.E[s][k + 1], o);
+  if (Math.max(a, b) < o + 0.1) return;
+  face(g, CAP, P(k, s, o, W.G[s][k] + 0.02), P(k + 1, s, o, W.G[s][k + 1] + 0.02), P(k + 1, s, b, W.G[s][k + 1] + 0.02), P(k, s, a, W.G[s][k] + 0.02), 0, 1, 0);
+}

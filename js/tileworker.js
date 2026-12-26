@@ -1076,6 +1076,7 @@ function processTile(buf, tx, ty, known) {
         for (var key in R) P[key] = R[key];
         P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
         if (R.prof) P.prof = self.TWWays.slice(R.prof, at[q], at[q + 1]);
+        if (R.deep) P.deep = self.TWWays.slice(R.deep, at[q], at[q + 1]);
         out.push(P);
       }
     }
@@ -1097,6 +1098,7 @@ function processTile(buf, tx, ty, known) {
       for (var key in R) P[key] = R[key];
       P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
       if (R.prof) P.prof = self.TWWays.slice(R.prof, s0, s1);
+      if (R.deep) P.deep = self.TWWays.slice(R.deep, s0, s1);
       return P;
     }
     // stretches [s0, s1, …] of a line over open water, as arc lengths cum
@@ -2365,11 +2367,12 @@ function processTile(buf, tx, ty, known) {
   var pf = [], pfi = [], tl = [];
   function profile(R) {
     if (R.pid !== undefined) return R.pid;
-    if (!R.prof && !R.ys) return (R.pid = -1);
+    var F = R.prof || R.deep;               // (deep: the floor of a tunnel that is open to both sides)
+    if (!F && !R.ys) return (R.pid = -1);
     R.pid = pfi.length / 5;
-    pfi.push(pf.length, R.prof ? R.prof.s.length : R.n, R.prof ? 1 : 2, R.kind, R.prof ? R.prof.open : 0);
+    pfi.push(pf.length, F ? F.s.length : R.n, F ? 1 : 2, R.kind, F ? F.open : 0);
     if (R.prof && R.prof.tails) R.prof.tails.forEach(function (t) { tl.push(R.pid); for (var a = 0; a < 7; a++) tl.push(t[a]); });
-    if (R.prof) for (var a = 0; a < R.prof.s.length; a++) pf.push(R.prof.s[a], R.prof.y[a]); else for (a = 0; a < R.n; a++) pf.push(R.cum[a], R.ys[a]);
+    if (F) for (var a = 0; a < F.s.length; a++) pf.push(F.s[a], F.y[a]); else for (a = 0; a < R.n; a++) pf.push(R.cum[a], R.ys[a]);
     return R.pid;
   }
   // ---- bucket roads (clipped per cell)

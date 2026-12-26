@@ -1,0 +1,445 @@
+// Stairs, escalators and lifts, as the structure data has them (js/structshapes.js: stair, lift): real steps, landings and turns, stringers
+// or side walls, railings, handrails in the middle of wide ones. Runs in the cell worker with js/cellbuilder.js; no three.js, no DOM.
+//
+//   stairSteps(B, cell, tile)   after the decks of a cell are known (CellBuilder._decks): which stairs reach into it, how they lie on the
+//                               ground or join a deck, what they mean for whoever walks (cell.decks, cell.barriers, cell.columns) and where
+//                               the ground opens for them (cell.low.cut)
+//   buildStairs(ge, cell)       their bodies, written into the mesh 'elevated' (js/cellmesh.js)
+//
+// The map draws a stair as a line with a width; the data knows where its flights begin and end, how high they are and how many steps they have.
+// Somebody walks on the line through the middle of the treads, so his feet are on the steps without a jolt at each of them.
+// A stair whose end hangs in the air, or lies in the ground, is led on in its own direction until it meets the ground.
+import { deckAt, profileY } from './levels.js?v=7';
+import { lowKind } from './lowways.js?v=7';
+import { due } from './step.js?v=7';
+import { RAIL_COL, paint } from './surfaces.js?v=7';
+import { inside, face, box, tint, strip, railing, KEYM, K } from './waysteps.js?v=7';
+
+const REACH = 70;             // stairs that begin this far outside of a cell may reach into it (m)
+const RISE = 0.166, TREAD = 0.3;    // steps that the data does not know
+const TIP = 0.3;              // an end that lies further than this above or below the ground is led on (m)
+const FAR = 14;               // … but no further than this
+const LID = 2.9;              // a stair that goes down is open to the sky until its steps lie this deep, then the ground closes above it (m)
+const HALF = 0.12;            // of a stringer or a side wall
+const OPEN = 1.2;             // railings: height
+
+const tone = paint;
+let TREADC, RISERC, STONE, STONER, WALLC, METAL, RIB, DARK, GLASS, FRAME, SHUT;
+function paints() {                       // (js/surfaces.js knows its colours once a builder has started)
+  if (TREADC) return;
+  TREADC = tone(0xa7a49c); RISERC = tone(0x8d8a83); STONE = tone(0xb1ac9f); STONER = tone(0x9b9588); WALLC = tone(0xaaa79e); METAL = tone(0x8e9498); RIB = tone(0x5b6064); DARK = tone(0x23262a); GLASS = tone(0x9fb9c2); FRAME = tone(0x6c757a); SHUT = tone(0x9aa0a2);
+}
+
+/** Stairs whose path touches the cell, from its own map tile and those beside it: [{ s, own }] */
+function gather(B, cell) {
+  const out = [], seen = new Set(), t0x = Math.floor(cell.gx / K), t0y = Math.floor(cell.gy / K);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const tl = B._tiles.get((t0x + dx) * KEYM + t0y + dy);
+    if (!tl || tl.state !== 'ready') continue;
+    const d = tl.data.struct || (B.struct && B.struct.tile(t0x + dx, t0y + dy)), T = d && d.shapes;
+    if (!T) continue;
+    const b = T.inBox(cell.x0 - REACH, cell.z0 - REACH, cell.x1 + REACH, cell.z1 + REACH);
+    for (const i of b.stairs) {
+      const s = T.stair(i), p = s && s.path;
+      if (!p || p.length < 2) continue;
+      const k = Math.round(p[0].x * 4) + ',' + Math.round(p[0].z * 4) + ',' + Math.round(p[p.length - 1].x * 4) + ',' + Math.round(p[p.length - 1].z * 4) + ',' + Math.round(p[0].y * 2);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ s, T });
+    }
+    for (const i of b.lifts) { const l = T.lift(i); if (inside(cell, l.x, l.z)) cell.lifts.push(l); }
+  }
+  return out;
+}
+
+// The path of a stair as arc lengths: { x, z, y, c (arc), mx, mz (to the left, longer at a bend), n, run: [[from point, to point, steps]…] }
+function lineOf(path, half) {
+  const P = path.filter((q, i) => i === 0 || Math.hypot(q.x - path[i - 1].x, q.z - path[i - 1].z) > 0.02 || q.steps > 0), n = P.length;
+  if (n < 2) return null;
+  const L = { n, x: P.map((q) => q.x), z: P.map((q) => q.z), y: P.map((q) => q.y), c: [0], mx: [], mz: [], run: [], half };
+  for (let i = 1; i < n; i++) L.c.push(L.c[i - 1] + Math.hypot(L.x[i] - L.x[i - 1], L.z[i] - L.z[i - 1]));
+  let px = 0, pz = 0;
+  for (let i = 0; i < n; i++) {
+    let nx = px, nz = pz;
+    if (i < n - 1) { const l = L.c[i + 1] - L.c[i]; if (l > 1e-3) { nx = (L.z[i + 1] - L.z[i]) / l; nz = -(L.x[i + 1] - L.x[i]) / l; } }
+    if (i === 0 || (!px && !pz)) { L.mx.push(nx); L.mz.push(nz); }
+    else { let a = nx + px, b = nz + pz; const m = Math.hypot(a, b); if (m < 0.2) { a = nx; b = nz; } else { a /= m; b /= m; const d = Math.max(0.5, a * nx + b * nz); a /= d; b /= d; } L.mx.push(a); L.mz.push(b); }
+    px = nx; pz = nz;
+  }
+  for (let i = 1, a = 0; i < n; i++) if (P[i].steps >= 0) { L.run.push([a, i, P[i].steps]); a = i; } else if (i === n - 1) L.run.push([a, i, 0]);
+  for (const r of L.run) if (!r[2]) { const h = Math.abs(L.y[r[1]] - L.y[r[0]]), l = L.c[r[1]] - L.c[r[0]]; if (h > 0.3 && h > l * 0.2) r[2] = Math.max(1, Math.round(h / RISE)); }     // (steeper than a ramp, and no steps known)
+  for (const r of L.run) if (r[2]) r[2] = Math.max(r[2], Math.ceil(Math.abs(L.y[r[1]] - L.y[r[0]]) / 0.21));      // (a count that would make steps nobody can climb)
+  return L;
+}
+// the place at the arc length s, off metres to the left: writes x, z, y (of the line, bent from point to point) into q
+function at(L, s, off, q) {
+  let i = 0;
+  while (i < L.n - 2 && L.c[i + 1] < s) i++;
+  const l = L.c[i + 1] - L.c[i], t = l > 1e-6 ? Math.max(0, Math.min(1, (s - L.c[i]) / l)) : 0;
+  q[0] = L.x[i] + (L.x[i + 1] - L.x[i]) * t + (L.mx[i] + (L.mx[i + 1] - L.mx[i]) * t) * off;
+  q[2] = L.z[i] + (L.z[i + 1] - L.z[i]) * t + (L.mz[i] + (L.mz[i + 1] - L.mz[i]) * t) * off;
+  q[1] = L.y[i] + (L.y[i + 1] - L.y[i]) * t;
+  return q;
+}
+
+export function* stairSteps(B, cell, tile) {
+  cell.stairs = []; cell.lifts = [];
+  const own0 = tile.data.struct || (B.struct && B.struct.tile(tile.tx, tile.ty)); cell.shapes = own0 && own0.shapes || null;
+  paints();
+  const lat = cell.lat, h = B.hydro, found = gather(B, cell);
+  if (!found.length && !cell.lifts.length) return;
+  const ground = (x, z) => (inside(cell, x, z) ? lat.heightAt(x, z) : h.groundAt(x, z)), q = [0, 0, 0];
+  // passages below the ground that one can walk through: a stair that ends at one is open
+  const deep = [], ways = [];      // (and the raised ways that a stair leads to)
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const gx = cell.gx + dx, gy = cell.gy + dy, t = B._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
+    if (t && t.state === 'ready') for (const r of B._records(t, gx, gy).roads) if (r.pr && !r.pr.rel && !r.tunnel && r.sub !== 'steps' && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'motorway' && ((r.pr.kind > 0 && r.pr.kind < 4) || r.pr.kind === 8 || r.pr.kind === 9)) ways.push(r); else if (r.cls === 'path' && r.tunnel && lowKind(r)) { const p = r.pts, e = p.length - 2; deep.push([p[0], p[1], profileY(r.pr, r.s0)], [p[e], p[e + 1], profileY(r.pr, r.s0 + r.len)]); }
+  }
+  const ends = [];            // of all stairs: one that begins where another ends hangs from it
+  for (const f of found) { const p = f.s.path, e = p[p.length - 1]; ends.push([p[0].x, p[0].z, p[0].y, f], [e.x, e.z, e.y, f]); }
+  let n = 0;
+  for (const f of found) {
+    if ((++n & 7) === 0 && due()) yield;
+    const s = f.s, under = s.build === 'under', half = s.width / 2;
+    let path = s.path.map((p) => ({ x: p.x, z: p.z, y: p.y, steps: p.steps }));
+    if (path.some((p) => !(p.y === p.y))) continue;
+    const st = { kind: s.kind, build: s.build, under, half, left: s.left, right: s.right, center: s.center, ramp: s.ramp, covered: s.covered, name: s.name, problem: s.problem, shut: null, color: null };
+    // ---- its two ends: on a deck, on another stair, or on the ground
+    for (let e = 0; e < 2; e++) {
+      const k = e ? path.length - 1 : 0, j = e ? k - 1 : 1, p = path[k], o = path[j], l = Math.hypot(p.x - o.x, p.z - o.z) || 1, ux = (p.x - o.x) / l, uz = (p.z - o.z) / l;
+      if (ends.some((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 0.5)) continue;
+      // the map's bridge begins some metres further than the stair of the data ends: a landing between the two
+      const on = toWay(ways, p, ux, uz);
+      if (on) { if (on.far) { const v = { x: on.x, z: on.z, y: on.y, steps: 0 }; if (e) path.push(v); else path.unshift(v), path[1].steps = 0; } const D = f.T.deckAt(p.x, p.z, p.y, 0.7), c = D && f.T.deck(D.deck).color; if (c) st.color = c; continue; }
+      const d = f.T.deckAt(p.x, p.z, p.y, 0.7), D = d && f.T.deck(d.deck);
+      if (d && D.cls !== 'rail' && D.cls !== 'motorway') {
+        if (D.color) st.color = D.color;
+        const more = d.beside + 0.35;                                          // (it goes on to where one stands on the deck)
+        if (d.beside < 1.6 && d.beside > 0.01) { const w = { x: p.x + ux * more, z: p.z + uz * more, y: d.y, steps: 0 }; if (e) path.push(w); else path.unshift(w), path[1].steps = 0; }
+        continue;
+      }
+      const g = ground(p.x, p.z), lowEnd = p.y < path[e ? 0 : path.length - 1].y;
+      if (under && lowEnd) { if (!deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) st.shut = e; continue; }                       // (its foot is below the ground: js/lowways.js knows what is there)
+      if (Math.abs(p.y - g) <= TIP) continue;
+      // led on until it meets the ground
+      let far = 0, y = p.y;
+      const down = p.y > g ? -1 : 1, slope = RISE / TREAD;
+      while (far < FAR) { far += TREAD; y += down * RISE; const v = ground(p.x + ux * far, p.z + uz * far); if ((v - y) * down <= 0) { y = v; break; } }
+      if (far >= FAR || inHouse(cell, p.x + ux * far, p.z + uz * far)) { st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
+      const c = Math.max(1, Math.round(Math.abs(y - p.y) / RISE)), w = { x: p.x + ux * far, z: p.z + uz * far, y, steps: c };
+      if (Math.abs(y - p.y) / far > slope * 1.4) { st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
+      if (e) path.push(w); else { path.unshift(w); path[1].steps = c; w.steps = 0; }
+    }
+    const L = lineOf(path, half);
+    if (!L || L.c[L.n - 1] < 0.3) continue;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < L.n; i++) { x0 = Math.min(x0, L.x[i]); x1 = Math.max(x1, L.x[i]); z0 = Math.min(z0, L.z[i]); z1 = Math.max(z1, L.z[i]); }
+    if (x1 + half < cell.x0 || x0 - half > cell.x1 || z1 + half < cell.z0 || z0 - half > cell.z1) continue;
+    const mx = L.x[0], mz = L.z[0], own = inside(cell, mx, mz);
+    // a stair that lies in a house altogether is the affair of that house
+    if (L.x.every((x, i) => inHouse(cell, x, L.z[i]))) { st.indoors = true; }
+    st.L = L; st.own = own;
+    // ---- the ground on both sides, every metre or two: g[k * 2] left, g[k * 2 + 1] right; and the middle
+    const m = Math.max(1, Math.ceil(L.c[L.n - 1] / 1.5)), S = new Float64Array(m + 1), G = new Float64Array((m + 1) * 3), Y = new Float64Array(m + 1);
+    for (let i = 0; i <= m; i++) {
+      S[i] = L.c[L.n - 1] * i / m; at(L, S[i], 0, q); Y[i] = q[1]; G[i * 3 + 2] = ground(q[0], q[2]);
+      at(L, S[i], half + 0.35, q); G[i * 3] = ground(q[0], q[2]); at(L, S[i], -half - 0.35, q); G[i * 3 + 1] = ground(q[0], q[2]);
+    }
+    st.S = S; st.G = G; st.Y = Y; st.m = m;
+    if (!st.indoors) cuts(cell, st);
+    if (st.shut !== null && !st.indoors) shutEnd(cell, st);
+    st.box = [x0 - half - 0.7, z0 - half - 0.7, x1 + half + 0.7, z1 + half + 0.7];
+    cell.stairs.push(st);
+    if (own) floors(cell, st);
+  }
+  // ---- the ways of the map that these stairs are: they are not drawn or walked on a second time
+  if (cell.stairs.length) {
+    const gone = new Set();
+    for (const rd of cell.roads) {
+      if (rd.cls !== 'path' || rd.sub !== 'steps' || rd.tunnel) continue;
+      const list = rd.parts || [rd];
+      let all = true;
+      for (const p of list) if (isStair(cell.stairs, p)) { if (p.ey) { p.skip = true; gone.add(p); } else p.stepped = true; } else all = false;
+      if (all) rd.stepped = true;
+    }
+    if (gone.size) cell.decks = cell.decks.filter((d) => !d.rd || !gone.has(d.rd));
+  }
+  for (const l of cell.lifts) cell.columns.push({ x: l.x, z: l.z, ux: Math.cos(l.ang), uz: Math.sin(l.ang), a: l.l / 2, w: l.w / 2, y1: Math.max(l.y0, l.y1) + 2.4 });
+}
+// The raised way at, or near, the end p of a stair that leads on in the direction (ux, uz): null, or { far: 0 when one stands on it already, x, z, y a place on it }
+function toWay(ways, p, ux, uz) {
+  let best = null, bd = 7;
+  for (const r of ways) {
+    if (p.x < r.x0 - 9 || p.x > r.x1 + 9 || p.z < r.z0 - 9 || p.z > r.z1 + 9) continue;
+    const q = r.pts, half = r.width / 2 + (r.cls === 'path' ? 0 : r.sidewalk || 0);
+    for (let i = 0, c = r.s0; i + 3 < q.length; i += 2) {
+      const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l = Math.hypot(ex, ez) || 1e-6, t = Math.max(0, Math.min(1, ((p.x - q[i]) * ex + (p.z - q[i + 1]) * ez) / (l * l))), x = q[i] + ex * t, z = q[i + 1] + ez * t, d = Math.hypot(x - p.x, z - p.z), y = profileY(r.pr, c + l * t);
+      c += l;
+      if (d >= bd || Math.abs(y - p.y) > 0.75) continue;
+      const side = t > 0 && t < 1;
+      if (side && d < half - 0.35) { bd = 0; best = { far: 0 }; continue; }
+      if (d > 0.2 && ((x - p.x) * ux + (z - p.z) * uz) / d < -0.35) continue;
+      if (d > half + 6) continue;
+      const over = side ? Math.max(0.1, d - half + 0.8) / d : (d + 0.5) / Math.max(d, 0.05);       // (from the side a step onto it, from its end half a metre in)
+      bd = d; best = { far: d, x: p.x + (x - p.x) * over, z: p.z + (z - p.z) * over, y };
+    }
+  }
+  return best;
+}
+const D0 = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
+// is a piece of a way one of these stairs, all along?
+function isStair(list, p) {
+  const q = p.pts, n = q.length >> 1;
+  let ok = 0, all = 0;
+  for (let i = 0; i + 1 < n; i++) for (const t of [0.15, 0.5, 0.85]) {
+    const x = q[i * 2] + (q[i * 2 + 2] - q[i * 2]) * t, z = q[i * 2 + 1] + (q[i * 2 + 3] - q[i * 2 + 1]) * t, y = p.ey ? p.ey[i] + (p.ey[i + 1] - p.ey[i]) * t : NaN, w = Math.hypot(q[i * 2 + 2] - q[i * 2], q[i * 2 + 3] - q[i * 2 + 1]);
+    all += w;
+    for (const s of list) {
+      const b = s.box;
+      if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
+      const h = deckAt(s.flat || (s.flat = flatOf(s.L)), s.L.y, x, z, D0);
+      if (D0.e < 0.9 && !(Math.abs(h - y) > 1.8)) { ok += w; break; }
+    }
+  }
+  return ok >= all * (p.ey ? 0.45 : 0.8);          // (the map draws a stair up to the middle of its bridge)
+}
+const flatOf = (L) => { const p = new Float64Array(L.n * 2); for (let i = 0; i < L.n; i++) { p[i * 2] = L.x[i]; p[i * 2 + 1] = L.z[i]; } return p; };
+function inHouse(cell, x, z) {
+  for (const b of cell.buildings) {
+    if (b.minH >= 2) continue;
+    const r = b.ring;
+    let on = false;
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < (r[j] - r[i]) * (z - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) on = !on;
+    if (on) return true;
+  }
+  return false;
+}
+
+// Where the ground lies higher than the steps it opens; along such stretches there are walls, and nobody steps over them where they are high.
+function cuts(cell, st) {
+  const { L, S, G, Y, m, half } = st, cut = cell.low.cut, a = [0, 0, 0], b = [0, 0, 0], lap = half + HALF * 0.5;
+  st.cut = new Uint8Array(m);
+  for (let i = 0; i < m; i++) {
+    const g = Math.max(G[i * 3], G[i * 3 + 1], G[i * 3 + 2], G[i * 3 + 3], G[i * 3 + 4], G[i * 3 + 5]), y = Math.min(Y[i], Y[i + 1]), deep = Math.min(G[i * 3 + 2] - Y[i], G[i * 3 + 5] - Y[i + 1]);
+    if (g > y - 0.12 && !(st.under && deep > LID)) st.cut[i] = 1;
+  }
+  let any = false;
+  for (let i = 0; i < m; i++) if (st.cut[i]) {
+    any = true;
+    const p = [];
+    at(L, S[i], lap, a); at(L, S[i + 1], lap, b); p.push(a[0], a[2], b[0], b[2]);
+    cut.edges.push({ p: [a[0], a[2], b[0], b[2]], n: 2 });
+    at(L, S[i + 1], -lap, a); at(L, S[i], -lap, b); p.push(a[0], a[2], b[0], b[2]);
+    cut.edges.push({ p: [b[0], b[2], a[0], a[2]], n: 2 });
+    cut.quads.push({ p });
+    if (i === 0 || !st.cut[i - 1]) cut.edges.push({ p: [p[0], p[1], p[6], p[7]], n: 2 });
+    if (i === m - 1 || !st.cut[i + 1]) cut.edges.push({ p: [p[2], p[3], p[4], p[5]], n: 2 });
+  }
+  st.open = any;
+  if (!st.own) return;
+  for (const s of [1, -1]) {
+    let run = null;
+    const end = () => { if (run && run.pts.length > 2) cell.barriers.push({ pts: Float64Array.from(run.pts), y: Float32Array.from(run.y) }); run = null; };
+    for (let i = 0; i <= m; i++) {
+      const g = G[i * 3 + (s > 0 ? 0 : 1)];
+      if (g - Y[i] < 0.6 || !(st.cut[i] || (i && st.cut[i - 1]))) { end(); continue; }
+      at(L, S[i], s * (half + HALF), a);
+      (run = run || { pts: [], y: [] }).pts.push(a[0], a[2]); run.y.push(g);
+    }
+    end();
+  }
+}
+// The lower end of a stair that leads to rooms nobody can enter yet: a shutter across it.
+function shutEnd(cell, st) {
+  const { L } = st, e = st.shut, s = e ? L.c[L.n - 1] : 0, a = [0, 0, 0], b = [0, 0, 0];
+  at(L, Math.max(0, s + (e ? -0.05 : 0.05)), st.half, a); at(L, Math.max(0, s + (e ? -0.05 : 0.05)), -st.half, b);
+  st.gate = [a[0], a[2], b[0], b[2], a[1]];
+  if (st.own) cell.low.gates.push(st);
+}
+// What carries somebody: the line through the middle of the treads. A stair that turns above or below itself is several floors.
+function floors(cell, st) {
+  if (st.indoors && st.under) return;
+  const L = st.L, pts = [], ey = [], q = [0, 0, 0], put = (s, y) => { at(L, s, 0, q); const n = pts.length; if (n && Math.hypot(q[0] - pts[n - 2], q[2] - pts[n - 1]) < 0.02) { ey[ey.length - 1] = y; return; } pts.push(q[0], q[2]); ey.push(y); };
+  put(0, L.y[0]);
+  for (const [a, b, c] of L.run) {
+    const s0 = L.c[a], s1 = L.c[b], l = s1 - s0, y0 = L.y[a], y1 = L.y[b];
+    if (l < 0.02) continue;
+    if (c < 1) { for (let i = a + 1; i <= b; i++) put(L.c[i], L.y[i]); continue; }
+    const d = l / c;
+    const cutsAt = [s0 + d / 2, s1 - d / 2];
+    for (let i = a + 1; i < b; i++) cutsAt.push(L.c[i]);
+    cutsAt.push(s1);
+    cutsAt.sort((x, y) => x - y);
+    for (const s of cutsAt) put(s, y1 > y0 ? treadY((s - s0) / d, y0, y1, c) : treadY((s1 - s) / d, y1, y0, c));
+  }
+  const pieces = split(pts, ey, st.half * 2);
+  for (const [p, y] of pieces) {
+    const d = { pts: Float64Array.from(p), ey: Float32Array.from(y), l: st.half, r: st.half, th: 0.25, path: true, rail: false, motor: false, stair: 1, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+    if (st.open || st.under) d.low = 1;
+    for (let i = 0; i < p.length; i += 2) { d.x0 = Math.min(d.x0, p[i]); d.x1 = Math.max(d.x1, p[i]); d.z0 = Math.min(d.z0, p[i + 1]); d.z1 = Math.max(d.z1, p[i + 1]); }
+    const m = st.half + 0.1; d.x0 -= m; d.z0 -= m; d.x1 += m; d.z1 += m;
+    cell.decks.push(d);
+  }
+}
+// Height for the feet k treads up a flight of c steps from y0 to y1: up the first step within half a tread, then from the middle of one to the next
+function treadY(k, y0, y1, c) { return y0 + (y1 - y0) / c * Math.min(c, k < 0.5 ? k * 2 : k + 0.5); }
+function split(p, y, w) {
+  const n = p.length >> 1;
+  let over = false;
+  for (let i = 0; i + 1 < n && !over; i++) for (let j = i + 2; j + 1 < n; j++) {
+    const ax = (p[i * 2] + p[i * 2 + 2]) / 2, az = (p[i * 2 + 1] + p[i * 2 + 3]) / 2, bx = p[j * 2], bz = p[j * 2 + 1], ex = p[j * 2 + 2] - bx, ez = p[j * 2 + 3] - bz, l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((ax - bx) * ex + (az - bz) * ez) / l2));
+    if (Math.hypot(bx + ex * t - ax, bz + ez * t - az) < w && Math.abs(y[j] + (y[j + 1] - y[j]) * t - (y[i] + y[i + 1]) / 2) > 0.8) { over = true; break; }
+  }
+  if (!over) return [[p, y]];
+  const out = [];
+  let P = [p[0], p[1]], Y = [y[0]], turn = 0, hx = 0, hz = 0;
+  for (let i = 0; i + 1 < n; i++) {
+    const ex = p[i * 2 + 2] - p[i * 2], ez = p[i * 2 + 3] - p[i * 2 + 1], l = Math.hypot(ex, ez) || 1, ux = ex / l, uz = ez / l;
+    if (hx || hz) turn += Math.atan2(hx * uz - hz * ux, hx * ux + hz * uz);
+    hx = ux; hz = uz;
+    if (Math.abs(turn) > 1.2 && l > 0.15) {
+      const mx = p[i * 2] + ex / 2, mz = p[i * 2 + 1] + ez / 2, my = (y[i] + y[i + 1]) / 2;
+      P.push(mx, mz); Y.push(my); out.push([P, Y]); P = [mx, mz]; Y = [my]; turn = 0;
+    }
+    P.push(p[i * 2 + 2], p[i * 2 + 3]); Y.push(y[i + 1]);
+  }
+  out.push([P, Y]);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+export function* buildStairs(g, cell) {
+  if (!cell.stairs) return;
+  let n = 0;
+  for (const st of cell.stairs) {
+    if (st.indoors) continue;
+    body(g, cell, st);
+    if ((++n & 3) === 0 && due()) yield;
+  }
+  for (const l of cell.lifts) lift(g, cell, l);
+}
+function body(g, cell, st) {
+  const { L, half, S, G, Y, m } = st, ox = cell.ox, oz = cell.oz, solid = st.build !== 'open', a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0], d = [0, 0, 0], q = [0, 0, 0];
+  const mine = (s) => { at(L, s, 0, q); return inside(cell, q[0], q[2]); };
+  const pc = st.color ? tone(parseInt(st.color.slice(1), 16)) : RAIL_COL[Math.abs(Math.floor(L.x[0] / 60) * 7 + Math.floor(L.z[0] / 60) * 13) % RAIL_COL.length];
+  const moving = st.kind !== 'steps', tc = moving ? RIB : solid && !st.under ? STONE : TREADC, rc = moving ? METAL : solid && !st.under ? STONER : RISERC, side = moving ? METAL : solid ? WALLC : pc;
+  const loc = (v) => { v[0] -= ox; v[2] -= oz; return v; };
+  const deep = (s) => { if (!st.under) return 1; let i = Math.min(m - 1, Math.floor(s / S[m] * m)); const e = Math.max(G[i * 3 + 2] - Y[i], 0); return e > LID ? Math.max(0.12, 0.5 - (e - LID) * 0.12) : e > 1 ? 1 - (e - 1) * 0.24 : 1; };
+  const w = moving ? half - 0.05 : half;
+  for (const [i0, i1, k] of L.run) {
+    const s0 = L.c[i0], s1 = L.c[i1], y0 = L.y[i0], y1 = L.y[i1], l = s1 - s0;
+    if (l < 0.02) continue;
+    if (!k) {
+      for (let i = i0; i < i1; i++) {
+        const u0 = L.c[i], u1 = L.c[i + 1];
+        if (!mine((u0 + u1) / 2)) continue;
+        loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
+        face(g, tint(tc, deep(u0)), a, b, c, d, 0, 1, 0);
+        if (!solid) { for (const v of [a, b, c, d]) v[1] -= 0.22; face(g, side, a, b, c, d, 0, -1, 0); }
+      }
+      continue;
+    }
+    const r = (y1 - y0) / k, t = l / k, up = r > 0;
+    for (let e = 0; e < k; e++) {
+      const u0 = s0 + t * e, u1 = u0 + t, sm = (u0 + u1) / 2;
+      if (!mine(sm)) continue;
+      const y = up ? y0 + r * (e + 1) : y0 + r * e, low = up ? y - r : y + r, v = up ? u0 : u1, f = deep(sm);
+      loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
+      a[1] = b[1] = c[1] = d[1] = y;
+      face(g, tint(tc, f), a, b, c, d, 0, 1, 0);
+      loc(at(L, v, w, a)); loc(at(L, v, -w, b));
+      const dx = b[2] - a[2], dz = a[0] - b[0], o = up ? -1 : 1;                 // (the riser looks down the flight)
+      face(g, tint(rc, f), [a[0], low, a[2]], [b[0], low, b[2]], [b[0], y, b[2]], [a[0], y, a[2]], dx * o, 0, dz * o);
+    }
+    if (!solid) for (let i = i0; i < i1; i++) {                                 // the plate below the steps
+      const u0 = L.c[i], u1 = L.c[i + 1];
+      if (!mine((u0 + u1) / 2)) continue;
+      loc(at(L, u0, half, a)); loc(at(L, u1, half, b)); loc(at(L, u1, -half, c)); loc(at(L, u0, -half, d));
+      for (const v of [a, b, c, d]) v[1] -= 0.3;
+      face(g, side, a, b, c, d, 0, -1, 0);
+    }
+  }
+  // ---- both sides: stringers of steel, or walls of stone and concrete that go down into the ground and hold it back
+  const rail = !st.under && (st.build === 'open' || Math.abs(L.y[L.n - 1] - L.y[0]) > 1.2 || st.left || st.right);
+  for (const s of [1, -1]) {
+    let arc = 0;
+    for (let i = 0; i + 1 < L.n; i++) {
+      const u0 = L.c[i], u1 = L.c[i + 1], parts = solid ? Math.max(1, Math.ceil((u1 - u0) / 3)) : 1;
+      if (u1 - u0 < 0.02) continue;
+      for (let e = 0; e < parts; e++) {
+        const v0 = u0 + (u1 - u0) * e / parts, v1 = u0 + (u1 - u0) * (e + 1) / parts;
+        if (!mine((v0 + v1) / 2)) continue;
+        const gr = (v) => { const f = v / S[m] * m, k = Math.min(m - 1, Math.floor(f)), t = f - k, j = s > 0 ? 0 : 1; return G[k * 3 + j] + (G[k * 3 + 3 + j] - G[k * 3 + j]) * t; };
+        const g0 = gr(v0), g1 = gr(v1), f = deep((v0 + v1) / 2);
+        loc(at(L, v0, s * half, a)); loc(at(L, v1, s * half, b)); loc(at(L, v0, s * (half + HALF), c)); loc(at(L, v1, s * (half + HALF), d));
+        const ya = a[1], yb = b[1], lid = st.under && (g0 - ya > LID || g1 - yb > LID);
+        const over = moving ? 0.9 : 0.14, sunk0 = g0 > ya + 0.1, sunk1 = g1 > yb + 0.1;
+        const ta = lid ? ya + LID - 0.3 : Math.max(ya + over, sunk0 ? g0 + (st.under ? 0.15 : 0.08) : -1e9), tb = lid ? yb + LID - 0.3 : Math.max(yb + over, sunk1 ? g1 + (st.under ? 0.15 : 0.08) : -1e9);
+        const ba = solid ? Math.min(ya, g0) - 0.4 : ya - 0.3, bb = solid ? Math.min(yb, g1) - 0.4 : yb - 0.3, nx = c[0] - a[0], nz = c[2] - a[2], k = tint(side, f);
+        face(g, k, [a[0], ya - 0.2, a[2]], [b[0], yb - 0.2, b[2]], [b[0], tb, b[2]], [a[0], ta, a[2]], -nx, 0, -nz);
+        if (!lid) {
+          face(g, k, [c[0], ba, c[2]], [d[0], bb, d[2]], [d[0], tb, d[2]], [c[0], ta, c[2]], nx, 0, nz);
+          face(g, k, [a[0], ta, a[2]], [b[0], tb, b[2]], [d[0], tb, d[2]], [c[0], ta, c[2]], 0, 1, 0);
+          const mx = (a[0] + c[0]) / 2, mz = (a[2] + c[2]) / 2, ex = (b[0] + d[0]) / 2, ez = (b[2] + d[2]) / 2;
+          if (moving) strip(g, DARK, [mx, ta, mz], [ex, tb, ez], 0.05, 0.06);
+          else if (st.under || g0 - ya > 1 || g1 - yb > 1) { if (Math.max(g0 - ya, g1 - yb) > 0.5) railing(g, pc, mx, ta, mz, ex, tb, ez, arc + v0, arc + v1, st.under ? 1.0 : 1.05); }
+          else if (rail) railing(g, solid ? METAL : pc, mx, ta, mz, ex, tb, ez, arc + v0, arc + v1, solid ? 0.85 : OPEN - 0.14);
+        } else if (s > 0) {                                                       // the ceiling below the ground
+          const e0 = loc(at(L, v0, -half, [0, 0, 0])), e1 = loc(at(L, v1, -half, [0, 0, 0]));
+          face(g, tint(WALLC, f * 0.8), [a[0], ta, a[2]], [b[0], tb, b[2]], [e1[0], tb, e1[2]], [e0[0], ta, e0[2]], 0, -1, 0);
+        }
+      }
+    }
+    // the ends of the sides
+    for (const e of [0, 1]) {
+      const v = e ? L.c[L.n - 1] : 0;
+      if (!mine(Math.max(0.01, Math.min(L.c[L.n - 1] - 0.01, v)))) continue;
+      loc(at(L, v, s * half, a)); loc(at(L, v, s * (half + HALF), c)); const i = e ? L.n - 1 : 0, dx = -L.mz[i] * (e ? 1 : -1), dz = L.mx[i] * (e ? 1 : -1), y = a[1];
+      face(g, side, [a[0], y - 0.4, a[2]], [c[0], y - 0.4, c[2]], [c[0], y + (moving ? 0.9 : 0.14), c[2]], [a[0], y + (moving ? 0.9 : 0.14), a[2]], dx, 0, dz);
+    }
+  }
+  // a handrail in the middle of a wide stair
+  if (!moving && (st.center || half > 2.4)) for (const [i0, i1, k] of L.run) if (k > 2) for (let i = i0; i < i1; i++) {
+    if (!mine((L.c[i] + L.c[i + 1]) / 2)) continue;
+    loc(at(L, L.c[i], 0, a)); loc(at(L, L.c[i + 1], 0, b));
+    railing(g, METAL, a[0], a[1], a[2], b[0], b[1], b[2], L.c[i], L.c[i + 1], 0.85, true);
+  }
+  // posts below a landing that hangs free (the data has the columns of the bridge, not those of its stairs)
+  if (!solid) for (const [i0, i1, k] of L.run) {
+    const s = (L.c[i0] + L.c[i1]) / 2;
+    if ((k && L.c[i1] - L.c[i0] < 9) || i0 === 0 || i1 === L.n - 1 || !mine(s)) continue;
+    at(L, s, 0, q);
+    const y = cell.lat.heightAt(q[0], q[2]);
+    if (q[1] - y < 1.4 || !free(cell, q[0], q[2], 0.4)) continue;
+    box(g, side, q[0] - ox, q[2] - oz, 0.13, 0.13, -L.mz[i0], L.mx[i0], y - 0.3, q[1] - 0.25);
+    cell.columns.push({ x: q[0], z: q[2], ux: 1, uz: 0, a: 0.13, w: 0.13, y1: q[1] - 0.25 });
+  }
+  if (st.gate && inside(cell, (st.gate[0] + st.gate[2]) / 2, (st.gate[1] + st.gate[3]) / 2) && !st.through) {
+    const t = st.gate, y = t[4], dx = -L.mz[st.shut ? L.n - 1 : 0] * (st.shut ? -1 : 1), dz = L.mx[st.shut ? L.n - 1 : 0] * (st.shut ? -1 : 1);
+    face(g, tint(SHUT, 0.35), [t[0] - ox, y - 0.1, t[1] - oz], [t[2] - ox, y - 0.1, t[3] - oz], [t[2] - ox, y + 2.7, t[3] - oz], [t[0] - ox, y + 2.7, t[1] - oz], dx, 0, dz);
+  }
+}
+// is there room for a post: not in a carriageway, on a track or in a house
+function free(cell, x, z, r) {
+  for (const rd of cell.roads) {
+    if (rd.tunnel || rd.high || (rd.cls === 'path' && rd.sub !== 'steps')) continue;
+    if (x < rd.x0 - 12 || x > rd.x1 + 12 || z < rd.z0 - 12 || z > rd.z1 + 12) continue;
+    const p = rd.pts, w = rd.width / 2 + r;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - p[i]) * ex + (z - p[i + 1]) * ez) / l));
+      if (Math.hypot(p[i] + ex * t - x, p[i + 1] + ez * t - z) < w && rd.sub !== 'steps') return false;
+    }
+  }
+  return !inHouse(cell, x, z);
+}
+// A lift: a shaft of glass in a steel frame, closed; doors at each level it serves
+function lift(g, cell, l) {
+  const x = l.x - cell.ox, z = l.z - cell.oz, ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y0 = Math.min(l.y0, l.y1) - 0.3, y1 = Math.max(l.y0, l.y1) + 2.8;
+  box(g, GLASS, x, z, a - 0.04, w - 0.04, ux, uz, y0, y1 - 0.15);
+  box(g, FRAME, x, z, a + 0.05, w + 0.05, ux, uz, y1 - 0.2, y1);
+  for (const s of [1, -1]) for (const t of [1, -1]) box(g, FRAME, x + ux * a * s - uz * w * t, z + uz * a * s + ux * w * t, 0.07, 0.07, ux, uz, y0, y1 - 0.2);
+  for (const y of [l.y0, l.y1]) {
+    box(g, FRAME, x, z, a + 0.03, w + 0.03, ux, uz, y + 2.25, y + 2.4);
+    for (const s of [1, -1]) { const e = a + 0.02; for (const t of [0.24, -0.24]) box(g, METAL, x + ux * e * s - uz * t * 2 * w * 0.45, z + uz * e * s + ux * t * 2 * w * 0.45, 0.02, w * 0.24, ux, uz, y, y + 2.1); }
+  }
+}

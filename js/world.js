@@ -213,6 +213,7 @@ export class World {
    * { x, z }, with stop = true where there is no going on that way (too little room under a deck).
    */
   collide(x, z, r, y) {
+    if (y !== undefined && this.isBelow(x, z, y)) return this._below(x, z, r, y);
     let px = x, pz = z;
     for (let it = 0; it < 3; it++) {
       const qid = ++this._qid;
@@ -265,9 +266,23 @@ export class World {
     return { x: w.x, z: w.z, stop: w.stop || lost };
   }
 
+  /** Is somebody with his feet at height y in a tunnel or a cutting, more than a man's height below the ground? (Houses and fences up there are not in his way.) */
+  isBelow(x, z, y) {
+    if (!this._nDecks) return false;
+    const D = this._decksAt(x, z, y, 0);
+    return D.low > y - DROP && this.terrainY(x, z) > y + 2;
+  }
+  _below(x, z, r, y) {
+    const f = this._fencePush(x, z, r, y);
+    if (f) { x = f.x; z = f.z; }
+    const w = this._keep(x, z, y);
+    return w ? { x: w.x, z: w.z, stop: w.stop } : { x, z };
+  }
+
   /** True if a circle overlaps a building (pass water=true to also treat open water as blocked). */
   isBlocked(x, z, r, water, y) {
     r = r || 0;
+    if (y !== undefined && this.isBelow(x, z, y)) return false;
     const qid = ++this._qid;
     for (const cell of this.cells.values()) {
       const col = cell._col;
@@ -305,6 +320,7 @@ export class World {
   /** True if (x,z) lies inside a solid building footprint of the map data (shown or hidden), or within r of one of its walls. */
   inFootprint(x, z, r) {
     r = r || 0;
+    if (y !== undefined && this.isBelow(x, z, y)) return false;
     const qid = ++this._qid;
     for (const cell of this.cells.values()) {
       const col = cell._col;
@@ -520,7 +536,9 @@ export class World {
   floorY(x, z, y) {
     const g = this.terrainY(x, z);
     if (!this._nDecks) return g;
-    const t = this._decksAt(x, z, y, 0).top;
+    const D = this._decksAt(x, z, y, 0), t = D.top;
+    // (a floor below the ground: a stair, a way that is dug in, a tunnel. The ground is open above it, or out of reach)
+    if (D.low > -Infinity && (y === undefined ? D.open : D.open || g > y + STEP_UP)) return t;
     return t > g || (t > -Infinity && this._wetAt(x, z)) ? t : g;
   }
   // heights of the bridges at a place that can carry somebody, the highest first (those a step apart count as one)
@@ -558,7 +576,11 @@ export class World {
     return H.length ? H[Math.min(on.above, H.length - 1)] : this.terrainY(x, z);
   }
   /** Underside of the lowest deck above somebody whose feet are at height y (Infinity: open sky). */
-  roofY(x, z, y) { return this._nDecks ? this._decksAt(x, z, y, 0).roof : Infinity; }
+  roofY(x, z, y) {
+    if (!this._nDecks) return Infinity;
+    const D = this._decksAt(x, z, y, 0);
+    return D.low > -Infinity && D.clear && (D.open || (y !== undefined && this.terrainY(x, z) > y + STEP_UP)) ? Math.min(D.roof, D.low + D.clear) : D.roof;
+  }
   /** Does a bridge pass above the ground at (x, z), or less than m beside it? (No place for a tree or a lamp.) */
   bridgeOver(x, z, m) {
     if (!this._nDecks) return false;
@@ -1053,7 +1075,7 @@ export class World {
   // a railway bridge at the height of his feet or below (rails: such a one carries, too).
   _decksAt(x, z, y, inset, rails) {
     const R = this._dk, O = this._do, g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
-    R.top = R.street = R.slab = -Infinity; R.roof = Infinity; R.deck = R.over = null;
+    R.top = R.street = R.slab = R.low = -Infinity; R.open = false; R.roof = Infinity; R.deck = R.over = null;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell) continue;
@@ -1072,6 +1094,8 @@ export class World {
         if (y === undefined || h <= y + STEP_UP) {
           if ((d.rail || d.motor) && !rails) { if (y !== undefined && h > R.slab) R.slab = h; continue; }     // (nobody walks on the tracks of a bridge, or on an expressway)
           if (inset && !d.ring && O.e > (O.d >= 0 ? d.l : d.r) - inset) continue;
+          if (d.low && y === undefined && d.low === 2) continue;       // (a tunnel: asked from above, the ground counts)
+          if (d.low && h > R.low) { R.low = h; R.open = d.low === 1; R.clear = d.clear || 0; }
           if (h > R.top) { R.top = h; R.deck = d; }
           if (h > R.street && !d.ring && !d.path) R.street = h;
         } else if (h - d.th < R.roof) { R.roof = h - d.th; R.over = d; }
@@ -1159,6 +1183,9 @@ export class World {
         if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
         else if (g < y - DROP) bad = true;
       }
+      // beside a way below the ground: nobody walks into its wall, or over the edge above it
+      if (!bad && this._nDecks && y !== undefined && g > y + STEP_UP && this._lowNear(x, z, y)) bad = true;
+      if (!bad && D && y !== undefined && g > y - DROP) { D = this._decksAt(x, z, y, 0); if (D.open && D.top < y - DROP) { out.x = x; out.z = z; out.stop = true; return out; } }
       // the wall beside a railway: nobody climbs it or falls down it
       if (!bad && y !== undefined && (g > y + STEP_UP || g < y - DROP) && this._walled(x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
     }
@@ -1175,6 +1202,11 @@ export class World {
       if (m < best && (y === undefined || !this._nDecks || best === Infinity || this.terrainY(tx, tz) >= y - DROP)) { best = m; out.x = tx; out.z = tz; }
     }
     return best < Infinity ? out : null;
+  }
+  // is there a floor below the ground beside a place, at about the height of the feet?
+  _lowNear(x, z, y) {
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, D = this._decksAt(x + Math.cos(a) * 0.7, z + Math.sin(a) * 0.7, y, 0); if (D.low > y - DROP - 0.4) return true; }
+    return false;
   }
   // On a deck, nearer than EDGE to its side: does the floor go on beyond it (the other carriageway, a footway, level ground)?
   // No railing is drawn there (js/cellmesh.js: buildSpan), so that side is no edge.

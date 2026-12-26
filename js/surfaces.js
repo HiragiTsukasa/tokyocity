@@ -74,6 +74,12 @@ export function setupSurfaces(textured) {
   GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
   RAIL_COL = [0x9fa8a4, 0xd9dbd6, 0x7e9186, 0x6d5c4b, 0x8c9498, 0xb9bdb6, 0x5e6f69].map((h) => W(G.CONCRETE, h));
 }
+/** a painted or concrete surface of the colour hex (after setupSurfaces) */
+export function paint(hex) {
+  const l = lin(hex), v = GROUND_AVG[GROUND.CONCRETE], c = l.map((x, i) => Math.min(255, Math.round(x / v[i] * 255)));
+  c.mt = GROUND.CONCRETE; c.av = TEXTURED ? null : v;
+  return c;
+}
 export const ROOF_BOTTOM = col(0x8a8c8f);
 
 // wall tints per family (the facade textures are near-white where the wall takes the building's colour)
