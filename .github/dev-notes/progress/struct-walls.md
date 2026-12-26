@@ -40,3 +40,9 @@ Hand-over log (roadmap 5). Checkout `/tmp/claude-0/s/543019230490/scratchpad/wt/
 - Walks against walls from both sides (ws/tools/cross.js: 道玄坂, 目白台, 麻布, 多摩, 浜離宮): 32 of 6,294 get across, 4,026 of 6,591 with the barriers switched off. Places beside a wall that cannot be left within 3 m: 115 with, 73 without the barriers.
 - Limit: a map tile waits 2.5 s for its structure data (js/tileworker.js KNOW_WAIT), then it is built without walls. Seen once in the browser under heavy load (390 of 931 walls); on a slow connection the same will happen.
 - Merged with 6a2509d (js/structures.js: both kept). Boots 渋谷, 奥多摩, 東京 (phone), 多摩センター (desktop): 0 errors, 0 warnings; draw calls at most 97, 61, 96, 100.
+
+## Checks of the last round
+- J08 detector, 40 places with most steps outside the mountains: baseline / now with walls switched off / now: undrawn steps 49,042 / 43,239 / 21,766; ground drawn at another height than it is walked on 27 / 7,060 / 6,310 m2 (comes with the ways below the ground, not with the walls: for struct-levels, first places 東銀座 (112,1132.8), 宝町 (474,574), 新宿都庁通り (-6655.8,-906.8)); holes 10 / 36 / 42 (23 / 94 / 106 m2).
+- Triangles in view for walls, worst: 麻布 33,822, 田園調布 22,266, 神楽坂 20,666, 多摩 20,122, 目白台 20,100, others below 20,000.
+- Bytes per km2: wall part of the structure files about 7.0 KB packed; meshes 7.85 MB baseline, 9.46 MB with the other structures, 14.38 MB with walls and ground steps (ten places).
+- Camera with a wall behind the player: 0 of 30 inside the ground.

@@ -1,0 +1,7 @@
+const http=require('http'),fs=require('fs'),path=require('path');const {chromium}=require('playwright');const ROOT=process.env.ROOT;
+const mime={'.js':'text/javascript'};
+const srv=http.createServer((q,s)=>{const p=q.url.split('?')[0];if(p==='/t.html'){s.writeHead(200,{'content-type':'text/html'});s.end('<body style="margin:0;background:#fff"></body>');return;}fs.readFile(path.join(ROOT,p),(e,d)=>{if(e){s.writeHead(404);s.end();return;}s.writeHead(200,{'content-type':mime[path.extname(p)]||'text/plain'});s.end(d);});}).listen(0,async()=>{
+ const b=await chromium.launch();const pg=await b.newPage({viewport:{width:1560,height:1040}});pg.on('pageerror',e=>console.log('ERR',e.message));pg.on('console',m=>console.log(m.text()));
+ await pg.goto('http://127.0.0.1:'+srv.address().port+'/t.html');
+ const r=await pg.evaluate(async()=>{const T=await import('/js/textures.js?v=7');const t0=performance.now();const g=T.groundSteps();let s;do s=g.next();while(!s.done);const o=s.value,ms=performance.now()-t0,N=o.size;for(let l=14;l<19;l++){const c=document.createElement('canvas');c.width=c.height=N;c.style.border='4px solid #f0f';c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(o.data.buffer.slice(l*N*N*4,(l+1)*N*N*4)),N,N),0,0);document.body.appendChild(c);}return {ms,avg:o.avg.slice(0).map(a=>a.map(v=>+v.toFixed(6)))};});
+ console.log(JSON.stringify(r));await pg.screenshot({path:process.argv[2]});await b.close();srv.close();});
