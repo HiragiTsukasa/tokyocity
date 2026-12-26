@@ -49,6 +49,7 @@ const BANK = 20;                             // … in a trench: the ground rise
 const OVER = 5, STEP = 4;                    // below a deck: as far as this from its edge the data may hold it (m); looked at in such steps along the street
 const UNDER = 90;                            // … if the street is through after this (m)
 const HUMP0 = 0.6, HUMP1 = 1.6;              // what rises more than this above the line from one side to the other is the deck, what lies further below it the cutting of a tunnel: left, taken away (m)
+const HEAD = 14;                             // m of a street before a bridge that keep to the elevation data beside a wall
 const MOUTH = 14;                            // the last metres before the mouth of a tunnel, where the data already rises to the ground above it
 
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
@@ -121,6 +122,8 @@ export class Streets {
       y = Math.max(Math.min(a, b), Math.min(y, Math.max(a, b)));
     }
     y = this._beneath(x, z, tx, tz, y);
+    // (the last metres before a bridge: the wall that goes across below it does not pull the street down)
+    if (this.plain && (s + W.b0 < HEAD || W.len - s + W.b1 < HEAD)) y = Math.max(y, this.plain(x, z));
     return this.rise ? this.rise(x, z, y) : y;
   }
   // The elevation y at a place of a street that runs along below or close beside an expressway or a railway on a viaduct whose height is
@@ -425,6 +428,7 @@ export class Streets {
         if (L2 < 1e-6) continue;
         const L = Math.sqrt(L2), tx = dx / L, tz = dz / L, rim = this.side * Math.max(Math.abs(tx), Math.abs(tz)) + 0.02, end0 = s === 0 && (W.cap & 1), end1 = s + 2 === W.n && (W.cap & 2);
         const far0 = W.cum[s] + W.b0 + RIM, far1 = W.len - W.cum[s + 1] + W.b1 + RIM;       // (no footprint goes on beyond the end of a bridge, whichever piece of the street it belongs to)
+        const high = W.pr !== null && W.rd.cls === 'motorway' && [0, 1].some((e) => this.level(W, W.cum[s + e]) - this._centre(W, W.cum[s + e]) > 1.2);
         const lim = (v) => (v < 0 ? 0 : v > n - 1 ? n - 1 : v), up = (v) => Math.ceil(v / step) * step;
         const i0 = up(lim(Math.floor((Math.min(ax, bx) - R - box.x0) * ux) + RING)), i1 = lim(Math.ceil((Math.max(ax, bx) + R - box.x0) * ux) + RING);
         const j0 = up(lim(Math.floor((Math.min(az, bz) - R - box.z0) * uz) + RING)), j1 = lim(Math.ceil((Math.max(az, bz) + R - box.z0) * uz) + RING);
@@ -442,13 +446,20 @@ export class Streets {
             if (d > REACH || past > RIM) continue;
             const at = W.cum[s] + t * L, last = (W.cap & 1 && at < rim) || (W.cap & 2 && W.len - at < rim);
             let r = OPEN, c = 0;
-            // (the carriageway of a low street whose height is known is as good as that of any other: the data decides, see c)
-            if (last && d <= 0) r = END;                             // (the ground reaches up to a bridge at its level, and a step below it:
+            // (the carriageway of a low street whose height is known is as good as that of any other: the data decides, see c. Not the last
+            // metres of an expressway's ramp that comes down between the lanes of a street: that street goes on at its own level)
+            if (last && d <= 0 && !high) r = END;                    // (the ground reaches up to a bridge at its level, and a step below it:
             else if (past > 0) d = Math.max(d, 0) + past;            // that, and the approach built up to a bridge, go before the pavement of what passes below)
-            if (r === OPEN && d <= rim) r = ((W.pr ? W.low && (d > 0 || Math.abs(cr) > W.hw) : W.low || this._dive(W, at) < DIVE) ? LOW : ROAD) + (past > 0 || this._raised(W, at) ? 0 : d > 0 ? 2 : Math.abs(cr) > W.hw ? 1 : 0);
-            if (WI[k] >= 0 && r > RK[k]) continue;
+            if (r === OPEN && d <= rim) r = ((W.pr ? W.low && (d > 0 || Math.abs(cr) > W.hw || high) : W.low || this._dive(W, at) < DIVE) ? LOW : ROAD) + (past > 0 || this._raised(W, at) ? 0 : d > 0 ? 2 : Math.abs(cr) > W.hw ? 1 : 0);
+            // (of two streets the one from whose middle no retaining wall stands in the way comes first)
+            let free = false;
+            if (WI[k] >= 0 && WI[k] !== w && r < OPEN && RK[k] < OPEN && this.walls && this.walls.hot(X[i], z)) {
+              const V = this.list[WI[k]], q = this._place(V, SS[k]), mine = this.walls.between(ax + dx * t, az + dz * t, X[i], z);
+              if (mine !== this.walls.between(q.x, q.z, X[i], z)) { if (mine) continue; free = true; }
+            }
+            if (!free && WI[k] >= 0 && r > RK[k]) continue;
             if (r > END && r < OPEN) c = Math.max(0, Math.abs(this.demY(X[i], z) - this.level(W, at)) - CLOSE);
-            if (WI[k] >= 0 && r === RK[k]) {
+            if (!free && WI[k] >= 0 && r === RK[k]) {
               if (c > CO[k] || (c === CO[k] && d > DF[k])) continue;
               if (c === CO[k] && d === DF[k] && !this._before(W, s, t, this.list[WI[k]], SG[k], SS[k])) continue;
             }

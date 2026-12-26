@@ -32,6 +32,7 @@ import { Streets, REACH } from './streets.js?v=7';
 import { lowWays } from './lowways.js?v=7';
 import { plates } from './plates.js?v=7';
 import { stairSteps } from './stairs.js?v=7';
+import { clearHouses } from './clearhouses.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
 import { setupSurfaces } from './surfaces.js?v=7';
 import { buildCellMeshes } from './cellmesh.js?v=7';
@@ -324,7 +325,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);
@@ -596,7 +597,7 @@ export class CellBuilder {
       }
       return y;
     };
-    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY, rise, ways, around, mouths, over, walls }) : null;
+    const W = this, S = ways.length ? new Streets({ win, gx: cell.gx, gy: cell.gy, P: this.G.terrain.pixelsPerCell(K), rect: (gx, gy) => this._cellRect(gx, gy), demY, rise, ways, around, mouths, over, walls, plain: walls ? cell.plainY : null }) : null;
     return {
       street: S && walls ? (x, z, y) => { const v = S.levelAt(x, z); return v === v ? v : y; } : null,
       divide: S ? (maps) => S.divide(maps, walls ? walls.marks : null) : null,
@@ -787,7 +788,7 @@ export class CellBuilder {
       cell.demY = (x, z) => { const u = t._u(x, z), v = t._v(x, z); return u >= u0 && u <= u1 && v >= v0 && v <= v1 ? windowHeight(win, u, v) : h.groundAt(x, z); };
       ts.latticeMs += now() - t0; yield; t0 = now();
       if (walls) walls.marks = [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0]].map((q) => walls.squares(this._cellRect(gx + q[0], gy + q[1]), null));
-      if (walls) { const plain = cell.demY; cell.demY = (x, z) => walls.at(x, z, plain(x, z)); }      // (that has a wall as a slope)
+      if (walls) { const plain = cell.plainY = cell.demY; cell.demY = (x, z) => walls.at(x, z, plain(x, z)); }      // (that has a wall as a slope)
       const bed = this._bedOf(cell, cell.demY, win);
       if (due()) { ts.latticeMs += now() - t0; yield; t0 = now(); }
       cell.lat = yield* latticeSteps(win, gx, gy, P, at, rect, bed && bed.adjust, bed && bed.divide);
