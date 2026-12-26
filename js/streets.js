@@ -476,11 +476,12 @@ export class Streets {
     }
     return v;
   }
-  // (a retaining wall between the point k and the edge of the street it goes with)
+  // (a retaining wall between the point k and the edge of the street it goes with; in its footprint: its middle line. That is the abutment
+  // at the end of a bridge, or the wall between two carriageways)
   _behind(W, k) {
     const x = this.X[k % A], z = this.Z[Math.floor(k / A)];
     if (!this.walls.hot(x, z)) return false;
-    const q = this._place(W, SS[k]), dx = x - q.x, dz = z - q.z, l = Math.sqrt(dx * dx + dz * dz) || 1, e = Math.max(0, l - DF[k] - 0.3) / l;
+    const q = this._place(W, SS[k]), dx = x - q.x, dz = z - q.z, l = Math.sqrt(dx * dx + dz * dz) || 1, e = DF[k] > 0 ? Math.max(0, l - DF[k] - 0.3) / l : 0;
     return this.walls.between(q.x + dx * e, q.z + dz * e, x, z);
   }
   // … and the ground with its streets
@@ -490,7 +491,7 @@ export class Streets {
     const w = WI[k];
     if (w < 0) return GV[k] = this._raw(k);
     const W = this.list[w], y = this.level(W, SS[k]);
-    if (this.walls && DF[k] > 0 && this._behind(W, k)) v = this._raw(k);
+    if (this.walls && this._behind(W, k)) v = this._raw(k);
     else if (RK[k] < OPEN) v = y;
     else {
       const r = this._raw(k), i = Math.min(W.m - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND), b = 1 - Math.max(0, DF[k] - this.side) / SLOPE;

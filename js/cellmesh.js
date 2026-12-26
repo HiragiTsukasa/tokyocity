@@ -20,7 +20,7 @@
 import { CONFIG } from './config.js?v=7';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=7';
 import { maskSteps, openBlocks } from './opening.js?v=7';
-import { buildWalls, append } from './wallfaces.js?v=7';
+import { buildWalls, append, byQuads } from './wallfaces.js?v=7';
 import { fillArea, takenSquares } from './fill.js?v=7';
 import { due } from './step.js?v=7';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
@@ -1805,7 +1805,7 @@ export function* buildCellMeshes(cell) {
       if (fine.ni && w === ge) wallFine = fine; else if (fine.ni) { roadsNear = gf.ni; append(gf, fine); }
     }
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
-    if (roadsNear) cell.meshes[cell.meshes.length - 1].near = roadsNear;
+    if (roadsNear) { const m = cell.meshes[cell.meshes.length - 1]; m.near = roadsNear; byQuads(m, gf.ni - roadsNear, cell); }
   }
   if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
   const wallsNear = wallFine || stairFine.ni ? ge.ni : 0;
@@ -1813,7 +1813,7 @@ export function* buildCellMeshes(cell) {
   if (wallFine) append(ge, wallFine);
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
   nearPart(cell);
-  if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; }
+  if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; if (wallFine) byQuads(m, wallFine.ni, cell); }
   yield;
 
   // ---- buildings: rigid, each on its own floor level
