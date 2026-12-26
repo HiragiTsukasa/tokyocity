@@ -34,6 +34,7 @@ export function plates(cell) {
       }
     }
     if (!best || !inside(cell, best.x, best.z)) continue;
+    if (out.some((o) => o.text === clean(q.text) && Math.hypot(o.x - best.x, o.z - best.z) < 120)) continue;      // (the data has the parts of a bridge one by one)
     const f = footDeck(cell, best.d.rd) || { slab: 0.25, depth: 0.45 }, h = Math.min(0.5, Math.max(0.32, f.depth));
     for (const s of [1, -1]) { const o = (s > 0 ? best.l : best.r) + 0.12; out.push({ text: clean(q.text), x: best.x + best.nx * o * s, y: best.y - f.slab - h / 2 + 0.1, z: best.z + best.nz * o * s, nx: best.nx * s, nz: best.nz * s, w: 7, h, kind: 'bridge' }); }
   }

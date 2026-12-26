@@ -3,6 +3,7 @@
 // paint, the height of its railing, and the columns with their cross beams, each where the structure data has it (js/structshapes.js: bent).
 // Runs in the cell worker; no three.js, no DOM.
 import { paint } from './surfaces.js?v=7';
+import { deckAt } from './levels.js?v=7';
 import { inside, face, box, tint } from './waysteps.js?v=7';
 
 const paints = new Map();
@@ -15,6 +16,48 @@ export function footDeck(cell, p) {
   const i = n >> 1, x = (p.pts[i * 2 - 2] + p.pts[i * 2]) / 2, z = (p.pts[i * 2 - 1] + p.pts[i * 2 + 1]) / 2, y = (p.ey[i - 1] + p.ey[i]) / 2, d = T.deckAt(x, z, y, 1), D = d && T.deck(d.deck);
   if (!D || D.cls !== 'foot') return null;
   return { paint: paintOf(D.color || '#aab4b0'), slab: Math.max(0.15, Math.min(0.4, d.slab || D.slab || 0.22)), depth: Math.max(0.25, d.depth || 0.36), rail: D.rail > 0.9 ? Math.min(1.8, D.rail) : 1.21, steel: D.steel };
+}
+const O = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
+/** Is a stair, or another floor for people, at about the height y at a place? (No railing between the two.) */
+export function floorAt(cell, x, z, y, stairs) {
+  for (const d of cell.decks) {
+    if ((stairs && !d.stair) || d.rail || d.motor || x < d.x0 - 0.3 || x > d.x1 + 0.3 || z < d.z0 - 0.3 || z > d.z1 + 0.3) continue;
+    if (d.ring) { if (Math.abs(d.y - y) < 0.7) return true; continue; }
+    const h = deckAt(d.pts, d.ey, x, z, O);
+    if (Math.abs(h - y) < 0.7 && !(O.end && O.over > 0.3) && O.e <= (O.d >= 0 ? d.l : d.r) + 0.05) return true;
+  }
+  return false;
+}
+/** Does the end (x, z) of a raised footway lead to nothing, looking on in the direction (ux, uz)? A railing closes it there. */
+export function deadEnd(cell, x, z, y, ux, uz, half) {
+  if (x < cell.x0 + 2 || x > cell.x1 - 2 || z < cell.z0 + 2 || z > cell.z1 - 2) return false;
+  for (const l of cell.lifts) if (Math.hypot(l.x - x, l.z - z) < 3.4) return false;
+  for (const o of [0.25, 0.7, 1.3]) for (const s of [0, 0.7, -0.7]) {
+    const X = x + ux * o + uz * s * half, Z = z + uz * o - ux * s * half;
+    if (y - cell.lat.heightAt(X, Z) < 0.7 || floorAt(cell, X, Z, y)) return false;
+  }
+  return true;
+}
+/**
+ * A railing put together from short pieces: those that go on in one line are drawn as one (the points of a way lie a metre apart, and every
+ * piece costs its bars again). draw(ax, ay, az, bx, by, bz, from, to along the way); call end() after the last piece.
+ */
+export function railRun(draw) {
+  let P = null, m = null;
+  const end = () => { if (P) draw(...P); P = null; };
+  return {
+    end,
+    add(ax, ay, az, bx, by, bz, sa, sb) {
+      if (P && Math.abs(P[7] - sa) < 1e-6 && Math.abs(P[3] - ax) + Math.abs(P[4] - ay) + Math.abs(P[5] - az) < 0.03) {
+        // every point between the two ends within 2 cm of the line?
+        const dx = bx - P[0], dy = by - P[1], dz = bz - P[2], l2 = dx * dx + dz * dz || 1e-9;
+        m.push([ax, ay, az]);
+        if (m.every((q) => { const t = ((q[0] - P[0]) * dx + (q[2] - P[2]) * dz) / l2; return t > 0 && t < 1 && Math.hypot(P[0] + dx * t - q[0], P[2] + dz * t - q[2]) < 0.02 && Math.abs(P[1] + dy * t - q[1]) < 0.02; })) { P[3] = bx; P[4] = by; P[5] = bz; P[7] = sb; return; }
+      }
+      end();
+      P = [ax, ay, az, bx, by, bz, sa, sb]; m = [];
+    },
+  };
 }
 /** Two girders under a deck part, a little inside its edges. */
 export function girders(g, cell, p, f, l, r) {

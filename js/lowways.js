@@ -88,7 +88,36 @@ export function* lowWays(B, cell, tile) {
     for (let more = true; more;) { more = false; for (const r of F) if (!on.has(r)) { const p = r.pts, e = p.length - 2; if (tips.some((t) => Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) < 0.8 || Math.abs(t[0] - p[e]) + Math.abs(t[1] - p[e + 1]) < 0.8)) { on.add(r); tips.push([p[0], p[1]], [p[e], p[e + 1]]); more = true; } } }
     for (const r of F) if (!on.has(r)) shut.add(r);
   }
-  const isOpen = (r) => isLow(r) && !shut.has(r);
+  // The short pieces of a street between two low ways (a tunnel and its ramp, or two tunnels), with the ground above them: part of the
+  // underpass, whatever the map says of them. Their floor runs from the one end to the other, open to the sky unless both are tunnels.
+  const mids = new Map(), deepEnds = [];
+  for (const q of ends) { const r = q[2]; if (!r.pr || shut.has(r)) continue; const p = r.pts, e = p.length - 2, last = q[0] === p[e] && q[1] === p[e + 1], y = profileY(r.pr, r.s0 + (last ? run(p) : 0)), o = last ? e - 2 : 2; deepEnds.push([q[0], q[1], y, r, p[o] - q[0], p[o + 1] - q[1], h.groundAt(q[0], q[1]) - y]); }
+  if (deepEnds.length > 1) {
+    const free = near9.filter((r) => !r.pr && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'path' && r.sub !== 'steps');
+    const cos = (ax, az, bx, bz) => (ax * bx + az * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz) || 1);
+    for (const r0 of free) {
+      const found = [0, 1].map((side) => {
+        let r = r0, last = side === 1, c = 0;
+        for (let hop = 0; hop < 4 && c < 60; hop++) {
+          const p = r.pts, e = p.length - 2, k = last ? e : 0, a = last ? e - 2 : 2, x = p[k], z = p[k + 1], ux = x - p[a], uz = z - p[a + 1];      // (leaves r at x, z)
+          const g = deepEnds.find((d) => d[3].cls === r0.cls && Math.abs(d[0] - x) + Math.abs(d[1] - z) < 0.8 && cos(ux, uz, d[4], d[5]) > 0.8);
+          if (g) return { c, y: g[2], r: g[3], deep: g[6] };
+          const n = free.find((o) => { if (o === r || o.cls !== r0.cls || o.name !== r0.name) return false; const q = o.pts, f = q.length - 2; return [0, f].some((v) => Math.abs(q[v] - x) + Math.abs(q[v + 1] - z) < 0.2 && cos(ux, uz, q[v ? f - 2 : 2] - x, q[(v ? f - 2 : 2) + 1] - z) > 0.8); });
+          if (!n) return null;
+          const q = n.pts; last = Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.2; r = n; c += run(q);
+        }
+        return null;
+      });
+      const [a, b] = found;
+      if (!a || !b || a.r === b.r || Math.max(a.deep, b.deep) < 2.2) continue;
+      const l = run(r0.pts), all = a.c + l + b.c;
+      if (Math.abs(a.y - b.y) > 0.16 * all + 1) continue;
+      const y = (t) => a.y + (b.y - a.y) * t / all;
+      mids.set(r0, { s: [r0.s0, r0.s0 + l], y: [y(a.c), y(a.c + l)], kind: a.r.tunnel && b.r.tunnel ? 7 : 6, from: r0.s0, to: r0.s0 + l });
+    }
+    for (const r of mids.keys()) { const p = r.pts, e = p.length - 2; ends.push([p[0], p[1], r], [p[e], p[e + 1], r]); }
+  }
+  const isOpen = (r) => mids.has(r) || (isLow(r) && !shut.has(r)), isTun = (r) => (mids.has(r) ? mids.get(r).kind === 7 : r.tunnel);
   if (!R.some(isOpen) && !mouthsNear.length) return;
   paints();
   const at = (x, z, not) => ends.filter((q) => q[2] !== not && Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.8).map((q) => q[2]);
@@ -110,6 +139,10 @@ export function* lowWays(B, cell, tile) {
       for (let q = before; q < before + 14 && q - before <= L; q += 1) if (at(q - before) - m[2] >= 0.15 + q * 0.07) d = q + 1;
       y = at(Math.min(L, d - before));
       if (d <= before + 0.5) return null;
+      // (it goes on the way the tunnel does: a street that crosses at the mouth stays where it is, and so does one that would end in a wall)
+      const o = m[4].pts, oe = o.length - 2, tip = Math.abs(o[0] - m[0]) + Math.abs(o[1] - m[1]) < 0.8, ox = tip ? o[0] - o[2] : o[oe] - o[oe - 2], oz = tip ? o[1] - o[3] : o[oe + 1] - o[oe - 1], a2 = k ? e - 2 : 2, dx = p[a2] - x, dz = p[a2 + 1] - z;
+      if (ox * dx + oz * dz < 0.75 * Math.hypot(ox, oz) * Math.hypot(dx, dz)) continue;
+      if (d >= L + before && y - m[2] - d * 0.07 > 2.2) continue;
       const D = Math.min(d - before, L), y1 = y - m[2] < 0.15 + d * 0.07 ? y : m[2] + d * 0.07, y0 = m[2] + (y1 - m[2]) * before / d;
       return k ? { s: [r.s0 + L - D, r.s0 + L], y: [y1, y0], kind: 6, from: r.s0 + L - D, to: r.s0 + L } : { s: [r.s0, r.s0 + D], y: [y0, y1], kind: 6, from: r.s0, to: r.s0 + D };
     }
@@ -119,7 +152,7 @@ export function* lowWays(B, cell, tile) {
   for (let i = 0; i < R.length; i++) {
     const r = R[i], rd = cell.roads[i];
     if (rd.parts) continue;
-    const pr = isOpen(r) ? r.pr : toMouth(r, i);
+    const pr = mids.get(r) || (isOpen(r) ? r.pr : toMouth(r, i));
     if (!pr) continue;
     if ((++n & 3) === 0 && due()) yield;
     const tun = pr.kind === 7, foot = r.cls === 'path', hw = r.width / 2, half = hw + (foot ? 0.05 : FOOT);
@@ -211,7 +244,7 @@ export function* lowWays(B, cell, tile) {
           const O = at(x, z, r);
           for (const o of streetsAt(x, z)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
           for (const o of O) if (isOpen(o)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
-          if (W.tun) W.mouth[e] = O.some((o) => o.tunnel && isOpen(o)) ? 0 : 1;
+          if (W.tun) W.mouth[e] = O.some((o) => isTun(o) && isOpen(o)) ? 0 : 1;
           else if (!tun && O.some((o) => o.tunnel && !isOpen(o))) { W.dark[e] = 1; rd.dark = (rd.dark || 0) | (e ? 1 : 2); }
         }
         cell.low.ways.push(W);

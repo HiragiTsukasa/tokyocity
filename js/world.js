@@ -252,11 +252,11 @@ export class World {
       if (f) { px = f.x; pz = f.z; moved = true; }
       const c = this._columnPush(px, pz, r, y);
       if (c) { px = c.x; pz = c.z; moved = true; }
-      if (this._walls.size) { const w = this._wallPush(px, pz, r); if (w) { px = w.x; pz = w.z; moved = true; } }
+      if (this._walls.size && !this._aloft(px, pz, y)) { const w = this._wallPush(px, pz, r); if (w) { px = w.x; pz = w.z; moved = true; } }
       if (!moved) break;
     }
     // well inside a real building model (arrived there, or the model appeared around this spot): out to open ground
-    if (this._solid && this._solid(px, pz)) {
+    if (this._solid && !this._aloft(px, pz, y) && this._solid(px, pz)) {
       const e = this._escape(px, pz);
       if (e) { px = e.x; pz = e.z; const w2 = this._walls.size ? this._wallPush(px, pz, r) : null; if (w2) { px = w2.x; pz = w2.z; } }
     }
@@ -304,8 +304,10 @@ export class World {
       }
     }
     if (this._columnPush(x, z, r, y, true)) return true;
-    if (this._walls.size && this._wallPush(x, z, r, true)) return true;
-    if (this._solid && this._solid(x, z)) return true;
+    if (!this._aloft(x, z, y)) {
+      if (this._walls.size && this._wallPush(x, z, r, true)) return true;
+      if (this._solid && this._solid(x, z)) return true;
+    }
     if (water && this.isWater(x, z)) return true;
     return false;
   }
@@ -1164,6 +1166,12 @@ export class World {
     if (!this._nDecks) return false;
     const D = this._decksAt(x, z, y, 0), g = this.terrainY(x, z);
     return (D.roof - g < HEAD && D.roof > g - 0.5) || D.slab > g + 0.35;
+  }
+  // Somebody on a raised way: the real models have been given room for it (js/deckcut.js), or stand below it. Their walls are for those on the ground.
+  _aloft(x, z, y) {
+    if (y === undefined || !this._nDecks) return false;
+    const D = this._decksAt(x, z, y, 0);
+    return D.top >= y - DROP && ((D.deck && D.deck.stair === 1) || D.top - this.terrainY(x, z) > 1.6);
   }
   // Keeps somebody on what carries him (feet at height y, or unknown): null when (x, z) is fine, else the nearest spot that
   // is, on the bank or on the deck he walks on; stop = true where the way under a deck becomes too low.
