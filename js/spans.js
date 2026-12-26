@@ -100,6 +100,19 @@ function settle(b, S) {
   if (b.src !== 'assumed' || !b.cols.length) return b;
   const FL = F(), hw = b.width / 2;
   if (b.kind !== 'abutment') { const keep = b.cols.filter((c) => !(c.flags & (FL.road | FL.track))); if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; } }
+  // … nor in a carriageway of the map as the game draws it: moved under its deck, away from the street beside it, as far as 2.5 m, else left out
+  if (b.kind !== 'abutment' && b.cols.length) {
+    const R = S.lanes || (S.lanes = carriageways(S.cell)), inRoad = (o) => { const p = plan(b, 0, o); for (let i = 0; i < R.length; i += 5) { const dx = R[i + 2] - R[i], dz = R[i + 3] - R[i + 1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((p[0] - R[i]) * dx + (p[1] - R[i + 1]) * dz) / l2)); if (Math.hypot(p[0] - R[i] - dx * t, p[1] - R[i + 1] - dz * t) < R[i + 4] - 0.05) return true; } return false; };
+    if (R.length) {
+      const keep = [];
+      for (const c of b.cols) {
+        if (!inRoad(c.o)) { keep.push(c); continue; }
+        const sg = c.o < 0 ? -1 : 1;
+        for (let d = 0.5; d <= 2.5 && Math.abs(c.o) - d >= 0; d += 0.5) { const o = c.o - sg * d; if (!inRoad(o) && !b.cols.some((q) => q !== c && Math.abs(q.o - o) < 1)) { c.o = o; keep.push(c); break; } }
+      }
+      if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; }
+    }
+  }
   if (b.kind !== 'frame') return b;
   for (const c of b.cols) { const m = hw - c.b / 2 - 0.08; if (c.o > m) c.o = m; else if (c.o < -m) c.o = -m; }
   if (b.capRight > hw) b.capRight = hw; if (b.capLeft < -hw) b.capLeft = -hw;
@@ -119,7 +132,7 @@ export function* planSpans(builder, cell) {
   const it = T.inBox(cell.x0, cell.z0, cell.x1, cell.z1), FL = F();
   let deckOf = T._deckOf;
   if (!deckOf) { deckOf = T._deckOf = new Int32Array(T.count.bents).fill(-1); for (let d = 0; d < T.count.decks; d++) { const k = T.deck(d); for (let i = k.first; i < k.first + k.count; i++) deckOf[i] = d; } }
-  const S = cell.spans = { T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
+  const S = cell.spans = { cell, T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
     arches: [], bent(i) { let b = this.B.get(i); if (!b) this.B.set(i, b = settle(T.bent(i), this)); return b; } };
   yield;
   // the spans of brick arches in and around the cell: [x, z, along x, along z, length, from, to (across), deck, …]
@@ -356,6 +369,16 @@ function wayBelow(cell, a, b, foot) {
     if (o0 * o1 <= 0 || Math.min(Math.abs(o0), Math.abs(o1)) < hw * 0.6) { const t = Math.abs(o0 - o1) > 1e-6 ? o0 / (o0 - o1) : 0.5, s = s0 + (s1 - s0) * Math.max(0, Math.min(1, t)); if (s > 0.6 - r && s < l - 0.6 + r) return true; }
   }
   return false;
+}
+// the carriageways on the ground, [ax, az, bx, bz, half width]×n: where no column may stand that the data only assumes
+function carriageways(cell) {
+  const out = [];
+  for (const rd of cell.roads) {
+    if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || rd.cls === 'path' || !(rd.width > 0)) continue;
+    const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.width / 2); };
+    if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
+  }
+  return out;
 }
 function groundWays(cell) {
   const out = [];
