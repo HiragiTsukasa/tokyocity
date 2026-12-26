@@ -77,4 +77,17 @@ One browser at a time. Every tool writes one line of JSON per place, so a run th
   `cost3.py <old.ndjson> <new.ndjson>`: the table, per direction. `calls.js <tag> <name> <lat> <lon>` and `calls_cmp.py <name> <tagOld>
   <tagNew>`: the draw calls of each direction by the name of the mesh (whose work a difference is).
 
+Run 3:
+
+- `t_signals.mjs`: known answers for js/signals.js in node (the mast beside its track and beyond a neighbouring one, the head towards the
+  train that comes, the lit lamp of 3 and of 4, the arm of a signal bridge, the repeater, none in a tunnel or far from a track, the table whole).
+- `sigtiles.mjs`: how many signals of the table lie in a map tile with structure shapes (only there the span builder runs).
+  `sigcount.js [out.ndjson]`: walks to every signal in the running game and asks the builder, with the cell the game has there, whether it
+  builds it. `sigshot.js <name> <x> <z> <heading> [side]`: three pictures of one signal (from the track before it, from beside it, from the ground).
+- `t_rooms.mjs`: `POIS='[{"x":..,"z":..,"cls":"bicycle_parking","sub":"bicycle_parking","name":".."}]'` puts points of interest of the map
+  into the cell and prints every room with the state `parked`.
+- `maskat.js <lat> <lon> <x> <z> [r]`: a map in characters of where the ground is opened around a place (the mask of the cell on the main
+  thread), and every record of the cell with a point near it (which stair, deck or wall the opening belongs to).
+- The table of the signals itself is made in `../signals/` (`fetch.sh`, `slim.py`, `mk_signals.py`; the two answers of the map are kept there).
+
 The street bot and the start cost are tools of earlier stages (`fxt/tools/pass_all.sh`, `cw/tools/startcost.js`).

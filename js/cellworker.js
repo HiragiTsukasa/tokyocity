@@ -8,6 +8,7 @@ import { packCell } from './cellpack.js?v=7';
 import './cellmesh.js?v=7';
 import './spans.js?v=7';
 import './platforms.js?v=7';
+import './signals.js?v=7';
 import './entrances.js?v=7';
 import './stairs.js?v=7';
 import './waysteps.js?v=7';

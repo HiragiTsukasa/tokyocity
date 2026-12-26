@@ -409,6 +409,7 @@ What to know beyond the table:
 | Laser scan of Tokyo and its 0.5 m ground grid, wards 2024, Tama 2023 (東京都デジタルツイン実現プロジェクト, downloaded from the G空間情報センター) | heights of all ways, edges of decks, piers of monorails, trusses and arches, platforms, canopies, walls | CC BY 4.0 | 「東京都デジタルツイン実現プロジェクト 区部点群データ・多摩地域点群データ」（東京都）を加工して作成 |
 | Bridge models of Project PLATEAU (2025 edition) | bodies of 124 big bridges, 48 single models, columns under 1,700 ordinary bridges | PDL 1.0 (compatible with CC BY 4.0) | 出典：国土交通省 Project PLATEAU「3D都市モデル（橋梁モデル）」を加工して作成 |
 | OpenStreetMap, raw extract | courses, names, stairs, lifts, platforms, tunnel marks, kinds of openings in walls | ODbL 1.0 | © OpenStreetMap contributors |
+| OpenStreetMap, points `railway=signal` and the railway lines within 13 m of each, asked from Postpass on 26 Dec 2026 (`.github/dev-tools/structures/shapes/signals/`) | place, heading, side and lamps of 99 railway signals: the table in `js/signals.js` (not in `data/struct`) | ODbL 1.0 | © OpenStreetMap contributors |
 | Elevation tiles of the GSI | ground where the survey has none, comparison | terms of the GSI | 国土地理院「地理院タイル」を加工して作成 |
 | Air photos of the national survey (GSI tiles 全国最新写真) | looked at; read off, about 0.5–1 m: edges of twelve decks in the west, ribs, struts and supports of 18 bridges | terms of the GSI | the same line as above |
 | Published descriptions of bridges, photographs, a guide book | lengths, spans, numbers of steps, forms and colours; only looked at, no picture and no text in the files | – | – |

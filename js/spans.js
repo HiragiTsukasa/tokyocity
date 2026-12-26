@@ -21,6 +21,7 @@ import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=7';
 import { due } from './step.js?v=7';
 import { pointInRing } from './grid.js?v=7';
 import { platformRoofs, buildPlatforms, planPlatforms } from './platforms.js?v=7';
+import { buildSignals } from './signals.js?v=7';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
 const AGT = /ゆりかもめ|舎人ライナー|ニューシャトル|山口線|レオライナー/, THIRD_RAIL = /銀座線|丸ノ内線/, SLAB_TRACK = /東北新幹線|上越新幹線|北陸新幹線|つくばエクスプレス|りんかい線|埼京線|京葉線|武蔵野線|舎人|ゆりかもめ/;
@@ -404,6 +405,11 @@ function shutOf(S, cell, i, a, b, L) {
       }
     }
   }
+  // … a car park or a bicycle park that the map has in the room: no wall, the bay is the park (bicycles stand behind a fence)
+  if (r) {
+    const pk = parkIn(cell, r.ring);
+    if (pk) { (S.parked || (S.parked = new Map())).set(i, pk); if (pk.what === 'bicycle' && r.kind === 'frame') { r.front = 'fence'; r.top = Math.min(r.top, r.foot + FENCE_UP); } else r = null; }
+  }
   // … and none where the middle of a way of the map runs through it without crossing the line of the viaduct: a street along the
   // viaduct that the map has under its edge (中央線 at 高円寺), or between its rows of columns (江戸通り under 東北新幹線 north of 東京駅)
   if (r && wayThrough(cell, r.ring)) { r = null; (S.through || (S.through = new Set())).add(i); }
@@ -412,6 +418,26 @@ function shutOf(S, cell, i, a, b, L) {
   if (r) for (const p of r.ring) if (!(p[0] > cell.x0 + 0.6 && p[0] < cell.x1 - 0.6 && p[1] > cell.z0 + 0.6 && p[1] < cell.z1 - 0.6)) { r = null; break; }
   S.shut.set(i, r);
   return r;
+}
+// the car park, bicycle park or motorcycle park that the map has at a point inside the ring (or within a metre of it): { what, name }
+const PARKS = { parking: 'car', bicycle_parking: 'bicycle', motorcycle_parking: 'motorcycle' };
+// (the point of the map lies in the room or within 1 m of it; within 3.5 m when its name says that the park lies under the viaduct)
+const PARK_UNDER = /高架下|ガード下/;
+function parkIn(cell, ring) {
+  const P = cell.pois;
+  if (!P || !P.length) return null;
+  const flat = [];
+  let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (const p of ring) { flat.push(p[0], p[1]); if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
+  for (const q of P) {
+    const what = PARKS[q.sub] || PARKS[q.cls];
+    const reach = q.name && PARK_UNDER.test(q.name) ? 3.5 : 1;
+    if (!what || q.x < x0 - reach || q.x > x1 + reach || q.z < z0 - reach || q.z > z1 + reach) continue;
+    let near = pointInRing(flat, q.x, q.z);
+    for (let k = 0, n = ring.length; k < n && !near; k++) { const a = ring[k], b = ring[(k + 1) % n], ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((q.x - a[0]) * ex + (q.z - a[1]) * ez) / (ex * ex + ez * ez || 1))); near = Math.hypot(q.x - a[0] - ex * t, q.z - a[1] - ez * t) < reach; }
+    if (near) return { what, name: q.name || '' };
+  }
+  return null;
 }
 // does the middle line of a way of the cell lie in the ring, or pass it closer than a walker on that line needs (his body 0.35 m and
 // the reach of a line 0.12 m)?
@@ -572,6 +598,8 @@ function archSpan(pen, det, S, a, b, L, cell, i) {
   }
   // what is under the arch: open where a way passes, else a front set back from the face (the shops of the viaducts belong there)
   const room = { kind: 'arch', x: mid.x, z: mid.z, dx: mid.dx, dz: mid.dz, clear: (u1 - u0) * len, depth: (ca.b + cb.b) / 2, y0: foot, y1: ys + rise, spring: ys, state: way ? 'open' : 'closed', line: L.name, cls: L.dk.cls, sides: (openL ? 0 : 1) | (openR ? 0 : 2) };
+  const pk = S.parked && S.parked.get(i);
+  if (pk) { room.state = 'parked'; room.what = pk.what; room.name = pk.name; }
   S.under.push(room);
   if (way) return;
   for (const [on, s] of [[!openL, -1], [!openR, 1]]) if (on) {
@@ -605,6 +633,8 @@ function wayBelow(cell, a, b, foot) {
  *        'closed' a brick arch with the blind front that archSpan() drew 0.45 m behind its face: the front is replaced there;
  *                 or the bay of a rigid frame of an old line, walled up to its beams (ring: the four corners of the walls)
  *        'fenced' the bay of a rigid frame with a panel fence of 1.9 m round it (ring)
+ *        'parked' the map has a car park, a bicycle park or a motorcycle park at a point in it (what: 'car' | 'bicycle' | 'motorcycle',
+ *                 name): open, but a bicycle park in a rigid frame stands behind the panel fence (ring)
  *        'water'  it stands in a river
  *        'free'   nothing stands there
  */
@@ -627,9 +657,12 @@ export function roomsBelow(cell) {
     for (const c of b.cols) { foot = Math.max(foot, c.foot); tb = Math.max(tb, c.a); wet = wet || !!(c.flags & FL.water); }
     const y1 = Math.min(a.y, b.y) - a.depth, clear = len - (ta + tb) / 2;
     if (y1 - foot < 2.2 || clear < 1) continue;
-    const sh = shutOf(S, cell, i, a, b, L);
-    out.push({ kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
-      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : sh ? (sh.front === 'blind' ? 'closed' : 'fenced') : wayBelow(cell, a, b, foot) || (S.through && S.through.has(i)) ? 'open' : 'free', ring: sh ? sh.ring : null, line: L.name, cls: L.dk.cls, sides: 3 });
+    const sh = shutOf(S, cell, i, a, b, L), hw = Math.min(a.width, b.width) / 2;
+    const pk = wet ? null : (S.parked && S.parked.get(i)) || (sh ? null : parkIn(cell, [plan(a, 0, -hw), plan(b, 0, -hw), plan(b, 0, hw), plan(a, 0, hw)]));
+    const room = { kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
+      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : pk ? 'parked' : sh ? (sh.front === 'blind' ? 'closed' : 'fenced') : wayBelow(cell, a, b, foot) || (S.through && S.through.has(i)) ? 'open' : 'free', ring: sh ? sh.ring : null, line: L.name, cls: L.dk.cls, sides: 3 };
+    if (pk) { room.what = pk.what; room.name = pk.name; }
+    out.push(room);
   }
   S.B = null; S.ways = null; S.lanes = null; S.lines = null;
   return out;
@@ -806,6 +839,8 @@ export function* buildSpans(ge, cell) {
   }
   for (const m of S.meshes) { surveyModel(pen, det, T.meshes[m]); if (due()) yield; }
   buildPlatforms(pen, det, cell, S);
+  // the railway signals that the map has in the cell (js/signals.js): seen from near by
+  S.n.signals = buildSignals(dpen, cell, { pole: C.spZinc, board: tint(GROUND.PAINT, 0x16181a), dark: tint(GROUND.PAINT, 0x2b302d), green: tint(GROUND.PAINT, 0x35f58c), white: tint(GROUND.PAINT, 0xf4f4ea), plate: tint(GROUND.PAINT, 0xe8e6dc) });
   S.n.tris = (ge.ni - v0) / 3; S.n.detail = gd.ni / 3;
   S.near = gd.ni ? ge.ni : 0;
   // what is seen from near by only: behind all the rest
