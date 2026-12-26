@@ -39,7 +39,11 @@ export class Structures {
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uLm = m.userData.uLm;
       sh.fragmentShader = sh.fragmentShader.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform vec3 uLm;')
-        .replace('#include <fog_fragment>', `#ifdef USE_FOG
+        .replace('#include <fog_fragment>', `  {                                                          // what looks down gets the weak brown light from below alone (js/sky.js): lifted and un-browned, as in js/spans.js
+    vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+    gl_FragColor.rgb *= mix(vec3(1.0), vec3(1.24, 1.36, 1.58), smoothstep(0.15, 0.6, -wn.y));
+  }
+#ifdef USE_FOG
   {                                                          // the haze of js/sky.js, by the true distance and up to where the bridge is seen from
     float fd = length(vFogP), ff = smoothstep(uLm.y, uLm.z, fd / uLm.x);
     if (ff > 0.0) {
@@ -52,7 +56,7 @@ export class Structures {
   }
 #endif`);
     };
-    m.customProgramCacheKey = () => 'tw-landmark';
+    m.customProgramCacheKey = () => 'tw-landmark2';
     return m;
   }
   _mesh(it, item) {

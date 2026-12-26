@@ -435,14 +435,14 @@ export class World {
   // pushes a circle off the columns of viaducts it overlaps (cell.columns, see js/cellmesh.js buildColumns); returns the
   // corrected point or null (test = only report a hit). y: where its feet are; a column ends below its viaduct.
   _columnPush(x, z, r, y, test) {
-    let hit = false, px = x, pz = z;
+    let hit = false, px = x, pz = z, top;      // (top: for whoever asks without a height, the floor that floorY gives him there: a pier under the bridge he is on does not stop him)
     for (const cell of this.cells.values()) {
       const bb = cell._cbb;
       if (!bb || px + r < bb[0] || px - r > bb[2] || pz + r < bb[1] || pz - r > bb[3]) continue;
       for (const c of cell.columns) {
         const dx = px - c.x, dz = pz - c.z, u = dx * c.ux + dz * c.uz, v = dx * c.uz - dz * c.ux;
         const eu = Math.abs(u) - c.a, ev = Math.abs(v) - c.w;
-        if (eu >= r || ev >= r || (eu > 0 && ev > 0 && eu * eu + ev * ev >= r * r) || (y !== undefined && c.y1 < y + 0.3)) continue;
+        if (eu >= r || ev >= r || (eu > 0 && ev > 0 && eu * eu + ev * ev >= r * r) || c.y1 < (y !== undefined ? y : top !== undefined ? top : (top = this.floorY(x, z))) + 0.3) continue;
         if (test) return true;
         let nu = u, nv = v;
         if (eu > 0 && ev > 0) { const k = (r + 0.002) / Math.sqrt(eu * eu + ev * ev); nu = Math.sign(u) * (c.a + eu * k); nv = Math.sign(v) * (c.w + ev * k); }

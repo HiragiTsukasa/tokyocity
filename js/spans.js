@@ -18,6 +18,7 @@
 import { GB } from './meshwriter.js?v=7';
 import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=7';
 import { due } from './step.js?v=7';
+import { pointInRing } from './grid.js?v=7';
 import { platformRoofs, buildPlatforms } from './platforms.js?v=7';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
@@ -148,10 +149,20 @@ export function* planSpans(builder, cell) {
     const b = S.bent(i), d = deckOf[i];
     if (d < 0 || b.flags & FL.end || b.flags & FL.beam || !b.cols.length || T.deck(d).cls === 'foot') continue;
     const head = b.y - b.depth, put = (o, a, w, y1) => { const p = plan(b, 0, o); cell.columns.push({ x: p[0], z: p[1], ux: b.dx, uz: b.dz, a: a / 2, w: w / 2, y1 }); S.n.columns++; };
-    if (b.kind === 'abutment') put(0, b.cols[0].a, b.width, head);
+    if (b.kind === 'abutment') { if (!buried(cell, b, head)) put(0, b.cols[0].a, b.width, head); }
     else if (b.kind === 'wall' || b.kind === 'arch') for (const c of b.cols) put(c.o, c.a, c.b, head);
     else for (const c of b.cols) if (c.foot < head - b.capRoot - 0.1) put(c.o, c.a, c.b, head - b.capRoot);
   }
+}
+
+// An abutment that nobody can run into: the ground behind it reaches its top (the street goes on over it) and in front of it is water or
+// ground as high (the bank of a river under a street bridge). Without this test its box would stand under the roadway, where a walker
+// on the bridge is above it, but whoever asks without a height (the bots, the people of the street) is stopped.
+function buried(cell, b, top) {
+  const lat = cell.lat, W = cell.water || [], d = b.cols[0].a / 2 + 2.5;
+  const side = (s) => { const x = b.x + b.dx * s, z = b.z + b.dz * s; for (let i = 0; i < W.length; i++) if (pointInRing(W[i], x, z)) return Infinity; return lat.heightAt(x, z); };
+  const g0 = side(-d), g1 = side(d), hi = (g) => g > top - 0.6;
+  return (hi(g0) && hi(g1)) && !(g0 === Infinity && g1 === Infinity);
 }
 
 /** Is the body under the deck part p (a piece of a way with its heights p.ey) in the data, or in a landmark or survey model? */
