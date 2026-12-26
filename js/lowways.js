@@ -304,7 +304,7 @@ export function* lowWays(B, cell, tile) {
   }
 }
 // the plate above a tunnel near its mouth: level with the ground around it, but above its room
-const lidY = (W, k) => W.road || W.small ? Math.max(W.Y[k] + W.C[k] + 0.3, (W.G[0][k] + W.G[1][k]) / 2) : Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 3, (W.G[0][k] + W.G[1][k]) / 2));
+const lidY = (W, k) => { const g = Math.max(W.M[k], (W.G[0][k] + W.G[1][k]) / 2); return W.road || W.small ? Math.max(W.Y[k] + W.C[k] + 0.3, g) : Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 4, g)); };
 
 export function* buildLow(g, cell) {
   const L = cell.low && cell.low.ways, ox = cell.ox, oz = cell.oz;

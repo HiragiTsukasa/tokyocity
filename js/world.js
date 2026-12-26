@@ -1103,7 +1103,9 @@ export class World {
           const lid = d.low === 2 || (d.under && this.terrainY(x, z) - h > LID);
           if (lid && y === undefined) continue;                        // (a tunnel: asked from above, the ground counts)
           if (d.low && h > R.low) { R.low = h; R.open = !lid; R.clear = d.clear || 0; }
-          if (h > R.top) { R.top = h; R.deck = d; }
+          // (two flights that meet at a corner overlap there: he goes on with the one he is on, and is not lifted on to the other)
+          if (d.stair && y !== undefined && R.deck && R.deck.stair && Math.abs(h - R.top) > 0.2 && Math.min(h, R.top) > y - 0.36) { if (Math.abs(h - y) < Math.abs(R.top - y)) { R.top = h; R.deck = d; } }
+          else if (h > R.top) { R.top = h; R.deck = d; }
           if (h > R.street && !d.ring && !d.path) R.street = h;
         } else if (h - d.th < R.roof) { R.roof = h - d.th; R.over = d; }
       }
