@@ -44,6 +44,8 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at) {
       out.push(B);
     }
   }
+  const all = out.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];      // (around all of them)
+  for (const { box } of out) for (let k = 0; k < 3; k++) { if (box[k] < all[k]) all[k] = box[k]; if (box[k + 3] > all[k + 3]) all[k + 3] = box[k + 3]; }
   return out;
 }
 
@@ -56,6 +58,8 @@ function boxOf(B) {
   return o;
 }
 export function near(bands, x0, y0, z0, x1, y1, z1) {
+  const all = bands.box;
+  if (!(x0 <= all[3] && x1 >= all[0] && z0 <= all[5] && z1 >= all[2] && y0 <= all[4] && y1 >= all[1])) return false;
   for (let i = 0; i < bands.length; i++) { const b = bands[i].box; if (x0 <= b[3] && x1 >= b[0] && z0 <= b[5] && z1 >= b[2] && y0 <= b[4] && y1 >= b[1]) return true; }
   return false;
 }
@@ -122,14 +126,16 @@ export function cutBands(bands, poly, out, mix) {
 
 // at(x, z): height of the model's roof there (−Infinity: it is not there)
 export function liningOf(bands, at, side, lid) {
-  const within = (x, z, y, not) => { for (const B of bands) { if (B === not || x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
+  let by = null;      // the other bands that lie where the walls of one are looked at (0.6 m beside it)
+  const within = (x, z, y) => { for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
   for (const B of bands) {
-    const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n;
+    const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n, q = B.box;
+    by = bands.filter((A) => A !== B && A.box[0] < q[3] + 0.7 && A.box[3] > q[0] - 0.7 && A.box[2] < q[5] + 0.7 && A.box[5] > q[2] - 0.7);
     for (let i = 0; i < n; i++) {
       const s = i * d, m = s + d / 2, lo = B.y0 + B.k * m, hi = lo + B.h, P = (u, e) => [B.x + B.ux * u + B.uz * e, B.z + B.uz * u - B.ux * e];
       for (let k = 0; k < 2; k++) {
         const e = k ? B.b : B.a, o = e + (e < 0 ? -0.6 : 0.6), x = B.x + B.ux * m + B.uz * o, z = B.z + B.uz * m - B.ux * o, t = at(x, z);
-        if (!(t > lo + 0.4) || within(x, z, lo + 1, B)) continue;
+        if (!(t > lo + 0.4) || within(x, z, lo + 1)) continue;
         const a = P(s, e), b = P(s + d, e);
         // (seen from the way: the outside of the wall is towards it)
         if (e < 0) side(a[0], a[1], b[0], b[1], lo, Math.min(hi, t)); else side(b[0], b[1], a[0], a[1], lo, Math.min(hi, t));

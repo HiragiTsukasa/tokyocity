@@ -1,7 +1,7 @@
 # struct-merge: cell worker and measured heights together; the interface for new builders
 
-State: `wt-cell-worker` 739ee82 (all of it) and struct-heights are one code on the shared branch, `?v=5`. Neither origin/main beyond 29bf321 nor the roofs release is in it.
-Checked against the code, not only against the older notes. More on the worker: `cell-worker.md` sections 1 to 5; on the data: `../structures-data.md` sections 2 to 8.
+State: `wt-cell-worker` 53cb610 (all of it, with the roofs release of main, 1f52d84, that it contains) and struct-heights are one code on the shared branch, `?v=7`.
+Checked against the code, not only against the older notes. More on the worker: `cell-worker.md` sections 1 to 5; on the data: `../structures-data.md` sections 2 to 8; on roofs: `../roofs.md`.
 Where this file and those two differ, this one is right.
 
 ## A. What runs where
@@ -11,7 +11,7 @@ Where this file and those two differ, this one is right.
 | tile worker (classic) | `tileworker.js`, by `importScripts` `structdata, structlevels, structshapes, walldata, stationdata, waysplit` | map tile + one structure file → `data` (typed arrays) + `struct` (everything unpacked) → cell worker. Waits at most 2.5 s for the structure file (`KNOW_WAIT`), then builds by the map alone |
 | cell worker (module) | `cellworker.js` → `cellbuilder.js`, `cellmesh.js`, `water.js`, `tracks.js`, `beds.js`, `streets.js`, `drape.js`, `opening.js`, `levels.js`, the five readers | tiles, elevation → one packed record per cell |
 | main thread | `world.js` (questions, collision), `meshers.js` (materials, wraps meshes), `plateau.js` with `deckcut.js` (rooms cut into real models), props, traffic | the record |
-| helper worker (module) | `helperworker.js`: `openings.js`, `signs.js`, textures | questions of the main thread |
+| helper worker (module) | `helperworker.js`: `openings.js` (what a real model over ways is: `survey`; what stands under it: `posts`) with `roofs.js`, `cutout.js`; `signs.js`, textures | questions of the main thread |
 
 No worker available: the same code runs on the main thread. So in every builder: no three.js, DOM, window, clock or `Math.random()`; a loop over 3 ms is a generator that yields on `due()` (js/step.js).
 
@@ -60,15 +60,25 @@ out of real models (js/deckcut.js): do not list as a deck what is not one.
 Always give `y` where levels lie above each other. The boxes of `cell.decks`, `patches`, `patchesUp` are kept at the first question (`_dbx`, `_pbx`, `_pbu`): these lists do not change after the cell has arrived. On a road record there: `rd.ey`, `rd.on` (height, on a deck: per point), `rd.high` (more than 4.5 m up over all its length in the cell), `rd.covered`, `rd.line` (tracks: `profileY(rd.line, s)`).
 To hand over a field of your own: put it on the cell and add its name to `KEEP` in js/cellpack.js; plain objects, arrays, typed arrays only (a Map, Set or function throws or is dropped); 1000 small objects cost the main thread about 0.5 ms.
 
+### Real models over raised ways (js/plateau.js, js/openings.js)
+
+- `rd.high` ways never open a model from the ground up. A model that raised ways pass gets their room cut out at their height (js/deckcut.js), whatever else it is. `ways.up[k]` (metres above the ground, 0 = not raised) goes with the job to the helper worker.
+- What a model over tracks is depends on its height over the rails: `Plateau._railY(t, bed, i)`, on a deck `railDeck()`: the highest track that is at least 3 m below the roof of model i. `bed` = [x, z, 0 ground | 1 deck | 2 raised over all its length]×n.
+- Over tracks that are mostly raised (`up`) a model is opened as a whole, a roof on posts, only where the map has no building (神田, 高円寺). Else it keeps its rooms and walls (葛西, 石神井公園, 青砥).
+- `Plateau._foot(x, z)`: what a post stands on. Under a roof over a viaduct (`C.up`) the deck counts where one is there; such a post blocks nobody below. Beside the decks the posts go down to the ground:
+  whoever builds raised platforms lets `_frame` (or `world.groundY`) answer their surface, and the posts end there.
+- A footprint of the map with `estimated`, `minH` > 2.4 and less than 0.5 m thick is a shelter: a plate on posts (js/cellmesh.js `buildShelter`).
+
 ## F. Load: what new work may cost
 
-Start, phone profile, 5 pairs in turns on the shared machine (load 12 to 15), thread time of the main thread until playable:
+Start, phone profile, 5 pairs in turns (load 2 to 7), thread time of the main thread until playable:
 
-| | cell worker alone (739ee82) | merged | |
+| | cell worker alone (53cb610) | merged | |
 |---|---|---|---|
-| 東京 | 744 ms, playable after 10.9 s | 808 ms, 10.9 s | +8.6 % |
-| 渋谷 | 809 ms, 13.3 s | 865 ms, 13.6 s | +7 % |
+| 東京 | 714 ms, playable after 7.9 s | 728 ms, 7.7 s | +2.0 % |
+| 渋谷 | 771 ms, 8.6 s | 833 ms, 9.2 s | +8.0 % |
 
+One series scatters by some 5 % (the same comparison one step earlier: 東京 +1 %, 渋谷 +12 % under load 8 to 12): always measure pairs in turns.
 The 10 % allowed for structures are used up: what comes on top has to go to a worker or be paid for by something saved. Tools: `.github/dev-tools/structures/merge/` (cost.sh, mean.sh: pairs; prof.sh, sum.mjs, top.mjs: where the time goes;
 dump.mjs: checksums of all tile and cell data, before and after a change that must change nothing; worldeq.mjs, cuteq.mjs: the same for the questions of js/world.js and for js/deckcut.js).
  Work per triangle of real models (js/plateau.js `_cut`) is the dearest place: reject by a box first (js/deckcut.js `near`).
@@ -90,3 +100,10 @@ Started 2026-12-25 23:37 UTC on e12e6fe. wt-cell-worker 739ee82 (its last commit
   - real models inside the room over decks: 東京 34 m², 上野 16, 渋谷 18: as struct-heights left it. Join of the data 10,282 of 10,282. Workers missing or failing 34 of 34, late and broken data 16 of 16.
   - slow link (1.5 Mbit/s, page and workers 4 times slower, 東京, 11 pairs): playable after 32.1 s (cell worker alone), 34.0 s (merged), single runs 26 to 43 s; thread time the same. The merged state loads 239 kB more there
     (about 90 kB scripts, 150 kB structure files), the first script of the game runs about 1.3 s later.
+- 00:49 UTC wt-cell-worker has a new commit, 53cb610: the merge of the published roofs release, `?v=7`. Merged here (27 commits, 26 of them those of the release). Conflicts in cellbuilder, cellworker, streets, tracks (only the query),
+  openings and plateau (both sides had changed how raised tracks are judged): settled as in "Real models over raised ways" above.
+  Found while checking: with the rule of the roofs release alone 葛西 and 石神井公園 lost their walls and became roofs on 81 and 65 posts, 16 m high: rule of struct-heights put back. The Shinkansen deck (23 m) above the platform roofs of 神田
+  and 東京 counted as the track under them: only what is at least 3 m under the roof counts now.
+- 01:30 UTC start cost against the new state of the cell worker: 東京 +10.5 %, 渋谷 +9.1 %. Mended without a change of the result: `liningOf` looks at the bands beside a band only, one box around all bands first (`bands.box`), models that are
+  only passed by raised ways skip the geometry of triangles far from them, the cells with decks are listed once per pass (`_dc`). 3 places, 117 tiles of real models: meshes and blocking lines identical (`meshsum.js`). Now the table in F.
+- `wallNear()` finds the walls of models again that were only cut for raised ways (signs hang on them).

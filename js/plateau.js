@@ -882,7 +882,7 @@ export class Plateau {
       const B = t.bld, cut = t.cut, lx = x - t.ox, lz = z - t.oz;
       for (let o = 0; o < B.length; o += BST) {
         if (!B[o + 9] || x < B[o] - maxD || x > B[o + 2] + maxD || z < B[o + 1] - maxD || z > B[o + 3] + maxD) continue;
-        const C = cut && cut.get(o / BST), sg = C ? C.lines : t.segs;   // (of a model that has been opened: what still stands)
+        const O = cut && cut.get(o / BST), C = O && O.kind >= 2 ? O : null, sg = C ? C.lines : t.segs;   // (of a model that has been opened: what still stands; one that only gave room to raised ways keeps its walls)
         for (let k = C ? 0 : B[o + 8] * 4, e = C ? C.nStand * 4 : k + B[o + 9] * 4; k < e; k += 4) {
           const ax = sg[k], az = sg[k + 1], dx = sg[k + 2] - ax, dz = sg[k + 3] - az, l2 = dx * dx + dz * dz;
           if (l2 < 0.04) continue;
@@ -1462,6 +1462,7 @@ export class Plateau {
         L.last = true; L.slip = askHelper({ posts: J }, [J.hm.data.buffer, J.ways.buffer, J.pts.buffer]);
       }
     }
+    this._dc = null;
     for (let n = 0; L.k < L.ask.length; L.k += 2) {
       if (n++ && performance.now() > until) return true;
       if (this._late(t) && performance.now() > until) return true;
@@ -1470,7 +1471,7 @@ export class Plateau {
       t.seen[i] = c;
       this._decide(t, i, L.here && (!L.out || (A && A.need)) ? survey(t, i, L.ways, c === ALL, () => this._model(t, i), (bed) => this._railY(t, bed, i)) : A, c === ALL, L.ways);
     }
-    t.look = null; t.wRev = L.rev;
+    t.look = null; t.wRev = L.rev; this._dc = null;
     return t.wRev !== (t.came | 0);      // (map cells have come in meanwhile)
   }
   // asks the helper worker what some buildings of a tile are (see surveyJob in js/openings.js) → a slip, or null: there is none
@@ -1552,7 +1553,11 @@ export class Plateau {
   // the raised ways of the map that pass building i of a tile
   _bands(t, i) {
     const B = t.bld, o = i * BST, y0 = t.seat ? t.seat[i] : 0, cells = [];
-    for (const c of this.G.world.cells.values()) if (c.decks.length && c.x0 < B[o + 2] + 30 && c.x1 > B[o] - 30 && c.z0 < B[o + 3] + 30 && c.z1 > B[o + 1] - 30) cells.push(c);
+    if (!this._dc) { this._dc = []; for (const c of this.G.world.cells.values()) if (c.decks.length) this._dc.push(c); }      // (the cells with decks: listed once for all buildings that _look decides in one go)
+    for (const c of this._dc) if (c.x0 < B[o + 2] + 30 && c.x1 > B[o] - 30 && c.z0 < B[o + 3] + 30 && c.z1 > B[o + 1] - 30) {
+      const q = c._dbx;      // (the box around all its decks: js/world.js deckBoxes)
+      if (!q || (q[0] <= B[o + 2] && q[2] >= B[o] && q[1] <= B[o + 3] && q[3] >= B[o + 1])) cells.push(c);
+    }
     return cells.length ? bandsOf(cells, [B[o], B[o + 1], B[o + 2], B[o + 3]], y0, y0 + B[o + 4], t.ox, t.oz, (x, z) => this._topOf(t, i, x, z)) : cells;
   }
   // world height of the roof of building i of a tile at a place, −Infinity where it is not (or where another one is higher)
@@ -1859,8 +1864,10 @@ export class Plateau {
       for (let u = X.off[i]; u < X.off[i + 1]; u++) {
         const f = X.list[u] * 3, ia = X.I ? X.I[f] : f, ib = X.I ? X.I[f + 1] : f + 1, ic = X.I ? X.I[f + 2] : f + 2;
         const ax = P[ia * 3], ay = P[ia * 3 + 1], az = P[ia * 3 + 2], bx = P[ib * 3], by = P[ib * 3 + 1], bz = P[ib * 3 + 2], cx = P[ic * 3], cy = P[ic * 3 + 1], cz = P[ic * 3 + 2];
+        const y1 = Math.min(ay, by, cy), y2 = Math.max(ay, by, cy), hits = C.bands && near(C.bands, Math.min(ax, bx, cx), y1, Math.min(az, bz, cz), Math.max(ax, bx, cx), y2, Math.max(az, bz, cz));
+        if (!hits && !ways.length) { tris.push(ia, ib, ic); continue; }
         const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay), ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az), nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-        const nh = Math.sqrt(nx * nx + nz * nz), nl = Math.sqrt(nh * nh + ny * ny), wall = Math.abs(ny) <= nl * 0.35, y1 = Math.min(ay, by, cy), y2 = Math.max(ay, by, cy);
+        const nh = Math.sqrt(nx * nx + nz * nz), nl = Math.sqrt(nh * nh + ny * ny), wall = Math.abs(ny) <= nl * 0.35;
         let parts = null;
         if (nl > 1e-9 && Math.max(ax, bx, cx) > x0 && Math.min(ax, bx, cx) < x1 && Math.max(az, bz, cz) > z0 && Math.min(az, bz, cz) < z1 && (y1 < top || (!wall && ny > 0))) {
           const poly = [{ x: ax, y: ay, z: az, a: 1, b: 0 }, { x: bx, y: by, z: bz, a: 0, b: 1 }, { x: cx, y: cy, z: cz, a: 0, b: 0 }];
@@ -1895,7 +1902,7 @@ export class Plateau {
             if (hit) parts = parts ? parts.concat(left) : left;
           }
         }
-        if (C.bands && near(C.bands, Math.min(ax, bx, cx), y1, Math.min(az, bz, cz), Math.max(ax, bx, cx), y2, Math.max(az, bz, cz))) {
+        if (hits) {
           let some = false;
           const all = [];
           for (const p of parts || [[{ x: ax, y: ay, z: az, a: 1, b: 0 }, { x: bx, y: by, z: bz, a: 0, b: 1 }, { x: cx, y: cy, z: cz, a: 0, b: 0 }]]) if (p.length > 2) { if (cutBands(C.bands, p, all, mix)) some = true; else all.push(p); }
@@ -2000,7 +2007,7 @@ export class Plateau {
     for (const [i, C] of t.cut) {
       if (!C.plan) continue;
       for (let j = 0; j < C.ceil.length; j += 2) {
-        const p = grown(C.ceil[j], 0.012), u = C.ceil[j + 1], y = u < 0 ? -1 - u : C.plan.ways[u].y0;      // (negative: a height by itself)
+        const u = C.ceil[j + 1], p = u < 0 ? C.ceil[j] : grown(C.ceil[j], 0.012), y = u < 0 ? -1 - u : C.plan.ways[u].y0;      // (negative: a height by itself)
         for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q + 1], p[q]]) put(e.x, y, e.z, 0, -127, 0, soffit[0], soffit[1], soffit[2], e.x, e.z);
       }
       const r = t.skc[i * 3], g = t.skc[i * 3 + 1], b = t.skc[i * 3 + 2];
