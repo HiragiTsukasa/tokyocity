@@ -1,8 +1,8 @@
 // builds the cells around places in Node: import { place, PL } from './h.mjs'
-import { createRequire } from 'module';
+import { createRequire } from 'module'; import { existsSync, readFileSync } from 'fs';
 const require = createRequire(import.meta.url), S = '/tmp/claude-0/s/543019230490/scratchpad/', ROOT = process.env.ROOT || '/home/user/tokyocity';
 process.env.ROOT = ROOT;
-const M0 = require(S + 'fl/tools/rig/mosaic.cjs'), T0 = require(S + 'sh/tools/tw.cjs');
+const M0 = require(S + 'fl/tools/rig/mosaic.cjs'), T0 = require(S + 'ws/tools/tw.cjs');
 const imp = (f) => import(ROOT + '/js/' + f + '.js?v=7');
 export const { CellBuilder } = await imp('cellbuilder'), { Terrain } = await imp('terrain'), geo = await imp('geo'), levels = await imp('levels');
 export const tw = T0.load(ROOT), KEYM = 1048576, K = 8, tiles = T0.tiles;
@@ -14,15 +14,15 @@ export const cache = new Map();
 export async function place(nm, rad = 250, o = {}) {
   const p = PL[nm] || nm.split(',').map(Number), w = Math.abs(p[0]) < 90 && p[1] > 100 ? geo.lonLatToWorld(p[1], p[0]) : { x: p[0], z: p[1] };
   let sent = null; const B = new CellBuilder({ send: (m) => { if (m.type === 'cell') sent = m; }, wake: null, terrain: terr, tiles: null });
-  if (B.struct) for (const t of cache.values()) void t;
+  if (tw.store && !globalThis.SP) { const s = tw.store, T = globalThis.TWStruct; globalThis.SP = T.page({ base: ROOT + '/data/struct/', keep: 400, fetch: (u) => { u = u.replace(/\?.*/, ''); return Promise.resolve(existsSync(u) ? new Uint8Array(readFileSync(u)) : null); } }); globalThis.SP.stub = s; } if (globalThis.SP) B.struct = globalThis.SP;
   const n = 16384, X = 20037508.342789244, R = 800;
   const ll = (x, z) => { const q = geo.worldToLonLat(x, z); return tiles.tileOf(q.lon !== undefined ? q.lon : q[0], q.lat !== undefined ? q.lat : q[1]); };
   const [tx0, ty0] = ll(w.x - rad - R, w.z - rad - R), [tx1, ty1] = ll(w.x + rad + R, w.z + rad + R);
   let ms = 0;
   for (let ty = Math.min(ty0, ty1); ty <= Math.max(ty0, ty1); ty++) for (let tx = Math.min(tx0, tx1); tx <= Math.max(tx0, tx1); tx++) {
     const k = tx * KEYM + ty; let d = cache.get(k);
-    if (d === undefined) { try { if (o.fetch !== false && tiles.need) await tiles.need(tx, ty); d = await tw.tile(tx, ty); ms += d.ms; } catch (e) { if (process.env.LOUD) console.error('tile', tx, ty, e); d = null; } cache.set(k, d); }
-    B._tiles.set(k, { key: k, tx, ty, state: d ? 'ready' : 'failed', data: d, used: 0 });
+    if (d === undefined) { try { if (o.fetch !== false && tiles.need) await tiles.need(tx, ty); d = await tw.tile(tx, ty); ms += d.ms; if (globalThis.SP) { const t = await tw.store.load(tx, ty); if (t) SP.store.put(t); } } catch (e) { if (process.env.LOUD) console.error('tile', tx, ty, e); d = null; } cache.set(k, d); }
+    B._tiles.set(k, { key: k, tx, ty, state: d ? 'ready' : 'failed', data: d, used: 0, walls: process.env.NOWALLS ? null : d && tw.store && tw.store.peek(tx, ty) ? tw.store.peek(tx, ty).walls : null });
   }
   await load(terr, w.x - rad - 900, w.z - rad - 900, w.x + rad + 900, w.z + rad + 900);
   const list = [], cc = (x, z) => { for (const t of B._tiles.values()) { const d = t.data; if (!d) continue; if (x < d.xb[0] || x >= d.xb[K] || z < d.zb[0] || z >= d.zb[K]) continue; let i = 0, j = 0; while (x >= d.xb[i + 1]) i++; while (z >= d.zb[j + 1]) j++; return [t.tx * K + i, t.ty * K + j]; } return null; };
