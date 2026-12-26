@@ -112,7 +112,7 @@ function freeGround(cell, S, x, z) {
       if (rd.tunnel) continue;
       const rail = rd.cls === 'rail' || rd.cls === 'transit', r = rail ? 2.4 : rd.cls === 'path' ? Math.max(1.1, (rd.width || 2) / 2 + 0.3) : (rd.width || 4) / 2 + (rd.sidewalk || 0) + 0.4;
       const add = (q) => { for (let i = 0; i + 3 < q.length; i += 2) R.push(q[i], q[i + 1], q[i + 2], q[i + 3], r); };
-      if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
+      if (rd.parts) { for (const q of rd.parts) if (!q.ey || q.lowPart) add(q.pts); } else if (!rd.ey) add(rd.pts);      // (a street that dips is a street still)
     }
   }
   for (let i = 0; i < R.length; i += 5) {

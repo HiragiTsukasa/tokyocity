@@ -404,11 +404,36 @@ function shutOf(S, cell, i, a, b, L) {
       }
     }
   }
+  // … and none where the middle of a way of the map runs through it without crossing the line of the viaduct: a street along the
+  // viaduct that the map has under its edge (中央線 at 高円寺), or between its rows of columns (江戸通り under 東北新幹線 north of 東京駅)
+  if (r && wayThrough(cell, r.ring)) { r = null; (S.through || (S.through = new Set())).add(i); }
   // a room is closed only where all of it lies in this cell: its lines stop walkers by the list of the cell they are in, and what passes
   // below it is known from the ways of this cell alone (a bay across the edge of a cell stays open: one in some 250 m of viaduct)
   if (r) for (const p of r.ring) if (!(p[0] > cell.x0 + 0.6 && p[0] < cell.x1 - 0.6 && p[1] > cell.z0 + 0.6 && p[1] < cell.z1 - 0.6)) { r = null; break; }
   S.shut.set(i, r);
   return r;
+}
+// does the middle line of a way of the cell lie in the ring, or pass it closer than a walker on that line needs (his body 0.35 m and
+// the reach of a line 0.12 m)?
+const WAY_FREE = 0.6;
+function wayThrough(cell, ring) {
+  const W = cell.spans.ways || (cell.spans.ways = groundWays(cell)), n = ring.length, flat = [];
+  let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (const p of ring) { flat.push(p[0], p[1]); if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
+  x0 -= WAY_FREE; z0 -= WAY_FREE; x1 += WAY_FREE; z1 += WAY_FREE;
+  const far = (px, pz, ax, az, bx, bz) => { const ex = bx - ax, ez = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * ex + (pz - az) * ez) / (ex * ex + ez * ez || 1))); return Math.hypot(px - ax - ex * t, pz - az - ez * t); };
+  for (let i = 0; i < W.length; i += 5) {
+    const ax = W[i], az = W[i + 1], bx = W[i + 2], bz = W[i + 3];
+    if (ax > x1 && bx > x1 || ax < x0 && bx < x0 || az > z1 && bz > z1 || az < z0 && bz < z0) continue;
+    if (pointInRing(flat, ax, az) || pointInRing(flat, bx, bz)) return true;
+    for (let k = 0; k < n; k++) {
+      const p = ring[k], q = ring[(k + 1) % n], cx = p[0], cz = p[1], dx = q[0], dz = q[1];
+      const s1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax), s2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax), s3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx), s4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx);
+      if (s1 * s2 < 0 && s3 * s4 < 0) return true;        // (they cross)
+      if (Math.min(far(cx, cz, ax, az, bx, bz), far(dx, dz, ax, az, bx, bz), far(ax, az, cx, cz, dx, dz), far(bx, bz, cx, cz, dx, dz)) < WAY_FREE) return true;
+    }
+  }
+  return false;
 }
 // does a track on the ground (or one that lies lower than y) pass below the span a → b?
 function railBelow(cell, a, b, y) {
@@ -437,9 +462,16 @@ function shutFrame(pen, det, r, L) {
     const p = Q[i], q = Q[(i + 1) % n], ex = q[0] - p[0], ez = q[1] - p[1], l = Math.hypot(ex, ez) || 1, mx = (p[0] + q[0]) / 2 - cx, mz = (p[1] + q[1]) / 2 - cz, s = ez * mx - ex * mz < 0 ? -1 : 1, nx = ez / l * s, nz = -ex / l * s;
     pen.ink(C.spConc, L.k * 0.98); pen.face([[p[0], r.foot - 0.4, p[1]], [q[0], r.foot - 0.4, q[1]], [q[0], base, q[1]], [p[0], base, p[1]]], nx, 0, nz);      // the footing
     pen.ink(paint, 1); pen.face([[p[0], base, p[1]], [q[0], base, q[1]], [q[0], r.top, q[1]], [p[0], r.top, p[1]]], nx, 0, nz);
-    if (!blind) {                                          // a fence is seen from inside too, and has posts
+    if (!blind) {                                          // a fence is seen from inside too; its panels meet at a cover strip every 2.4 m
       pen.face([[p[0], base, p[1]], [q[0], base, q[1]], [q[0], r.top, q[1]], [p[0], r.top, p[1]]], -nx, 0, -nz);
-      if (det) { const g = det(p[0], p[1]), m = Math.max(1, Math.round(l / 2.4)); g.ink(C.spZinc, 0.85); for (let j = 0; j <= m; j++) { const x = p[0] + ex * j / m + nx * 0.05, z = p[1] + ez * j / m + nz * 0.05; g.bar([x, r.foot, z], [x, r.top + 0.06, z], 0.07, 0.07, 1); } }
+      if (det) {
+        const g = det(p[0], p[1]), m = Math.max(1, Math.round(l / 2.4)), tx = ex / l * 0.035, tz = ez / l * 0.035;
+        g.ink(C.spZinc, 0.85);
+        for (let j = 0; j <= m; j++) {
+          const u = Math.max(0.035, Math.min(l - 0.035, l * j / m)) / l, x = p[0] + ex * u + nx * 0.015, z = p[1] + ez * u + nz * 0.015;
+          g.face([[x - tx, r.foot, z - tz], [x + tx, r.foot, z + tz], [x + tx, r.top + 0.04, z + tz], [x - tx, r.top + 0.04, z - tz]], nx, 0, nz);
+        }
+      }
     }
   }
 }
@@ -569,7 +601,7 @@ function wayBelow(cell, a, b, foot) {
  * or an expressway that starts in the cell and has 2.2 m of room below it:
  *   { kind: 'arch' | 'frame' | 'girder', x, z (its middle), dx, dz (along the line), clear (m between its supports), depth (m through
  *     the viaduct), y0 (the ground), y1 (the underside; the crown of an arch), state, line (name), cls, sides (bit 1 left, 2 right: free faces) }
- * state: 'open'   a way of the map passes below: it has to stay free
+ * state: 'open'   a way of the map passes below, across or along: it has to stay free
  *        'closed' a brick arch with the blind front that archSpan() drew 0.45 m behind its face: the front is replaced there;
  *                 or the bay of a rigid frame of an old line, walled up to its beams (ring: the four corners of the walls)
  *        'fenced' the bay of a rigid frame with a panel fence of 1.9 m round it (ring)
@@ -597,7 +629,7 @@ export function roomsBelow(cell) {
     if (y1 - foot < 2.2 || clear < 1) continue;
     const sh = shutOf(S, cell, i, a, b, L);
     out.push({ kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
-      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : sh ? (sh.front === 'blind' ? 'closed' : 'fenced') : wayBelow(cell, a, b, foot) ? 'open' : 'free', ring: sh ? sh.ring : null, line: L.name, cls: L.dk.cls, sides: 3 });
+      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : sh ? (sh.front === 'blind' ? 'closed' : 'fenced') : wayBelow(cell, a, b, foot) || (S.through && S.through.has(i)) ? 'open' : 'free', ring: sh ? sh.ring : null, line: L.name, cls: L.dk.cls, sides: 3 });
   }
   S.B = null; S.ways = null; S.lanes = null; S.lines = null;
   return out;
@@ -626,9 +658,10 @@ function centreLines(cell) {
 function groundWays(cell) {
   const out = [];
   for (const rd of cell.roads) {
+    // (a piece that dips below the viaduct, or passes through its body, counts as one on the ground does; one raised on a deck passes above)
     if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit') continue;
     const add = (p, w) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], w); };
-    if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts, (rd.width || 3) / 2 + (rd.sidewalk || 0)); } else if (!rd.ey) add(rd.pts, (rd.width || 3) / 2 + (rd.sidewalk || 0));
+    if (rd.parts) { for (const q of rd.parts) if (!q.ey || q.lowPart) add(q.pts, (rd.width || 3) / 2 + (rd.sidewalk || 0)); } else if (!rd.ey) add(rd.pts, (rd.width || 3) / 2 + (rd.sidewalk || 0));
   }
   return out;
 }
