@@ -1913,6 +1913,7 @@ export class Plateau {
   _frame(t, i, C) {
     const R = C.roof;
     if (!R) return;
+    if (C.up) this._postsUp(t, i, C, R);
     const n = R.posts.length / 2, foot = new Float32Array(n), top = new Float32Array(n), seat = t.seat ? t.seat[i] : 0, h = t.hm, d = h.data, w = C.w, free = [], down = [];
     // the roof of the model over a place, in the units of the height map: that of its cell, or, where the post stands at the very edge and the
     // cell holds nothing of this model, the lowest one beside it (0: none; without this such a post stood up to the highest roof, out into the air)
@@ -1929,6 +1930,7 @@ export class Plateau {
         const D = this.G.world._decksAt(lx + t.ox, lz + t.oz, seat + t.bld[i * BST + 4], 0, true);
         const p = this._platformY(lx + t.ox, lz + t.oz, seat + t.bld[i * BST + 4]);
         if (p > foot[k]) foot[k] = p; else if (D.deck && D.top > foot[k]) foot[k] = D.top; else down.push(k);
+        if (down[down.length - 1] !== k) { R.posts[k * 2] = lx; R.posts[k * 2 + 1] = lz; }      // (up there it stands under the roof itself, not where the street below would leave room)
       }
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
       else { const v = roofAt(x, z); const e = v && v <= C.lim ? seat + (v - 1) / 10 : NaN; top[k] = Math.max(e === e ? Math.min(C.y0, e - CANOPY_THIN, Math.max(C.hi + CANOPY_LEAST, e - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
@@ -1938,12 +1940,45 @@ export class Plateau {
       for (const k of down) {
         let held = false;
         for (let j = 0; j < n && !held; j++) if (!low.has(j)) { const x = R.under[j * 2] - R.under[k * 2], z = R.under[j * 2 + 1] - R.under[k * 2 + 1]; held = x * x + z * z < 8 * 8; }
-        if (held) foot[k] = top[k]; else free.push(...R.lines.subarray(k * 4, k * 4 + 4));
+        if (held) foot[k] = top[k]; else if (k < R.lines.length / 4) free.push(...R.lines.subarray(k * 4, k * 4 + 4));
       }
       C.lines = new Float32Array(free);
     }
     R.foot = foot; R.top = top;
     R.geo = roofFrame(R, foot, top, C.plan ? [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]] : ROOF_POST, facadeSpec().plain, C.plan && C.bed ? this._railY(t, C.bed, i) : NaN);
+  }
+  // A roof over the raised platforms of a viaduct: its posts stand on those platforms, in a row down the middle, or nearer to the back of one where trains
+  // stop on one side only. What js/roofs.js has planned from the ground stays only where no platform is within reach.
+  _postsUp(t, i, C, R) {
+    const S = R.plan0 || (R.plan0 = { posts: Float64Array.from(R.posts), under: Float64Array.from(R.under), beams: Float64Array.from(R.beams), lines: R.lines });
+    const B = t.bld, o = i * BST, posts = [], under = [], beams = [], mine = new Set(C.cells), h = t.hm, taken = [];
+    const on = (x, z) => mine.has(Math.floor((z + t.oz - h.z0) / h.res) * h.nx + Math.floor((x + t.ox - h.x0) / h.res));
+    for (const p of this._halls(B[o], B[o + 1], B[o + 2], B[o + 3])) {
+      const dx = p.bx - p.ax, dz = p.bz - p.az, l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, m = Math.max(1, Math.round(l / 7.5));
+      if (p.hw < 0.8 || Math.max(p.ya, p.yb) + p.H + 1.8 > (t.seat ? t.seat[i] : 0) + B[o + 4]) continue;
+      for (let k = 0; k < m; k++) for (const e of p.back ? [p.back * p.hw * 0.48] : p.hw > 4.25 ? [-p.hw * 0.4, p.hw * 0.4] : [0]) {
+        const s = l * (k + 0.5) / m, x = p.ax - t.ox + ux * s + uz * e, z = p.az - t.oz + uz * s - ux * e;
+        if (!on(x, z) || taken.some((q) => Math.abs(q[0] - x) < 3.5 && Math.abs(q[1] - z) < 3.5)) continue;
+        let a = 0, b = 0;      // the beam across: as far as the roof reaches, no farther than over the platform
+        while (a < p.hw + e && on(x - uz * (a + 0.4), z + ux * (a + 0.4))) a += 0.4;
+        while (b < p.hw - e && on(x + uz * (b + 0.4), z - ux * (b + 0.4))) b += 0.4;
+        taken.push([x, z]);
+        beams.push(x - uz * a, z + ux * a, x + uz * b, z - ux * b, posts.length / 2, 1);
+        posts.push(x, z); under.push(x, z);
+      }
+    }
+    if (!taken.length) { R.posts = Float64Array.from(S.posts); R.under = Float64Array.from(S.under); R.beams = Float64Array.from(S.beams); R.lines = S.lines; return; }
+    const lines = [], add = [];
+    const first = posts.length / 2, map = new Map();
+    for (let k = 0; k < S.posts.length / 2; k++) {
+      const x = S.under[k * 2], z = S.under[k * 2 + 1];
+      if (taken.some((q) => (q[0] - x) * (q[0] - x) + (q[1] - z) * (q[1] - z) < 11 * 11)) continue;
+      map.set(k, posts.length / 2); add.push(k); posts.push(S.posts[k * 2], S.posts[k * 2 + 1]); under.push(x, z);
+    }
+    for (let k = 0; k < S.beams.length; k += 6) { const a = S.beams[k + 4], n = S.beams[k + 5]; let ok = true; for (let q = a; q < a + n; q++) ok = ok && map.has(q); if (ok) beams.push(S.beams[k], S.beams[k + 1], S.beams[k + 2], S.beams[k + 3], map.get(a), n); }
+    lines.length = first * 4; lines.fill(0);
+    for (const k of add) lines.push(...S.lines.subarray(k * 4, k * 4 + 4));
+    R.posts = Float64Array.from(posts); R.under = Float64Array.from(under); R.beams = Float64Array.from(beams); R.lines = Float32Array.from(lines);
   }
   // Cuts the ways through building i of a tile: whatever of its triangles lies inside a way (C.plan) and below its
   // clearance height is taken away. Works on the triangles as they came; the result (C.res: per mesh the triangles of

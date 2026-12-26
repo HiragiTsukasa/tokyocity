@@ -23,3 +23,5 @@
   a viaduct that runs through them (`lower`); the wall at the edge of a deck between platform and train left out (js/spans.js `platformGap`: 武蔵境, 阿佐ケ谷, 亀有).
   The detector counted supports only from the ground: what stands on a deck or a raised platform is now carried by it; `C.nv` tells it whose lining it reads.
   Known, not mended: 小川 (-27526,-6264): the tower of the map stands on a podium that is hidden, because the real models there are older than it (1,061 m² in the air at 17.8 m).
+- 19:10 UTC posts of roofs over raised platforms are planned from the platforms themselves (js/plateau.js `_postsUp`: a row down the middle, two rows on platforms wider than 8.5 m, nearer to the back of a side platform), no longer
+  from the street below. Pictures of 30 stations judged; walls between platform and train gone at 武蔵境, 阿佐ケ谷, 府中. Test server: ROOT has to be an absolute path without `..` (else 403 on everything, no boot).
