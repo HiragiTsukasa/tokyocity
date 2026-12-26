@@ -123,7 +123,7 @@
       B.push(k ? piece(q, p, f, h, m, m) : piece(p, q, m, m, f, h)); if (k) { s.b = q; s.bx = vx[q]; s.bz = vz[q]; s.f1 = f; s.h1 = h; } else { s.a = q; s.ax = vx[q]; s.az = vz[q]; s.f0 = f; s.h0 = h; } return true;
     }
     function reach(run, j) { var r = run / 2, w = Math.max(r, ARM); return j ? Math.min(ARMS, r + w) : w - r; }      // length of the arm behind (0) and in front (1)
-    function own(e, x, z, y) { return e.way && adjust ? adjust(x, z, y) : y; }      // where a way goes through the wall beside this end the ground is that of the way
+    function own(e, x, z, y) { return adjust ? adjust(x, z, y) : y; }      // where a way goes through the wall or past its end the ground is that of the way
     function piece(a, b, f0, h0, f1, h1) { return { a: a, b: b, ax: vx[a], az: vz[a], bx: vx[b], bz: vz[b], f0: f0, h0: h0, f1: f1, h1: h1, c0: 7, c1: 7, run: 0, of: -1 }; }
     /** free length from (x, z) in the direction (ux, uz) before another wall (all but piece no. of) comes in the way, at most r */
     function clear(x, z, ux, uz, r, of) { var best = r; around(x + ux * r / 2, z + uz * r / 2, r / 2 + 0.1, function (j) { if (j === of) return; var o = A[j], fx = o[2] - o[0], fz = o[3] - o[1], det = ux * fz - uz * fx, t, w; if (Math.abs(det) < 1e-9) return; t = ((o[0] - x) * fz - (o[1] - z) * fx) / det; w = ((o[0] - x) * uz - (o[1] - z) * ux) / det; if (t > 0.02 && t < best && w >= -0.05 && w <= 1.05) best = t; }); return best; }
