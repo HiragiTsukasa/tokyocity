@@ -1,0 +1,2 @@
+export ROOT=/tmp/claude-0/s/543019230490/scratchpad/ws/v_now NODE_PATH=$(npm root -g) NODE_USE_ENV_PROXY=1 NODE_NO_WARNINGS=1
+for p in kudan:35.6950,139.7490 mejirodai:35.7135,139.7230 hongo:35.7110,139.7600 azabu:35.6560,139.7330 denen:35.5975,139.6660 tama:35.6260,139.4300 hachioji:35.6400,139.3300 ueno:35.7118,139.7745; do for w in 1 0; do WALLS=$w timeout 400 node flood.js $p | grep -v errors | sed "s/^/walls $w /" >> ../out/flood_r3.txt; done; done; echo done >> ../out/flood_r3.txt
