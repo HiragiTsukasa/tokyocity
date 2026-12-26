@@ -15,11 +15,46 @@ const STRUCT = new URL('../data/struct/', import.meta.url).href;
 const DETAIL_NEAR = 70;                        // the details of a cell are drawn when the camera is in it or this near to it (m)
 const LOADS = 2;                               // landmark files on their way at a time
 const FAR_ROLES = { superstructure: 1, pier: 1, deck: 1, cable: 1, roof: 1 }, FULL_NEAR = 150;        // from farther away only these parts
-const SEEN_FAR = 3500, FAR_MAX = 2;            // beyond the fog: up to this distance (m), in a haze that is full there; so many at a time, those that stand highest in the view
+const SEEN_FAR = 3500, FAR_MAX = 2;            // beyond the fog: up to this distance (m), in a haze that is full there; so many bridges at a time, those that stand highest in the view (the files of one bridge count as one: 'rainbow', 'rainbow-shibaura', 'rainbow-daiba-1' …)
 const SHADOW_NEAR = 150;                       // the nearest bridge casts a shadow within this distance
 const UNSEEN_MS = 60000;                       // a far bridge that the houses have hidden for so long is given back
 const ROLE_ORDER = ['superstructure', 'pier', 'deck', 'roof', 'cable', 'top', 'railing'];
 const BUILD_MS = 5, SLICE = 4096;              // a bridge that has come is made in slices: so much of a frame (ms), so many corners between two looks at the clock
+
+// What a landmark is made of, seen from near by: the files hold one colour for each part, the joints of the stone, the plates and rivets
+// of the steel and the formwork of the concrete are drawn here, by the place on the part (metres) and its material (lmMat: 1 painted
+// steel, 2 concrete, 3 stone). Lines are spread over the pixel they fall into, and all of it fades between 35 and 110 m
+const SURFACE = `varying vec3 vLmP;
+varying float vLmM;
+float lmHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float lmNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(lmHash(i), lmHash(i + vec2(1.0, 0.0)), f.x), mix(lmHash(i + vec2(0.0, 1.0)), lmHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+float lmLine(float x, float hw) { float fw = max(fwidth(x), 1e-5), d = abs(fract(x + 0.5) - 0.5); return clamp((min(d + 0.5 * fw, hw) - max(d - 0.5 * fw, -hw)) / fw, 0.0, 1.0); }
+vec3 lmSurface(vec3 col, vec3 p, float m, float dist) {
+  float k = 1.0 - smoothstep(35.0, 110.0, dist);
+  if (m < 0.5 || k <= 0.0) return col;
+  vec3 n = normalize(cross(dFdx(p), dFdy(p)));
+  vec2 q = abs(n.y) > 0.7 ? p.xz : vec2(dot(p.xz, normalize(vec2(-n.z, n.x) + vec2(1e-6, 0.0))), p.y);
+  float f = 1.0;
+  if (m < 1.5) {                                             // painted steel: plates between stiffeners, a row of rivets beside each, dust that ran down
+    float u = q.x / 1.6;
+    f *= 1.0 - 0.26 * lmLine(u, 0.004) + 0.10 * lmLine(u - 0.012, 0.004);
+    float near = 1.0 - smoothstep(7.0, 16.0, dist);
+    if (near > 0.0) { vec2 r = vec2((fract(u + 0.5) - 0.5) * 1.6 - 0.05, fract(q.y / 0.14) * 0.14 - 0.07); f *= 1.0 - 0.30 * near * (1.0 - smoothstep(0.011, 0.016, length(r))); }
+    f *= 0.92 + 0.13 * lmNoise(vec2(q.x * 2.6, q.y * 0.22)) ;
+  } else if (m < 2.5) {                                      // concrete: the lines of the formwork, rain marks
+    float row = floor(q.y / 0.9);
+    f *= 1.0 - 0.15 * max(lmLine(q.y / 0.9, 0.006), lmLine(q.x / 1.8 + 0.5 * mod(row, 2.0), 0.003));
+    f *= 0.90 + 0.17 * lmNoise(vec2(q.x * 1.7, q.y * 0.16));
+  } else {                                                   // stone: courses of ashlar, every block of its own tone
+    float row = floor(q.y / 0.45), x = q.x / 0.95 + lmHash(vec2(row, 7.0));
+    f *= 0.90 + 0.17 * lmHash(vec2(row, floor(x)));
+    f *= 1.0 - 0.36 * max(lmLine(q.y / 0.45, 0.014), lmLine(x, 0.007));
+    f *= 0.94 + 0.10 * lmNoise(q * 3.1);
+  }
+  return col * mix(1.0, f, k);
+}
+`;
+const LM_MAT = { steel: 1, concrete: 2, stone: 3, brick: 3 };
 
 export class Structures {
   constructor(G) {
@@ -41,7 +76,10 @@ export class Structures {
     m.userData.uLm = { value: new THREE.Vector3(1, 200, 400) };      // (a material for each bridge: they share the program, not these numbers)
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uLm = m.userData.uLm;
-      sh.fragmentShader = sh.fragmentShader.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform vec3 uLm;')
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float lmMat;\nvarying vec3 vLmP;\nvarying float vLmM;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLmP = position; vLmM = lmMat;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform vec3 uLm;\n' + SURFACE)
+        .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = lmSurface(diffuseColor.rgb, vLmP, vLmM, length(vViewPosition) / uLm.x);')
         .replace('#include <fog_fragment>', `  {                                                          // what looks down gets the weak brown light from below alone (js/sky.js): lifted and un-browned, as in js/spans.js
     vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
     gl_FragColor.rgb *= mix(vec3(1.0), vec3(1.24, 1.36, 1.58), smoothstep(0.15, 0.6, -wn.y));
@@ -59,23 +97,24 @@ export class Structures {
   }
 #endif`);
     };
-    m.customProgramCacheKey = () => 'tw-landmark2';
+    m.customProgramCacheKey = () => 'tw-landmark3';
     return m;
   }
   *_mesh(it, item) {
     const parts = it.parts.slice().sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
     let nv = 0, ni = 0, far = 0;
     for (const p of parts) { nv += p.position.length / 3; ni += p.index.length; }
-    const pos = new Float32Array(nv * 3), col = new Uint8Array(nv * 3), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni), c = new THREE.Color();
+    const pos = new Float32Array(nv * 3), col = new Uint8Array(nv * 3), mat = new Uint8Array(nv), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni), c = new THREE.Color();
+    const stone = new Set(parts.filter((p) => p.material === 'stone').map((p) => p.color));      // (a part of another material in the colour of the stone is of that stone: the arches of 日本橋)
     let v = 0, i = 0, x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     for (const p of parts) {
       const P = p.position, I = p.index, n = P.length / 3;
       pos.set(P, v * 3);
       c.set(p.color || '#9aa0a0');                         // (sRGB text -> linear, as the vertex colours are read)
-      const r = Math.round(c.r * 255), g = Math.round(c.g * 255), b = Math.round(c.b * 255);
+      const r = Math.round(c.r * 255), g = Math.round(c.g * 255), b = Math.round(c.b * 255), mk = p.role === 'cable' || p.role === 'top' ? 0 : stone.has(p.color) ? 3 : LM_MAT[p.material] || 0;
       for (let k = 0; k < n; k++) {
         const o = (v + k) * 3, x = P[k * 3], y = P[k * 3 + 1], z = P[k * 3 + 2];
-        col[o] = r; col[o + 1] = g; col[o + 2] = b;
+        col[o] = r; col[o + 1] = g; col[o + 2] = b; mat[v + k] = mk;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
         if (k % SLICE === SLICE - 1) yield;
       }
@@ -87,6 +126,7 @@ export class Structures {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+    geo.setAttribute('lmMat', new THREE.BufferAttribute(mat, 1));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);      // (around its box: found on the way)
     const mesh = new THREE.Mesh(geo, this._material());
@@ -235,12 +275,28 @@ export class Structures {
         e.shownAt = now; e.rank = (it.h - cy) / Math.max(1, d); F.push(e);
       } else { e.shownAt = now; shown++; tris += count / 3; }
     }
-    if (F.length > FAR_MAX) F.sort((a, b) => b.rank - a.rank);
-    for (let i = 0; i < F.length; i++) { if (i < FAR_MAX) { shown++; tris += F[i].count / 3; } else F[i].mesh.visible = false; }
+    if (F.length > FAR_MAX) {
+      F.sort((a, b) => b.rank - a.rank);
+      const G2 = [];
+      for (const e of F) { const g = this._groupOf(e.item); if (G2.indexOf(g) < 0) G2.push(g); e.far = G2.indexOf(g) < FAR_MAX; }
+    } else for (const e of F) e.far = true;
+    for (const e of F) { if (e.far) { shown++; tris += e.count / 3; } else e.mesh.visible = false; }
     if (nearest) nearest.castShadow = true;
     if (tick) this._hi++;
     this._nf = Math.max(1, nf);
     this.stats.shown = shown; this.stats.tris = tris;
+  }
+  // the files of one bridge (its main span, its anchorages, its approach viaducts: the same first word of the name, and they touch) are
+  // one landmark for what is shown from afar
+  _groupOf(item) {
+    if (!this._grp) {
+      const I = this.L.items || [], g = this._grp = new Map(), head = (it) => String(it.name || it.key).split(/[\s\u3000]/)[0];
+      const find = (k) => { while (g.get(k) !== k) k = g.get(k); return k; };
+      for (const a of I) g.set(a.key, a.key);
+      for (let i = 0; i < I.length; i++) for (let j = i + 1; j < I.length; j++) if (head(I[i]) === head(I[j]) && Math.hypot(I[i].x - I[j].x, I[i].z - I[j].z) < I[i].r + I[j].r + 60) g.set(find(I[j].key), find(I[i].key));
+      for (const a of I) g.set(a.key, find(a.key));
+    }
+    return this._grp.get(item.key) || item.key;
   }
   // does a house around the camera stand in the three lines of sight to a far bridge (to its middle and towards its ends)?
   _hidden(it, d, cx, cy, cz) {

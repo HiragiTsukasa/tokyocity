@@ -20,7 +20,7 @@ import { GB } from './meshwriter.js?v=7';
 import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=7';
 import { due } from './step.js?v=7';
 import { pointInRing } from './grid.js?v=7';
-import { platformRoofs, buildPlatforms } from './platforms.js?v=7';
+import { platformRoofs, buildPlatforms, planPlatforms } from './platforms.js?v=7';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
 const AGT = /ゆりかもめ|舎人ライナー|ニューシャトル|山口線|レオライナー/, THIRD_RAIL = /銀座線|丸ノ内線/, SLAB_TRACK = /東北新幹線|上越新幹線|北陸新幹線|つくばエクスプレス|りんかい線|埼京線|京葉線|武蔵野線|舎人|ゆりかもめ/;
@@ -165,14 +165,17 @@ function onLine(R, cx, cz, ux, uz, ha, hb, need, out) {
 function byRule(b, S) {
   if (b.src !== 'assumed' || !b.cols.length) return b;
   const FL = F(), hw = b.width / 2;
-  if (b.kind !== 'abutment') { const keep = b.cols.filter((c) => !(c.flags & (FL.road | FL.track))); if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; } }
+  // (a column the data has put into the median of a street stays there: the map draws the street as one band, the median is not in it.
+  //  It gets an island with a kerb: support())
+  const med = (c) => !!((b.flags | c.flags) & FL.median);
+  if (b.kind !== 'abutment') { const keep = b.cols.filter((c) => med(c) || !(c.flags & (FL.road | FL.track))); if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; } }
   // … nor in a carriageway of the map as the game draws it: moved under its deck, away from the street beside it, as far as 2.5 m, else left out
   if (b.kind !== 'abutment' && b.cols.length) {
     const R = S.lanes || (S.lanes = carriageways(S.cell)), inRoad = (o) => { const p = plan(b, 0, o); for (let i = 0; i < R.length; i += 5) { const dx = R[i + 2] - R[i], dz = R[i + 3] - R[i + 1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((p[0] - R[i]) * dx + (p[1] - R[i + 1]) * dz) / l2)); if (Math.hypot(p[0] - R[i] - dx * t, p[1] - R[i + 1] - dz * t) < R[i + 4] - 0.05) return true; } return false; };
     if (R.length) {
       const keep = [];
       for (const c of b.cols) {
-        if (!inRoad(c.o)) { keep.push(c); continue; }
+        if (med(c) || !inRoad(c.o)) { keep.push(c); continue; }
         const sg = c.o < 0 ? -1 : 1;
         for (let d = 0.5; d <= 2.5 && Math.abs(c.o) - d >= 0; d += 0.5) { const o = c.o - sg * d; if (!inRoad(o) && !b.cols.some((q) => q !== c && Math.abs(q.o - o) < 1)) { c.o = o; keep.push(c); break; } }
       }
@@ -199,7 +202,7 @@ export function* planSpans(builder, cell) {
   let deckOf = T._deckOf;
   if (!deckOf) { deckOf = T._deckOf = new Int32Array(T.count.bents).fill(-1); for (let d = 0; d < T.count.decks; d++) { const k = T.deck(d); for (let i = k.first; i < k.first + k.count; i++) deckOf[i] = d; } }
   const S = cell.spans = { cell, T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
-    arches: [], bent(i) { const B = this.B || (this.B = new Map()); let b = B.get(i); if (!b) B.set(i, b = settle(T.bent(i), this)); return b; } };
+    arches: [], shut: new Map(), bent(i) { const B = this.B || (this.B = new Map()); let b = B.get(i); if (!b) B.set(i, b = settle(T.bent(i), this)); return b; } };
   yield;
   // the spans of brick arches in and around the cell: [x, z, along x, along z, length, from, to (across), deck, …]
   for (const i of T.inBox(cell.x0 - 30, cell.z0 - 30, cell.x1 + 30, cell.z1 + 30).bents) {
@@ -218,6 +221,16 @@ export function* planSpans(builder, cell) {
     else if (b.kind === 'wall' || b.kind === 'arch') for (const c of b.cols) put(c.o, c.a, c.b, head);
     else for (const c of b.cols) if (c.foot < head - b.capRoot - 0.1) put(c.o, c.a, c.b, head - b.capRoot);
   }
+  yield;
+  // the rooms under the viaducts that are closed (fronts in the brick arches, walls and fences between the columns of a rigid frame):
+  // nobody walks through what is drawn there
+  for (const i of it.bents) {
+    const d = deckOf[i], j = d >= 0 ? T.next(i) : -1;
+    if (j < 0 || T.deck(d).cls === 'foot') continue;
+    const r = shutOf(S, cell, i, S.bent(i), S.bent(j), lookOf(S, d));
+    if (r) for (const l of r.lines) cell.barriers.push({ pts: l });
+  }
+  planPlatforms(cell, S);
 }
 
 // An abutment that nobody can run into: the ground behind it reaches its top (the street goes on over it) and in front of it is water or
@@ -310,6 +323,7 @@ function support(pen, det, S, b, L) {
       g.ink(C.spConc, k * 0.9).prism(colPlan(b, c, 0.12), c.foot - 0.3, c.foot + 0.25, true);
       if (L.motor || L.road) { const p = plan(b, c.a / 2 + 0.09, c.o + c.b * 0.3 * (hashN(b.x, c.o) & 1 ? 1 : -1)); g.ink(C.spPipe, 0.95).bar([p[0], c.foot, p[1]], [p[0], bot, p[1]], 0.16, 0.16, 1); }
     }
+    if (det && ((b.flags | c.flags) & FL.median) && !(c.flags & FL.water)) island(det(b.x, b.z), S, b, c, k);
   }
   if (!b.capRoot) return;
   // crossbeam or hammerhead: an upright slab across the deck
@@ -325,6 +339,91 @@ function support(pen, det, S, b, L) {
   let co = 0, cy = 0;
   for (const q of pr) { co += q[0] / n; cy += q[1] / n; }
   for (let i = 1; i < n; i++) { const j = (i + 1) % n, eo = (pr[i][0] + pr[j][0]) / 2 - co, ey = (pr[i][1] + pr[j][1]) / 2 - cy; pen.face([A[i], A[j], B[j], B[i]], -b.dz * eo, ey, b.dx * eo); }
+}
+
+// the island with a kerb around a pier that stands in the median of a street (the map draws the street as one band): a low
+// plinth along the street, 1.8 m beyond the pier at either end
+function island(g, S, b, c, k) {
+  const R = S.lines || (S.lines = centreLines(S.cell)), p = plan(b, 0, c.o), lat = S.cell.lat;
+  let ux = b.dx, uz = b.dz, bd = 144;
+  for (let i = 0; i < R.length; i += 5) {
+    const ex = R[i + 2] - R[i], ez = R[i + 3] - R[i + 1], l2 = ex * ex + ez * ez;
+    if (l2 < 1) continue;
+    const t = Math.max(0, Math.min(1, ((p[0] - R[i]) * ex + (p[1] - R[i + 1]) * ez) / l2)), dx = p[0] - R[i] - ex * t, dz = p[1] - R[i + 1] - ez * t, d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; const l = Math.sqrt(l2); ux = ex / l; uz = ez / l; }
+  }
+  const e = Math.abs(ux * b.dx + uz * b.dz), f = Math.sqrt(Math.max(0, 1 - e * e)), hl = (c.a * e + c.b * f) / 2 + 1.8, hw = (c.a * f + c.b * e) / 2 + 0.45, ch = Math.min(0.5, hw * 0.6);
+  const g0 = lat ? lat.heightAt(p[0], p[1]) : c.foot, y0 = Math.max(c.foot, g0 === g0 ? g0 : c.foot);
+  g.ink(C.spConc, k * 1.06).prism([[-hl + ch, -hw], [hl - ch, -hw], [hl, -hw + ch], [hl, hw - ch], [hl - ch, hw], [-hl + ch, hw], [-hl, hw - ch], [-hl, -hw + ch]].map(([t, o]) => [p[0] + ux * t - uz * o, p[1] + uz * t + ux * o]), y0 - 0.3, y0 + 0.2, true);
+}
+
+// ---- what closes the room under a span. Asked by planSpans (what stops a walker), by the writers of the spans (what is drawn) and
+// by roomsBelow (what whoever fills the rooms is told): all three agree. null: the room is open.
+//   a brick arch without a way of the map below it: a blind front set back from each free face
+//   a rigid frame of a railway without a way, a track or water below it: the bay between its two bents is closed all round, with walls
+//   up to the beams on the old lines of the centre (stores, workshops and shops stand there: roadmap 7 puts their fronts in), with a
+//   panel fence of 1.9 m on the others. What stands under a girder on single piers is not known: open
+const FRONT_INSET = 0.45, BAY_INSET = 0.25, FENCE_UP = 1.9;
+function archEnds(a, b, s) {
+  const between = globalThis.TWShapes.mesh.between, len = Math.hypot(b.x - a.x, b.z - a.z), ca = a.cols[0], cb = b.cols[0], u0 = ca.a / 2 / len, u1 = 1 - cb.a / 2 / len;
+  const o = (u) => (s < 0 ? (ca.o - ca.b / 2) * (1 - u) + (cb.o - cb.b / 2) * u + FRONT_INSET : (ca.o + ca.b / 2) * (1 - u) + (cb.o + cb.b / 2) * u - FRONT_INSET);
+  const p = at(between(a, b, u0), o(u0), 0), q = at(between(a, b, u1), o(u1), 0);
+  return [p[0], p[2], q[0], q[2]];
+}
+function shutOf(S, cell, i, a, b, L) {
+  let r = S.shut.get(i);
+  if (r !== undefined) return r;
+  r = null;
+  const FL = F(), len = Math.hypot(b.x - a.x, b.z - a.z);
+  if (a.cols.length && b.cols.length && len > 2.5 && len < 17 && !(a.flags & FL.sup) && !L.mono) {
+    let foot = -1e9, wet = false, lo0 = 1e9, hi0 = -1e9, lo1 = 1e9, hi1 = -1e9;
+    for (const c of a.cols) { foot = Math.max(foot, c.foot); wet = wet || !!(c.flags & FL.water); lo0 = Math.min(lo0, c.o); hi0 = Math.max(hi0, c.o); }
+    for (const c of b.cols) { foot = Math.max(foot, c.foot); wet = wet || !!(c.flags & FL.water); lo1 = Math.min(lo1, c.o); hi1 = Math.max(hi1, c.o); }
+    if (a.kind === 'arch' && b.kind === 'arch') {
+      if (!wayBelow(cell, a, b, foot)) { r = { kind: 'arch', front: 'blind', lines: [] }; for (const s of [-1, 1]) if ((s < 0 ? a.openLeft : a.openRight) !== 255) r.lines.push(archEnds(a, b, s)); }
+    } else if (a.kind === 'frame' && b.kind === 'frame' && L.rail && !L.agt && !wet && hi0 - lo0 > 2.2 && hi1 - lo1 > 2.2) {
+      const top = Math.min(a.y, b.y) - a.depth - Math.max(a.capRoot, b.capRoot) * 0.92;
+      if (top - foot > 2.4 && !wayBelow(cell, a, b, foot) && !railBelow(cell, a, b, foot + 3)) {
+        const A0 = plan(a, BAY_INSET, lo0), A1 = plan(a, BAY_INSET, hi0), B0 = plan(b, -BAY_INSET, lo1), B1 = plan(b, -BAY_INSET, hi1);
+        r = { kind: 'frame', front: L.old ? 'blind' : 'fence', foot, top: L.old ? top : Math.min(top, foot + FENCE_UP), ring: [A0, B0, B1, A1], lines: [[A0[0], A0[1], B0[0], B0[1], B1[0], B1[1], A1[0], A1[1], A0[0], A0[1]]] };
+      }
+    }
+  }
+  S.shut.set(i, r);
+  return r;
+}
+// does a track on the ground (or one that lies lower than y) pass below the span a → b?
+function railBelow(cell, a, b, y) {
+  const hw = Math.max(a.width, b.width) / 2 + 2, ux = b.x - a.x, uz = b.z - a.z, l = Math.hypot(ux, uz) || 1, tx = ux / l, tz = uz / l;
+  for (const rd of cell.roads) {
+    if (rd.cls !== 'rail' && rd.cls !== 'transit') continue;
+    if (rd.tunnel) continue;
+    const p = rd.pts, ey = rd.ey;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      if (ey && Math.min(ey[i >> 1], ey[(i >> 1) + 1]) > y) continue;
+      const s0 = (p[i] - a.x) * tx + (p[i + 1] - a.z) * tz, o0 = -(p[i] - a.x) * tz + (p[i + 1] - a.z) * tx, s1 = (p[i + 2] - a.x) * tx + (p[i + 3] - a.z) * tz, o1 = -(p[i + 2] - a.x) * tz + (p[i + 3] - a.z) * tx;
+      if (Math.max(s0, s1) < -2 || Math.min(s0, s1) > l + 2 || Math.max(o0, o1) < -hw || Math.min(o0, o1) > hw) continue;
+      return true;
+    }
+  }
+  return false;
+}
+// the walls of a closed bay under a rigid frame: each bay of its own tone (the fronts of what is in them: roadmap 7)
+const BAY_PAINT = [0xc9c2ae, 0x9da1a0, 0xa9b5a6, 0x8a7b6a, 0xd4d3cc, 0x7f8a94, 0xb5a48c, 0x8f9488];
+function shutFrame(pen, det, r, L) {
+  const Q = r.ring, n = Q.length, h = hashN(Q[0][0], Q[0][1]), blind = r.front === 'blind';
+  let cx = 0, cz = 0;
+  for (const q of Q) { cx += q[0] / n; cz += q[1] / n; }
+  const paint = blind ? tint(GROUND.PAINT, BAY_PAINT[(h >>> 5) % BAY_PAINT.length]) : tint(GROUND.PAINT, [0xc8cbc9, 0xd9d9d2, 0xb4bab8][(h >>> 5) % 3]), base = blind ? Math.min(r.top - 0.3, r.foot + 0.6) : r.foot + 0.12;
+  for (let i = 0; i < n; i++) {
+    const p = Q[i], q = Q[(i + 1) % n], ex = q[0] - p[0], ez = q[1] - p[1], l = Math.hypot(ex, ez) || 1, mx = (p[0] + q[0]) / 2 - cx, mz = (p[1] + q[1]) / 2 - cz, s = ez * mx - ex * mz < 0 ? -1 : 1, nx = ez / l * s, nz = -ex / l * s;
+    pen.ink(C.spConc, L.k * 0.98); pen.face([[p[0], r.foot - 0.4, p[1]], [q[0], r.foot - 0.4, q[1]], [q[0], base, q[1]], [p[0], base, p[1]]], nx, 0, nz);      // the footing
+    pen.ink(paint, 1); pen.face([[p[0], base, p[1]], [q[0], base, q[1]], [q[0], r.top, q[1]], [p[0], r.top, p[1]]], nx, 0, nz);
+    if (!blind) {                                          // a fence is seen from inside too, and has posts
+      pen.face([[p[0], base, p[1]], [q[0], base, q[1]], [q[0], r.top, q[1]], [p[0], r.top, p[1]]], -nx, 0, -nz);
+      if (det) { const g = det(p[0], p[1]), m = Math.max(1, Math.round(l / 2.4)); g.ink(C.spZinc, 0.85); for (let j = 0; j <= m; j++) { const x = p[0] + ex * j / m + nx * 0.05, z = p[1] + ez * j / m + nz * 0.05; g.bar([x, r.foot, z], [x, r.top + 0.06, z], 0.07, 0.07, 1); } }
+    }
+  }
 }
 
 // ---- the slab with its edges: side walls, noise barriers, kerbs with railings
@@ -401,13 +500,13 @@ function frameSpan(pen, S, a, b, L, Sm) {
     pen.bar([A[0], y0, A[1]], [B[0], y1, B[1]], Math.min(0.7, c.b * 0.8), top - bot, 3);
   }
 }
-function archSpan(pen, det, S, a, b, L, cell) {
+function archSpan(pen, det, S, a, b, L, cell, i) {
   const between = globalThis.TWShapes.mesh.between, len = Math.hypot(b.x - a.x, b.z - a.z), ca = a.cols[0], cb = b.cols[0], u0 = ca.a / 2 / len, u1 = 1 - cb.a / 2 / len, slab = L.dk.slab || 0.4;
   const foot = Math.max(ca.foot, cb.foot), top = Math.min(a.y, b.y) - a.depth, rise = Math.min((u1 - u0) * len / 2, Math.max(0.8, top - foot - 2.0)), ys = top - 0.45 - rise, n = 6, K = [], k = L.k, mid = between(a, b, 0.5);
   const side = (g, u) => [(ca.o - ca.b / 2) * (1 - u) + (cb.o - cb.b / 2) * u, (ca.o + ca.b / 2) * (1 - u) + (cb.o + cb.b / 2) * u];
   for (let i = 0; i <= n; i++) { const f = Math.PI * i / n, u = u0 + (u1 - u0) * (0.5 - 0.5 * Math.cos(f)), g = between(a, b, u); g.u = u; K.push([g, ys + rise * Math.sin(f), side(g, u), i ? K[i - 1][3] + Math.hypot((u - K[i - 1][0].u) * len, ys + rise * Math.sin(f) - K[i - 1][1]) : 0]); }
   const vaultC = tint(ALIGNED + GROUND.BRICK, 0x8a4c3b), BP = 3.2;
-  const openL = a.openLeft === 255, openR = a.openRight === 255, way = wayBelow(cell, a, b, foot);
+  const openL = a.openLeft === 255, openR = a.openRight === 255, way = !shutOf(S, cell, i, a, b, L);
   for (let i = 0; i < n; i++) {
     const [p, y0, [pl, pr]] = K[i], [q, y1, [ql, qr]] = K[i + 1], A = at(p, pl, 0), B = at(q, ql, 0), D = at(q, qr, 0), E = at(p, pr, 0);
     pen.ink(vaultC, k * 0.82);                              // the vault: its courses run through the viaduct and follow the curve
@@ -426,7 +525,7 @@ function archSpan(pen, det, S, a, b, L, cell) {
   S.under.push(room);
   if (way) return;
   for (const [on, s] of [[!openL, -1], [!openR, 1]]) if (on) {
-    const P = [], inset = 0.45;
+    const P = [], inset = FRONT_INSET;
     for (let i = 0; i <= n; i++) { const [g, y, sd] = K[i], o = (s < 0 ? sd[0] + inset : sd[1] - inset), p = at(g, o, 0); P.push([p[0], y, p[2]]); }
     const g0 = K[0][0], g1 = K[n][0], o0 = s < 0 ? K[0][2][0] + inset : K[0][2][1] - inset, o1 = s < 0 ? K[n][2][0] + inset : K[n][2][1] - inset, f0 = at(g0, o0, 0), f1 = at(g1, o1, 0);
     pen.ink(tint(GROUND.FORM, [0x8f8a80, 0x7d7f7c, 0x9a958a, 0x6f6b64][(hashN(mid.x, mid.z) >>> 3) % 4]), 1);
@@ -453,7 +552,9 @@ function wayBelow(cell, a, b, foot) {
  *   { kind: 'arch' | 'frame' | 'girder', x, z (its middle), dx, dz (along the line), clear (m between its supports), depth (m through
  *     the viaduct), y0 (the ground), y1 (the underside; the crown of an arch), state, line (name), cls, sides (bit 1 left, 2 right: free faces) }
  * state: 'open'   a way of the map passes below: it has to stay free
- *        'closed' a brick arch with the blind front that archSpan() drew 0.45 m behind its face: the front is replaced there
+ *        'closed' a brick arch with the blind front that archSpan() drew 0.45 m behind its face: the front is replaced there;
+ *                 or the bay of a rigid frame of an old line, walled up to its beams (ring: the four corners of the walls)
+ *        'fenced' the bay of a rigid frame with a panel fence of 1.9 m round it (ring)
  *        'water'  it stands in a river
  *        'free'   nothing stands there
  */
@@ -476,8 +577,9 @@ export function roomsBelow(cell) {
     for (const c of b.cols) { foot = Math.max(foot, c.foot); tb = Math.max(tb, c.a); wet = wet || !!(c.flags & FL.water); }
     const y1 = Math.min(a.y, b.y) - a.depth, clear = len - (ta + tb) / 2;
     if (y1 - foot < 2.2 || clear < 1) continue;
+    const sh = shutOf(S, cell, i, a, b, L);
     out.push({ kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
-      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : wayBelow(cell, a, b, foot) ? 'open' : 'free', line: L.name, cls: L.dk.cls, sides: 3 });
+      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : sh ? (sh.front === 'blind' ? 'closed' : 'fenced') : wayBelow(cell, a, b, foot) ? 'open' : 'free', ring: sh ? sh.ring : null, line: L.name, cls: L.dk.cls, sides: 3 });
   }
   S.B = null; S.ways = null; S.lanes = null; S.lines = null;
   return out;
@@ -582,6 +684,15 @@ function overhead(det, S, a, b, L, Sm, i) {
     const g = det(a.x, a.z), hw = a.width / 2 - 0.5, e = (d) => ({ x: a.x + a.dx * d, z: a.z + a.dz * d, dx: a.dx, dz: a.dz, y: a.y, tilt: a.tilt });
     g.ink(C.spDark, 1); g.face([at(e(-0.15), -hw, 0.068), at(e(-0.15), hw, 0.068), at(e(0.15), hw, 0.068), at(e(0.15), -hw, 0.068)], 0, 1, 0);
   }
+  if (L.rail && !L.agt && W > 3.2) {                      // the cable troughs with their lids along the walls, where the track walkers go
+    const g = det(a.x, a.z);
+    g.ink(tint(GROUND.FORM, 0xb6b4ac), 1);
+    for (const s of [-1, 1]) if (!(s < 0 ? a.openLeft : a.openRight)) for (let q = 0; q + 1 < Sm.length; q++) {
+      const p = Sm[q], r = Sm[q + 1], o = (e, d) => s * (e.width / 2 - d);
+      g.face([at(p, o(p, 0.38), 0.15), at(r, o(r, 0.38), 0.15), at(r, o(r, 0.84), 0.15), at(p, o(p, 0.84), 0.15)], 0, 1, 0);
+      g.face([at(p, o(p, 0.84), -SINK), at(r, o(r, 0.84), -SINK), at(r, o(r, 0.84), 0.15), at(p, o(p, 0.84), 0.15)], p.dz * s, 0, -p.dx * s);
+    }
+  }
   if (L.agt) {                                            // guideway: side walls that guide the wheels, power rails on them
     const g = det(a.x, a.z);
     for (const s of [-1, 1]) for (let q = 0; q + 1 < Sm.length; q++) { const p = Sm[q], r = Sm[q + 1]; g.ink(C.spDark, 1); g.bar(at(p, s * (p.width / 2 - 0.5), 0.55), at(r, s * (r.width / 2 - 0.5), 0.55), 0.06, 0.14, 1); g.bar(at(p, s * 0.2, 0.3), at(r, s * 0.2, 0.3), 0.08, 0.08, 5); }
@@ -633,8 +744,8 @@ export function* buildSpans(ge, cell) {
         else {
           edges(pen, det, S, a, b, L, Sm);
           if (a.flags & FL.sup) { pen.ink(C.spSoffit, L.k); sweep(pen, Sm, (g) => [[-g.width / 2, -(L.dk.slab || 0.4)], [g.width / 2, -(L.dk.slab || 0.4)], [g.width / 2, 0], [-g.width / 2, 0]], 14, false); }
-          else if (a.kind === 'arch' && b.kind === 'arch' && len < 17 && a.cols.length && b.cols.length) archSpan(pen, det, S, a, b, L, cell);
-          else if (a.kind === 'frame' && b.kind === 'frame' && len < 17) frameSpan(pen, S, a, b, L, Sm);
+          else if (a.kind === 'arch' && b.kind === 'arch' && len < 17 && a.cols.length && b.cols.length) archSpan(pen, det, S, a, b, L, cell, i);
+          else if (a.kind === 'frame' && b.kind === 'frame' && len < 17) { frameSpan(pen, S, a, b, L, Sm); const r = shutOf(S, cell, i, a, b, L); if (r && r.kind === 'frame') shutFrame(pen, det, r, L); }
           else girderSpan(pen, det, S, a, b, L, Sm);
         }
         overhead(det, S, a, b, L, Sm, i);

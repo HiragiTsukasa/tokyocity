@@ -19,7 +19,7 @@ export const PLAIN_PERIOD = 4, ROOF_FLAT_PERIOD = 8, ROOF_TILE_PERIOD = 2;
 // average colour (linear) of the ground layers and of the four bands of the STRIP layer. Written down here, because the cells are
 // coloured while the textures are still being painted; js/meshers.js compares them with the painted ones and says so if they differ.
 export const GROUND_AVG = [[0.139729, 0.145539, 0.154376], [0.46693, 0.444351, 0.39591], [0.504001, 0.475605, 0.422922], [0.540141, 0.511676, 0.459851], [0.569905, 0.466715, 0.317537], [0.288574, 0.51187, 0.145348], [0.234277, 0.202074, 0.168571], [0.492488, 0.397816, 0.245797], [0.875861, 0.875861, 0.835145], [0.398444, 0.383169, 0.34014], [0.301491, 0.2784, 0.232238],
-  [0.244265, 0.101124, 0.071495], [0.697039, 0.709838, 0.688823], [0.547063, 0.534135, 0.491603],      // (BRICK, STEEL, FORM: js/spans.js; walls: js/walltextures.js)
+  [0.244265, 0.101124, 0.071495], [0.697039, 0.709838, 0.688823], [0.555993, 0.543712, 0.501193],      // (BRICK, STEEL, FORM: js/spans.js; walls: js/walltextures.js)
   [0.443033, 0.432152, 0.405332], [0.476964, 0.466498, 0.352187], [0.360152, 0.342138, 0.315412], [0.471098, 0.460296, 0.43608], [0.312888, 0.349426, 0.199956]];
 export const BAND_AVG = [[0.525584, 0.514837, 0.480553], [0.407407, 0.3825, 0.33571], [0.738579, 0.480275, 0.039826], [0.298383, 0.213654, 0.1271]];
 // the mask of what is open in the ground of a cell (js/opening.js): points along its side, and how far distances are kept (m)
