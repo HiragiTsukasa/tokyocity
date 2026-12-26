@@ -45,9 +45,9 @@ class Pen {
     gx /= l; gy /= l; gz /= l;
     const flip = gx * nx + gy * ny + gz * nz < 0, i0 = g.nv;
     if (flip) { gx = -gx; gy = -gy; gz = -gz; }
-    // what looks down is lit by the ground alone, and that light is brown (js/sky.js: 0x8f8676): taken out of the colour, so that the
-    // underside of a deck is grey concrete or painted steel and not timber
-    const dn = gy < -0.5 ? 1 : gy < -0.15 ? 0.5 : 0, r = Math.min(255, this.r * (1 - 0.2 * dn)), gr = Math.min(255, this.gr * (1 - 0.07 * dn)), bl = Math.min(255, this.b * (1 + 0.22 * dn));
+    // what looks down is lit by the ground alone: a weak and brown light (js/sky.js: 0x8f8676), in which concrete turns to dark timber.
+    // Its colour is taken out and the face lifted, so that the underside of a deck is concrete or painted steel in the shade
+    const dn = gy < -0.5 ? 1 : gy < -0.15 ? 0.5 : 0, r = Math.min(255, this.r * (1 + 0.6 * dn)), gr = Math.min(255, this.gr * (1 + 0.85 * dn)), bl = Math.min(255, this.b * (1 + 1.4 * dn));
     for (let i = 0; i < n; i++) { const p = P[i], v = g.v(p[0] - this.ox, p[1], p[2] - this.oz, gx, gy, gz, r, gr, bl); if (uv) g.uv(v, uv[i * 2], uv[i * 2 + 1]); }
     for (let i = 1; i + 1 < n; i++) { if (flip) g.tri(i0, i0 + i + 1, i0 + i); else g.tri(i0, i0 + i, i0 + i + 1); }
   }
