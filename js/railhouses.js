@@ -75,12 +75,13 @@ function over(cell, b, S, ground) {
   const in1 = within(b, S, ground);
   if (!in1) return;
   const base = floorOf(cell, b), high = Math.max(base, floorOf(cell, b, true));      // (on a slope it may be measured from any height between the two)
-  let y = -Infinity, up = 0;
-  for (const k of in1) if (S[k + 2] < high + b.h + (b.estimated ? 4 : -0.5) && S[k + 2] > y) { y = S[k + 2]; up = S[k + 3]; }
+  let y = -Infinity, up = 0, low = Infinity, at = 0;
+  for (const k of in1) if (S[k + 2] < high + b.h + (b.estimated ? 4 : -0.5)) { if (S[k + 2] > y) { y = S[k + 2]; up = S[k + 3]; at = k; } low = Math.min(low, S[k + 2]); }
   const d = y + ROOF_OVER - base - b.minH;
   if (!(d > 0) || d > 12) return;
   b.at = [base + b.minH + d, base + b.h + d]; b.minH += d; b.h += d;
   if (up) b.post0 = y;
+  if (!(b.estimated && b.h - b.minH < 0.5)) b.cols = columns(cell, b, { ux: S[at + 4], uz: S[at + 5], low }, S);      // (a thin roof has its posts from js/cellmesh.js)
 }
 // a storey over the tracks on the ground that raised tracks run through: it ends below their viaduct
 function lower(q, Z) {

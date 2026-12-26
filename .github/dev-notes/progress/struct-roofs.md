@@ -25,3 +25,6 @@
   Known, not mended: 小川 (-27526,-6264): the tower of the map stands on a podium that is hidden, because the real models there are older than it (1,061 m² in the air at 17.8 m).
 - 19:10 UTC posts of roofs over raised platforms are planned from the platforms themselves (js/plateau.js `_postsUp`: a row down the middle, two rows on platforms wider than 8.5 m, nearer to the back of a side platform), no longer
   from the street below. Pictures of 30 stations judged; walls between platform and train gone at 武蔵境, 阿佐ケ谷, 府中. Test server: ROOT has to be an absolute path without `..` (else 403 on everything, no boot).
+- 19:38 UTC sweep n11 (all 438, 0 errors) and the starting state again with the same detector (base2). Heights at 62 places 28,310 of 29,272 and the 11 lines: word for word those of the state this stage started from (the 28,791 of
+  struct-merge had already changed before; the tools under `structures/heights` now import `?v=7`). Found with it: 片倉 (house on a slope: `over` looks at the lowest and highest ground), 南町田 13209:5#309 (floor of the model 1.1 m over
+  the lower tracks: `_levels` takes the rail as the lower end). Final sweep n13 is running.
