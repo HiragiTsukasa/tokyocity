@@ -1,0 +1,4 @@
+// how long a tile waits for its structure data: node wait.cjs <root>
+const fs=require('fs'),R=process.argv[2];globalThis.self=globalThis;require('vm').runInThisContext(fs.readFileSync(R+'/js/structdata.js','utf8'));
+const S=(d)=>TWStruct.worker({base:R+'/data/struct/',fetch:(u)=>new Promise(r=>setTimeout(()=>{u=u.replace(/\?.*/,'');r(/index|json/.test(u)||fs.existsSync(u)?new Uint8Array(fs.readFileSync(u)):null);},d))});
+(async()=>{for(const [n,d,busy] of [['slow net, thread free',9000,0],['quick',50,0],['quick answer, thread busy 3 x 1 s',400,1000]]){const s=S(d),t=Date.now();s.begin(14552,6451);const p=s.ready(14552,6451,2500);if(busy)for(let i=0;i<3;i++)setTimeout(()=>{const e=Date.now()+busy;while(Date.now()<e);},10+i);const v=await p;console.log(n.padEnd(36),Date.now()-t,'ms',v===undefined?'GAVE UP':v?'data':'null');}process.exit();})();
