@@ -35,6 +35,7 @@ const [pf, of, mins, from, to] = process.argv.slice(2), T0 = Date.now(), END = T
         const nw = W.nearestWalkable(w.x, w.z) || w; G.player.teleport(nw.x, nw.z, 0); G.camera.position.set(nw.x, W.floorY(nw.x, nw.z) + 2, nw.z); G.camera.updateMatrixWorld(true);
         for (const c of W.cells.values()) if (c.x1 > w.x - 170 && c.x0 < w.x + 170 && c.z1 > w.z - 170 && c.z0 < w.z + 170 && (c.plateauRev | 0) !== (c._propRev | 0)) { c._propRev = c.plateauRev | 0; G.props.regenerate(c); }
         if (st) { try { G.props.ensureStationSign(st); } catch (e) { /* no sign */ } }
+        if (G.props.work) while (G.props._job || G.props.queue.length) { if (!G.props._job) G.props._start(G.props.queue.pop()); G.props._step(Infinity); }   // (since the cell worker the props of an arrival are placed in steps)
         G.props.standing(w.x, w.z, 215); G.props._seatSome(Infinity);
         const t2 = performance.now(), P = G.player.pos;
         const o = await window.__measure({ id: p.id, x: w.x, z: w.z, R: 150 });
