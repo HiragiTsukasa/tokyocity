@@ -74,6 +74,17 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/ss/` (`tools/`, `out/` = pictu
 | レインボーブリッジ | from お台場, 1.5 km away and beyond the loaded cells: approach viaduct and deck in the haze; from above: towers, cables, hangers | no eye-level picture from the beach (the view hit a wall) |
 - 05:10 UTC merged the work of struct-walls (db667bd: retaining walls, five more texture layers behind BRICK / STEEL / FORM, changes in js/world.js and js/meshers.js) without conflicts: 4e75330, `?v=7` everywhere, boots at 東京, 有楽町, 日本橋 with 0 errors, pushed. The shared head now holds this work, so the cost pair is taken from two commits on the same base: `ss/pre` = 30814c3 (this work before that merge) against `ss/base2` = 17b06ee (the same without it).
 - Piers again after the rules for carriageways (`ss/tools/pier.js` counts a column only when a box still stands at the place of the data): 日本橋 497 columns, 435 exact, 62 assumed moved or left out, in a carriageway 0 (14 cleared), on a track 0; 東京 1,213 columns, 1,111 exact, 102 moved or left out, in a carriageway 0 (11 cleared), on a track 0; 秋葉原 931 columns, 925 exact, 42 measured piers of the 首都高速1号上野線 in the band of 昭和通り (real places, kept: open issue 20).
+- 05:50 UTC **cost, final pair** (`ss/pre` = 30814c3 against `ss/base2` = 17b06ee; desktop 1280 × 720, preset mid, cars, people and trains hidden so that two runs can be compared: with them one sample differs by ± 5 calls, which is what the «+10 at 日本橋» of 04:20 was):
+
+| Place | view after the start, calls / triangles | largest of 8 directions, calls / triangles | change of the largest | largest change in one direction |
+|---|---|---|---|---|
+| 東京 | 105 / 293,123 → 101 / 326,117 | 115 / 319,706 → 115 / 364,049 | +0 / +44,343 | +1 / +57 k |
+| 秋葉原 | 123 / 346,230 → 124 / 361,205 | 122 / 347,917 → 123 / 356,325 | +1 / +8,408 | +3 / +14 k |
+| 日本橋 | 82 / 332,882 → 83 / 335,329 | 108 / 415,388 → 110 / 418,555 | +2 / +3,167 | +2 / +6 k |
+| 渋谷 | 115 / 399,650 → 115 / 405,785 | 116 / 445,716 → 116 / 451,945 | +0 / +6,229 | +1 / +10 k |
+| 箱崎 | 67 / 154,284 → 73 / 186,750 | 92 / 222,234 → 92 / 229,462 | +0 / +7,228 | +8 / +32 k |
+
+  Limits: 8 calls and 60,000 triangles: kept at all five (箱崎 reaches +8 calls in one direction, towards the landmark bridges of the 隅田川). At 日本橋 the meshes `elevated` cost the same calls old and new in every direction (8, 3, 7, 7, 6, 8, 8, 8), the landmarks 1 to 2.
 
 ## Tools (scratch, `ss/tools/`)
 
