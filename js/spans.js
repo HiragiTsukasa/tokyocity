@@ -11,6 +11,7 @@
 //   buildSpans(ge, cell)       writes the bodies into the mesh 'elevated' of the cell (no draw call more), and behind them what is
 //                              seen from near by only (railings, pipes, masts and wires, lamps, joints); it has to be the last
 //                              that writes into the mesh
+//   roomsBelow(cell)           the rooms under the viaducts of the cell, for whoever fills them (roadmap 7)
 //   nearPart(cell)             after the mesh is handed over: marks where that last part begins (mesh.near; js/meshers.js keeps it,
 //                              js/structures.js draws the mesh up to there when the camera is not near the cell), and where the
 //                              roofs over platforms lie at its head (mesh.roofs, mesh.roofEnd: js/platforms.js)
@@ -136,7 +137,7 @@ export function* planSpans(builder, cell) {
   let deckOf = T._deckOf;
   if (!deckOf) { deckOf = T._deckOf = new Int32Array(T.count.bents).fill(-1); for (let d = 0; d < T.count.decks; d++) { const k = T.deck(d); for (let i = k.first; i < k.first + k.count; i++) deckOf[i] = d; } }
   const S = cell.spans = { cell, T, P, bents: it.bents, meshes: it.meshes, deckOf, looks: new Map(), B: new Map(), under: [], n: { bents: 0, spans: 0, columns: 0, tris: 0, detail: 0 },
-    arches: [], bent(i) { let b = this.B.get(i); if (!b) this.B.set(i, b = settle(T.bent(i), this)); return b; } };
+    arches: [], bent(i) { const B = this.B || (this.B = new Map()); let b = B.get(i); if (!b) B.set(i, b = settle(T.bent(i), this)); return b; } };
   yield;
   // the spans of brick arches in and around the cell: [x, z, along x, along z, length, from, to (across), deck, …]
   for (const i of T.inBox(cell.x0 - 30, cell.z0 - 30, cell.x1 + 30, cell.z1 + 30).bents) {
@@ -359,7 +360,7 @@ function archSpan(pen, det, S, a, b, L, cell) {
     }
   }
   // what is under the arch: open where a way passes, else a front set back from the face (the shops of the viaducts belong there)
-  const room = { kind: 'arch', x: mid.x, z: mid.z, dx: mid.dx, dz: mid.dz, clear: (u1 - u0) * len, depth: (ca.b + cb.b) / 2, y0: foot, y1: ys + rise, spring: ys, state: way ? 'open' : 'closed', line: L.name, sides: (openL ? 0 : 1) | (openR ? 0 : 2) };
+  const room = { kind: 'arch', x: mid.x, z: mid.z, dx: mid.dx, dz: mid.dz, clear: (u1 - u0) * len, depth: (ca.b + cb.b) / 2, y0: foot, y1: ys + rise, spring: ys, state: way ? 'open' : 'closed', line: L.name, cls: L.dk.cls, sides: (openL ? 0 : 1) | (openR ? 0 : 2) };
   S.under.push(room);
   if (way) return;
   for (const [on, s] of [[!openL, -1], [!openR, 1]]) if (on) {
@@ -382,6 +383,42 @@ function wayBelow(cell, a, b, foot) {
     if (o0 * o1 <= 0 || Math.min(Math.abs(o0), Math.abs(o1)) < hw * 0.6) { const t = Math.abs(o0 - o1) > 1e-6 ? o0 / (o0 - o1) : 0.5, s = s0 + (s1 - s0) * Math.max(0, Math.min(1, t)); if (s > 0.6 - r && s < l - 0.6 + r) return true; }
   }
   return false;
+}
+/**
+ * The rooms under the viaducts of a cell, for whoever fills them (roadmap 7: shops, stores, parking, fences). To be asked in the cell
+ * builder after buildSpans() (cell.spans stays there: js/cellpack.js does not send it). One record for every span of a railway, a road
+ * or an expressway that starts in the cell and has 2.2 m of room below it:
+ *   { kind: 'arch' | 'frame' | 'girder', x, z (its middle), dx, dz (along the line), clear (m between its supports), depth (m through
+ *     the viaduct), y0 (the ground), y1 (the underside; the crown of an arch), state, line (name), cls, sides (bit 1 left, 2 right: free faces) }
+ * state: 'open'   a way of the map passes below: it has to stay free
+ *        'closed' a brick arch with the blind front that archSpan() drew 0.45 m behind its face: the front is replaced there
+ *        'water'  it stands in a river
+ *        'free'   nothing stands there
+ */
+export function roomsBelow(cell) {
+  const S = cell.spans, out = [];
+  if (!S) return out;
+  for (const r of S.under) out.push(r);
+  const T = S.T, FL = F();
+  for (const i of S.bents) {
+    const d = S.deckOf[i];
+    if (d < 0) continue;
+    const L = lookOf(S, d);
+    if (L.dk.cls === 'foot' || L.mono) continue;
+    const a = S.bent(i), j = T.next(i), b = j >= 0 ? S.bent(j) : null;
+    if (!b || !a.cols.length || !b.cols.length || (a.flags & FL.sup)) continue;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len <= 0.3 || len >= 330 || (a.kind === 'arch' && b.kind === 'arch' && len < 17)) continue;      // (arches: in S.under already)
+    let foot = -1e9, ta = 0, tb = 0, wet = false;
+    for (const c of a.cols) { foot = Math.max(foot, c.foot); ta = Math.max(ta, c.a); wet = wet || !!(c.flags & FL.water); }
+    for (const c of b.cols) { foot = Math.max(foot, c.foot); tb = Math.max(tb, c.a); wet = wet || !!(c.flags & FL.water); }
+    const y1 = Math.min(a.y, b.y) - a.depth, clear = len - (ta + tb) / 2;
+    if (y1 - foot < 2.2 || clear < 1) continue;
+    out.push({ kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
+      depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : wayBelow(cell, a, b, foot) ? 'open' : 'free', line: L.name, cls: L.dk.cls, sides: 3 });
+  }
+  S.B = null; S.ways = null;
+  return out;
 }
 // the carriageways on the ground, [ax, az, bx, bz, half width]×n: where no column may stand that the data only assumes
 function carriageways(cell) {

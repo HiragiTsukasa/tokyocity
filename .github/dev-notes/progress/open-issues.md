@@ -90,4 +90,9 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
    seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
 22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways, railway signals, walkways beside the tracks, night lights (the game has no night); the shops in the arches and under the viaducts are
-   fronts only (roadmap 7; interface `cell.spans.under`). The automatic picture views of `ss/tools/mk.mjs` often end inside or behind a house: about a third of the eye-level pictures show a wall.
+   fronts only, and the room under a rigid frame or a girder is always open: no shops, no fences, no parked cars (roadmap 7; interface `roomsBelow(cell)` of js/spans.js). The automatic picture views of
+   `ss/tools/mk.mjs` often end inside or behind a house: about a third of the eye-level pictures show a wall.
+23. (struct-shapes, 2026-12-26) **Platforms of raised stations have no columns of their own**: js/platforms.js lays the floor from the station data beside the deck of the viaduct. Where the deck of the data is as wide
+   as the station (measured supports) the floor lies on it; where the supports are only assumed (the width of the tracks) the floor hangs beside the viaduct with nothing below it (台場, 渋谷, 上野 in the sweep of
+   the audit: 61 small plates at 18 of 60 places, 2,857 m² in all, with the beams of the monorail inside its station boxes and stair flights of the footways). Columns there would have to keep out of the
+   streets and tracks below, as the assumed ones of js/spans.js do.
