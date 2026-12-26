@@ -8,7 +8,7 @@ const [pf, of, mins, from, to] = process.argv.slice(2), T0 = Date.now(), END = T
   const src = fs.readFileSync(path.join(__dirname, 'measure.js'), 'utf8');
   const p0 = todo[0];
   await H.boot(`autostart=1&nosave=1&lat=${p0.lat}&lon=${p0.lon}`, 240000);
-  await H.page.evaluate(src);
+  await H.page.evaluate(src); await H.page.evaluate(fs.readFileSync(path.join(__dirname, 'ride.js'), 'utf8'));
   await H.page.evaluate(() => { const G = window.__tw, c = G.config; c.q.viewRadius = 180; if (G.plateau.q) { G.plateau.q.radius = 225; G.plateau.q.settleMs = 300; G.plateau.q.concurrency = 6; G.plateau.q.photoRadius = 0; G.plateau.q.maxSharp = 0; } if (!window.__full) G.renderer.render = () => {}; G.sky && (G.sky.update = () => {}); });
   let first = true, n = 0;
   for (const p of todo) {
@@ -39,6 +39,7 @@ const [pf, of, mins, from, to] = process.argv.slice(2), T0 = Date.now(), END = T
         G.props.standing(w.x, w.z, 215); G.props._seatSome(Infinity);
         const t2 = performance.now(), P = G.player.pos;
         const o = await window.__measure({ id: p.id, x: w.x, z: w.z, R: 150 });
+        try { o.ride = window.__ride(w.x, w.z, 150); } catch (e) { o.ride = { err: String(e.stack).slice(0, 300) }; }
         o.t = [Math.round(t1 - t0), Math.round(t2 - t1), Math.round(performance.now() - t2)]; o.full = full; o.tm = window.__tm; o.ok = ok; o.pl = [PL._shown.length, PL.enabled, PL.stats.failed]; o.player = [Math.round(P.x), Math.round(P.z)]; o.heap = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : 0;
         return o;
       }, p);

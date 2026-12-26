@@ -3,7 +3,7 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url), S = '/tmp/claude-0/s/543019230490/scratchpad/', ROOT = process.env.ROOT || '/home/user/tokyocity';
 process.env.ROOT = ROOT;
 const M0 = require(S + 'fl/tools/rig/mosaic.cjs'), T0 = require(S + 'sh/tools/tw.cjs');
-const imp = (f) => import(ROOT + '/js/' + f + '.js?v=5');
+const imp = (f) => import(ROOT + '/js/' + f + '.js?v=7');
 export const { CellBuilder } = await imp('cellbuilder'), { Terrain } = await imp('terrain'), geo = await imp('geo'), levels = await imp('levels');
 export const tw = T0.load(ROOT), KEYM = 1048576, K = 8, tiles = T0.tiles;
 export const PL = { tokyo: [35.681236, 139.767125], yurakucho: [35.6750, 139.7630], kanda: [35.6918, 139.7709], akihabara: [35.6984, 139.7731], okachimachi: [35.7074, 139.7747], ueno: [35.7138, 139.7773], ryogoku: [35.6958, 139.7935], kinshicho: [35.6967, 139.8140], nakameguro: [35.6443, 139.6990], koenji: [35.7054, 139.6497], ogikubo: [35.7045, 139.6201], kamata: [35.5625, 139.7160], shinagawa: [35.6285, 139.7388], nippori: [35.7281, 139.7708], oji: [35.7528, 139.7380], nishikasai: [35.6647, 139.8593], shibuya: [35.6580, 139.7016], nihombashi: [35.6840, 139.7744], hakozaki: [35.6822, 139.7870], ohashi: [35.6520, 139.6880], rainbow: [35.6365, 139.7635], tachikawa: [35.6980, 139.4137], tamacenter: [35.6250, 139.4240], hachioji: [35.6556, 139.3389], daitabashi: [35.6724, 139.6600], karasuyama: [35.66801, 139.60085], tsukiji: [35.6690, 139.7690], meguro: [35.63862, 139.71687], komagome: [35.7365, 139.7470], ikebukuro: [35.7295, 139.7109], setagaya: [35.6464, 139.6533], okutama: [35.8092, 139.0962] };

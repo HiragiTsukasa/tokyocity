@@ -74,9 +74,9 @@ export function railHouses(builder, cell) {
 function over(cell, b, S, ground) {
   const in1 = within(b, S, ground);
   if (!in1) return;
-  const base = floorOf(cell, b);
+  const base = floorOf(cell, b), high = Math.max(base, floorOf(cell, b, true));      // (on a slope it may be measured from any height between the two)
   let y = -Infinity, up = 0;
-  for (const k of in1) if (S[k + 2] < base + b.h + (b.estimated ? 4 : -0.5) && S[k + 2] > y) { y = S[k + 2]; up = S[k + 3]; }
+  for (const k of in1) if (S[k + 2] < high + b.h + (b.estimated ? 4 : -0.5) && S[k + 2] > y) { y = S[k + 2]; up = S[k + 3]; }
   const d = y + ROOF_OVER - base - b.minH;
   if (!(d > 0) || d > 12) return;
   b.at = [base + b.minH + d, base + b.h + d]; b.minH += d; b.h += d;
@@ -87,10 +87,10 @@ function lower(q, Z) {
   if (!(Z.low - DECK < q.at[1]) || !(Z.low + 3 > q.at[0])) return;
   const top = Math.max(q.at[0] + 0.4, Z.low - DECK); q.h -= q.at[1] - top; q.at[1] = top;
 }
-const floorOf = (cell, b) => {      // (as js/cellmesh.js: buildingBase puts it, near enough to decide)
-  let y = Infinity;
-  for (let k = 0, r = b.ring, L = cell.lat; k < r.length; k += 2) if (r[k] >= L.x0 && r[k] <= L.x1 && r[k + 1] >= L.z0 && r[k + 1] <= L.z1) y = Math.min(y, L.heightAt(r[k], r[k + 1]));
-  return y < Infinity ? y : cell.lat.heightAt(b.cx, b.cz);
+const floorOf = (cell, b, top) => {      // (as js/cellmesh.js: buildingBase puts it, near enough to decide)
+  let y = top ? -Infinity : Infinity;
+  for (let k = 0, r = b.ring, L = cell.lat; k < r.length; k += 2) if (r[k] >= L.x0 && r[k] <= L.x1 && r[k + 1] >= L.z0 && r[k + 1] <= L.z1) y = (top ? Math.max : Math.min)(y, L.heightAt(r[k], r[k + 1]));
+  return y < Infinity && y > -Infinity ? y : cell.lat.heightAt(b.cx, b.cz);
 };
 const has = (b, x, z) => x > b.cx - b.rad && x < b.cx + b.rad && z > b.cz - b.rad && z < b.cz + b.rad && pointInRing(b.ring, x, z) && !b.holes.some((h) => pointInRing(h, x, z));
 

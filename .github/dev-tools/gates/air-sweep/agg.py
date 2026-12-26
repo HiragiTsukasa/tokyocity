@@ -10,7 +10,7 @@ def add(kind,key,r,size,h,x,z,obj,extra=None):
     d=math.hypot(x-r['x'],z-r['z'])
     o=K['items'].get(key)
     if o is None or size>o['size'] or (size==o['size'] and d<o['d']): K['items'][key]=dict(size=size,h=h,x=x,z=z,obj=obj,place=r['name'],pid=r['place'],lat=r['lat'],lon=r['lon'],d=round(d),extra=extra)
-ROW={'real2':'plate: real model opened as a whole','real3':'plate: part of a real model cut along a street or tracks','real4':'plate: part of a real model a street passes through','real1':'plate: underside of an uncut real model','real0':'plate: underside of an uncut real model','elevated':'plate: deck, viaduct or bridge drawn by the game','gen':'plate: generated building'}
+ROW={'real2':'plate: real model opened as a whole','real3':'plate: part of a real model cut along a street or tracks','real4':'plate: part of a real model a street passes through','real1':'plate: underside of an uncut real model','real0':'plate: underside of an uncut real model','elevated':'plate: deck, viaduct or bridge drawn by the game','gen':'plate: generated building','landmark':'plate: landmark bridge','liner':'plate: lining of an opened model'}
 plates=[]
 for r in R:
     by=collections.defaultdict(list)

@@ -1796,6 +1796,7 @@ export class Plateau {
     const w = C.w, dx = w.x0 + t.ox - h.x0, dz = w.z0 + t.oz - h.z0, rails = C.bed && C.bed.length ? this._railY(t, C.bed, i) : NaN;
     for (const W of C.plan.ways) {
       look(W.cells.length, (j) => { const q = W.cells[j], c = q % w.nx; return Math.min(h.nz - 1, Math.floor((dz + ((q - c) / w.nx + 0.5) * w.res) / res)) * h.nx + Math.min(h.nx - 1, Math.floor((dx + (c + 0.5) * w.res) / res)); });
+      if (W.rail && rails < out.lo && rails > out.lo - 3) out.lo = rails;      // (tracks a little below the ground around them: the floor of the model lies over them and goes too)
       H.sort((a, b) => a - b);
       const roof = seat + (H.length ? (H[Math.floor(H.length * 0.1)] - 1) / 10 : top) - CANOPY_SLAB, y0 = clearance(roof, out.hi, false);   // (its lower roofs there, but for odd corners)
       set(W, W.rail ? overTracks(roof, rails > out.hi ? rails : out.hi, y0) : y0);   // (rails: the track may lie on the deck of a bridge, higher than the ground; a roof lower than y0 is raised onto it, see _cut)

@@ -86,13 +86,15 @@ window.__measure = async function (opt) {
     let sk = -1;
     for (let k = 0; k < t.meshes.length; k++) { const m = t.meshes[k], bid = t.bids[k]; if (!vis(m)) continue; mesh(m, (v) => { const b = bid[v]; if (b < nb) return no[b]; if (sk < 0) sk = add({ k: 'skirt', t }); return sk; }); }
     if (t.liner && vis(t.liner)) {   // the ceilings and walls of cuts, in the order of _line
-      const own = []; for (const [i, C] of t.cut) if (C.plan) { let n = C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; own.push([n, i]); }
+      const own = []; for (const [i, C] of t.cut) if (C.plan) { let n = C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; if (C.nv >= 0) n = C.nv; own.push([n, i]); }
       for (const [i, C] of t.cut) for (const g of [C.roof && C.roof.geo, C.lid]) if (g) own.push([g.pos.length / 3, i]);   // (posts, beams and columns: they follow the cuts)
       let at = 0, p = 0; const ends = own.map(([n, i]) => (at += n, [at, i]));
       liner = true; mesh(t.liner, (v) => { while (p < ends.length && v >= ends[p][0]) p++; return p < ends.length ? no[ends[p][1]] : -1; }); liner = false;
     }
   }
   const tReal = performance.now();
+  // the landmark bridges are meshes of their own, outside the cells
+  if (G.structures) for (const e of G.structures.items.values()) { const m = e.mesh; if (!m || !vis(m)) continue; const o = add({ k: 'landmark', lm: e.item.key }); mesh(m, () => o); }
   // ---- props: one object per thing
   const KN = ['', 'signal', 'lamp', 'pole', 'vending', 'sign', 'tree', 'pylon', 'rail', 'hedge', 'wall'];
   const props = [];
@@ -164,7 +166,8 @@ window.__measure = async function (opt) {
         let own = false, oth = false;
         // (foundation walls belong to the wall above them)
         let sl = Infinity; for (const [m, e] of ob) if (O[m].k === 'skirt') sl = Math.min(sl, e[0]);
-        for (const [m, e] of ob) if (O[m].k !== 'skirt' && Math.min(e[0], sl) < ter[u] + 0.7 && e[1] > need) { if (m === p.o) own = true; else oth = true; }
+        const fl = []; for (let i = hS[u]; i >= 0; i = S.next[i]) if (S.up[i] > 0 && O[S.obj[i]].k === 'elevated') fl.push(S.a[i]);   // (what stands on a deck or a raised platform is carried by it)
+        for (const [m, e] of ob) if (O[m].k !== 'skirt' && (Math.min(e[0], sl) < ter[u] + 0.7 || fl.some((y) => Math.abs(e[0] - y) < 0.8)) && e[1] > need) { if (m === p.o) own = true; else oth = true; }
         if (own) sup.push(u); else if (oth) os.push(u);
       } }
     ys.sort((a, b) => a - b); th.sort((a, b) => a - b);
@@ -212,7 +215,7 @@ window.__measure = async function (opt) {
   for (const cell of cellsIn) for (const rd of cell.roads) {
     if (rd.tunnel || rd.sub === 'platform' || rd.sub === 'steps') continue;
     const p = rd.pts;
-    for (let k = 0; k + 3 < p.length; k += 2) { const ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3]; if (Math.max(ax, bx) < X0 || Math.min(ax, bx) > X0 + 2 * R || Math.max(az, bz) < Z0 || Math.min(az, bz) > Z0 + 2 * R) continue; segs.push({ rd, ax, az, bx, bz, l: Math.hypot(bx - ax, bz - az), y0: rd.elev ? rd.elev[k >> 1] : NaN, y1: rd.elev ? rd.elev[(k >> 1) + 1] : NaN, w: rd.width, rail: rd.cls === 'rail' || rd.cls === 'transit', path: rd.cls === 'path' }); }
+    for (let k = 0; k + 3 < p.length; k += 2) { const ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3]; if (Math.max(ax, bx) < X0 || Math.min(ax, bx) > X0 + 2 * R || Math.max(az, bz) < Z0 || Math.min(az, bz) > Z0 + 2 * R) continue; segs.push({ rd, ax, az, bx, bz, l: Math.hypot(bx - ax, bz - az), y0: rd.on && rd.on[k >> 1] ? rd.ey[k >> 1] : NaN, y1: rd.on && rd.on[k >> 1] ? rd.ey[(k >> 1) + 1] : NaN, w: rd.width, rail: rd.cls === 'rail' || rd.cls === 'transit', path: rd.cls === 'path' }); }
   }
   const block = new Map(), low = new Map();
   let nRail = 0, nRoad = 0;
@@ -221,19 +224,19 @@ window.__measure = async function (opt) {
     const n = Math.max(1, Math.round(s.l / 2));
     for (let k = 0; k < n; k++) {
       const f = (k + 0.5) / n, x = s.ax + (s.bx - s.ax) * f, z = s.az + (s.bz - s.az) * f; if (x < X0 || z < Z0 || x > X0 + 2 * R || z > Z0 + 2 * R) continue;
-      const ely = s.y0 === s.y0 ? s.y0 + (s.y1 - s.y0) * f : NaN, y = ely === ely ? ely : s.rd.bridge ? W._decksAt(x, z, undefined, 0, true).top : W.terrainY(x, z);
+      const ely = s.y0 === s.y0 ? s.y0 + (s.y1 - s.y0) * f : NaN, y = ely === ely ? ely : W.terrainY(x, z);
       if (!(y > -1e3)) continue;
       if (s.rail) nRail++; else nRoad++;
       const e = inside(x, y + 1.2, z); if (!e) continue;
       const M = e.in ? block : e.h + 1.2 < (s.rail ? 4.0 : 2.4) ? low : null; if (!M) continue;
-      const key = wid(e.o) + '|' + (s.rail ? 'rail' : 'road'), v = M.get(key) || { on: s.rail ? 'rail' : 'road', cls: s.rd.cls, sub: s.rd.sub || '', cov: !!s.rd.covered, el: ely === ely ? 1 : s.rd.bridge ? 2 : 0, layer: s.rd.layer, by: name(e.o), id: wid(e.o), m: 0, x: 0, z: 0, up: 0, clr: 99 };
+      const key = wid(e.o) + '|' + (s.rail ? 'rail' : 'road'), v = M.get(key) || { on: s.rail ? 'rail' : 'road', cls: s.rd.cls, sub: s.rd.sub || '', cov: !!s.rd.covered, el: ely === ely ? 1 : 0, layer: s.rd.layer, by: name(e.o), id: wid(e.o), m: 0, x: 0, z: 0, up: 0, clr: 99 };
       v.m += s.l / n; v.x += x; v.z += z; v.up++; v.clr = Math.min(v.clr, e.h + 1.2); M.set(key, v);
     }
   }
   const fin = (M) => [...M.values()].filter((v) => v.m >= 3).map((v) => { v.x = r1(v.x / v.up); v.z = r1(v.z / v.up); v.m = r1(v.m); v.clr = r1(v.clr); delete v.up; return v; }).sort((a, b) => b.m - a.m);
   const bl = fin(block), lw = fin(low); out.block = bl.slice(0, 40); out.nBlock = bl.length; out.low = lw.slice(0, 20); out.nLow = lw.length; out.way = [nRail * 2, nRoad * 2];
   // ---- props
-  const near = (x, z, y, rail) => { let b = Infinity, bs = null; for (const s of segs) { if (s.rail !== rail || s.path) continue; const ex = s.bx - s.ax, ez = s.bz - s.az, l2 = s.l * s.l || 1; let u = ((x - s.ax) * ex + (z - s.az) * ez) / l2; if (u < 0 || u > 1) continue; const d = Math.hypot(s.ax + ex * u - x, s.az + ez * u - z) - s.w / 2; if (d >= b) continue; const el = s.y0 === s.y0 ? s.y0 + (s.y1 - s.y0) * u : s.rd.bridge ? W._decksAt(x, z, undefined, 0, true).top : W.terrainY(x, z); if (Math.abs(el - y) > 2) continue; b = d; bs = s; } return [b, bs]; };
+  const near = (x, z, y, rail) => { let b = Infinity, bs = null; for (const s of segs) { if (s.rail !== rail || s.path) continue; const ex = s.bx - s.ax, ez = s.bz - s.az, l2 = s.l * s.l || 1; let u = ((x - s.ax) * ex + (z - s.az) * ez) / l2; if (u < 0 || u > 1) continue; const d = Math.hypot(s.ax + ex * u - x, s.az + ez * u - z) - s.w / 2; if (d >= b) continue; const el = s.y0 === s.y0 ? s.y0 + (s.y1 - s.y0) * u : W.terrainY(x, z); if (Math.abs(el - y) > 2) continue; b = d; bs = s; } return [b, bs]; };
   const bad = {}; const rep = (what, p, v) => { (bad[what] || (bad[what] = [])).push([p.kind, r1(p.x), r1(p.z), r2(v)]); };
   for (const p of props) {
     const lin = p.kind === 'rail' || p.kind === 'hedge' || p.kind === 'wall', onB = p.base === p.base, g = W.groundY(p.x, p.z, onB ? p.base : W.terrainY(p.x, p.z));
@@ -255,7 +258,7 @@ window.__measure = async function (opt) {
   try {
     G.traffic.reset();
     for (let k = 0; k < 60; k++) { G.traffic.update(0.1); if (k % 20 !== 19) continue;
-      for (const c of G.traffic.cars) if (c.st) { tr.checked++; const g = W.groundY(c.x, c.z, c.y + 0.3); const el = near(c.x, c.z, c.y, false); if (Math.abs(c.y - g) > 0.45 && !(el[1] && (el[1].rd.elev || el[1].rd.bridge))) rt('car-off', 'car', c, c.y - g); const e = inside(c.x, c.y + 1, c.z); if (e && e.in) rt('car-in-building', name(e.o), c, e.h); }
+      for (const c of G.traffic.cars) if (c.st) { tr.checked++; const g = W.groundY(c.x, c.z, c.y + 0.3); const el = near(c.x, c.z, c.y, false); if (Math.abs(c.y - g) > 0.45 && !(el[1] && (el[1].rd.on || el[1].rd.bridge))) rt('car-off', 'car', c, c.y - g); const e = inside(c.x, c.y + 1, c.z); if (e && e.in) rt('car-in-building', name(e.o), c, e.h); }
       for (const p of G.traffic.peds) if (p.st) { tr.checked++; const g = W.groundY(p.x, p.z, p.gy + 0.3); if (Math.abs(p.gy - g) > 0.45) rt('ped-off', 'ped', p, p.gy - g); const e = inside(p.x, p.gy + 1, p.z); if (e && e.in) rt('ped-in-building', name(e.o), p, e.h); if (W._wetAt(p.x, p.z) && p.gy < W.terrainY(p.x, p.z) + 0.3 && !(g > W.terrainY(p.x, p.z) + 0.3)) rt('ped-in-water', 'ped', p, 0); }
     }
   } catch (e) { tr.err = e.message; }

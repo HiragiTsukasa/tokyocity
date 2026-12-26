@@ -1,6 +1,6 @@
 // whose ground is it: node who.mjs x,z : profile of the ground across ±12 m (x and z), the raster's owner
 import * as H from './h.mjs';
-const [x,z]=process.argv[2].split(',').map(Number), M=(await import((process.env.ROOT||'/home/user/tokyocity')+'/js/streets.js?v=5')).Streets.prototype; 
+const [x,z]=process.argv[2].split(',').map(Number), M=(await import((process.env.ROOT||'/home/user/tokyocity')+'/js/streets.js?v=7')).Streets.prototype; 
 const f=M._trace; let done=0;
 M._trace=function*(step,marked){ yield* f.call(this,step,marked); this.__s=step; if(x>=this.box.x0&&x<this.box.x1&&z>=this.box.z0&&z<this.box.z1) globalThis.__S=this; };
 const P=await H.place(x+','+z,20), S=globalThis.__S, c=P.cells.find(c=>x>=c.x0&&x<c.x1&&z>=c.z0&&z<c.z1);
