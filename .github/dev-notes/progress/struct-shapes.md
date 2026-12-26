@@ -72,6 +72,8 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/ss/` (`tools/`, `out/` = pictu
 | 吾妻橋 | three red deck arches, the 6号 expressway on piers behind | – |
 | 聖橋 | concrete arch over the valley with 神田川 and the tracks | the side view of the tool lies inside the wall |
 | レインボーブリッジ | from お台場, 1.5 km away and beyond the loaded cells: approach viaduct and deck in the haze; from above: towers, cables, hangers | no eye-level picture from the beach (the view hit a wall) |
+- 05:10 UTC merged the work of struct-walls (db667bd: retaining walls, five more texture layers behind BRICK / STEEL / FORM, changes in js/world.js and js/meshers.js) without conflicts: 4e75330, `?v=7` everywhere, boots at 東京, 有楽町, 日本橋 with 0 errors, pushed. The shared head now holds this work, so the cost pair is taken from two commits on the same base: `ss/pre` = 30814c3 (this work before that merge) against `ss/base2` = 17b06ee (the same without it).
+- Piers again after the rules for carriageways (`ss/tools/pier.js` counts a column only when a box still stands at the place of the data): 日本橋 497 columns, 435 exact, 62 assumed moved or left out, in a carriageway 0 (14 cleared), on a track 0; 東京 1,213 columns, 1,111 exact, 102 moved or left out, in a carriageway 0 (11 cleared), on a track 0; 秋葉原 931 columns, 925 exact, 42 measured piers of the 首都高速1号上野線 in the band of 昭和通り (real places, kept: open issue 20).
 
 ## Tools (scratch, `ss/tools/`)
 
