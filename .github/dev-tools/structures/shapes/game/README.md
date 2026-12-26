@@ -62,6 +62,12 @@ One browser at a time. Every tool writes one line of JSON per place, so a run th
 - `room_walk.js <lat> <lon> <x> <z>`: puts the walker at a place (the middle of a closed room) and walks eight headings for 7 s each.
   `rescue_probe.js <lat> <lon> <x> <z> [r]`: the walker on every metre of a square; where he is wedged the rescue of js/player.js is
   called: it must free him to a place outside the closed rooms.
+- `bents.js <lat> <lon> <x> <z> [r]`: the supports of the data within r m of a place: kind, source, flags of each column, whether the
+  game has a collision box there, the streets of the map at its foot. `whose.js '<[[name, x, z, h], …]>'`: which deck of the game lies
+  at a plate the J07 detector found (footway, railway, expressway, street; way or ring) and which mesh a ray from below meets.
+  `xsec.js <lat> <lon> <x0> <z0> <x1> <z1> [step]`: a section through what is drawn along a line (rays from above, heights over the
+  ground). `mk3.mjs`: the job `j07see` for `look.js` (views given as `{ at: [x, z, dx, dy, dz, h] }`: camera relative to a place and its
+  ground, looking at h metres over it).
 - `walkway_probe.js <lat> <lon> "x,z;x,z"`: the real models over a place and what the rule for walkways (js/deckcut.js) sees there.
 - `plat2.mjs`, `plat3.mjs <x> <z> [r]`: heights along the platforms of the shipped data; every corner of a floor against its axis.
 - `t_rooms.mjs`: `ROADS='[{"cls":"minor","width":3.2,"sidewalk":0,"pts":[x,z,x,z]}]'` lays real street lines through the cell (the two

@@ -108,14 +108,15 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    329.3 m; the step between the street and the bridge there is a matter of the levels, not of the shapes).
 21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
    seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
-22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways and railway signals (no data says where they stand), night lights (the game has no night). The rooms under the viaducts
+22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways and railway signals (no file of the game says where one stands or what a sign says; lines with cab signals have none; a guess would be a stand-in), night lights (the game has no night). The rooms under the viaducts
    are closed since run 2 of struct-shapes (arches and old rigid frames: a blind wall in a paint tone of its own per bay; newer frames: a panel fence of 1.9 m; open where a street, a track, a path or water passes, across or along inside the viaduct),
    but they are fronts only: no shutters, no signs, no parked bicycles or cars, nothing inside (roadmap 7; interface `roomsBelow(cell)` of js/spans.js with `state` and `ring`). A bay that
    reaches across the edge of a cell, and every room under a girder on single piers, stays open. Beside the tracks on a viaduct the cable troughs are drawn (their lids are the inspection walk); a walkway of its own is not.
 23. (struct-shapes, 2026-12-26) **Platforms of raised stations beside a viaduct of assumed width**: FIXED in run 2 as far as the ground allows. js/platforms.js `planPlatforms()` lays a crossbeam under the floor every
    9 m and stands columns under it where the ground is free (no carriageway with its pavements, no track within 2.4 m, no path, no water, no house of the map); where no column finds a place the beam reaches out
    from the viaduct alone. The places of these columns are assumed. The detector of the audit (J07, its 60 places) after run 2: decks that nobody carries 56 plates at 17 places, 2,181 m² (the audit: 110 at 51, 69,734 m²), carried at the ends only 7
-   (4,247 m²): the list is in `struct-shapes.md`, 14:15. Not at zero: decks whose assumed piers would stand in a wide road (小菅, 下高井戸), piers in a river, pedestrian decks at 台場, beams inside the boxes of monorail stations.
+   (4,247 m²). Each case above 60 m² was looked at (`struct-shapes.md`, 14:40): plates cut by the edge of the detector's window with their piers outside it (下高井戸, 小菅, 六郷土手 …), monorail beams that its grid of 1 m breaks into pieces, footways and pedestrian decks of
+   struct-levels (台場 (359, 6110) 344 m², (347, 6125) 139, 新宿 (−6116, −1081) 118, 上野 (824, −3556) 98, 渋谷 (−5862, 2591) 98 and four smaller), long real spans. None is a deck of struct-shapes without supports; the detector does not come to zero.
 24. (struct-walls run 3, 2026-12-26) **Walls that a driven lane touches**: 23 places on 215 km of lanes in eight areas (walls/carwall.mjs; dogenzaka, kagurazaka, denenchofu, tama: 0; 等々力 around (-10770,8202): 12, most at the mouths of the 環八通り
    tunnel; 中川 5, 赤坂見附 4, 一之橋 2). A car clips the wall there. The wall stands where the survey has it, the widths of the streets are those of their class. Needs the real widths (point 10 a).
    Point 10 a itself: 赤坂見附 and the ramp at 中川 (9284,-5290) are FIXED (js/wallfit.js); 多摩センター 35.63765,139.43844 and 目黒 (-4528,4631) are not: the survey has no wall there.
@@ -123,4 +124,5 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 26. (struct-shapes, 2026-12-26, for struct-levels) **`World.inFootprint()` throws**: js/world.js, `inFootprint(x, z, r)` reads `y`, which it does not have (from ee2f122): a ReferenceError on every call. Nothing in the
    game calls it today. Not touched by struct-shapes.
 27. (struct-shapes, 2026-12-26, for struct-levels / struct-walls) **新尾張橋 (35.66435, 139.7647)**: the street bot (bot A of `pass_all.sh shimbashi`) stalls at the west end of the bridge over 首都高速都心環状線 since the
-   merge of 9724770 (not at 89cf588): heads of walls of the cutting (lines of `cell.barriers` with `run` 2 to 2.75 and tops at 3.9–4.0 m) cross the street there. No line of a room of js/spans.js is near.
+   merge of 9724770 (not at 89cf588): heads of walls of the cutting (lines of `cell.barriers` with `run` 2 to 2.75 and tops at 3.9–4.0 m) cross the street there. No line of a room of js/spans.js is near. The same since the merge of 3edd551 at the mouth of 築地虎ノ門トンネル, 環二通り 35.66412, 139.75603 (bot A of `pass_all.sh shimbashi:35.6690:139.7600`): edges of the cutting and heads of
+   walls (`bay` 0, with `y` and `top`) cross the dipping carriageway.
