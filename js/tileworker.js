@@ -2418,6 +2418,22 @@ function processTile(buf, tx, ty, known) {
     if (F) for (var a = 0; a < F.s.length; a++) pf.push(F.s[a], F.y[a]); else for (a = 0; a < R.n; a++) pf.push(R.cum[a], R.ys[a]);
     return R.pid;
   }
+  // the ends of the decks whose height is measured, where they come to the ground: place, direction to the land, half the width, height
+  // (a last piece of a few metres after another one lies on the bank as a rule: js/water.js; the bridge begins behind it)
+  function bridgeHeads() {
+    var out = [], is = function (d) { return d.prof && d.kind !== 4 && d.n > 1 && d.cls !== 'rail' && d.cls !== 'transit' && d.sub !== 'platform'; };
+    decks.forEach(function (d) {
+      if (!is(d)) return;
+      [0, 1].forEach(function (e) {
+        var nd = dnodes[e ? d.nb : d.na], long = d.cum[d.n - 1], q = d, o = e, w = d.hw + (d.sw || 0);
+        if (!nd || nd.border || nd.deg !== 1 || !nd.land) return;
+        if (long < 6) decks.forEach(function (v) { if (v !== d && is(v) && v.cum[v.n - 1] >= 6) { var m = e ? d.na : d.nb; if (dnodes[m].deg === 2 && (v.na === m || v.nb === m)) { q = v; o = v.nb === m ? 1 : 0; } } });
+        var k = o ? q.n - 1 : 0, j = o ? k - 1 : 1, x = q.pts[k * 2], z = q.pts[k * 2 + 1], ux = x - q.pts[j * 2], uz = z - q.pts[j * 2 + 1], l = Math.sqrt(ux * ux + uz * uz);
+        if (l > 0.01) out.push({ x: x, z: z, ux: ux / l, uz: uz / l, w: Math.max(w, q.hw + (q.sw || 0)), y: self.TWWays.heightAt(q.prof, q.cum[k]), long: q.cum[q.n - 1] });
+      });
+    });
+    return out;
+  }
   // ---- bucket roads (clipped per cell)
   var pieces = [];
   function forCells(x0, z0, x1, z1, fn) {
@@ -2654,7 +2670,8 @@ function processTile(buf, tx, ty, known) {
   });
   wt.pf = pf; wt.pfi = pfi; wt.tl = tl;
   // retaining walls that would stand in one of these streets (js/wallfit.js)
-  if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.join(known.walls); self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; }));
+  if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.join(known.walls); self.TWWallFit.heads(known.walls, bridgeHeads());
+    self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; }));
     self.TWWallFit.gaps(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.sub === 'platform' }; })); } catch (e) { /* (they stay where they are) */ } }
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 

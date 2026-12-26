@@ -109,7 +109,12 @@
       for (k = m + 1, o = len(m); k < z && to > o; k++) { l = len(k); if (l > 0) at.push([k, 0, Math.min(1, (to - o) / l)]); o += l; }
     }
     function len(k) { return Math.hypot(P[k * 2 + 2] - P[k * 2], P[k * 2 + 3] - P[k * 2 + 1]); }
-    if (!at.length) return 0;
+    if (at.length) part(T, at);
+    return num;
+  }
+  // takes the pieces at: [[number of the piece, from, to (0 … 1)], …] out
+  function part(T, at) {
+    var P = T.P, p, k, j, l;
     // the pieces are divided at the ends of the openings, then the middle is taken out
     var by = new Map(); at.forEach(function (a) { l = by.get(a[0]); if (l) l.push(a); else by.set(a[0], [a]); });
     var Q = [], F = [], H = [], gone = [], first = new Int32Array(T.parts + 1), count = new Uint16Array(T.parts), put = function (k, t, g) { Q.push(P[k * 2] + (t ? (P[k * 2 + 2] - P[k * 2]) * t : 0), P[k * 2 + 1] + (t ? (P[k * 2 + 3] - P[k * 2 + 1]) * t : 0)); F.push(T.F[k] + (t ? (T.F[k + 1] - T.F[k]) * t : 0)); H.push(T.H[k] + (t ? (T.H[k + 1] - T.H[k]) * t : 0)); gone.push(g ? 1 : 0); };
@@ -124,7 +129,6 @@
     }
     first[T.parts] = F.length; T.P = new Float32Array(Q); T.F = new Float32Array(F); T.H = new Float32Array(H); T.first = first; T.count = count; T.vertices = F.length;
     cut(T, gone); T._idx = null; T._bank = null;
-    return num;
   }
   // Two walls of the same height of which one begins where the other ends, a step or two apart, are one wall: the measurement lost it at a
   // corner or behind a tree. Not where an entrance, stairs or a lane is known to lie between them. Run before fit() and gaps(), which open it
@@ -165,5 +169,65 @@
     T.P = Q; T.F = F; T.H = H; T.first = first; T.vertices = V; T._idx = null; T._bank = null;
     return num;
   }
-  root.TWWallFit = { fit: fit, gaps: gaps, join: join };
+  // The abutments of bridges. The deck of a bridge begins where the street has come to the edge of the bank; the wall below it is measured
+  // up to a few metres off, or only beside the street, and the surface, whose squares have 7.75 m there, would pull the last metres of the
+  // street down to the ground below the bridge. So a wall that crosses the street there is led around it to the end of the deck, and where
+  // only the walls beside the street are known they are joined across it. heads: [{ x, z, ux, uz, w, y, long }]: end of the deck, the direction
+  // from there on to the land, half the width, height, length of the deck. Run before fit() and gaps(). Tells how many abutments it made.
+  var BACK = 0.8, AHEAD = 7, SIDEWAYS = 6.5;
+  function heads(T, list) {
+    var P = T.P, C = 16, G = new Map(), new_ = [], done = [], num = 0, p, k, i, j, key = function (a, b) { return a * 65537 + b; }, at = [];
+    for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) {
+      var gx0 = Math.floor(Math.min(P[k * 2], P[k * 2 + 2]) / C), gx1 = Math.floor(Math.max(P[k * 2], P[k * 2 + 2]) / C), gz0 = Math.floor(Math.min(P[k * 2 + 1], P[k * 2 + 3]) / C), gz1 = Math.floor(Math.max(P[k * 2 + 1], P[k * 2 + 3]) / C);
+      for (var u = gx0; u <= gx1; u++) for (var v = gz0; v <= gz1; v++) { var l = G.get(key(u, v)); if (!l) G.set(key(u, v), l = []); l.push([p, k]); }
+    }
+    list = list.slice().sort(function (a, b) { return b.w - a.w || a.x - b.x || a.z - b.z; });
+    for (i = 0; i < list.length; i++) {
+      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], reach = [W, W], R = AHEAD + W + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
+      for (a = c0; a <= c1; a++) for (b = r0; b <= r1; b++) { var L = G.get(key(a, b)); if (L) for (k = 0; k < L.length; k++) {
+        p = L[k][0]; var q = L[k][1]; if (seen.has(q)) continue; seen.add(q);
+        var ax = P[q * 2] - h.x, az = P[q * 2 + 1] - h.z, bx = P[q * 2 + 2] - h.x, bz = P[q * 2 + 3] - h.z, s0 = ax * h.ux + az * h.uz, s1 = bx * h.ux + bz * h.uz, t0 = ax * dx + az * dz, t1 = bx * dx + bz * dz, e = Math.sqrt((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)); if (e < 0.02) continue;
+        var up = (T.H[q] + T.H[q + 1]) / 2, low = (T.F[q] + T.F[q + 1]) / 2; if (Math.abs(up - h.y) > 1.3 || low > h.y - 0.6) continue;
+        // the piece of it that lies within the width of the street
+        var f0 = 0, f1 = 1; if (Math.abs(t1 - t0) > 1e-6) { var m0 = (-W - t0) / (t1 - t0), m1 = (W - t0) / (t1 - t0); f0 = Math.max(0, Math.min(m0, m1)); f1 = Math.min(1, Math.max(m0, m1)); } else if (Math.abs(t0) > W) f1 = -1;
+        if (f1 > f0) { var g0 = s0 + (s1 - s0) * f0, g1 = s0 + (s1 - s0) * f1, r = T.run[p] / 2; if (Math.max(g0, g1) + r > -back && Math.min(g0, g1) < AHEAD && (t1 - t0) > 0.3 * e) { across.push([p, q, f0, f1]); continue; } }
+        var w = -(ax * (bx - ax) + az * (bz - az)) / (e * e); w = Math.max(0, Math.min(1, w)); var d = Math.sqrt(Math.pow(ax + (bx - ax) * w, 2) + Math.pow(az + (bz - az) * w, 2)); if (d < best) { best = d; side = [low, p]; }
+        // … and how far it is along the end of the deck to a wall beside the street
+        if ((s0 + back) * (s1 + back) <= 0 && s0 !== s1) { w = (-back - s0) / (s1 - s0); d = t0 + (t1 - t0) * w; j = d < 0 ? 0 : 1; if (Math.abs(d) >= W - 0.4 && Math.abs(d) < Math.max(W, h.w + 3)) reach[j] = Math.abs(d); }
+      } }
+      // (nothing is measured there, but the carriageway or the footway beside it has got its abutment: one more, as deep as that one)
+      if (!across.length && !side) for (k = 0; k < done.length && !side; k++) { a = done[k][0]; b = Math.abs((a.x - h.x) * dx + (a.z - h.z) * dz); if (Math.abs(a.y - h.y) < 1.5 && Math.abs((a.x - h.x) * h.ux + (a.z - h.z) * h.uz) < 5 && b < W + a.w + 3) side = [done[k][2], done[k][3]]; }
+      if (!across.length && !side) { if (!h.again) { h.again = true; list.push(h); } continue; }
+      // (beside another bridge: up to that one; on it, as a footway is: nothing)
+      for (k = 0, a = false; k < done.length; k++) {
+        var o = done[k][0], ox = o.x - h.x, oz = o.z - h.z, ot = ox * dx + oz * dz; if (Math.abs(ox) + Math.abs(oz) > 40 || Math.abs(o.y - h.y) > 1.5 || o.ux * h.ux + o.uz * h.uz < 0.7 || Math.abs(ox * h.ux + oz * h.uz) > 5) continue;
+        b = Math.abs(ot) - done[k][1][ot > 0 ? 0 : 1]; if (b < 0.3) { a = true; break; } j = ot > 0 ? 1 : 0; if (b < reach[j]) reach[j] = b;
+      }
+      if (a) continue;
+      var F0 = Infinity, F1 = Infinity, from = across.length ? across[0][0] : side[1];
+      across.forEach(function (x) {
+        var q = x[1], y0, t; at.push([q, x[2], x[3]]);
+        [x[2], x[3]].forEach(function (f, o) { y0 = T.F[q] + (T.F[q + 1] - T.F[q]) * f; var X = P[q * 2] + (P[q * 2 + 2] - P[q * 2]) * f, Z = P[q * 2 + 1] + (P[q * 2 + 3] - P[q * 2 + 1]) * f; t = (X - h.x) * dx + (Z - h.z) * dz; if (t < 0) F0 = Math.min(F0, y0); else F1 = Math.min(F1, y0);
+          if (Math.abs(Math.abs(t) - W) < 0.02 && !ends[o]) ends[o] = [X, Z, y0, T.H[q] + (T.H[q + 1] - T.H[q]) * f]; });
+      });
+      if (F0 > 1e8) F0 = F1 < 1e8 ? F1 : side[0]; if (F1 > 1e8) F1 = F0;
+      var A = [h.x - h.ux * back - dx * reach[0], h.z - h.uz * back - dz * reach[0], F0, h.y], B = [h.x - h.ux * back + dx * reach[1], h.z - h.uz * back + dz * reach[1], F1, h.y], far = function (a, b) { return Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) > 0.04; }, run = [];
+      if (ends[0] && far(ends[0], A)) run.push([[ends[0], A], T.mark[from] === 4 ? 4 : 0]);
+      run.push([[A, B], 4]);
+      if (ends[1] && far(ends[1], B)) run.push([[B, ends[1]], T.mark[from] === 4 ? 4 : 0]);
+      new_.push([run, from, T.kind[from]]); done.push([h, reach, Math.max(F0, F1), from]); num++;
+    }
+    if (at.length) part(T, at);
+    if (new_.length) add(T, new_);
+    return num;
+  }
+  // appends chains of parts: [[[points [x, z, foot, head]], mark], …], the part whose kind they take over (its number before anything was cut)
+  function add(T, L) {
+    var names = ['kind', 'mark', 'run', 'top', 'ev', 'end0', 'end1'], n = T.parts, V = T.vertices, c = T.chains, m = 0, v = 0; L.forEach(function (x) { x[0].forEach(function (r) { m++; v += r[0].length; }); });
+    var P = new Float32Array((V + v) * 2), F = new Float32Array(V + v), H = new Float32Array(V + v), first = new Int32Array(n + m + 1), count = new Uint16Array(n + m), chain = new Int32Array(n + m); P.set(T.P.subarray(0, V * 2)); F.set(T.F.subarray(0, V)); H.set(T.H.subarray(0, V)); first.set(T.first.subarray(0, n)); count.set(T.count); chain.set(T.chain);
+    names.forEach(function (s) { var a = new T[s].constructor(n + m); a.set(T[s]); T[s] = a; });
+    L.forEach(function (x) { x[0].forEach(function (r, i) { first[n] = V; count[n] = r[0].length; chain[n] = c; T.kind[n] = x[2] || 0; T.mark[n] = r[1]; T.run[n] = 0; T.top[n] = 0; T.ev[n] = 0; T.end0[n] = i ? 7 : 1; T.end1[n] = i + 1 < x[0].length ? 7 : 1; r[0].forEach(function (q) { P[V * 2] = q[0]; P[V * 2 + 1] = q[1]; F[V] = q[2]; H[V] = q[3]; V++; }); n++; }); c++; });
+    first[n] = V; T.P = P; T.F = F; T.H = H; T.first = first; T.count = count; T.chain = chain; T.parts = n; T.vertices = V; T.chains = c; T._idx = null; T._bank = null;
+  }
+  root.TWWallFit = { fit: fit, gaps: gaps, join: join, heads: heads };
 })(typeof globalThis !== 'undefined' ? globalThis : self);
