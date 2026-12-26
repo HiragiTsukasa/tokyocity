@@ -2,7 +2,7 @@
 import json,glob,collections,sys,os
 from datetime import datetime,timezone
 P='/root/.claude/projects/-home-user-tokyocity'
-PR={'claude-opus-5-6':(4,20,.2,5,8),'claude-fable-5-2':(8,40,.2,10,16)}
+PR={'claude-opus-5-6':(4,20,.2,5,8),'claude-fable-5-2':(8,40,.2,10,16),'claude-sonnet-5-6':(2,10,.1,2.5,4),'claude-haiku-5-5':(.1,.5,.01,.125,.2)}
 N=float(sys.argv[1]) if len(sys.argv)>1 else 60
 now=datetime.now(timezone.utc).timestamp()
 names={}

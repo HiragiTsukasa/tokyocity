@@ -149,3 +149,159 @@
 - cell-worker-gate (task w00valj9b) still running at 02:57: it merged main 1f52d84 as 53cb610, added 57ec4d5 (station name signs before the street furniture of far cells; air sweep waits for the props), is repeating its lanes; one check (double tap on the map) failed once and is being measured against the roofs release (0 missed of 48 on each side in the calm setup). Anything it commits after 57ec4d5 reaches item 5 through struct-roofs PART 1 (merge of origin/main once I have published the cell worker).
 - Usage 02:57 UTC: five-hour 38 % (window ends 03:40), week 29 % (+5 % in 4.5 h), larger-model scope 20 %.
 - Told the owner at 10:03 JST (question 「どれくらいかかる」): cell worker release around midday to early afternoon 12/26 JST; item 5 done about the night of 12/27 JST; the whole roadmap 6 to 8 weeks.
+
+## 2026-12-26 03:16 UTC — CELL WORKER RELEASE PUBLISHED (v=7), main = 74a3aff
+- cell-worker-gate returned PASS at 03:05 (workflow w00valj9b / wf_dff12c4e-53a finished). It merged main 1f52d84 (roofs), moved the planning of the roofs' posts into the helper worker (0.6-1.1 s of main thread at 東京 -> about 30 ms), put station name signs first, made the helper worker ask again after a late timer. Its own numbers: start until one can walk, main thread, phone profile: 東京 2.41 -> 0.69 s, 八王子 1.96 -> 0.64 s; map work per new cell on a walk with the CPU 4 times slower 119-141 -> 17-18 ms; upkeep of real models: no gain; nothing measured on a real phone; "double tap zooms the map" failed in 2 of 5 runs, counted as load (66 double taps side by side on each version missed none; map code unchanged).
+- My checks before the push: tip 74a3aff, clean tree, fast-forward of 1f52d84 (23 commits), 161 x ?v=7 and nothing else, .github/workflows and CLAUDE.md unchanged, no private strings, 52 scripts pass the syntax check, after 57ec4d5 only notes/tools/README changed; pictures at 久我山 from four positions v6 against v7 (rel/v7/pre/kuga_v6_top_v7_bottom.png): same shapes; local boot through the title screen with a touch walk at 東京駅: 54.3 m, 0 errors.
+- Pushed 03:10:17 (git push origin wt-cell-worker:main, 1f52d84..74a3aff), deploy run 51888504060 success at 03:11:30.
+- Live: 44 of 44 changed files identical to the commit, index.html has only ?v=7, top page laxiel.com unchanged (http 200, 2,480 bytes, sha 3233e0c347936e30, LOGIN), notes/CLAUDE.md/README.md/deploy.yml/.git 404; phone boots at 東京駅 (title, start, touch walk 54.5 m) and 久我山 (autostart, 18.2 m, stopped by the fence along the tracks; the same start on v6 and v7 locally: 17.3 m and 20.2 m): 0 errors, 0 failed requests, versions seen: 7.
+- My tool kg/pics.js read W._wanted, which the new world.js no longer has; made tolerant.
+- Item 5: the work branch holds 57ec4d5 (same game code as 74a3aff; the rest is notes, tools, README). struct-roofs PART 1 merges origin/main = 74a3aff. Task #23 completed.
+
+## 2026-12-26 08:40 UTC — ITEM 5: FIRST PASSES OF WALLS AND SHAPES RETURNED "NOT FINISHED", SECOND PASSES RUN
+- Run wf_8b2f859b-dd5 (task wl0n33oiu) still running. Journal: struct-walls pass 1 ended 07:53 UTC (finished:false,
+  tip cf6d586), struct-shapes pass 1 ended 08:10 UTC (finished:false, tip 89cf588); second passes started at once:
+  struct-walls:2 = agent ae5dc6a646fefeac2, struct-shapes:2 = agent ae01864e189a1c5e1 (the larger model).
+  struct-levels pass 1 (af382422f1e35bb0d) still running (final measurements at 08:33).
+- The three builders merge each other through origin/claude/dazzling-albattani-mkq9ta (89cf588 holds all three up to cf6d586).
+- Open after pass 1 (from the returned "open" texts; full texts in the journal lines 10 and 12):
+  walls: pits before ~24 of 1,107 bridge heads; 奥多摩 bot 2 stalls (1 allowed); triangle limit 20,000 broken at
+  麻布 33,822 and 田園調布 22,266; 赤坂見附 no wall; 上野 points 10e/13; J08 21,766 undrawn step samples left (49,042);
+  J27 streak pixels 1,168 -> 458.
+  shapes: J16 (pavement roofs / raised walkways as solid walls) not built -> open-issues item 19; sign gantries not built;
+  J07 110 plates/69,734 m2 -> 58 plates/2,533 m2; ~400 measured piers inside carriageway bands; street bot A on the
+  merged tree fails at 銀座 (4), 西新宿 (3), 歌舞伎町 (2) at fences and level edges; 中目黒 boot view 80-83 -> 91-101 draw calls.
+- Usage at 08:37 UTC: five-hour window 72 % (ends 08:40 UTC), seven_day 41 % (29 % at 02:57 -> ~2.1 %/h with the three
+  builders, one of them on the larger model), larger-model scope 36 % (20 %). New estimate: item 5 ends at ~75-80 % of the week.
+- Told the user at 17:40 JST (their "進捗報告"): the above in plain words; completion of item 5 now late night 12/27 to
+  early morning 12/28 JST.
+
+## 2026-12-26 10:05 UTC — ITEM 5: ALL THREE BUILDERS IN THEIR SECOND PASS
+- struct-levels pass 1 ended 09:17 UTC (finished:false, merge 7f323b2; journal line 14): stairs, escalators, lift shafts,
+  footbridge girders, underpass ramps, tunnels, underground station entrances (closed gate at the foot), walking on levels.
+  Real player at 79 places: 4,646 walks, 93.1 % arrive, 4.4 % fail; crossing bot 33,577 walks, 99.6 % walkable.
+  Open: decks/stairs ending at buildings (need item 11: 立川, 上野駅前, 大崎, 汐留, 多摩センター, 四ツ谷, 王子), open point 16
+  (lower of two stacked streets: no level in the data), 代田橋/道玄坂/目黒 underpasses still filled, J09 (銀座四丁目 44 left).
+  struct-levels:2 = agent aa869b41b29c345f1 (started 09:17 UTC).
+- Second passes so far by commit message (no final numbers yet): walls 6011871/946cd62 (abutments under bridge ends,
+  triangle limit kept), shapes bedf7c0 (raised walkways of the real models are no walls across what lies below = J16 begun).
+- Usage 10:03 UTC: five-hour 24 % (new window to 13:40 UTC), seven_day 44 %, larger-model scope 41 %.
+- Told the user at 19:05 JST (their "進捗報告").
+
+## 2026-12-26 10:45 UTC — USER DECISIONS: STATION MATERIAL READING ADDED; MODEL MIX FROM ITEM 6 ON
+- User (19:2x JST): proposed reading pictures/maps of all stations to get their layouts; asked whether it takes long.
+  I answered: possible, about +3 days; sources = operators' station maps, ja.wikipedia "駅構造", free photos (Commons);
+  no Street View; operators' sites only where terms allow; facts only, no pictures copied. User (19:4x JST): 「追加はしたい」.
+  -> recorded in README roadmap ("外装と並行して進める準備") and decisions.md, commit 9724770 on the work branch.
+- User asked about models ("is the lightest model ok where it fits, need not all be the standard model/the larger model?"). Told them the plan, applied from item 6:
+  the larger model = shape-critical building + fidelity review; the standard model = implementation, merges, reviews, final verification;
+  the lighter model = narrow fixes, running fixed test suites and tabulating, tools, docs; the lightest model = bulk simple work (first reading of
+  station material, pre-sorting wall photos) with the standard model spot checks; escalate to the stronger model when a check fails;
+  before each launch look at the allowance and move the larger model work to the standard model when the larger model scope is short. Item 5 is not changed.
+  the lighter model/the lightest model are untested in this project's workflows: try in the first small jobs (opts.model with their names).
+- TO DO when the three builders of item 5 have finished (struct-roofs running = one agent only): launch
+  (a) wf/facade-prep.js (roadmap 6 preparation; add the standard model to every agent call),
+  (b) a station-material trial workflow: terms + robots.txt of every operator's site, inventory of sources per station
+      (650 stations, data/rail.json), draft format of the station sheet (what 6/9/12/13 need), read ~20 stations of mixed
+      kinds with the lightest model and with the standard model, compare with each other and with the real geometry (data/struct, js/stationdata.js),
+      measure minutes and allowance per station, report. Read-only in the repository; output under scratchpad/stn/.
+  A self-reminder is scheduled for this (send_later).
+
+## 2026-12-26 11:00 UTC — USER: 「では職人は順次切り替えるように」 (model mix approved, apply to workers as they are launched)
+- Coordinator stays on the larger model (user asked; I recommended keeping it). Workers: apply the mix of the 10:45 entry to
+  every workflow launched from now on. First use: tonight's preparation workflows (station-material trial: the lightest model readers
+  with the standard model checks; facade-prep: the standard model). Item 5's running workflow is NOT edited: what is left in it (merge of the three
+  checkouts + roofs, dependents, review, fixes, final verification) belongs to the strong models in the mix anyway, and a
+  stop now would throw away the running second passes.
+- No extra agents before 13:40 UTC: the five-hour window (24 % at 10:03, three builders) would run out.
+- Fold this line into .github/dev-notes/decisions.md with the next notes commit (not pushed now, to spare the builders a merge).
+
+## 2026-12-26 12:40 UTC — WHERE THE ALLOWANCE GOES: WAITS OVER 5 MINUTES (workers) AND COLD CHECKS (coordinator); MEASURES
+- Journal: struct-walls:2 ended 10:26 UTC, finished:false -> struct-walls:3 = agent a53015620b368a622 (the last pass of walls).
+  struct-shapes:2 (ae01864e189a1c5e1) and struct-levels:2 (aa869b41b29c345f1) still running at 12:30.
+- Usage 12:28 UTC: five-hour 69 % (resets 13:40 UTC), seven_day 50 % (44 % at 10:03), larger-model scope 51 % (41 % at 10:03).
+- YARDSTICK (wf/burn2.py, list prices incl. cache writes): last 580 min $302.7 for 21 points of the week and 31 points of the
+  larger-model scope -> one point of the week = about $14.4 (week = about $1,440), one point of the scope = about $5.5 (about $556).
+  The last 150 min agree ($84.9 for 6 and 10 points). Burn with three builders: $34 an hour.
+- FINDING 1 (workers): their prompt cache lives 5 MINUTES (all cache writes are ephemeral_5m). Every tool call longer than that
+  (sleep 560, foreground tests with 600 s timeouts) makes the whole context (200-350k) be written again: shapes:2 17 times
+  ($44 of its $82), levels:2 11 times, walls:3 9 times in 2 h. In the last 150 min cache writes were $62 of $85.
+  SendMessage to a running workflow agent is refused ("still running in a workflow and takes no messages").
+  MEASURE: wf/WAITNOTE.md ("keep every tool call under 4 minutes; background + sleep 240") is now at the top of every file the
+  stage's agents are told to read before they start and before they finish: scratchpad/audit/for-{struct-shapes,struct-levels,
+  struct-walls,struct-dependents,bug-now,roofs}.md and REPORT.md, and new files for-{struct-roofs,struct-verify,review-*,
+  struct-fix-*}.md. Originals: wf/keep/audit-before-waitnote/. It reaches running agents only when they read their file again
+  (before finishing), and every agent that starts from now on. PUT THE SAME RULE INTO THE CTX OF EVERY NEW WORKFLOW SCRIPT.
+- FINDING 2 (coordinator): this conversation's cache lives 1 HOUR (ephemeral_1h). Gaps up to 60 min were hits, gaps of 67 min
+  and more cost a rewrite of 63-257k tokens at the 1-hour write price: 13 times in 24 h = about $37 a day = 6.7 points of the
+  larger-model scope a day, almost all from the two-hourly check. MEASURE: the check now runs every hour (cron 23 * * * *,
+  trig_01RbhityntYDNarbQS2pJek2): each check then reads the warm cache (about $0.1-0.2). Expected about $4 a day. Not yet measured.
+- ESTIMATE (rough): item 5 still needs $330-730 without the wait rule, $230-500 with it; $720 are left in the week.
+  -> ends at 75-95 % of the week; the weekly limit before the end is possible. Larger-model scope at the end: 70-85 %.
+- RESUME CAUTION: the tool text says the resume cache is positional and breaks at a "reordered" call. With the three parallel
+  builders and their passes the order of issue after a resume differs from the first run. NOT TESTED whether their results
+  still come from the cache. Before any deliberate stop of wf_8b2f859b-dd5 after the builders: test with a throw-away workflow,
+  or be ready to hand-write a continuation script from the journal (it holds every finished report).
+- 12:42 UTC: test workflow wjy9fvxzc (run wf_d28e4a1a-402, script .../workflows/scripts/resume-order-test-wf_d28e4a1a-402.js):
+  three labels with 2-3 passes each in parallel on the lightest model, then a tail call on the lighter model. When it has
+  ended: change the tail prompt (tail-v1 -> tail-v2), relaunch with resumeFromRunId and see in the journal whether any of the
+  seven pass calls runs again. Told the user at 21:45 JST (their "進捗報告").
+- 12:50 UTC, RESULT OF THE TEST (wf_d28e4a1a-402, resumed as w5o7m8bnr with only the tail prompt changed): "7 of the journal's
+  8 saved results served from cache", the tail ran fresh. In the first run the second passes were issued in the order
+  z:2, y:2, x:2; after the resume the script issues them x:2, y:2, z:2: the cache does NOT mind the order of calls that run side
+  by side. -> A stop of wf_8b2f859b-dd5 after the builders keeps every finished builder pass (same prompts, same opts).
+  Also proven: opts.model with the names of the two lighter models are accepted for workflow agents (8 agents, 0 errors). A workflow agent
+  starts with about 60k tokens of context whatever it does.
+- 12:55 UTC: PREPARED, NOT LAUNCHED: wf/stn-trial.js (station sheets, trial: stn-terms the standard model, stn-format the standard model, stn-inventory the lighter model
+  -> stn-fetch the lighter model -> 34 readers (22 stations on the lightest model; six of them also on the two stronger ones) -> stn-check
+  the standard model; 39 agents, all small except five; output scratchpad/stn/). Before launch: make the read-only copy
+  git -C /home/user/tokyocity archive origin/claude/dazzling-albattani-mkq9ta | tar -x -C scratchpad/stn/snap   (mkdir first).
+  wf/facade-prep.js now names model 'the standard model' for every agent and holds the wait rule (old: wf/keep/facade-prep.before-models.js).
+  Both pass wf/dry-c.js. LAUNCH RULE (told the user 21:45 JST): only when the three builders have ended AND the week leaves room
+  for the rest of item 5 (rest of item 5 after the builders: about $200-450; the two preparations: about $70-110 and $100-150).
+  Known before the start: www.jreast.co.jp and www.tokyometro.jp answer 403 (Akamai "Access Denied") to a plain client even for
+  robots.txt -> their station maps are out unless stn-terms finds an allowed way; Wikimedia hosts answer; keio.co.jp answers.
+  wf/burn2.py now also prices the two light models.
+
+## 2026-12-26 13:50 UTC — WALLS ENDED (3 PASSES, NOT FINISHED); WIKIMEDIA NEEDS A CONTACT IN THE CLIENT NAME -> QUESTION TO THE USER
+- Journal line 19: struct-walls:3 (a53015620b368a622) returned 13:40 UTC, finished:false = the last pass of walls. Its open list
+  goes on to the reviewers through the report: height within 0.3 m 80.9 %; walls touch driven lanes at 23 places on 215 km
+  (13 -> 21 in three areas through this run's abutments); 380 of 1,092 bridge heads with a pit over 0.6 m (392 without walls);
+  宮下公園 34 m2 enter-but-not-leave; J08 17,802 undrawn steps (49,042 at first); J27 98 streak pixels (472); no comparison with
+  street photos because Wikimedia Commons answered 429. Solved in pass 3: 赤坂見附 ramp (10a), 中川 ramp, changing results at 上中里.
+  Its question about the commit trailer: an agent follows the attribution lines of ITS OWN session settings (the harness
+  prescribes them); the fixed trailer in the task text of structures-c.js is wrong for agents on another model. In new scripts
+  write "the attribution lines your session settings prescribe" instead of a fixed line.
+- struct-shapes:2 and struct-levels:2 still running at 13:45 -> nothing launched; self-reminder again in 2 h (send_later).
+- SOURCES TESTED FROM THIS MACHINE (single requests, generic client name "station-facts-reader/0.1"):
+  ja.wikipedia.org/wiki/<title>?action=raw -> 200 (wikitext); commons.wikimedia.org/wiki/Category:<x> (HTML) -> 200;
+  /w/api.php on both -> 429 "You are making too many requests to the API" (retry-after counts down from a shared window:
+  the outgoing address is shared); REST api -> 429; commons File page ?action=raw -> 429 "Too many requests";
+  upload.wikimedia.org thumbnails -> 429 "Your request does not comply with our robot policy, https://w.wiki/4wJS"
+  (= the User-Agent policy: a client must name itself WITH contact information, a URL or an e-mail); a width of 1024 px -> 400
+  "Use thumbnail sizes listed on https://w.wiki/GHai" (960 and 1280 are in the list). dumps.wikimedia.org -> 200.
+  robots.txt of ja.wikipedia and commons for general clients: Disallow /w/, /api/, /wiki/Special: ; /wiki/<page> allowed.
+  www.jreast.co.jp, www.tokyometro.jp: 403 Akamai "Access Denied" even for robots.txt. www.keio.co.jp 200.
+- => Without a contact in the client name: no photos from Commons, the API closed. The privacy rule of this session: no
+  project or personal detail in requests unless the user explicitly asks -> ASKED THE USER (22:55 JST) whether the game's public
+  address may be named as contact towards Wikimedia. Until the answer: the trial is not launched with photos.
+  If yes: client name "TokyoWalkStationFacts/0.1 (<that address>)", API allowed at its documented rate, test first with single
+  requests. If no: text only (article pages at a low rate or a mirror of the dumps), no photos; say so in the trial's CTX.
+
+## 2026-12-26 15:50 UTC — LEVELS FINISHED (PASS 2); ONLY SHAPES:2 STILL BUILDING; USAGE; TOLD THE USER (00:50 JST 12/27)
+- Journal line 20: struct-levels:2 (aa869b41b29c345f1) returned 13:58 UTC, finished:TRUE (pushed 3edd551). Left open in its report:
+  street bot fails at 4 of 8 areas (丸の内 1, 銀座 1, 西新宿 3, 歌舞伎町 2; 0 allowed; all passed on 12/25 before the structures;
+  measured before the walls merge); real player 86 of 4,644 walks fail (1.85 %; 4.0 % before), 95.8 % arrive; crossing test
+  111 of 33,412 blocked (0.33 %), among them 環七通り, 奥多摩あきる野線, 目白通り; five of seven new ones came with the walls;
+  falls/climbs over 1.8 m at 7 spots; 上野 roof model 1 m above the measured deck; 立川 stairs out of a dark block.
+  Its correction: run 1's Node numbers (100 of 33,577) were measured WITHOUT the retaining walls.
+- struct-shapes:2 (ae01864e189a1c5e1, the larger model) still running at 15:49 (since 08:10 UTC); merged the shared head at 14:31; now
+  waits with sleep 200 (560 before): it seems to have read the wait note. Burn last 110 min: $18.5/h, all of it shapes:2
+  (writes $24.6 of $33, 8 big rewrites).
+- Usage 15:49 UTC: five-hour 30 % (resets 18:40 UTC), seven_day 57 % (50 % at 12:28), larger-model scope 63 % (51 % at 12:28).
+- Coordinator's checks since the hourly schedule: 3 checks, 9 requests, $0.9 together = about $0.3 a check (about $2.8 before).
+- LARGER-MODEL SCOPE: about 18 points are left for workers if 16 are kept for the coordinator until the reset. If shapes goes to a
+  third pass (about 7 points with the wait rule, 13 without) and review-fidelity (5-10) both stay on the larger model it is
+  tight. RULE: at the Review boundary, if the scope is at 80 % or more, set review-fidelity to the standard model (stop, edit only that
+  call's model, resume: the test of 12:50 shows finished calls stay cached).
+- The user has not yet answered the question about naming the game's address towards Wikimedia (asked 22:55 JST).
