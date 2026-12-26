@@ -902,18 +902,19 @@ function processTile(buf, tx, ty, known) {
     }
     // A small footprint of unknown height beside a stair or a lift of a station is no house: it is the roof over the way down, or the shaft
     // (js/stairs.js draws both); another one that stands by itself is a hut, a kiosk or a vent, not a tower.
-    var S = known && known.shapes;
-    if (!S || !S.inBox) return;
+    var S = known && known.shapes, doors = [], NONE = { lifts: [], stairs: [] };
+    for (a = 0; a < P.length; a++) if (P[a].type === 1 && P[a].geom.length && P[a].props.subclass === 'subway_entrance') doors.push(X(P[a].geom[0][0]), Z(P[a].geom[0][1]));
+    if (!S || !S.inBox) S = null;
     var gone = 0;
     for (a = 0; a < blds.length; a++) {
       b = blds[a];
       if (!b.guess || b.area * AREAL >= 45) continue;
-      var R = b.rad + 3, near = S.inBox(b.cx - R, b.cz - R, b.cx + R, b.cz + R), what = 0;
+      var R = b.rad + 3, near = S ? S.inBox(b.cx - R, b.cz - R, b.cx + R, b.cz + R) : NONE, what = 0, D0 = 3;
       var by = function (x, z) {
         if (pointInRing(b.ring, b.ring.length >> 1, x, z)) return true;
         for (var i = 0, n = b.ring.length, j = n - 2; i < n; j = i, i += 2) {
           var ex = b.ring[i] - b.ring[j], ez = b.ring[i + 1] - b.ring[j + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - b.ring[j]) * ex + (z - b.ring[j + 1]) * ez) / l2));
-          if (Math.hypot(b.ring[j] + ex * t - x, b.ring[j + 1] + ez * t - z) < 3) return true;
+          if (Math.hypot(b.ring[j] + ex * t - x, b.ring[j + 1] + ez * t - z) < D0) return true;
         }
         return false;
       };
@@ -924,10 +925,12 @@ function processTile(buf, tx, ty, known) {
         for (v = 0; v < m.path.length; v++) if (by(m.path[v].x, m.path[v].z) || (v && by((m.path[v].x + m.path[v - 1].x) / 2, (m.path[v].z + m.path[v - 1].z) / 2))) { what = m.build === 'under' ? 2 : 1; break; }
       }
       if (what) { b.h = what === 2 ? -2 : -1; gone++; continue; }
-      if (b.h <= 5.9 * HF) continue;
-      var alone = true;
+      var door = false, alone = true;
+      for (u = 0, D0 = 1; u < doors.length && !door; u += 2) door = Math.hypot(doors[u] - b.cx, doors[u + 1] - b.cz) < R && by(doors[u], doors[u + 1]);
+      if (b.h <= 5.9 * HF && !door) continue;
       for (u = 0; u < blds.length && alone; u++) { var o = blds[u]; if (o !== b && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad + 1.5) alone = gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5); }
-      if (alone) b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
+      if (alone && door) { b.h = -2; gone++; continue; }     // (the entrance of an underground station on the pavement: js/entrances.js)
+      if (alone && b.h > 5.9 * HF) b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
     }
     if (gone) for (a = 0, u = 0; a <= blds.length; a++) if (a === blds.length) { blds.length = u; break; } else if (blds[a].h > 0) blds[u++] = blds[a]; else if (blds[a].h < -1) roofs.push(blds[a]);
     function gapOver(p, q, d) {          // are all corners of p further than d from the outline of q?
@@ -2696,7 +2699,7 @@ function processTile(buf, tx, ty, known) {
   }
   for (i = 0; i < cells.length; i++) {
     var pl = cells[i].pois;
-    if (pl.length > 220) { pl.sort(function (a, b) { return a.rank - b.rank; }); pl.length = 220; }
+    if (pl.length > 220) { pl.sort(function (a, b) { return (b.sub === 'subway_entrance') - (a.sub === 'subway_entrance') || a.rank - b.rank; }); pl.length = 220; }
   }
   var plf = feats('place');
   for (fi = 0; fi < plf.length; fi++) {

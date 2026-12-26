@@ -34,13 +34,14 @@ export function plates(cell) {
       }
     }
     if (!best || !inside(cell, best.x, best.z)) continue;
+    if (out.some((o) => o.text === clean(q.text) && Math.hypot(o.x - best.x, o.z - best.z) < 120)) continue;      // (the data has the parts of a bridge one by one)
     const f = footDeck(cell, best.d.rd) || { slab: 0.25, depth: 0.45 }, h = Math.min(0.5, Math.max(0.32, f.depth));
     for (const s of [1, -1]) { const o = (s > 0 ? best.l : best.r) + 0.12; out.push({ text: clean(q.text), x: best.x + best.nx * o * s, y: best.y - f.slab - h / 2 + 0.1, z: best.z + best.nz * o * s, nx: best.nx * s, nz: best.nz * s, w: 7, h, kind: 'bridge' }); }
   }
   for (const st of cell.stairs || []) if (st.roof && st.name) {
     const L = st.L, R = st.roof, i = R.e ? L.n - 1 : 0, ux = -L.mz[i] * (R.e ? 1 : -1), uz = L.mx[i] * (R.e ? 1 : -1), l = Math.hypot(ux, uz) || 1;
     if (!inside(cell, L.x[i], L.z[i])) continue;
-    const t = /駅|出|口|通路/.test(st.name) ? st.name : st.name + '駅';
+    const t = /駅|出|口|通路|[A-Z0-9０-９]$/.test(st.name) ? st.name : st.name + '駅';
     out.push({ text: t, x: L.x[i] + ux / l * 0.74, y: R.y + 2.45, z: L.z[i] + uz / l * 0.74, nx: ux / l, nz: uz / l, w: st.half * 2 + 0.4, h: 0.42, kind: 'exit' });
   }
 }

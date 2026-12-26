@@ -321,7 +321,7 @@ export class Player {
     if (jl > lim && jl < 3) res = { x: x + jx / jl * lim, z: z + jz / jl * lim };
     // between walls that push him to and fro (a gap that gets narrower) he would get a little deeper with every step, until he
     // is through one of them: where he touches the wall of a real building no step brings him closer to one than he was
-    if (w.wallDist && (res.x !== nx || res.z !== nz)) {
+    if (w.wallDist && (res.x !== nx || res.z !== nz) && !(w._aloft && w._aloft(res.x, res.z, y))) {
       const d = w.wallDist(res.x, res.z, r);
       if (d < r && d < w.wallDist(x, z, r) - 1e-4) return null;
     }
