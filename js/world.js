@@ -52,6 +52,7 @@ const DROP = 0.7;           // from a deck nobody steps down further than this â
 const STEP_UP = 0.65;       // â€¦ nor up onto one that lies higher than this
 const HEAD = 1.9;           // room somebody needs below a deck (m)
 const LID = 2.9;            // over a stair that goes down the ground closes from this depth on (js/stairs.js)
+const FACE_H = 1.8, FACE_D = 0.35;   // sheer(): a face in the ground of this height (m) within this distance stops who walks towards it
 const EDGE = 0.3;           // nobody comes nearer than this to the edge of a bank or of a deck (m)
 const now = () => performance.now();
 
@@ -286,6 +287,38 @@ export class World {
     if (!this._nDecks) return false;
     const D = this._decksAt(x, z, y, 0);
     return D.low > y - DROP && this.terrainY(x, z) > y + 2;
+  }
+  /**
+   * Somebody on the ground at (x, z), feet at height y, on his way in the direction (dx, dz): is he right before a face in the ground, a retaining wall
+   * without a railing, higher than a man climbs or jumps down? Who stands on the slope of the face itself is let go.
+   */
+  sheer(x, z, dx, dz, y) {
+    const l = Math.sqrt(dx * dx + dz * dz);
+    if (l < 1e-6 || Math.abs(this.terrainY(x, z) - y) > 0.3) return false;
+    const u = dx / l * (l + FACE_D), v = dz / l * (l + FACE_D), f = this.floorY(x + u, z + v, y);
+    if (!(Math.abs(f - y) > FACE_H)) return false;
+    return Math.abs(this.floorY(x - u, z - v, y) - y) < FACE_H / 2 && !this._led(x + u, z + v, dx / l, dz / l);
+  }
+  /** The same for a step already found, from (x, z) to (qx, qz): does it end more than FACE_H above or below him, though he does not stand on a slope that steep? */
+  leaps(x, z, qx, qz, y) {
+    if (!(Math.abs(this.floorY(qx, qz, y) - y) > FACE_H)) return false;
+    return Math.abs(this.floorY(x, z, y) - y) < FACE_H / 2 && Math.abs(this.floorY(2 * x - qx, 2 * z - qz, y) - y) < FACE_H / 2 && !this._led(qx, qz, (qx - x) / (Math.hypot(qx - x, qz - z) || 1), (qz - z) / (Math.hypot(qx - x, qz - z) || 1));
+  }
+  // (where a way of the map leads over the wall it stays open: better a high step than a street that ends)
+  // (for who follows it: beside it, across it the wall is a wall)
+  _led(x, z, ux, uz) {
+    const c = this._cellAt(x, z);
+    if (c) for (const rd of c.roads) {
+      if (rd.tunnel || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit') continue;
+      const p = rd.pts, r = rd.width / 2;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l = Math.sqrt(ex * ex + ez * ez) || 1;
+        if (Math.abs(ex * ux + ez * uz) < 0.75 * l) continue;
+        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (l * l))), qx = ax + ex * t - x, qz = az + ez * t - z;
+        if (qx * qx + qz * qz < r * r) return true;
+      }
+    }
+    return false;
   }
   _below(x, z, r, y) {
     const f = this._fencePush(x, z, r, y);
