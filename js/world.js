@@ -308,6 +308,7 @@ export class World {
       }
     }
     if (this._columnPush(x, z, r, y, true)) return true;
+    if (this._inShut(x, z, y)) return true;
     if (!this._aloft(x, z, y)) {
       if (this._walls.size && this._wallPush(x, z, r, true)) return true;
       if (this._solid && this._solid(x, z)) return true;
@@ -1024,6 +1025,19 @@ export class World {
     return out;
   }
 
+  // Is the place inside a room under a viaduct that is closed (js/spans.js: the front of a brick arch, the wall or the fence of a bay)?
+  // Its lines stop who comes from outside; who is inside (he started there) may leave. Not for somebody 2 m above or below its ground.
+  _inShut(x, z, y) {
+    const g = this._cellCoord(x, z);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = this.cells.get((g.gx + dx) * KEYM + g.gy + dy);
+      if (!cell || !cell.barriers || ((dx || dy) && rectDist(cell, x, z) > 20)) continue;
+      let S = cell._shut;
+      if (!S) { S = cell._shut = []; for (const f of cell.barriers) if (f.shut && S.indexOf(f.shut) < 0) S.push(f.shut); }
+      for (let i = 0; i < S.length; i++) if (pointInRing(S[i], x, z)) return y === undefined || Math.abs(this.terrainY(x, z) - y) <= 2;
+    }
+    return false;
+  }
   // ------------------------------------------------------------------ track-side fences
   // pushes a circle off the nearest fence line it overlaps; returns the corrected point or null
   // The edge of an opening in the ground, at (x, z): is it below a bridge that leads across at the height y?
@@ -1034,7 +1048,7 @@ export class World {
   }
   _fencePush(x, z, r, y) {
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, rr = r + FENCE_R;
-    let hit = false, px = x, pz = z, low;      // (low: he is on a stair, on a bridge or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth and ends at the height of the bridge)
+    let hit = false, px = x, pz = z, low, shut;      // (low: he is on a stair, on a bridge or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth and ends at the height of the bridge; shut: he is inside a closed room under a viaduct)
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell || !cell._fbb || ((dx || dy) && rectDist(cell, px, pz) > rr)) continue;
@@ -1042,6 +1056,7 @@ export class World {
       for (let i = 0; i < fs.length; i++) {
         if (px + rr < fb[i * 4] || px - rr > fb[i * 4 + 2] || pz + rr < fb[i * 4 + 1] || pz - rr > fb[i * 4 + 3]) continue;
         const p = fs[i].pts, n = p.length >> 1;
+        if (fs[i].shut && (shut === undefined ? (shut = this._inShut(x, z)) : shut)) continue;      // (inside a closed room under a viaduct: free to leave, through the next room as well)
         for (let k = 0; k < n - 1; k++) {
           const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, l2 = ex * ex + ez * ez;
           let t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
