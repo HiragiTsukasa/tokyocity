@@ -29,6 +29,11 @@ TEST HARNESS: ${SCR}/tools/shot.js (same as .github/dev-tools/shot.js): NODE_USE
 PARALLEL WORK (only for the labels struct-shapes, struct-levels, struct-walls and struct-fix-…): each of you works in a checkout of its own, ${SCR}/wt/<your label> — git -C /home/user/tokyocity fetch origin ${BR}; git -C /home/user/tokyocity worktree add -b wt-<your label> ${SCR}/wt/<your label> origin/${BR} — and never in /home/user/tokyocity. The shared branch is origin/${BR}: at every milestone (at least every 90 minutes) commit, git fetch origin ${BR} && git merge --no-edit FETCH_HEAD, settle conflicts with respect for the others' work (read their hand-over logs in .github/dev-notes/progress/), boot at 3 places with zero errors, then git push origin HEAD:${BR} (fast-forward only, never force; if it is rejected, merge again). The branch wt-<your label> itself is never pushed. Put new code into new modules of your own with small hooks in the shared files, so that merges stay easy; in js/textures.js append, do not reorder; do not reformat code you do not change. At most ONE browser at a time each while three of you work side by side; judge cost by draw calls, triangles, bytes and step counts, and take times only when the load of the machine is low.
 RETURN: "finished" = true only if your whole task is done and committed; otherwise say in "open" exactly what is left and why. "report" = your full report in plain text (what you built, measured tables, files touched, interfaces the next agents need, known limits, honestly).`
 
+const LATE = `UPDATE OF 2026-12-25 21:15 UTC (written after the part above; where the two differ, this counts):
+(a) THE MACHINE RESTARTED at 20:46 UTC without warning and may do so again: everything on disk stayed, every running program and every agent's memory was lost. Therefore keep your hand-over log current at least every 30 minutes and after every decision, commit at every milestone, let long measurements write their results to files line by line (so that a second run of you can use what is there), and start nothing that cannot be started again. The machine has 4 cores and 16 GB for all agents together: at most two browser instances at a time per agent, close them when a measurement is done, no more than two heavy jobs of yours side by side. Times measured under load say little: compare old and new code in alternating runs and give the best of several.
+(b) THE TWO SMALL RELEASES beside this stage: "roofs" (branch wt-roofs in ${SCR}/wt/roofs: platform sheds and other roofs on posts, storeys over the railway on columns, arcades; module js/roofs.js; notes .github/dev-notes/roofs.md with the table of the 11 kinds of the audit and the section "What comes next") and "cell worker" (branch wt-cell-worker in ${SCR}/wt/cell-worker; notes .github/dev-notes/progress/cell-worker.md). You may read both checkouts, never change them. Order: the coordinator publishes roofs to origin/main when its gate has passed (expected in the night of 25 to 26 Dec UTC); then the gate of the cell worker merges origin/main into wt-cell-worker — that merge decides where the changed survey of real models lives (js/openings.js; section 6 of progress/cell-worker.md) — and the coordinator publishes that too. The shared branch of this stage holds the cell worker as struct-heights merged it, WITHOUT the roofs release. Nobody of this stage merges origin/main or wt-roofs except the agent whose task says so (struct-roofs, after the three builders; the gate at the end checks it): two different ways of joining roofs and cell worker would have to be untangled later. Until then: do not edit the rules CANOPY_* (js/plateau.js, js/openings.js, js/cutout.js) and keep changes to the survey of real models small and in functions of your own.
+(c) THE AUDIT OF SHAPES is finished: ${SCR}/audit/REPORT.md (31 kinds), per agent ${SCR}/audit/for-<label>.md, copies in .github/dev-notes/shape-audit/. Taken over by this stage in addition: J27 and J28 (struct-walls); J30 and what the roofs release leaves for item 5 — J05, J06, J17, J24, J26 — (struct-roofs, a builder added after the three). J15 (covered shopping streets) goes to roadmap item 8, J31 (buildings pulled down) to item 6.`
+
 const DONE = { type: 'object', properties: { finished: { type: 'boolean' }, open: { type: 'string' }, report: { type: 'string' } }, required: ['finished', 'open', 'report'] }
 // an implementer that returns unfinished work is sent on, at most twice, with what it left open
 // the owner's session runs on the larger model, whose weekly allowance is small: agents run on opus unless named here
@@ -70,11 +75,12 @@ Return: what changed, API of the deck system, tables, what the next agents must 
 const own = await heightsP()
 // both lines together, before the builders start
 const heights = own + '\n\n=== TOGETHER WITH THE CELL WORKER ===\n' + await build(`${CTX}
+${LATE}
 ${SIDE}
 struct-heights (measured heights) is done:
 === HEIGHTS ===
 ${own}
-cell-worker works or has worked in ${SCR}/wt/cell-worker: its state is in progress/cell-worker.md there, the result of its release gate in .github/dev-notes/verify-cell-worker.md (there, or in the repository once it is published). If it is not finished yet, wait for it in steps of at most 4 minutes (its last commits and its log tell you how far it is); merge the finished state.
+cell-worker has worked in ${SCR}/wt/cell-worker: its state is in progress/cell-worker.md there. Its builders are finished except for one thing they cannot do yet, the merge of the roofs release, which is not published (UPDATE (b)); its release gate runs or waits for that. Do NOT wait for it: merge the branch wt-cell-worker as it stands now (struct-heights has merged it several times; take what came since), unless its last commit is younger than 10 minutes and its log says a step is half done (then look again every 4 minutes, at most 5 times). Do not merge origin/main or wt-roofs; if wt-cell-worker already contains the roofs release (git merge-base --is-ancestor origin/main wt-cell-worker after git fetch origin main, and origin/main has js/roofs.js), it comes with it and you say so.
 
 YOUR LABEL: struct-merge.  YOUR TASK: make sure that both are together in /home/user/tokyocity on the shared branch: merge wt-cell-worker (whole branch, its release version of the query included), settle what does not fit, one query version everywhere, results of struct-heights unchanged (its tables, by its tools), start cost as cell-worker left it plus at most 10 %, boots at 6 places on phone and desktop with 0 errors, street bot at 銀座, 渋谷 and 八王子. If struct-heights has already merged the final state of wt-cell-worker, only check and return. Write the interface for new builders (meshes, collision, queries, what runs where) into .github/dev-notes/progress/struct-merge.md, short and exact. Commit, push the shared branch. Return that interface and the numbers.`, 'struct-merge', 'Heights')
 
@@ -82,6 +88,7 @@ YOUR LABEL: struct-merge.  YOUR TASK: make sure that both are together in /home/
 phase('Build')
 const built = await parallel([
   () => build(`${CTX}
+${LATE}
 Railways, expressways and bridges now run at their measured heights as plain slabs. Report of that stage:
 === HEIGHTS ===
 ${heights}
@@ -97,9 +104,11 @@ YOUR LABEL: struct-shapes.  YOUR TASK: the structures look like the real ones, f
 6. COLLISION with piers, columns, abutments and walls at every height; the camera stays out of them; nobody can be trapped between columns and buildings.
 7. SHADOWS and light below decks (darker, no light leaks), night lights where the game has them.
 8. COST: merge into the existing meshes per cell; simple forms in the distance. Limits at the worst places (東京駅, 秋葉原, 日本橋, 渋谷, 箱崎, preset mid): at most 8 more draw calls and 60,000 more triangles than before your work, no main-thread step above 50 ms on the phone profile (4x throttle), start cost at 東京駅 at most 10 % up; report real numbers.
+9. ROOFS OVER PLATFORMS, ONE SOURCE: where a real model holds the roof of a platform, the roofs release draws it, on posts (UPDATE (b); which stations: the survey in ${SCR}/wt/roofs, js/roofs.js and its notes). You build a roof from p.roofs of t.stations only where no model has one, and ask that through ONE function of your own, so that struct-roofs can switch it over to the real answer after the merge. Never both.
 VERIFY: pictures at eye level, from below, from 60 m beside and from above at 20 places, each judged against the real place (name what differs); piers against the data (distance), none in a carriageway or on a track; ramming 30 piers and walls; passability bot; boots; cost table before and after.
 Return: types and rules, tables, interfaces (ground floor below viaducts for item 7, stations for 12–13), known limits.`, 'struct-shapes', 'Build'),
   () => build(`${CTX}
+${LATE}
 Railways, expressways and bridges now run at their measured heights as plain slabs. Report of that stage:
 === HEIGHTS ===
 ${heights}
@@ -118,6 +127,7 @@ YOUR LABEL: struct-levels.  YOUR TASK: walking on several levels, everywhere the
 VERIFY: all test places of ${SCR}/st/st-levels/places.json with the real player (what should be possible there is possible, up and down, both directions, walking and running, touch input too); a bot over every mapped footbridge, deck, stair, underpass and pedestrian tunnel of 110 map tiles (tools of the water stage: xpass, roam, holes): share that can be walked from end to end, list of the rest with causes; pictures at 20 places; boots; costs.
 Return: what was built, tables, share that works, known limits with coordinates.`, 'struct-levels', 'Build'),
   () => build(`${CTX}
+${LATE}
 Railways, expressways and bridges now run at their measured heights as plain slabs. Report of that stage:
 === HEIGHTS ===
 ${heights}
@@ -132,15 +142,16 @@ YOUR LABEL: struct-walls.  YOUR TASK: retaining walls (擁壁). Tokyo's hills ar
 5. Walking: walls stop the player from both sides; nobody is caught on a lot without a way out: lots that are closed in reality (houses) stay reachable only where a mapped way or an open entrance leads. The camera does not look through walls.
 6. Cost: within 3 draw calls and 20,000 triangles at the worst place, built in the cell worker, bytes per km² stated.
 7. Open points of the last stage that belong here (progress/open-issues.md, with coordinates): 10 a (a wall between two carriageways of different height: 多摩センター, 赤坂見附, 職安通り …), 10 e (上野 中央通り: a grass bank 2 to 3 m high before the ground floor of UENO3153), 13 (the edge of the embankment at 上野駅公園口), and the humpy ground in gaps and yards between buildings (seen behind 道玄坂 at (−6327.7, 2585.2): dunes of 1 to 2 m between two houses, where in reality there is level paving with a wall or steps).
+8. Two faults of the ground from the audit that nobody owned (${SCR}/audit/for-bug-now.md, kinds J27 and J28, with places, pictures and what is known of the cause): straight bright hairlines in the dark ground of woods and hillsides (the light base surface shows between pieces of the wood surface; most woods of Tokyo), and woods that end along a dead straight edge (新宿御苑, 代々木公園: the outline of the landcover ends at the border of the map tile). Find the causes and remove them where they arise; gone when the cameras named there and 20 random cameras in woods show none.
 VERIFY: walls against the 0.5 m grid of the sample sheets (position within 1 m, height within 0.3 m, share found, false ones); pictures at 14 places against the real ones; passability bot; stairs still join; boots; costs before and after.
 Return: what was built, tables, known limits.`, 'struct-walls', 'Build'),
 ])
 if (built.some(b => !b)) throw new Error('a parallel build agent did not finish — resume this workflow')
 const [shapes, levels, walls] = built
 
-// ================================================================ 6 Dependents
-phase('Dependents')
-const deps = await build(`${CTX}
+// ================================================================ 5 Stations and buildings at the structures: join with the roofs release, and what it left for this stage (added 2026-12-25)
+const roofs = await build(`${CTX}
+${LATE}
 Reports so far:
 === HEIGHTS ===
 ${heights}
@@ -151,7 +162,43 @@ ${levels}
 === WALLS ===
 ${walls}
 
-YOUR LABEL: struct-dependents.  YOUR TASK: first bring the three lines of work together: update /home/user/tokyocity to origin/${BR} (fast-forward), make sure that everything of the three checkouts under ${SCR}/wt is in it (git log, git diff), remove what is doubled, and check the joints between the parts (stairs at walls, footbridges below viaducts, station platforms on decks, walls at abutments, underpasses below tracks). Then everything else that must fit the new structures; go through the game as a player would.
+YOUR LABEL: struct-roofs.  You work alone in /home/user/tokyocity (the three builders are finished; nobody else changes game files now).  YOUR TASK has two parts.
+
+PART 1, JOIN.
+(1) Update /home/user/tokyocity to origin/${BR} (fast-forward) and make sure that everything of the three checkouts ${SCR}/wt/struct-shapes, struct-levels and struct-walls is in it (git log, git diff); boots at 4 places with 0 errors.
+(2) Bring in the two small releases (UPDATE (b)): git fetch origin main. You need the roofs release (origin/main has js/roofs.js and .github/dev-notes/roofs.md) and the cell-worker release (origin/main has .github/dev-notes/verify-cell-worker.md; it contains the roofs release, joined to the cell worker by its gate). Both on origin/main: git merge origin/main. Only roofs published: look at the cell worker (${SCR}/wt/cell-worker/.github/dev-notes/progress/cell-worker.md, git log wt-cell-worker): when its gate has merged the roofs release (git merge-base --is-ancestor origin/main wt-cell-worker) merge the local branch wt-cell-worker; while it has not, look again every 4 minutes for at most 60 minutes and do meanwhile what needs no roofs code (reading, the lists and measurements of part 2); after that merge origin/main yourself along section 6 of progress/cell-worker.md and say so in your report. Roofs not published either after those 60 minutes: merge the local branch wt-roofs in the state its notes call ready for the gate, the same way, and say so.
+(3) Settle what does not fit. This stage has changed the same functions (js/openings.js, js/plateau.js, js/cutout.js, and js/deckcut.js of struct-heights: the room for trains and cars taken out of real models that a raised way passes). After the merge: ONE query version everywhere (the higher of the two; the gate at the end raises it), node --check on all js, the tables of struct-heights unchanged (its tools), the tools of the roofs release (.github/dev-tools/roofs/ and .github/dev-tools/gates/air-sweep/ with its baseline) give what .github/dev-notes/verify-roofs.md states — better where this stage has put a track at its real height, nowhere worse —, boots at 6 places on phone and desktop with 0 errors, and the cost of opening a tile of real models as the cell worker left it. Switch the question of struct-shapes "does a real model hold the roof of this platform" over to the real answer (never two roofs over one platform, never none where there is one in reality).
+
+PART 2, WHAT THE ROOFS RELEASE LEFT FOR THIS STAGE. Read .github/dev-notes/roofs.md completely (the rule, the constructions, the ONE function for the feet of posts, the table of the 11 kinds, "What comes next": data, code, construction and check for each kind, written by the agent who built it), ${SCR}/audit/for-roofs.md and ${SCR}/audit/for-bug-now.md (J30 only). Every way now runs at its real height and the piers of the lines stand. Finish, in this order:
+1. J05, a track runs into the wall of a closed real building or through its rooms (stations on viaducts; 120 to 150 stations in the audit). Check at 葛西, 浮間舟渡, 高島平, 石神井公園, 青砥, 亀戸, 二子玉川, 京王多摩川, 自由が丘, 王子, 上野, 高尾山口, 山下 and 30 more elevated stations of the audit's list: the opening is at the height of the real deck; the rooms under the deck stand and are closed (a floor at the underside of the deck, walls down to the ground); columns of roofs and storeys stand on the platform or the deck (the function for the feet) and not on the street 8 m below; platform roofs sit on the platforms struct-shapes has built. A train rides through each without touching anything.
+2. J17, parts of buildings over a street or a wide zone of tracks where no column of their own finds a place (39 cases, 5,750 m2: 石神井公園, 多摩センター, 万願寺, 舎人, 舎人公園, 西新井大師西, 東京国際クルーズターミナル …): a pier of the line (t.shapes, as struct-shapes draws it) counts as a support; where there is none, a portal across the carriageway with its columns at the kerbs.
+3. J06, a track or a street runs into a block that the game invents from the map (55 to 60 stations of the audit and every station outside the real models: 中野 platform, 亀有 deck, 八幡山, 五反野, 小菅, 神田, and 久我山 with plateau=0): the part of the footprint over the railway zone becomes a storey on columns over the tracks, or over the deck for an elevated line with rooms under it; the rest stays on the ground; sheds become shelters. If the rule alone is not enough, a small list of footprints from the OpenStreetMap extract (building=train_station, building=roof, layer) as a data file under data/ (format, source and credit in the notes).
+4. J24, a public street runs into a closed real building (48 places: 新富町, 大森海岸, 汐留, 葛西臨海公園, 羽田 第3 …): with the heights of the streets (t.ways kinds 1, 2, 6) a street above the roof or below the floor needs no opening; one that runs through at ground level is opened whatever its share.
+5. J26, generated buildings that hang low over the ground beside a viaduct (梅屋敷, 片倉): their base from the real height of the deck.
+6. J30, a real building ends in the air above a railway cutting (日暮里 13118:3#261, 川井): the cause is found (the function that answers the ground under a model reads the lattice of the cell and not the ground that knows the cut beds of the tracks).
+7. What is left of J01 after the release (verify-roofs.md and the table in roofs.md name it: small shelters at tram stops whose posts stand beside them, roofs with posts under a part of their length only), where the data of this stage (platforms of t.stations, heights) settles it.
+Not yours: J15 (covered shopping streets: roadmap item 8) and J31 (buildings pulled down: item 6). Write both, with what roofs.md says about their data and code, into .github/dev-notes/progress/open-issues.md.
+THE RULES OF THE ROOFS RELEASE STAY: one source per piece; never a roof without what carries it; never a column in a carriageway, on a track or in a doorway; what is not known stays as it is; nothing that is visible and real is hidden. Cost: within +3 % triangles and +2 draw calls at a station, no new step above 8 ms on the main thread (the survey runs in the helper worker).
+VERIFY: the air sweep (438 places) before and after, by kind: nothing hangs in the air that did not before; "track into real", "into gen", "street into real", "plate: part of a real model", "plate: generated building" as low as the data allows, with the list of what is left and why; pictures at eye level at 40 stations (20 on viaducts, 10 at ground level with generated buildings, 10 of the audit's worst), each judged against the real station; a train through 20 of them; walking under 10 opened buildings; boots at 6 places; costs at five stations.
+Return: what was merged and how, what was built, tables by kind (before, after), files touched, what the next agent must know, known limits with coordinates.`, 'struct-roofs', 'Build')
+
+// ================================================================ 6 Dependents
+phase('Dependents')
+const deps = await build(`${CTX}
+${LATE}
+Reports so far:
+=== HEIGHTS ===
+${heights}
+=== SHAPES ===
+${shapes}
+=== LEVELS ===
+${levels}
+=== WALLS ===
+${walls}
+=== STATIONS AND BUILDINGS AT THE STRUCTURES (struct-roofs: join with the roofs release and the cell-worker release, and what they left) ===
+${roofs}
+
+YOUR LABEL: struct-dependents.  YOUR TASK: struct-roofs has brought the three lines of work and the two small releases together in /home/user/tokyocity and has worked there after them. First make sure that the checkout is at origin/${BR}, that everything of the three checkouts under ${SCR}/wt is in it (git log, git diff) and that origin/main is contained (git fetch origin main; git merge-base --is-ancestor origin/main HEAD; if a small release was published since, merge it and repeat the checks struct-roofs names for that), remove what is doubled, and check the joints between the parts (stairs at walls, footbridges below viaducts, station platforms on decks, walls at abutments, underpasses below tracks). Then everything else that must fit the new structures; go through the game as a player would.
 - TRAINS: on viaducts and through elevated stations at the right height, stopping at the platforms; the ride scene (js/trainride.js) shows the city from the real height of the line, passes over streets and rivers and into tunnels where the line does; boarding from the street below a viaduct station still works.
 - CARS: expressway traffic with ramps, underpasses, tunnels; no car on a pedestrian deck; signals and stop lines where streets pass below a viaduct; no lamp, tree, pole, wire, vending machine or sign inside a pier, stair, deck or wall; wires do not cross viaducts.
 - PEOPLE on stairs, bridges, decks and in passages, in the right numbers; they do not walk through piers and walls (open-issues.md 15).
@@ -163,7 +210,7 @@ VERIFY: a walk of 1.5 km each at 東京駅→有楽町→新橋, 秋葉原→上
 Return: findings and fixes, tables, known limits.`, 'struct-dependents', 'Dependents')
 
 // ================================================================ Review (one round, by the owner's decision)
-const FIND = { type: 'object', properties: { findings: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, severity: { type: 'string', enum: ['critical', 'major', 'minor'] }, area: { type: 'string', enum: ['shapes', 'levels', 'walls', 'other'] }, evidence: { type: 'string' }, suggestion: { type: 'string' } }, required: ['title', 'severity', 'area', 'evidence'] } }, checked_ok: { type: 'array', items: { type: 'string' } } }, required: ['findings'] }
+const FIND = { type: 'object', properties: { findings: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, severity: { type: 'string', enum: ['critical', 'major', 'minor'] }, area: { type: 'string', enum: ['shapes', 'levels', 'walls', 'stations', 'other'] }, evidence: { type: 'string' }, suggestion: { type: 'string' } }, required: ['title', 'severity', 'area', 'evidence'] } }, checked_ok: { type: 'array', items: { type: 'string' } } }, required: ['findings'] }
 const BUILT = `=== HEIGHTS ===
 ${heights}
 === SHAPES ===
@@ -172,6 +219,8 @@ ${shapes}
 ${levels}
 === WALLS ===
 ${walls}
+=== STATIONS AND BUILDINGS AT THE STRUCTURES ===
+${roofs}
 === DEPENDENTS ===
 ${deps}`
 const LENSES = [
@@ -182,40 +231,45 @@ const LENSES = [
 ]
 phase('Review')
 const findings1 = (await parallel(LENSES.map(([k, p]) => () => agent(`${CTX}
+${LATE}
 Roadmap item 5 (structures) was just built. Reports of the implementing agents:
 ${BUILT}
 
 YOUR LABEL: review-${k}.  You are an INDEPENDENT REVIEWER. Do NOT edit repo files and do not commit (keep your hand-over log at ${SCR}/progress/c-review-${k}.md instead of the repo, and check there first whether an earlier run of you was interrupted). Do not trust the reports: reproduce. Your lens — ${p}
-If ${SCR}/audit/REPORT.md exists (the audit of errors of shape, see SHAPE AUDIT AND ROOFS), every kind of error in it that touches your lens and is still there counts as a finding of yours (say which are gone). Report only real, reproduced problems with evidence (numbers, coordinates, screenshot paths, file:line), ranked critical / major / minor, each with a concrete suggestion and its area: shapes (heights and looks of viaducts, expressways, bridges, stations), levels (footbridges, decks, stairs, underpasses, tunnels, walking and camera), walls (retaining walls, ground), other (loading, cost, data files, trains, cars, people, texts). Also list briefly what you checked and found fine (checked_ok).`, { label: 'review:' + k, phase: 'Review', schema: FIND, model: k === 'fidelity' ? 'fable' : 'opus' })))).filter(Boolean).flatMap(r => r.findings)
+If ${SCR}/audit/REPORT.md exists (the audit of errors of shape, see SHAPE AUDIT AND ROOFS), every kind of error in it that touches your lens and is still there counts as a finding of yours (say which are gone). Report only real, reproduced problems with evidence (numbers, coordinates, screenshot paths, file:line), ranked critical / major / minor, each with a concrete suggestion and its area: shapes (heights and looks of viaducts, expressways, bridges, stations), levels (footbridges, decks, stairs, underpasses, tunnels, walking and camera), walls (retaining walls, ground), stations (roofs on posts, station buildings and other real or generated buildings over or beside tracks and streets, what is opened in real models), other (loading, cost, data files, trains, cars, people, texts). Also list briefly what you checked and found fine (checked_ok).`, { label: 'review:' + k, phase: 'Review', schema: FIND, model: k === 'fidelity' ? 'fable' : 'opus' })))).filter(Boolean).flatMap(r => r.findings)
 log(findings1.length + ' review findings')
 
 phase('Fix')
-const AREAS = [['shapes', 'heights and looks of viaducts, expressways, bridges, stations'], ['levels', 'footbridges, decks, stairs, underpasses, tunnels, walking, camera'], ['walls', 'retaining walls and the ground'], ['other', 'loading, cost, data files, trains, cars, people, map, texts']]
-const known = f => ['shapes', 'levels', 'walls'].includes(f.area) ? f.area : 'other'
+const AREAS = [['shapes', 'heights and looks of viaducts, expressways, bridges, platforms'], ['levels', 'footbridges, decks, stairs, underpasses, tunnels, walking, camera'], ['walls', 'retaining walls and the ground'], ['stations', 'roofs on posts, station buildings and other real or generated buildings over or beside tracks and streets, what is opened in real models'], ['other', 'loading, cost, data files, trains, cars, people, map, texts']]
+const known = f => ['shapes', 'levels', 'walls', 'stations'].includes(f.area) ? f.area : 'other'
 const work = AREAS.map(([k, d]) => [k, d, findings1.filter(f => known(f) === k)]).filter(([, , f]) => f.length)
-const fixes = await parallel(work.map(([k, d, list]) => () => build(`${CTX}
+// at most three fixers at a time: the machine has four cores
+const fixes = []
+for (let i = 0; i < work.length; i += 3) fixes.push(...await parallel(work.slice(i, i + 3).map(([k, d, list]) => () => build(`${CTX}
+${LATE}
 Roadmap item 5 (structures) was built; reports:
 ${BUILT}
 
-Independent reviewers found ${findings1.length} problems. ${work.length} fixers work side by side, one per area (see PARALLEL WORK; your checkout is ${SCR}/wt/struct-fix-${k}). All findings (area | severity | title): ${JSON.stringify(findings1.map(f => known(f) + ' | ' + f.severity + ' | ' + f.title))}
+Independent reviewers found ${findings1.length} problems. ${work.length} fixers work on them, one per area, at most three at a time, the others after them (see PARALLEL WORK; your checkout is ${SCR}/wt/struct-fix-${k}; fixers before you may have pushed to the shared branch: start from it). All findings (area | severity | title): ${JSON.stringify(findings1.map(f => known(f) + ' | ' + f.severity + ' | ' + f.title))}
 YOURS (${d}):
 ${JSON.stringify(list, null, 1)}
 
-YOUR LABEL: struct-fix-${k}.  YOUR TASK: fix every critical and major finding of yours and every minor one that takes less than about 20 minutes, at the root cause (no hiding, no special-casing a test location); aim to be done within about three hours. Re-test each fix with evidence and make sure the fixes do not undo each other. If a finding is wrong, show why. You may touch any game file, with small edits where it belongs to another area. Return in the report: finding → fixed (how, evidence) / not a bug (why) / deferred (why; entry in progress/open-issues.md), files changed, anything new you noticed.`, 'struct-fix-' + k, 'Fix')))
+YOUR LABEL: struct-fix-${k}.  YOUR TASK: fix every critical and major finding of yours and every minor one that takes less than about 20 minutes, at the root cause (no hiding, no special-casing a test location); aim to be done within about three hours. Re-test each fix with evidence and make sure the fixes do not undo each other. If a finding is wrong, show why. You may touch any game file, with small edits where it belongs to another area. Return in the report: finding → fixed (how, evidence) / not a bug (why) / deferred (why; entry in progress/open-issues.md), files changed, anything new you noticed.`, 'struct-fix-' + k, 'Fix'))))
 if (fixes.some(r => !r)) throw new Error('a fixer did not finish — resume this workflow')
 const fix1 = work.map(([k], i) => '=== FIX ' + k + ' ===\n' + fixes[i]).join('\n\n')
 
 phase('Verify')
 const verify = await build(`${CTX}
-Roadmap item 5 is implemented; one independent review round and its fixes are done (by the owner's decision there is no second review round, so this gate is the last check). You work alone in /home/user/tokyocity; bring it up to origin/${BR} first and make sure that everything of the fixers' checkouts under ${SCR}/wt is contained. Reports of the fixers:
+${LATE}
+Roadmap item 5 is implemented; one independent review round and its fixes are done (by the owner's decision there is no second review round, so this gate is the last check). You work alone in /home/user/tokyocity; bring it up to origin/${BR} first, make sure that everything of the fixers' checkouts under ${SCR}/wt is contained, and that the published state is contained (git fetch origin main; git merge-base --is-ancestor origin/main HEAD: the two small releases of UPDATE (b); if one was published after the last merge, merge it before anything else; if one is still not published, say so at the top of your report, because then this release brings it along). Reports of the fixers:
 ${fix1}
 All review findings (severity: title): ${JSON.stringify(findings1.map(f => f.severity + ': ' + f.title))}
 
 YOUR LABEL: struct-verify.  YOUR TASK — release gate. Be skeptical; do not trust the reports.
 1. Bump the cache-busting query to the next number after the published one (git show origin/main:index.html) everywhere consistently (index.html script + css, every relative import in js/, dynamic imports, Worker URLs, importScripts, lazily injected script/css tags, data fetches that carry it) and prove no mixed versions remain.
 2. Re-check on the final code EVERY critical and major finding above, and a sample of the minor ones; look for regressions the fixes may have introduced.
-3. Full regression: node --check all js; boot desktop + iPhone emulation at low/mid/high with 0 console/page errors at 東京駅, 渋谷, 秋葉原, 日本橋, 世田谷, 立川, 奥多摩; keyboard and CDP-touch walking incl. stairs, footbridges, decks, underpasses; collision (10 buildings, 10 piers, 10 retaining walls, water); street bot at 丸の内, 銀座, 西新宿, 歌舞伎町, 渋谷, 世田谷, 八王子, 奥多摩 (stalled streets at most 0, 0, 0, 0, 2, 0, 0, 1; count them yourself); fast travel by list and by map (8 varied points incl. a deck and refused ones); train ride surface + subway + elevated through the 乗車 UI; save/restore incl. an old-format save; failures of every host and of the new data files; memory steady over 8 travels and 10 map open/close cycles; load numbers per preset at 東京駅, 渋谷, 秋葉原, 世田谷, 奥多摩; heights at 20 known structures; attribution line, 出典 menu, help text; README accuracy (ロードマップ item 5 to ☑ only if this gate passes).
+3. Full regression: node --check all js; boot desktop + iPhone emulation at low/mid/high with 0 console/page errors at 東京駅, 渋谷, 秋葉原, 日本橋, 世田谷, 立川, 奥多摩; keyboard and CDP-touch walking incl. stairs, footbridges, decks, underpasses; collision (10 buildings, 10 piers, 10 retaining walls, water); street bot at 丸の内, 銀座, 西新宿, 歌舞伎町, 渋谷, 世田谷, 八王子, 奥多摩 (stalled streets at most 0, 0, 0, 0, 2, 0, 0, 1; count them yourself); fast travel by list and by map (8 varied points incl. a deck and refused ones); train ride surface + subway + elevated through the 乗車 UI; save/restore incl. an old-format save; failures of every host and of the new data files; memory steady over 8 travels and 10 map open/close cycles; load numbers per preset at 東京駅, 渋谷, 秋葉原, 世田谷, 奥多摩; heights at 20 known structures; the air sweep of .github/dev-tools/gates/air-sweep/ (438 places) against its baseline, by kind: nothing hangs in the air that did not before, and no track or street runs into a closed building where the reports say it is settled; attribution line, 出典 menu, help text; README accuracy (ロードマップ item 5 to ☑ only if this gate passes).
 4. Fix defects you find (small and medium); report anything larger precisely.
 5. Final screenshots (iPhone viewport, mid) into ${SCR}/shots/final-c/: 有楽町 高架下, 秋葉原, 日本橋と首都高, 渋谷 歩道橋, 新宿 大ガード, 中目黒, 立川 デッキ, 愛宕神社の石段, 勝鬨橋, レインボーブリッジ from お台場, a retaining wall at 目白台, an underpass — list the paths.
 Return a clear PASS/FAIL report: what you verified with numbers, what you changed, remaining known issues (honest), the commit id you pushed to the work branch, and anything that must not be shipped.`, 'struct-verify', 'Verify')
-return { heights, shapes, levels, walls, deps, findings: findings1.length, fix1, verify }
+return { heights, shapes, levels, walls, roofs, deps, findings: findings1.length, fix1, verify }
