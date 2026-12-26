@@ -1,0 +1,77 @@
+// Retaining walls and the streets of the map. The walls are measured (js/walldata.js), the middle lines of the streets come from the
+// map and are often a metre off, and their widths are those of their class: some walls would stand on the pavement that is drawn, or
+// in the carriageway. fit() moves such a wall back to the edge of the street, or takes the piece out where it stands so deep in the
+// street that one of the two must be wrong.
+//
+// A plain script for the tile worker (it puts TWWallFit on globalThis) and for Node; no imports. It is run once for each map tile, with
+// the streets of that tile alone, so all cells that look at a wall find it at the same place. Points on the border of the tile stay.
+(function (root) {
+  'use strict';
+  var CELL = 16, STEP = 2, DEEP = 2.5, SHARE = 0.75, FREE = 0.06;     // looked at every STEP metres; pushed out from as deep as DEEP metres (in a narrow lane SHARE of its half width), FREE metres beyond the edge
+
+  /** T: walls of a tile; roads: [{ pts, n, width, sw, swSide, skip }]. Changes T; tells what it did: { moved, cut } in metres of wall */
+  function fit(T, roads) {
+    var G = new Map(), S = [], i, j, k, p, u, v, l, out = { moved: 0, cut: 0, most: 0 };
+    for (i = 0; i < roads.length; i++) {
+      var R = roads[i], q = R.pts, L = R.width / 2 + R.sw, M = L + 1.5; if (R.skip) continue;
+      for (k = 0; k + 1 < R.n; k++) {
+        var ax = q[k * 2], az = q[k * 2 + 1], ex = q[k * 2 + 2] - ax, ez = q[k * 2 + 3] - az, e = Math.sqrt(ex * ex + ez * ez); if (e < 1e-3) continue;
+        for (u = Math.floor((Math.min(ax, ax + ex) - M) / CELL); u <= Math.floor((Math.max(ax, ax + ex) + M) / CELL); u++) for (v = Math.floor((Math.min(az, az + ez) - M) / CELL); v <= Math.floor((Math.max(az, az + ez) + M) / CELL); v++) { l = G.get(u * 65537 + v); if (!l) G.set(u * 65537 + v, l = []); l.push(S.length); }
+        S.push([ax, az, ex / e, ez / e, e, L, R.swSide === 1 ? R.width / 2 : L]);
+      }
+    }
+    if (!S.length) return out;
+    // how deep a place lies in the footprint of a street (D; negative: outside), the way out (NX, NZ), and whether that is too deep to be moved
+    var D = 0, NX = 0, NZ = 0, FAR = false;
+    function depth(x, z) {
+      var l = G.get(Math.floor(x / CELL) * 65537 + Math.floor(z / CELL)), i, s, t, cr, d, w; D = -1e9; FAR = false; if (!l) return;
+      for (i = 0; i < l.length; i++) {
+        s = S[l[i]]; t = (x - s[0]) * s[2] + (z - s[1]) * s[3]; if (t < 0 || t > s[4]) continue; cr = (x - s[0]) * s[3] - (z - s[1]) * s[2]; w = cr > 0 ? s[5] : s[6]; d = w - Math.abs(cr);
+        if (d > D) { D = d; NX = cr > 0 ? s[3] : -s[3]; NZ = cr > 0 ? -s[2] : s[2]; FAR = d > Math.min(DEEP, SHARE * w); }
+      }
+    }
+    var P = T.P, first = T.first, count = T.count, n = T.vertices, VX = new Float32Array(n), VZ = new Float32Array(n), gone = null, need = function (k, x, z, d) { if (d * d > VX[k] * VX[k] + VZ[k] * VZ[k]) { VX[k] = x * d; VZ[k] = z * d; } };
+    var counts = function (p) { return T.mark[p] === 0 || T.mark[p] === 6; };
+    var walk = function (f) { for (var p = 0; p < T.parts; p++) { if (!counts(p)) continue; for (var k = first[p]; k < first[p] + count[p] - 1; k++) { var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez); if (L > 1e-3) f(p, k, ax, az, ex, ez, L, Math.max(1, Math.ceil(L / STEP))); } } };
+    walk(function (p, k, ax, az, ex, ez, L, m) {
+      var q, r = Math.min(0.6, T.run[p] / 2) + FREE;
+      for (q = 0; q <= m; q++) { depth(ax + ex * q / m, az + ez * q / m); if (D > -r && !FAR) { if (q <= m * 0.6) need(k, NX, NZ, D + r); if (q >= m * 0.4) need(k + 1, NX, NZ, D + r); } }
+    });
+    // the same point at the joint of two parts of a chain; ends on the border of the tile do not move
+    for (p = 0; p < T.parts; p++) {
+      i = first[p]; j = i + count[p] - 1; if (T.end0[p] > 2 && T.end0[p] < 7) VX[i] = VZ[i] = 0; if (T.end1[p] > 2 && T.end1[p] < 7) VX[j] = VZ[j] = 0;
+      if (T.end1[p] === 7 && p + 1 < T.parts) { k = first[p + 1]; if (VX[k] * VX[k] + VZ[k] * VZ[k] > VX[j] * VX[j] + VZ[j] * VZ[j]) { VX[j] = VX[k]; VZ[j] = VZ[k]; } else { VX[k] = VX[j]; VZ[k] = VZ[j]; } }
+      for (k = i; k < j; k++) if (P[k * 2] === P[k * 2 + 2] && P[k * 2 + 1] === P[k * 2 + 3]) { if (VX[k] * VX[k] + VZ[k] * VZ[k] > VX[k + 1] * VX[k + 1] + VZ[k + 1] * VZ[k + 1]) { VX[k + 1] = VX[k]; VZ[k + 1] = VZ[k]; } else { VX[k] = VX[k + 1]; VZ[k] = VZ[k + 1]; } }      // (a step in the height of a wall)
+    }
+    for (k = 0; k < n; k++) if (VX[k] || VZ[k]) {
+      var x = P[k * 2] + VX[k], z = P[k * 2 + 1] + VZ[k], d; depth(P[k * 2], P[k * 2 + 1]); d = D; depth(x, z);
+      if (D > 0.1 && D > d) continue;                    // (no room: it would only come to stand in the next street)
+      P[k * 2] = x; P[k * 2 + 1] = z; d = Math.sqrt(VX[k] * VX[k] + VZ[k] * VZ[k]); if (d > out.most) out.most = d;
+    }
+    walk(function (p, k, ax, az, ex, ez, L, m) {
+      if (VX[k] || VZ[k] || VX[k + 1] || VZ[k + 1]) out.moved += L;
+      for (var q = 0, far = 0; q <= m; q++) { depth(ax + ex * q / m, az + ez * q / m); if (FAR) far++; }
+      if (far > 0 && far >= m * 0.25) { (gone = gone || new Uint8Array(n))[k] = 1; out.cut += L; }
+    });
+    if (gone) cut(T, gone);
+    T._idx = null; T._bank = null;
+    return out;
+  }
+  // takes pieces out of the parts: what is left of a part are parts of their own, with free ends at the gap
+  function cut(T, gone) {
+    var K = [], p, k, a, e, c = -1, was = -1, open = false, V = 0, i, q;       // K: part, from, to (vertices), chain, end0, end1
+    for (p = 0; p < T.parts; p++) {
+      a = T.first[p]; e = a + T.count[p] - 1; if (T.chain[p] !== was) { was = T.chain[p]; open = false; }
+      for (k = a; k < e;) {
+        if (gone[k]) { if (open) K[K.length - 1][5] = 0; open = false; k++; continue; }
+        i = k; while (k < e && !gone[k]) k++; var on = open && i === a; if (!on) c++; K.push([p, i, k, c, on ? 7 : i === a && T.end0[p] !== 7 ? T.end0[p] : 0, k === e ? T.end1[p] : 0]); V += k - i + 1; open = k === e;
+      }
+      if (open && T.end1[p] !== 7) open = false;
+    }
+    if (K.length && K[K.length - 1][5] === 7) K[K.length - 1][5] = 0;
+    var P = new Float32Array(V * 2), F = new Float32Array(V), H = new Float32Array(V), n = K.length, first = new Int32Array(n + 1), count = new Uint16Array(n), chain = new Int32Array(n), names = ['kind', 'mark', 'run', 'top', 'ev', 'end0', 'end1'], N = {}; names.forEach(function (s) { N[s] = new T[s].constructor(n); });
+    for (V = 0, q = 0; q < n; q++) { p = K[q][0]; a = K[q][1]; e = K[q][2] + 1; first[q] = V; count[q] = e - a; chain[q] = K[q][3]; P.set(T.P.subarray(a * 2, e * 2), V * 2); F.set(T.F.subarray(a, e), V); H.set(T.H.subarray(a, e), V); names.forEach(function (s) { N[s][q] = T[s][p]; }); N.end0[q] = K[q][4]; N.end1[q] = q + 1 < n && K[q + 1][3] === K[q][3] ? 7 : K[q][5] === 7 ? 0 : K[q][5]; V += e - a; }
+    first[n] = V; T.P = P; T.F = F; T.H = H; T.first = first; T.count = count; T.chain = chain; names.forEach(function (s) { T[s] = N[s]; }); T.parts = n; T.vertices = V; T.chains = c + 1;
+  }
+  root.TWWallFit = { fit: fit };
+})(typeof globalThis !== 'undefined' ? globalThis : self);

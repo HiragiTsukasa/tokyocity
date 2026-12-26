@@ -20,6 +20,7 @@
 import { CONFIG } from './config.js?v=7';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=7';
 import { maskSteps, openBlocks } from './opening.js?v=7';
+import { buildWalls } from './wallfaces.js?v=7';
 import { due } from './step.js?v=7';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
 import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=7';
@@ -1723,6 +1724,8 @@ export function* buildCellMeshes(cell) {
     const g = beds ? ge : gf;
     if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' || L.kind === 'flat' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
+    // retaining walls: with the rigid things where the cell has some, else no mesh of their own for them
+    if (cell.walls) cell.wallTris = yield* buildWalls(ge.ni ? ge : gf, cell, cell.walls);
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
   }
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });

@@ -32,6 +32,7 @@
 // plain array look-up; lv tells which block a lattice quad belongs to, dg along which diagonal that block is split.
 
 import { due, run } from './step.js?v=7';
+import { triAt, heightIn, normalIn, heightsUnder } from './wallsquares.js?v=7';
 
 /** Smallest block, in elevation pixels … */
 export const PXMIN = 2;
@@ -143,6 +144,7 @@ export class Lattice {
     this.blocks = n * n;                                // number of blocks
     this.ymin = 0; this.ymax = 0;
     this.quality = 0;                                   // terrain QUALITY of the elevation data it was made from
+    this.wc = null;                                     // squares in which retaining walls stand: triangles of their own (js/wallsquares.js)
   }
   /** Surface height (world y) at a world position; positions outside the cell continue the border triangles. */
   heightAt(x, z) {
@@ -150,6 +152,7 @@ export class Lattice {
     let i = Math.floor(fx), j = Math.floor(fz);
     if (i < 0) i = 0; else if (i >= n) i = n - 1;
     if (j < 0) j = 0; else if (j >= n) j = n - 1;
+    if (this.wc !== null) { const q = Math.floor(j / this.wz) * this.wn + Math.floor(i / this.wz); if (this.wc[q]) return heightIn(this, triAt(this, q, x - this.x0, z - this.z0), x - this.x0, z - this.z0); }
     const u = fx - i, v = fz - j, h = this.h, k = j * (n + 1) + i, h00 = h[k], h11 = h[k + n + 2];
     if (this.dg[j * n + i]) return u + v <= 1 ? h00 + u * (h[k + 1] - h00) + v * (h[k + n + 1] - h00) : h11 + (1 - u) * (h[k + n + 1] - h11) + (1 - v) * (h[k + 1] - h11);
     return u >= v ? h00 + u * (h[k + 1] - h00) + v * (h11 - h[k + 1]) : h00 + v * (h[k + n + 1] - h00) + u * (h11 - h[k + n + 1]);
@@ -163,6 +166,7 @@ export class Lattice {
     let i = Math.floor(fx), j = Math.floor(fz);
     if (i < 0) i = 0; else if (i >= n) i = n - 1;
     if (j < 0) j = 0; else if (j >= n) j = n - 1;
+    if (this.wc !== null) { const q = Math.floor(j / this.wz) * this.wn + Math.floor(i / this.wz); if (this.wc[q]) return normalIn(this, triAt(this, q, x - this.x0, z - this.z0), out); }
     const u = fx - i, v = fz - j, h = this.h, k = j * (n + 1) + i;
     let gx, gz;
     if (this.dg[j * n + i] ? u + v <= 1 : false) { gx = (h[k + 1] - h[k]) / this.sx; gz = (h[k + n + 1] - h[k]) / this.sz; }
@@ -219,6 +223,7 @@ export class Lattice {
         if (inside) take(this.h[j * (n + 1) + i]);
       }
     }
+    if (this.wc !== null) heightsUnder(this, ring, take);
     out.min = lo; out.max = hi; out.outside = outside;
     return out;
   }
@@ -372,6 +377,8 @@ function finishLattice(lat, win, I0, J0, PX, NB) {
  * north-east one (NW, SE, NE); in a block split along its other diagonal 0 for the north-west (NE, NW, SW), 1 for the
  * south-east one (SW, SE, NE). A block triangle next to smaller blocks is split into a fan through their corners; the
  * pieces are coplanar with the plain triangle, so heightAt() is unaffected and there is no T-junction.
+ * The triangles of the squares with walls (js/wallsquares.js) come last, with K = −1, −1, −1; a fifth argument tells the number under
+ * which a fill that covers the triangle is recorded (js/drape.js: makeCover): 2 · quad + half, and 2 · n² + t for triangle t of them.
  */
 export function forEachTriangle(lat, fn) {
   const n = lat.n, N1 = n + 1, h = lat.h, nr = lat.nrm, lv = lat.lv, q = lat.q, eb = lat.eb, ebn = lat.ebn, NBq = n * q;
@@ -429,12 +436,14 @@ export function forEachTriangle(lat, fn) {
   const tri = (a, b, c, quad, half) => {
     for (let k = 0; k < 6; k++) { V[k] = C[a * 6 + k]; V[6 + k] = C[b * 6 + k]; V[12 + k] = C[c * 6 + k]; }
     K[0] = CK[a]; K[1] = CK[b]; K[2] = CK[c];
-    fn(V, quad, half, K);
+    fn(V, quad, half, K, quad * 2 + half);
   };
+  const squares = [];
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const z = lv[j * n + i];
     if ((i & (z - 1)) || (j & (z - 1))) continue;
     const quad = j * n + i;
+    if (lat.wc !== null && lat.wc[(j / lat.wz) * lat.wn + i / lat.wz] && z === lat.wz) { squares.push(i, j); continue; }
     if (lat.dg[quad]) {
       // the same with the other diagonal: north-west triangle NE, (north points going west), NW, (west points), SW …
       m = 0;
@@ -468,6 +477,32 @@ export function forEachTriangle(lat, fn) {
     // fan from NW over SE … the last east point, then from that point over NE and the north chain
     for (let a = 0; a < cw - 1; a++) tri(m - 1, a, a + 1, quad, 1);
     for (let a = cw; a < m - 1; a++) tri(cw - 1, a, a + 1, quad, 1);
+  }
+  // the squares with walls. Smaller blocks beside one have corners on its edges: a triangle there is split at them
+  const W = lat.wt, z = lat.wz, nm = { x: 0, y: 0, z: 0, slope: 0 }, side = [];
+  for (let s = 0; s < squares.length; s += 2) {
+    const i = squares[s], j = squares[s + 1], q = (j / z) * lat.wn + i / z, X0 = lat.nodeX(i) - lat.x0, X1 = lat.nodeX(i + z) - lat.x0, Z0 = lat.nodeZ(j) - lat.z0, Z1 = lat.nodeZ(j + z) - lat.z0;
+    for (let e = 0; e < 4; e++) { const c = inner(e, i, j, z), a = side[e] = []; for (let k = 0; k < c; k++) a.push(onBorder ? (T[k] - ((e & 1) ? j : i) * q) / (z * q) : T[k] / z); }
+    for (let t = lat.wf[q], end = t + lat.wc[q]; t < end; t++) {
+      normalIn(lat, t, nm);
+      m = 0;
+      let extra = false;
+      for (let c = 0; c < 3; c++) {
+        const o = t * 9 + c * 3, p = t * 9 + (c + 1) % 3 * 3, ax = W[o], ay = W[o + 1], az = W[o + 2], bx = W[p], by = W[p + 1], bz = W[p + 2];
+        const put = (x, y, zz) => { room(); const k = m * 6; CK[m++] = -1; C[k] = lat.x0 + x; C[k + 1] = lat.z0 + zz; C[k + 2] = y; C[k + 3] = nm.x * 127; C[k + 4] = nm.y * 127; C[k + 5] = nm.z * 127; };
+        put(ax, ay, az);
+        const e = az < Z0 + 1e-3 && bz < Z0 + 1e-3 ? 0 : az > Z1 - 1e-3 && bz > Z1 - 1e-3 ? 2 : ax < X0 + 1e-3 && bx < X0 + 1e-3 ? 3 : ax > X1 - 1e-3 && bx > X1 - 1e-3 ? 1 : -1;
+        if (e < 0 || !side[e].length) continue;
+        const f0 = e & 1 ? (az - Z0) / (Z1 - Z0) : (ax - X0) / (X1 - X0), f1 = e & 1 ? (bz - Z0) / (Z1 - Z0) : (bx - X0) / (X1 - X0), S = side[e];
+        for (let k = 0; k < S.length; k++) { const f = S[f1 > f0 ? k : S.length - 1 - k], r = (f - f0) / (f1 - f0); if (r > 1e-4 && r < 1 - 1e-4) { put(ax + (bx - ax) * r, ay + (by - ay) * r, az + (bz - az) * r); extra = true; } }
+      }
+      const quad = j * n + i, id = 2 * n * n + t;
+      if (!extra) { for (let k = 0; k < 18; k++) V[k] = C[k]; K[0] = K[1] = K[2] = -1; fn(V, quad, 0, K, id); continue; }
+      // (from the middle: no piece without area, whichever of its edges carry points)
+      const g = [0, 0, 0]; for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) g[k] += (k === 0 ? lat.x0 + W[t * 9 + c * 3] : k === 1 ? lat.z0 + W[t * 9 + c * 3 + 2] : W[t * 9 + c * 3 + 1]) / 3;
+      K[0] = K[1] = K[2] = -1;
+      for (let a = 0; a < m; a++) { const b = (a + 1) % m; for (let k = 0; k < 6; k++) { V[k] = k < 3 ? g[k] : C[k]; V[6 + k] = C[a * 6 + k]; V[12 + k] = C[b * 6 + k]; } fn(V, quad, 0, K, id); }
+    }
   }
 }
 

@@ -14,6 +14,7 @@
 // The same cutter serves the main thread (drapePolygon: crosswalk paint, decals, …).
 
 import { forEachTriangle } from './lattice.js?v=7';
+import { triAt, heightIn, normalIn, edgesOn } from './wallsquares.js?v=7';
 
 const EPS = 1e-5;          // lattice units: a vertex this close to a lattice line counts as lying on it
 const NA = 9;              // per-vertex payload: layer offset y, r, g, b, tu, tv, nx, ny, nz
@@ -81,6 +82,41 @@ let TT = new Float64Array(512);
 // the cut in progress: lattice size, its block map with the diagonals, and the receiver of the pieces (list, count, block
 // i0, j0, z, half: false for the south-west one, true for the north-east one; with the other diagonal north-west, south-east)
 let CN = 0, CLV = null, CDG = null, CEMIT = null;
+// … and, where the lattice has squares with walls (js/wallsquares.js), that lattice and the receiver of a piece on one of their triangles
+let CLAT = null, CWALL = null;
+// two vertex lists for cutting along the edges of such a triangle
+const LW0 = new Int32Array(LCAP), LW1 = new Int32Array(LCAP), LW2 = new Int32Array(LCAP);
+// a piece with the corners of its neighbours on its edges, and where those lie
+const LH = new Int32Array(LCAP), HP = new Float64Array(256);
+const onGrid = (v) => { const r = Math.round(v); return Math.abs(v - r) < 2e-4 ? r : v; };
+// the part of the convex polygon A on the left of the line a → b (lattice units): the same points for the triangle on its other side
+function side(A, na, au, av, bu, bv, OUT) {
+  let f = 1;
+  if (au > bu || (au === bu && av > bv)) { let t = au; au = bu; bu = t; t = av; av = bv; bv = t; f = -1; }
+  const du = bu - au, dv = bv - av, l = 1 / Math.sqrt(du * du + dv * dv), nu = dv * l, nv = -du * l;
+  let n = 0, pa = A[na - 1], da = (PU[pa] - au) * nu + (PV[pa] - av) * nv, sa = da > EPS ? f : da < -EPS ? -f : 0;
+  for (let i = 0; i < na; i++) {
+    const pb = A[i], db = (PU[pb] - au) * nu + (PV[pb] - av) * nv, sb = db > EPS ? f : db < -EPS ? -f : 0;
+    if (sa * sb < 0) OUT[n++] = cross(pa, pb, da, db, -1, 0);
+    if (sb >= 0) OUT[n++] = pb;
+    pa = pb; da = db; sa = sb;
+  }
+  return n;
+}
+function cutSquare(A, m, q) {
+  const lat = CLAT, T = lat.wt, ix = lat.ix, iz = lat.iz;
+  let umin = Infinity, umax = -Infinity, vmin = Infinity, vmax = -Infinity;
+  for (let k = 0; k < m; k++) { const p = A[k], u = PU[p], v = PV[p]; if (u < umin) umin = u; if (u > umax) umax = u; if (v < vmin) vmin = v; if (v > vmax) vmax = v; }
+  for (let t = lat.wf[q], e = t + lat.wc[q]; t < e; t++) {
+    const o = t * 9, au = onGrid(T[o] * ix), av = onGrid(T[o + 2] * iz), bu = onGrid(T[o + 3] * ix), bv = onGrid(T[o + 5] * iz), cu = onGrid(T[o + 6] * ix), cv = onGrid(T[o + 8] * iz);
+    if (Math.max(au, bu, cu) < umin + EPS || Math.min(au, bu, cu) > umax - EPS || Math.max(av, bv, cv) < vmin + EPS || Math.min(av, bv, cv) > vmax - EPS) continue;
+    // (counter-clockwise from above is clockwise in (u, v), v pointing south: the inside is on the left of a → b as side() counts it)
+    let n = side(A, m, au, av, bu, bv, LW0);
+    if (n >= 3) n = side(LW0, n, bu, bv, cu, cv, LW1);
+    if (n >= 3) n = side(LW1, n, cu, cv, au, av, LW2);
+    if (n >= 3) CWALL(LW2, n, t);
+  }
+}
 // Convex polygon A (m pool vertices) lying inside the square (i0, j0, z) of the lattice: walks down to the blocks it
 // touches — cutting it only where it really straddles two of them — and hands over the part on each block triangle.
 function cutBlock(A, m, i0, j0, z, d) {
@@ -109,6 +145,7 @@ function cutBlock(A, m, i0, j0, z, d) {
     }
     return;
   }
+  if (CLAT !== null) { const q = Math.floor(j0 / CLAT.wz) * CLAT.wn + Math.floor(i0 / CLAT.wz); if (CLAT.wc[q]) { cutSquare(A, m, q); return; } }
   // one block: its diagonal
   const t = CDG[j0 * n + i0], c = t ? i0 + j0 + z : i0 - j0;
   let lo = false, hi = false;
@@ -156,7 +193,7 @@ function corners(turned, up, fu, fv, z, N1) {
  * Index: (j · n + i) · 2 + half, (i, j) = the block's north-west lattice quad, half as in forEachTriangle().
  */
 export function makeCover(lat) {
-  const m = lat.n * lat.n * 2;
+  const m = lat.n * lat.n * 2 + (lat.wc ? lat.wt.length / 9 : 0);      // (the triangles of the squares with walls after those of the blocks)
   return { has: new Uint8Array(m), col: new Uint8Array(m * 3), mt: new Uint8Array(m) };
 }
 
@@ -235,6 +272,43 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     if (PS[p] >= 0) remap[PS[p]] = d;
     return d;
   };
+  // The outline of a piece on block (i, j, z) with a point more wherever it runs along an edge of the block that smaller blocks beyond
+  // have a corner on: without it the two do not meet exactly (their shared line is straight, but it is not the same line to the
+  // renderer), and what lies below shines through as a row of light dots.
+  const q0 = lat.q, EB = lat.eb;
+  const seamed = (L, m, i, j, z) => {
+    let c = 0, any = false;
+    for (let k = 0; k < m; k++) {
+      const a = L[k], b = L[k + 1 < m ? k + 1 : 0], ua = PU[a], va = PV[a], ub = PU[b], vb = PV[b];
+      LH[c++] = a;
+      const e = Math.abs(va - vb) < EPS ? (Math.abs(va - j) < EPS ? 0 : Math.abs(va - j - z) < EPS ? 2 : -1) : Math.abs(ua - ub) < EPS ? (Math.abs(ua - i) < EPS ? 3 : Math.abs(ua - i - z) < EPS ? 1 : -1) : -1;
+      if (e < 0) continue;
+      const f0 = e & 1 ? va : ua, f1 = e & 1 ? vb : ub, lo = Math.min(f0, f1) + 2 * EPS, hi = Math.max(f0, f1) - 2 * EPS, s0 = e & 1 ? j : i, edge = e === 0 ? j === 0 : e === 2 ? j + z === n : e === 3 ? i === 0 : i + z === n;
+      let h = 0;
+      for (let r = 0; r < z;) {
+        let w;
+        if (edge) { if (!EB) break; w = EB[e][(s0 + r) * q0] / q0; if (w < 1) { for (let p = w; p < 1 + 1e-9; p += w) { const f = s0 + r + p; if (f > lo && f < hi) HP[h++] = f; } r++; continue; } }
+        else w = e === 0 ? LV[(j - 1) * n + i + r] : e === 2 ? LV[(j + z) * n + i + r] : e === 3 ? LV[(j + r) * n + i - 1] : LV[(j + r) * n + i + z];
+        if (w >= z || !(w > 0)) break;
+        r += w;
+        if (s0 + r > lo && s0 + r < hi) HP[h++] = s0 + r;
+      }
+      if (!h || c + h + m - k > LCAP - 2) continue;
+      any = true;
+      for (let g = 0; g < h; g++) LH[c++] = lerpVertex(a, b, (HP[f1 > f0 ? g : h - 1 - g] - f0) / (f1 - f0));
+    }
+    return any ? c : 0;
+  };
+  // a fan needs a point that sees every other one without lying on a line with two of them: the middle
+  const middle = (m) => {
+    if (np >= CAP) grow();
+    const p = np++, o = p * NA;
+    let x = 0, z = 0, u = 0, v = 0;
+    PA.fill(0, o, o + NA);
+    for (let k = 0; k < m; k++) { const a = LH[k]; x += PX[a]; z += PZ[a]; u += PU[a]; v += PV[a]; for (let q = 0; q < NA; q++) PA[o + q] += PA[a * NA + q] / m; }
+    PX[p] = x / m; PZ[p] = z / m; PU[p] = u / m; PV[p] = v / m; PD[p] = -1; PS[p] = -1;
+    return p;
+  };
   // one convex piece on triangle `up` of block (i, j, z)
   const piece = (L, m, i, j, z, up) => {
     if (skip && skip[j * n + i]) return;
@@ -253,6 +327,12 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
         return;
       }
     }
+    const c = seamed(L, m, i, j, z);
+    if (c) {
+      const g = vtx(middle(c), i, j, z, up);
+      for (let q = 0, a = vtx(LH[c - 1], i, j, z, up); q < c; q++) { const b = vtx(LH[q], i, j, z, up); if (a !== b) dst.tri(g, a, b); a = b; }
+      return;
+    }
     const d0 = vtx(L[0], i, j, z, up);
     let d1 = vtx(L[1], i, j, z, up);
     for (let q = 2; q < m; q++) {
@@ -261,6 +341,51 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
       d1 = d2;
     }
   };
+  // the same on triangle t of a square with walls: each piece has vertices of its own, at a wall there are two heights at one place
+  const NW = { x: 0, y: 1, z: 0, slope: 0 };
+  let nt = -1;
+  const vtxW = (p, t) => {
+    const o = p * NA, sy = PA[o + 7];
+    if (nt !== t) { normalIn(lat, t, NW); nt = t; }
+    if (dst.nv >= dst.cap) dst._growV();
+    const d = dst.nv++, k = d * 3, dp = dst.p, dn = dst.n, dc = dst.c;
+    dp[k] = PX[p]; dp[k + 1] = PA[o] + yAdd + heightIn(lat, t, PU[p] / ax, PV[p] / az); dp[k + 2] = PZ[p];
+    if (!level && (sy > 126 || sy < -126)) { const f = sy < 0 ? -127 : 127; dn[k] = NW.x * f; dn[k + 1] = NW.y * f; dn[k + 2] = NW.z * f; } else { dn[k] = PA[o + 6]; dn[k + 1] = sy; dn[k + 2] = PA[o + 8]; }
+    dc[k] = PA[o + 1] + 0.5; dc[k + 1] = PA[o + 2] + 0.5; dc[k + 2] = PA[o + 3] + 0.5;
+    if (dst.m) { dst.m[d] = curM; dst.t[d * 2] = Math.round(PA[o + 4]); dst.t[d * 2 + 1] = Math.round(PA[o + 5]); }
+    if (dst.r) dst.r[d] = layerRank(PA[o] + yAdd);
+    return d;
+  };
+  const W0 = 2 * n * n, squareAt = (t) => { const o = t * 9, T = lat.wt; return Math.floor(Math.min(n - 1, (T[o + 2] + T[o + 5] + T[o + 8]) / 3 * az) / lat.wz) * lat.wn + Math.floor(Math.min(n - 1, (T[o] + T[o + 3] + T[o + 6]) / 3 * ax) / lat.wz); };
+  const pieceW = (L, m, t) => {
+    const u0 = PU[L[0]], v0 = PV[L[0]], T = lat.wt, o = t * 9;
+    let a2 = 0;
+    for (let q = 1; q < m - 1; q++) a2 += (PU[L[q]] - u0) * (PV[L[q + 1]] - v0) - (PU[L[q + 1]] - u0) * (PV[L[q]] - v0);
+    if (a2 < 0) a2 = -a2;
+    if (a2 < 1e-7) return;
+    if (cover) {
+      if (cover.has[W0 + t]) return;
+      if (a2 > 0.9999 * Math.abs((T[o + 3] - T[o]) * (T[o + 8] - T[o + 2]) - (T[o + 6] - T[o]) * (T[o + 5] - T[o + 2])) * ax * az) {
+        const c = L[0] * NA, k = W0 + t;
+        cover.has[k] = 1; cover.mt[k] = curM; cover.col[k * 3] = PA[c + 1] + 0.5; cover.col[k * 3 + 1] = PA[c + 2] + 0.5; cover.col[k * 3 + 2] = PA[c + 3] + 0.5;
+        return;
+      }
+    }
+    const q = squareAt(t), c = seamed(L, m, (q % lat.wn) * lat.wz, Math.floor(q / lat.wn) * lat.wz, lat.wz);
+    if (c) {
+      const g = vtxW(middle(c), t);
+      for (let k = 0, a = vtxW(LH[c - 1], t); k < c; k++) { const b = vtxW(LH[k], t); dst.tri(g, a, b); a = b; }
+      return;
+    }
+    const d0 = vtxW(L[0], t);
+    let d1 = vtxW(L[1], t);
+    for (let q = 2; q < m; q++) { const d2 = vtxW(L[q], t); dst.tri(d0, d1, d2); d1 = d2; }
+  };
+  const walls = lat.wc ? lat : null, underWall = (u, v) => {        // the triangle of a square with walls at a place, or −1
+    if (!walls) return -1;
+    const i = Math.max(0, Math.min(n - 1, Math.floor(u))), j = Math.max(0, Math.min(n - 1, Math.floor(v))), q = Math.floor(j / lat.wz) * lat.wn + Math.floor(i / lat.wz);
+    return lat.wc[q] ? triAt(lat, q, u / ax, v / az) : -1;
+  };
   // convex polygon of the pool vertices 0 … k − 1
   const poly = (k) => {
     let umin = Infinity, umax = -Infinity, vmin = Infinity, vmax = -Infinity;
@@ -268,7 +393,7 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     if (umax < EPS || vmax < EPS || umin > n - EPS || vmin > n - EPS) return;
     const cur = trim(k, n, umin, umax, vmin, vmax);
     if (TRIM < 3) return;
-    CN = n; CLV = LV; CDG = DG; CEMIT = piece;
+    CN = n; CLV = LV; CDG = DG; CEMIT = piece; CLAT = walls; CWALL = pieceW;
     cutBlock(cur, TRIM, 0, 0, n, 0);
   };
   // vertical quad standing on the line P (pool 0, top 3) → Q (pool 1, top 2)
@@ -297,12 +422,18 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
         if (t > ta + te && t < tb - te) { if (nt >= TT.length) { const g = new Float64Array(TT.length * 2); g.set(TT); TT = g; } TT[nt++] = t; }
       }
     }
+    if (walls) edgesOn(lat, u0 / ax, v0 / az, du / ax, dv / az, (t) => { if (t > ta + te && t < tb - te) { if (nt >= TT.length) { const g = new Float64Array(TT.length * 2); g.set(TT); TT = g; } TT[nt++] = t; } });
     for (let a = 1; a < nt; a++) { const v = TT[a]; let b = a - 1; while (b >= 0 && TT[b] > v) { TT[b + 1] = TT[b]; b--; } TT[b + 1] = v; }
-    let tp = ta, ts = ta, key = -1, ki = 0, kj = 0, kz = 1, kup = false;
+    let tp = ta, ts = ta, key = -1, ki = 0, kj = 0, kz = 1, kup = false, kw = -1;
     let bp = ta <= 0 ? 0 : lerpVertex(0, 1, ta), up0 = ta <= 0 ? 3 : lerpVertex(3, 2, ta);
     const flush = (t) => {
       if (key < 0 || t - ts < te) return;
       const bq = t >= 1 ? 1 : lerpVertex(0, 1, t), uq = t >= 1 ? 2 : lerpVertex(3, 2, t);
+      if (kw >= 0) {
+        const d0 = vtxW(bp, kw), d1 = vtxW(bq, kw), d2 = vtxW(uq, kw), d3 = vtxW(up0, kw);
+        dst.tri(d0, d1, d2); dst.tri(d0, d2, d3); bp = bq; up0 = uq; ts = t;
+        return;
+      }
       const d0 = vtx(bp, ki, kj, kz, kup), d1 = vtx(bq, ki, kj, kz, kup), d2 = vtx(uq, ki, kj, kz, kup), d3 = vtx(up0, ki, kj, kz, kup);
       dst.tri(d0, d1, d2); dst.tri(d0, d2, d3);
       bp = bq; up0 = uq; ts = t;
@@ -312,8 +443,8 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
       if (t - tp < te) continue;
       const tm = (tp + t) / 2;
       locate(LV, DG, n, u0 + du * tm, v0 + dv * tm);
-      const k = (BJ * n + BI) * 2 + (BUP ? 1 : 0);
-      if (k !== key) { flush(tp); key = k; ki = BI; kj = BJ; kz = BZ; kup = BUP; }
+      const w = underWall(u0 + du * tm, v0 + dv * tm), k = w >= 0 ? W0 + w : (BJ * n + BI) * 2 + (BUP ? 1 : 0);
+      if (k !== key) { flush(tp); key = k; ki = BI; kj = BJ; kz = BZ; kup = BUP; kw = w; }
       tp = t;
     }
     flush(tb);
@@ -322,6 +453,8 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   const lift = (a, b, c) => {
     const um = (PU[a] + PU[b] + PU[c]) / 3, vm = (PV[a] + PV[b] + PV[c]) / 3;
     if (um < 0 || vm < 0 || um > n || vm > n) return;
+    const w = underWall(um, vm);
+    if (w >= 0) { dst.tri(vtxW(a, w), vtxW(b, w), vtxW(c, w)); return; }
     locate(LV, DG, n, um, vm);
     const i = BI, j = BJ, z = BZ, up = BUP;
     dst.tri(vtx(a, i, j, z, up), vtx(b, i, j, z, up), vtx(c, i, j, z, up));
@@ -393,6 +526,7 @@ export function footLine(lat, ax, az, bx, bz) {
     const fa = f0 + df * ta, fb = f0 + df * tb, lo = Math.min(fa, fb), hi = Math.max(fa, fb);
     for (let c = Math.ceil(lo + EPS); c <= Math.floor(hi - EPS); c++) { const t = (c - f0) / df; if (t > ta + te && t < tb - te) T.push(t); }
   }
+  if (lat.wc) edgesOn(lat, ax - lat.x0, az - lat.z0, bx - ax, bz - az, (t) => { if (t > ta + te && t < tb - te) T.push(t); });
   T.sort((p, q) => p - q); T.push(tb);
   const out = [ta];
   let tp = ta, key = -1;
@@ -400,7 +534,8 @@ export function footLine(lat, ax, az, bx, bz) {
     if (t - tp < te) continue;
     const tm = (tp + t) / 2;
     locate(lat.lv, lat.dg, n, u0 + du * tm, v0 + dv * tm);
-    const k = (BJ * n + BI) * 2 + (BUP ? 1 : 0);
+    let k = (BJ * n + BI) * 2 + (BUP ? 1 : 0);
+    if (lat.wc) { const q = Math.floor(BJ / lat.wz) * lat.wn + Math.floor(BI / lat.wz); if (lat.wc[q]) k = 2 * n * n + triAt(lat, q, (u0 + du * tm) / lat.ix, (v0 + dv * tm) / lat.iz); }
     if (k !== key) { if (key >= 0) out.push(tp); key = k; }
     tp = t;
   }
@@ -426,9 +561,8 @@ export function emitGround(dst, lat, ox, oz, cover, ground, skip) {
   const gr = ground[0], gg = ground[1], gb = ground[2], gm = ground.mt | 0, av = ground.av;
   const g0 = av ? gr * av[0] : gr, g1 = av ? gg * av[1] : gg, g2 = av ? gb * av[2] : gb;
   const D = new Int32Array(3);
-  forEachTriangle(lat, (V, quad, half, K) => {
+  forEachTriangle(lat, (V, quad, half, K, t) => {
     if (skip && skip[quad]) return;
-    const t = quad * 2 + half;
     let r = g0, g = g1, b = g2, mt = gm;
     if (cover && cover.has[t]) { r = cover.col[t * 3]; g = cover.col[t * 3 + 1]; b = cover.col[t * 3 + 2]; mt = cover.mt[t]; }
     const key = ((r & 255) << 24 | (g & 255) << 16 | (b & 255) << 8 | mt) | 0;
@@ -484,7 +618,16 @@ export function drapePolygon(lat, ring, y, out) {
   const cur = trim(m, n, umin, umax, vmin, vmax);
   if (TRIM < 3) return 0;
   let added = 0;
-  CN = n; CLV = lat.lv; CDG = lat.dg;
+  CN = n; CLV = lat.lv; CDG = lat.dg; CLAT = lat.wc ? lat : null;
+  CWALL = (L, k, t) => {
+    const S = (p) => heightIn(lat, t, PU[p] / lat.ix, PV[p] / lat.iz) + y;
+    for (let a = 1; a < k - 1; a++) {
+      const A = L[0], B = L[a], C = L[a + 1], ar = (PU[B] - PU[A]) * (PV[C] - PV[A]) - (PU[C] - PU[A]) * (PV[B] - PV[A]);
+      if (ar > -1e-9 && ar < 1e-9) continue;
+      out.push(PX[A], S(A), PZ[A], PX[B], S(B), PZ[B], PX[C], S(C), PZ[C]);
+      added++;
+    }
+  };
   CEMIT = (L, k, i, j, z, up) => {
     const q = j * N1 + i, t = lat.dg[j * n + i];
     const S = (p) => {

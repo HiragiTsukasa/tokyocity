@@ -75,7 +75,8 @@ export class Streets {
    * o.win, o.gx, o.gy, o.P: elevation window, cell, pixels along its side; o.rect(gx, gy): world rectangle of a cell;
    * o.demY(x, z): elevation; o.rise(x, z, y): the same on the last metres before a bridge, or null; o.ways: the ways on the
    * ground that come within REACH of the cell or of the first block beyond its border; o.around: all ways on the ground in the
-   * nine cells; o.mouths: tunnels of roads there; o.over: bridges.
+   * nine cells; o.mouths: tunnels of roads there; o.over: bridges; o.walls: the retaining walls (js/cellwalls.js), or null: a street
+   * does not lift or lower what lies behind one, and a small block that one passes through is not divided (it gets a step instead).
    */
   constructor(o) {
     Object.assign(this, o);
@@ -468,8 +469,19 @@ export class Streets {
   // the plain ground at a point of the raster …
   _raw(k) {
     let v = RW[k];
-    if (v !== v) v = RW[k] = nodeBetween(this.win, this.gx * this.P + (k % A - RING) * PXMIN / FINE, this.gy * this.P + (Math.floor(k / A) - RING) * PXMIN / FINE, NODE_WINDOW) * (this.win.vscale === undefined ? 1 : this.win.vscale);
+    if (v !== v) {
+      v = nodeBetween(this.win, this.gx * this.P + (k % A - RING) * PXMIN / FINE, this.gy * this.P + (Math.floor(k / A) - RING) * PXMIN / FINE, NODE_WINDOW) * (this.win.vscale === undefined ? 1 : this.win.vscale);
+      if (this.walls) v = this.walls.node(this.X[k % A], this.Z[Math.floor(k / A)], v);
+      RW[k] = v;
+    }
     return v;
+  }
+  // (a retaining wall between the point k and the edge of the street it goes with)
+  _behind(W, k) {
+    const x = this.X[k % A], z = this.Z[Math.floor(k / A)];
+    if (!this.walls.hot(x, z)) return false;
+    const q = this._place(W, SS[k]), dx = x - q.x, dz = z - q.z, l = Math.sqrt(dx * dx + dz * dz) || 1, e = Math.max(0, l - DF[k] - 0.3) / l;
+    return this.walls.between(q.x + dx * e, q.z + dz * e, x, z);
   }
   // … and the ground with its streets
   _ground(k) {
@@ -478,7 +490,8 @@ export class Streets {
     const w = WI[k];
     if (w < 0) return GV[k] = this._raw(k);
     const W = this.list[w], y = this.level(W, SS[k]);
-    if (RK[k] < OPEN) v = y;
+    if (this.walls && DF[k] > 0 && this._behind(W, k)) v = this._raw(k);
+    else if (RK[k] < OPEN) v = y;
     else {
       const r = this._raw(k), i = Math.min(W.m - 1, Math.round(SS[k] / DS)), e = 1 - smooth((DF[k] - EVEN) / BLEND), b = 1 - Math.max(0, DF[k] - this.side) / SLOPE;
       v = r + (y - r) * Math.max(b, e * Math.max(W.f[i], 1 - smooth((Math.abs(y - r) - NEAR) / (FAR - NEAR))));
@@ -504,7 +517,7 @@ export class Streets {
     return false;
   }
   /** See latticeSteps(): the block division of the cell with the small blocks at the edges of streets divided further. */
-  * divide(maps) {
+  * divide(maps, marks) {
     this._frame();
     yield* this._trace(FINE, false);
     const F = this.F, NB = F / FINE, n = A, blocks = [], own = new Uint8Array(F * F), eb = [0, 1, 2, 3].map(() => new Uint8Array(F));
@@ -539,6 +552,7 @@ export class Streets {
     };
     const coarse = (a, b, z, e) => {
       const k = at(a, b);
+      if (z === FINE && marks && marks[e + 1] && marks[e + 1][((b + F) % F) / FINE * NB + ((a + F) % F) / FINE]) { put(a, b, z, e); return; }
       let close = false;
       if (z <= RING) {
         for (let j = 0; j < z; j += FINE) for (let i = 0; i < z; i += FINE) if (look(k + j * n + i)) close = true;

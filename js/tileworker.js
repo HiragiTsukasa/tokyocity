@@ -18,7 +18,7 @@
 
 // What is known about the structures of the real city (js/structdata.js): the heights of all ways that are not simply on the ground.
 // Without these scripts, or without the file of a map tile, the tile is made from the map alone.
-try { importScripts('structdata.js?v=7', 'structlevels.js?v=7', 'structshapes.js?v=7', 'walldata.js?v=7', 'stationdata.js?v=7', 'waysplit.js?v=7'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
+try { importScripts('structdata.js?v=7', 'structlevels.js?v=7', 'structshapes.js?v=7', 'walldata.js?v=7', 'stationdata.js?v=7', 'waysplit.js?v=7', 'wallfit.js?v=7'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
 var KNOW_WAIT = 2500;             // a map tile waits this long for its structure data (ms)
 var known = null;                 // the loader of the structure data
 
@@ -2607,6 +2607,8 @@ function processTile(buf, tx, ty, known) {
     if (R.prof && !R.bridge && !R.tunnel && R.kind >= 5 && R.ci !== 0) for (var j = 0; j + 1 < R.n; j++) wt.low.push(R.pts[j * 2], R.pts[j * 2 + 1], R.pts[j * 2 + 2], R.pts[j * 2 + 3], self.TWWays.heightAt(R.prof, R.cum[j]), self.TWWays.heightAt(R.prof, R.cum[j + 1]), R.width / 2 + R.sw);
   });
   wt.pf = pf; wt.pfi = pfi; wt.tl = tl;
+  // retaining walls that would stand in one of these streets (js/wallfit.js)
+  if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; })); } catch (e) { /* (they stay where they are) */ } }
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
