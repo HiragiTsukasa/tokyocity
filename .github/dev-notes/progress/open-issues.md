@@ -103,9 +103,14 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
    seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
 22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways and railway signals (no data says where they stand), night lights (the game has no night). The rooms under the viaducts
-   are closed since run 2 of struct-shapes (arches and old rigid frames: a blind wall in a paint tone of its own per bay; newer frames: a panel fence of 1.9 m; open where a street, a track, a path or water passes),
+   are closed since run 2 of struct-shapes (arches and old rigid frames: a blind wall in a paint tone of its own per bay; newer frames: a panel fence of 1.9 m; open where a street, a track, a path or water passes, across or along inside the viaduct),
    but they are fronts only: no shutters, no signs, no parked bicycles or cars, nothing inside (roadmap 7; interface `roomsBelow(cell)` of js/spans.js with `state` and `ring`). A bay that
    reaches across the edge of a cell, and every room under a girder on single piers, stays open. Beside the tracks on a viaduct the cable troughs are drawn (their lids are the inspection walk); a walkway of its own is not.
 23. (struct-shapes, 2026-12-26) **Platforms of raised stations beside a viaduct of assumed width**: FIXED in run 2 as far as the ground allows. js/platforms.js `planPlatforms()` lays a crossbeam under the floor every
    9 m and stands columns under it where the ground is free (no carriageway with its pavements, no track within 2.4 m, no path, no water, no house of the map); where no column finds a place the beam reaches out
-   from the viaduct alone. The places of these columns are assumed. Numbers of the sweep: `struct-shapes.md`, run 2.
+   from the viaduct alone. The places of these columns are assumed. The detector of the audit (J07, its 60 places) after run 2: decks that nobody carries 56 plates at 17 places, 2,181 m² (the audit: 110 at 51, 69,734 m²), carried at the ends only 7
+   (4,247 m²): the list is in `struct-shapes.md`, 14:15. Not at zero: decks whose assumed piers would stand in a wide road (小菅, 下高井戸), piers in a river, pedestrian decks at 台場, beams inside the boxes of monorail stations.
+24. (struct-shapes, 2026-12-26, for struct-levels) **`World.inFootprint()` throws**: js/world.js, `inFootprint(x, z, r)` reads `y`, which it does not have (from ee2f122): a ReferenceError on every call. Nothing in the
+   game calls it today. Not touched by struct-shapes.
+25. (struct-shapes, 2026-12-26, for struct-levels / struct-walls) **新尾張橋 (35.66435, 139.7647)**: the street bot (bot A of `pass_all.sh shimbashi`) stalls at the west end of the bridge over 首都高速都心環状線 since the
+   merge of 9724770 (not at 89cf588): heads of walls of the cutting (lines of `cell.barriers` with `run` 2 to 2.75 and tops at 3.9–4.0 m) cross the street there. No line of a room of js/spans.js is near.

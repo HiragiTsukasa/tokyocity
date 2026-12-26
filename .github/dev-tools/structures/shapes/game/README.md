@@ -59,6 +59,9 @@ One browser at a time. Every tool writes one line of JSON per place, so a run th
 - `room_probe.js <lat> <lon> <x> <z>`: the room lines and boxes within 9–12 m of a point and a map of 13 × 13 m of what pushes there.
   `stall_probe.js <lat> <lon> <x> <z> [r]`: the same for a place where a street bot stalls, with every line of `cell.barriers` (rooms
   have `bay`, walls and railings of other modules `run` or `y`) and the streets of the map there with their points.
+- `room_walk.js <lat> <lon> <x> <z>`: puts the walker at a place (the middle of a closed room) and walks eight headings for 7 s each.
+  `rescue_probe.js <lat> <lon> <x> <z> [r]`: the walker on every metre of a square; where he is wedged the rescue of js/player.js is
+  called: it must free him to a place outside the closed rooms.
 - `walkway_probe.js <lat> <lon> "x,z;x,z"`: the real models over a place and what the rule for walkways (js/deckcut.js) sees there.
 - `plat2.mjs`, `plat3.mjs <x> <z> [r]`: heights along the platforms of the shipped data; every corner of a floor against its axis.
 - `t_rooms.mjs`: `ROADS='[{"cls":"minor","width":3.2,"sidewalk":0,"pts":[x,z,x,z]}]'` lays real street lines through the cell (the two

@@ -353,6 +353,7 @@ export class Player {
       if (!this._worldReady(x, z)) continue;
       const fy = +w.floorY(x, z, y) || 0;
       if (Math.abs(fy - y) > 3) continue;
+      if (w._inShut && w._inShut(x, z, fy)) continue;      // (a closed room under a viaduct is no open place: js/spans.js)
       const c = w.collide(x, z, this.radius, fy);
       if (c.stop || Math.hypot(c.x - x, c.z - z) > 0.01 || !this._canLeave(x, z, fy, 3, t)) continue;
       p.x = x; p.z = z; this._vx = this._vz = 0; this.terrainY = fy;
