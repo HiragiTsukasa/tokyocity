@@ -23,7 +23,7 @@ import { clip, split } from './cutout.js?v=7';
 import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=7';
 import { ask as askHelper } from './helper.js?v=7';
 import { roofFrame, lidSlab, overTracks, grown, PORTAL_REACH } from './roofs.js?v=7';
-import { bandsOf, near, cutBands, liningOf } from './deckcut.js?v=7';
+import { bandsOf, near, cutBands, liningOf, wallBeside } from './deckcut.js?v=7';
 
 const VER = '?v=7';
 // Per quality preset (distances in metres: the world is at true scale):
@@ -1340,7 +1340,7 @@ export class Plateau {
     const bs = cell.buildings, on = this.enabled && this._shown.length > 0;
     let any = false;
     for (let i = 0; i < bs.length; i++) {
-      const b = bs[i], c = on ? this._covers(b) : 0, hide = c > 0;
+      const b = bs[i], c = on ? this._covers(b.src || b) : 0, hide = c > 0;
       b.pass = c >= 2;   // the real model brings its own collision here (2), or is a roof opened below with nothing drawn under it (3); under any other roof the map's footprint keeps blocking
       if (hide !== !!b.hidden) { b.hidden = hide; any = true; this.stats.hidden += hide ? 1 : -1; }
     }
@@ -1514,7 +1514,7 @@ export class Plateau {
       const box = roadBoxes(c), roads = c.roads, lines = [];
       if (!reach) for (const b of c.buildings) if (b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
       if (!reach) for (const a of c.areas) if (a.kind === 'platform') out.plats.push(a.ring, 0);
-      if (!reach && c.columns) for (const p of c.columns) if (p.y1 - this.G.world.terrainY(p.x, p.z) > 3.5) out.piers.push(p.x, p.z, Math.max(p.a, p.w), p.y1);
+      if (!reach && c.columns) for (const p of c.columns) if (p.pier && p.y1 - this.G.world.terrainY(p.x, p.z) > 3.5) out.piers.push(p.x, p.z, Math.max(p.a, p.w), p.y1);
       for (let r = 0; r < roads.length; r++) {
         const rd = roads[r];
         if (box[r * 4] > h.x1 + pad || box[r * 4 + 2] < h.x0 - pad || box[r * 4 + 1] > h.z1 + pad || box[r * 4 + 3] < h.z0 - pad) continue;
@@ -1527,7 +1527,7 @@ export class Plateau {
         const off = (k) => { const e = rail === 1 || !rd.on || !rd.on[k >> 1] ? NaN : (rd.ey[k >> 1] + rd.ey[(k >> 1) + 1]) / 2; return e === e ? e - this.G.world.terrainY((p[k] + p[k + 2]) / 2, (p[k + 1] + p[k + 3]) / 2) : 0; };
         const part = !reach && rail !== 1 && !rd.high && !!rd.on;
         let used = false, from = -1;
-        const line = (a, b) => { if (rail === 0 && a >= 0 && b > a) lines.push([a === 0 && b === p.length - 2 ? p : p.slice(a, b + 2), tight, hw, null, rd.cls !== 'service', !!rd.covered, rd]); };
+        const line = (a, b) => { if (rail === 0 && a >= 0 && b > a) lines.push([a === 0 && b === p.length - 2 ? p : p.slice(a, b + 2), tight, hw, null, rd.cls === 'service' ? 0 : rd.cls === 'minor' ? 1 : 2, !!rd.covered, rd]); };
         for (let k = 0; k + 3 < p.length; k += 2) {
           const o = part ? off(k) : 0;
           if (o < -3) { if (part) { line(from, k); from = -1; } continue; }      // (it runs below the floor)
@@ -1554,6 +1554,16 @@ export class Plateau {
       const bands = this._bands(t, i, !C);
       if (bands.length) C = C || { kind: 1, cells: bands.cells || NOTHING, lim: 0, lines: NOTHING, nStand: 0, plan: { ways: [] }, w: null, shut: NOTHING, res: null, ceil: null, close: null };
       if (C) C.bands = bands.length ? bands : null;
+      if (C && C.bands) {      // the open tracks on the ground beside them: no wall of a hall is in the way of their trains (js/deckcut.js)
+        const g = bands.ground = [], b = bands.box;
+        for (let k = 0; k < ways.length; k += 7) {
+          if (ways[k + 5] !== 1 || (ways.up && ways.up[k / 7])) continue;
+          const ax = ways[k] - t.ox, az = ways[k + 1] - t.oz, bx = ways[k + 2] - t.ox, bz = ways[k + 3] - t.oz, l = Math.hypot(bx - ax, bz - az);
+          if (l < 0.05 || Math.max(ax, bx) < b[0] - 2 || Math.min(ax, bx) > b[3] + 2 || Math.max(az, bz) < b[2] - 2 || Math.min(az, bz) > b[5] + 2) continue;
+          const ya = this.G.world.terrainY(ways[k], ways[k + 1]), yb = this.G.world.terrainY(ways[k + 2], ways[k + 3]);
+          g.push({ x: ax, z: az, ux: (bx - ax) / l, uz: (bz - az) / l, l, y0: ya, k: (yb - ya) / l, bed: 0 });
+        }
+      }
     }
     if (was) this._close(t, i, was);
     this.stats.canopies += (c >= 2 ? 1 : 0) - (was && was.kind >= 2 ? 1 : 0);
@@ -1927,7 +1937,7 @@ export class Plateau {
       const low = new Set(down);
       for (const k of down) {
         let held = false;
-        for (let j = 0; j < n && !held; j++) if (!low.has(j)) { const x = R.under[j * 2] - R.under[k * 2], z = R.under[j * 2 + 1] - R.under[k * 2 + 1]; held = x * x + z * z < 14 * 14; }
+        for (let j = 0; j < n && !held; j++) if (!low.has(j)) { const x = R.under[j * 2] - R.under[k * 2], z = R.under[j * 2 + 1] - R.under[k * 2 + 1]; held = x * x + z * z < 8 * 8; }
         if (held) foot[k] = top[k]; else free.push(...R.lines.subarray(k * 4, k * 4 + 4));
       }
       C.lines = new Float32Array(free);
@@ -2023,7 +2033,7 @@ export class Plateau {
         if (c >= 0 && r >= 0 && c < h.nx && r < h.nz) { const o = d[r * h.nx + c] & 32767; if (o > v && o <= C.lim) v = o; }
       }
       const y = v ? Math.min(W.y0, seat + (v - 1) / 10) : W.y0;
-      if (y > W.lo) close.push(ax, az, bx, bz, W.lo - LINER_DEEP, y);
+      if (y > W.lo) { if (C.bands) wallBeside(C.bands, ax, az, bx, bz, W.lo - LINER_DEEP, y, close); else close.push(ax, az, bx, bz, W.lo - LINER_DEEP, y); }
     }
     if (C.bands) liningOf(C.bands, (x, z) => this._topOf(t, i, x + t.ox, z + t.oz), (...w) => close.push(...w), (p, y) => ceil.push(p.map((q) => ({ x: q[0], z: q[1] })), -1 - y));
   }
@@ -2095,13 +2105,14 @@ export class Plateau {
     const seen = new Set();
     for (const [i, C] of t.cut) {
       if (!C.plan) continue;
+      const v0 = v;
       for (let j = 0; j < C.ceil.length; j += 2) {
         const u = C.ceil[j + 1], p = u < 0 ? C.ceil[j] : grown(C.ceil[j], 0.012), y = u < 0 ? -1 - u : C.plan.ways[u].y0;      // (negative: a height by itself)
         for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q + 1], p[q]]) put(e.x, y, e.z, 0, -127, 0, soffit[0], soffit[1], soffit[2], e.x, e.z);
       }
       const r = t.skc[i * 3], g = t.skc[i * 3 + 1], b = t.skc[i * 3 + 2];
       for (let j = 0, S = C.close; j < S.length; j += 6) {
-        if (C.bands) { const q = Math.round(S[j] * 50) + '|' + Math.round(S[j + 1] * 50) + '|' + Math.round(S[j + 2] * 50) + '|' + Math.round(S[j + 3] * 50); if (seen.has(q)) continue; seen.add(q); }      // (two models that overlap line the same room)
+        if (C.bands) { const q = Math.round(S[j] * 50) + '|' + Math.round(S[j + 1] * 50) + '|' + Math.round(S[j + 2] * 50) + '|' + Math.round(S[j + 3] * 50) + '|' + Math.round(S[j + 4] * 2) + '|' + Math.round(S[j + 5] * 2); if (seen.has(q)) continue; seen.add(q); }      // (two models that overlap line the same room)
         const ax = S[j], az = S[j + 1], bx = S[j + 2], bz = S[j + 3], lo = S[j + 4], hi = S[j + 5], l = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) || 1;
         const nx = Math.round((bz - az) / l * 127), nz = Math.round((ax - bx) / l * 127);
         for (let q = 0; q < 6; q++) {   // (b, bottom) (a, bottom) (a, top) · (b, bottom) (a, top) (b, top)
@@ -2109,6 +2120,7 @@ export class Plateau {
           put(atA ? ax : bx, y, atA ? az : bz, nx, 0, nz, r, g, b, atA ? 0 : l, y);
         }
       }
+      C.nv = v - v0;      // (its corners in this mesh: for .github/dev-tools)
     }
     for (const C of t.cut.values()) for (const g of [C.roof && C.roof.geo, C.lid]) if (g) { pos.set(g.pos, v * 3); nrm.set(g.nrm, v * 3); rgb.set(g.rgb, v * 3); fuv.set(g.fuv, v * 3); v += g.pos.length / 3; }
     const all = (a) => (v < n ? a.slice(0, v * 3) : a);

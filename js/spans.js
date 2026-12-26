@@ -20,7 +20,7 @@ import { GB } from './meshwriter.js?v=7';
 import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=7';
 import { due } from './step.js?v=7';
 import { pointInRing } from './grid.js?v=7';
-import { platformRoofs, buildPlatforms, planPlatforms } from './platforms.js?v=7';
+import { platformRoofs, buildPlatforms, planPlatforms, hallsOf } from './platforms.js?v=7';
 import { buildSignals } from './signals.js?v=7';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
@@ -217,7 +217,7 @@ export function* planSpans(builder, cell) {
   for (const i of it.bents) {
     const b = S.bent(i), d = deckOf[i];
     if (d < 0 || b.flags & FL.end || b.flags & FL.beam || !b.cols.length || T.deck(d).cls === 'foot') continue;
-    const head = b.y - b.depth, put = (o, a, w, y1) => { const p = plan(b, 0, o); cell.columns.push({ x: p[0], z: p[1], ux: b.dx, uz: b.dz, a: a / 2, w: w / 2, y1 }); S.n.columns++; };
+    const head = b.y - b.depth, put = (o, a, w, y1) => { const p = plan(b, 0, o); cell.columns.push({ x: p[0], z: p[1], ux: b.dx, uz: b.dz, a: a / 2, w: w / 2, y1, pier: 1 }); S.n.columns++; };
     if (b.kind === 'abutment') { if (!buried(cell, b, head)) put(0, b.cols[0].a, b.width, head); }
     else if (b.kind === 'wall' || b.kind === 'arch') for (const c of b.cols) put(c.o, c.a, c.b, head);
     else for (const c of b.cols) if (c.foot < head - b.capRoot - 0.1) put(c.o, c.a, c.b, head - b.capRoot);
@@ -502,6 +502,23 @@ function shutFrame(pen, det, r, L) {
   }
 }
 
+// Where on one side of a span (s: -1 left, 1 right) people step from a platform into the train across the edge of the deck: no wall there. → the
+// eighths of the span, as openLeft of the data has them. Either the platform goes on beyond the edge, or it ends at it and the next deck begins there.
+function platformGap(S, a, b, s) {
+  const c = S.cell;
+  if (!S.halls) S.halls = hallsOf({ x0: c.x0 - 45, z0: c.z0 - 45, x1: c.x1 + 45, z1: c.z1 + 45, tx: c.tx, ty: c.ty, lat: null }, S.P);
+  if (!S.halls.length) return 0;
+  const m = Math.max(a.width, b.width) + 6, x0 = Math.min(a.x, b.x) - m, x1 = Math.max(a.x, b.x) + m, z0 = Math.min(a.z, b.z) - m, z1 = Math.max(a.z, b.z) + m, H = S.halls.filter((h) => h.x0 < x1 && h.x1 > x0 && h.z0 < z1 && h.z1 > z0);
+  if (!H.length) return 0;
+  const on = (x, z, y) => H.some((h) => { const dx = h.bx - h.ax, dz = h.bz - h.az, l = Math.hypot(dx, dz) || 1, t = ((x - h.ax) * dx + (z - h.az) * dz) / l; return t > -0.3 && t < l + 0.3 && Math.abs(((x - h.ax) * dz - (z - h.az) * dx) / l) < h.hw + 0.1 && Math.abs(h.ya + (h.yb - h.ya) * t / l - y) < 1.2; });
+  let bits = 0;
+  for (let i = 0; i < 8; i++) {
+    const g = globalThis.TWShapes.mesh.between(a, b, (i + 0.5) / 8), o = g.width / 2, p = at(g, s * (o + 1.2), 0), q = at(g, s * (o - 1.0), 0);
+    if (on(p[0], p[2], g.y)) bits |= 1 << i;
+    else if (on(q[0], q[2], g.y)) { const r = at(g, s * (o + 1.6), 0), d = S.P.deckAt(r[0], r[2], g.y, 0.8); if (d && !(d.beside > 0.1)) bits |= 1 << i; }
+  }
+  return bits;
+}
 // ---- the slab with its edges: side walls, noise barriers, kerbs with railings
 function edges(pen, det, S, a, b, L, Sm) {
   const dk = L.dk, slab = dk.slab || 0.4, k = L.k, between = globalThis.TWShapes.mesh.between, len = Math.hypot(b.x - a.x, b.z - a.z), brick = a.kind === 'arch' && b.kind === 'arch' && a.material === 'brick';
@@ -509,7 +526,7 @@ function edges(pen, det, S, a, b, L, Sm) {
   pen.ink(L.rail && !L.slabTrack ? C.spBallast : C.spTop, L.rail && !L.slabTrack ? 1 : k);
   for (let i = 0; i + 1 < Sm.length; i++) { const p = Sm[i], q = Sm[i + 1]; pen.face([at(p, -p.width / 2, -SINK), at(p, p.width / 2, -SINK), at(q, q.width / 2, -SINK), at(q, -q.width / 2, -SINK)], 0, 1, 0); }
   for (let s = -1; s <= 1; s += 2) {
-    const seen = s < 0 ? a.parLeft : a.parRight, gap = s < 0 ? a.openLeft : a.openRight, upA = (s < 0 ? a.upLeft : a.upRight) || 0, upB = (s < 0 ? b.upLeft : b.upRight) || 0;
+    const seen = s < 0 ? a.parLeft : a.parRight, gap = (s < 0 ? a.openLeft : a.openRight) | (L.rail ? platformGap(S, a, b, s) : 0), upA = (s < 0 ? a.upLeft : a.upRight) || 0, upB = (s < 0 ? b.upLeft : b.upRight) || 0;
     const railing = L.road && !(seen > 1.25) && L.style !== 0, hgt = railing ? 0.22 : seen || (L.motor ? 0.9 : L.rail ? 1.0 : 1.0), low = Math.min(hgt, L.rail ? 1.15 : 1.0), th = brick ? 0.34 : railing ? 0.4 : 0.22;
     const face = (Q, joinA, joinB) => {
       for (let i = 0; i + 1 < Q.length; i++) {

@@ -17,3 +17,9 @@
   Built, being measured: **J17** `ways.piers` (cell.columns higher than 3.5 m) count as supports in `roofPlan` mode 3 (`borne`: within 12 m along, head no more than 12 m below the roof). **J24** `_ways`: pieces of a street more than
   3 m over the ground are raised, more than 3 m below it they do not count, expressways on the ground are streets; a public street that goes on on both sides of a model runs through it whatever its height (`through`).
   First full sweep of the new tree (snapshot sr/snap/n1, without J17/J24) is running → res/n1.ndjson. J15 and J31 are in open-issues.md (28, 29).
+- 18:55 UTC three sweeps done (n1, n3 all 438 places; n6 the 117 with cases left). Found and mended with them: platforms on the ground were taken for halls (walls beside ground tracks); ceilings missing where the model ends within
+  a strip (deckcut `liningOf`: four samples across); walls of an opening at street level went up through the raised track (`wallBeside`); no wall nearer than 1.6 m to a track (`CAR_SIDE`); main streets run through a model lengthwise
+  whatever their width (`street` 2 in `ways.lines`); only real piers count as supports (`pier: 1` in cell.columns); parts of a split house are hidden together (`b.src`); low map roofs over tracks lifted (`over`), storeys end below
+  a viaduct that runs through them (`lower`); the wall at the edge of a deck between platform and train left out (js/spans.js `platformGap`: 武蔵境, 阿佐ケ谷, 亀有).
+  The detector counted supports only from the ground: what stands on a deck or a raised platform is now carried by it; `C.nv` tells it whose lining it reads.
+  Known, not mended: 小川 (-27526,-6264): the tower of the map stands on a podium that is hidden, because the real models there are older than it (1,061 m² in the air at 17.8 m).

@@ -20,6 +20,7 @@ const THIN = 2.6;                      // m: what is left beside the zone and is
 const SHED_W = 13, SHED_M2 = 420;      // a guess no wider or no larger than this over tracks is a shed
 const DECK = 1.4, ROOM = 2.6;          // m from the rail down to the underside of a viaduct (where nothing better is known), the lowest room under it
 const PLAT = 14;                       // m: platforms so near to the tracks belong to the zone
+const ROOF_OVER = 4.6;                 // m over the rail: the lowest roof over a track
 const BIT = 60;                        // m²
 const COL = 0.35, COL_STEP = 9, COL_TRACK = 2.35;
 
@@ -49,10 +50,10 @@ export function railHouses(builder, cell) {
     const b = list[i];
     if (b.at || !b.ring || b.ring.length < 6) continue;
     const roof = b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5;
-    if (b.minH > 2.4 && !roof) { if (b.h - b.minH > 2.2 && !borne(cell, b)) b.minH = 0; continue; }
     const S = tracks();
+    if (b.minH > 2.4 && !roof) { if (S.length) over(cell, b, S, builder.tracks); continue; }
     if (!S.length) continue;
-    if (roof) { if (lifted(cell, b, S)) { list.splice(i--, 1); } continue; }
+    if (roof) { if (lifted(cell, b, S)) list.splice(i--, 1); else if (!b.at) over(cell, b, S, builder.tracks); continue; }
     const inside = within(b, S, builder.tracks);
     if (!inside) continue;
     const base = floorOf(cell, b);
@@ -61,31 +62,31 @@ export function railHouses(builder, cell) {
       const Z = zoneOf(cell, b, inside, S, up, base);
       if (!Z) continue;
       const next = [];
-      for (const q of out) { const r = q.at ? null : divide(cell, q, Z, base, S); if (r) { hit = true; next.push(...r); } else next.push(q); }
+      for (const q of out) { if (q.at && up && inside.some((k) => S[k + 3] && has(q, S[k], S[k + 1]))) lower(q, Z); const r = q.at ? null : divide(cell, q, Z, base, S); if (r) { hit = true; next.push(...r); } else next.push(q); }
       out = next;
     }
     if (hit) { list.splice(i, 1, ...out); i += out.length - 1; }
   }
 }
 
-// Does anything stand under a house that the map begins above the ground (a tower on its podium), or a way run through below it? If not, the part
-// below it is missing on the map: it goes down to the ground.
-function borne(cell, b) {
-  const P = [b.cx, b.cz];
-  for (let k = 0; k < b.ring.length; k += 2) P.push(b.ring[k] + (b.cx - b.ring[k]) * 0.1, b.ring[k + 1] + (b.cz - b.ring[k + 1]) * 0.1);
-  for (const o of cell.buildings) if (o !== b && o.ring && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad && o.h > b.minH - 2 && (o.minH || 0) < b.minH - 2) for (let k = 0; k < P.length; k += 2) if (has(o, P[k], P[k + 1])) return true;
-  for (const rd of cell.roads) {
-    if (rd.tunnel) continue;
-    const q = rd.pts, m = b.rad + (rd.width || 3) / 2;
-    for (let k = 0; k + 3 < q.length; k += 2) {
-      const l = Math.hypot(q[k + 2] - q[k], q[k + 3] - q[k + 1]), n = Math.max(1, Math.ceil(l / 2));
-      if (Math.min(q[k], q[k + 2]) > b.cx + m || Math.max(q[k], q[k + 2]) < b.cx - m || Math.min(q[k + 1], q[k + 3]) > b.cz + m || Math.max(q[k + 1], q[k + 3]) < b.cz - m) continue;
-      for (let i = 0; i <= n; i++) if (has(b, q[k] + (q[k + 2] - q[k]) * i / n, q[k + 1] + (q[k + 3] - q[k + 1]) * i / n)) return true;
-    }
-  }
-  return b.cx - b.rad < cell.x0 || b.cx + b.rad > cell.x1 || b.cz - b.rad < cell.z0 || b.cz + b.rad > cell.z1;      // (what lies in the next cell is not known here)
+// A roof or a part of a house that begins above the ground, with tracks under it: no lower than a train (its height counts from the lowest ground
+// at its foot, the tracks may lie on a bank or a viaduct)
+function over(cell, b, S, ground) {
+  const in1 = within(b, S, ground);
+  if (!in1) return;
+  const base = floorOf(cell, b);
+  let y = -Infinity, up = 0;
+  for (const k of in1) if (S[k + 2] < base + b.h + (b.estimated ? 4 : -0.5) && S[k + 2] > y) { y = S[k + 2]; up = S[k + 3]; }
+  const d = y + ROOF_OVER - base - b.minH;
+  if (!(d > 0) || d > 12) return;
+  b.at = [base + b.minH + d, base + b.h + d]; b.minH += d; b.h += d;
+  if (up) b.post0 = y;
 }
-
+// a storey over the tracks on the ground that raised tracks run through: it ends below their viaduct
+function lower(q, Z) {
+  if (!(Z.low - DECK < q.at[1]) || !(Z.low + 3 > q.at[0])) return;
+  const top = Math.max(q.at[0] + 0.4, Z.low - DECK); q.h -= q.at[1] - top; q.at[1] = top;
+}
 const floorOf = (cell, b) => {      // (as js/cellmesh.js: buildingBase puts it, near enough to decide)
   let y = Infinity;
   for (let k = 0, r = b.ring, L = cell.lat; k < r.length; k += 2) if (r[k] >= L.x0 && r[k] <= L.x1 && r[k + 1] >= L.z0 && r[k + 1] <= L.z1) y = Math.min(y, L.heightAt(r[k], r[k + 1]));
@@ -237,7 +238,7 @@ function part(b, q) {
   for (let i = 0; i < n; i++) rad = Math.max(rad, Math.hypot(r[i * 2] - cx, r[i * 2 + 1] - cz));
   let area = Math.abs(a) / 2;
   for (const h of q.holes) { let s = 0; for (let i = 0, m = h.length >> 1, j = m - 1; i < m; j = i++) s += h[j * 2] * h[i * 2 + 1] - h[i * 2] * h[j * 2 + 1]; area -= Math.abs(s) / 2; }
-  return Object.assign({}, b, { ring: r, holes: q.holes, cx, cz, rad, area });
+  return Object.assign({}, b, { ring: r, holes: q.holes, cx, cz, rad, area, src: b.src || b });      // (.src: the house as it came: js/plateau.js hides all of it or nothing)
 }
 
 // What of a polygon with holes lies on the side nx · x + nz · z ≤ c of a line → [{ ring, holes }]: every piece with an outline of its own

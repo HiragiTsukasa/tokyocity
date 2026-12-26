@@ -389,7 +389,8 @@ export function cutsOf(C, nx, nz, p) {
 // Opened are the cells of the model along that part of the street, sidewalks included, that hang together with it.
 // A model that leaves an edge of the street free does not cut it off, but where the middle of a street of two lanes
 // or more runs lengthwise under it (CANOPY_LONG), and the map has a building there too, the street runs under the
-// building: an elevated station over an avenue. It is opened along the street in the same way; and so is every street that
+// building: an elevated station over an avenue (for a main street, street = 2, no matter how wide it is and what the map has there). It is
+// opened along the street in the same way; and so is every street that
 // the map itself calls a tunnel there.
 function passages(t, i, ways, w, own, G, at) {
   const B = t.bld, o = i * BST, bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
@@ -480,10 +481,10 @@ function passages(t, i, ways, w, own, G, at) {
       for (let u = 0; u < Q.length; u++) out.push(Q[u]);
     };
     // a street with two lanes or more whose middle runs lengthwise under the model, and under a building of the map
-    if (street && tg >= CANOPY_LONG_W) {
+    if (street && (tg >= CANOPY_LONG_W || street > 1)) {
       const mid = nl >> 1;
       for (let a = 0, b1 = -1; a <= ns; a++) {
-        const q = a < ns ? M[a * nl + mid] : -1, in1 = q >= 0 && (covered || (G[q] & HOUSE) > 0);
+        const q = a < ns ? M[a * nl + mid] : -1, in1 = q >= 0 && (covered || street > 1 || (G[q] & HOUSE) > 0);
         if (in1 && b1 < 0) b1 = a;
         if (in1 || b1 < 0) continue;
         if (covered || (a - b1) * STEP >= CANOPY_LONG) { const from = []; for (let u = b1; u < a; u++) from.push(u * nl + mid); open(from, b1, a - 1); }

@@ -1468,7 +1468,7 @@ function buildColumns(g, p, cell) {
     if (L < 1e-3) continue;
     const ux = dx / L, uz = dz / L, nx = uz, nz = -ux;
     // (cell.columns: what nobody walks through, see World._columnAt)
-    const column = (px, pz, a, w, y0, y1) => { pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, false); cell.columns.push({ x: px + ox, z: pz + oz, ux, uz, a, w, y1 }); };
+    const column = (px, pz, a, w, y0, y1) => { pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, false); cell.columns.push({ x: px + ox, z: pz + oz, ux, uz, a, w, y1, pier: 1 }); };
     while (acc < L) {
       const y = ys[i] + (ys[i + 1] - ys[i]) * (acc / L) - TH;
       if (y - gy(ax + ux * acc, az + uz * acc) > 2.2) {

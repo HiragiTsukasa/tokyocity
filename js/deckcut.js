@@ -22,6 +22,7 @@ const STEP = 1.5;                      // m: length of the pieces of the lining
 const HALL_LEAST = 2.9, HALL_MOST = 5.8, HALL_SKIN = 0.4, HALL_FLOOR = 0.5, HALL_BACK = 0.25;
 const LAP = 0.06;                      // m: pieces of the ceiling reach over each other, so that no light falls through between them
 const POST_STEP = 7.5, POST = 0.26;    // m: the posts under the roof of a platform
+const CAR_SIDE = 1.6, CAR_TOP = 4.05;      // m: what a train takes up beside the middle of its track and over the rail
 const GAP_MOST = 4.5, GAP_DY = 1.5;    // m: what is left of the model between two tracks, or a track and a platform, at one level goes as well: up to this width
 
 // A piece of a raised footway whose model is the walkway itself, drawn down to the ground by the survey (audit J16: the bridge of
@@ -237,9 +238,48 @@ export function cutBands(bands, poly, out, mix) {
   return any;
 }
 
+// A wall along a street or track on the ground through a model, from lo to hi: without the room of the bands that cross it, in pieces → out
+export function wallBeside(bands, ax, az, bx, bz, lo, hi, out) {
+  const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz), l = Math.hypot(bx - ax, bz - az);
+  const by = bands.filter((B) => B.box[0] < x1 && B.box[3] > x0 && B.box[2] < z1 && B.box[5] > z0 && B.box[1] < hi && B.box[4] > lo);
+  if (!by.length || l < 0.02) { out.push(ax, az, bx, bz, lo, hi); return; }
+  const n = Math.max(1, Math.ceil(l / 1.5)), P = (i) => [ax + (bx - ax) * i / n, az + (bz - az) * i / n];
+  let from = 0, was = null;
+  const put = (to) => { const a = P(from), b = P(to); for (let k = 0; k < was.length; k += 2) out.push(a[0], a[1], b[0], b[1], was[k], was[k + 1]); };
+  for (let i = 0; i < n; i++) {
+    const p = P(i + 0.5);
+    let R = [lo, hi];
+    for (const B of by) {
+      const s = along(B, p[0], p[1]), e = beside(B, p[0], p[1]);
+      if (s < -JOINT || s > B.l + JOINT || e < B.a || e > B.b) continue;
+      const y0 = B.y0 + B.k * s, y1 = y0 + B.h, N = [];
+      for (let k = 0; k < R.length; k += 2) { if (R[k] < y0 - 0.05) N.push(R[k], Math.min(R[k + 1], y0)); if (R[k + 1] > y1 + 0.05) N.push(Math.max(R[k], y1), R[k + 1]); }
+      R = N;
+    }
+    if (was && (R.length !== was.length || R.some((v, k) => Math.abs(v - was[k]) > 0.05))) { put(i); from = i; was = null; }
+    if (!was) was = R;
+  }
+  if (was) put(n);
+}
+
 // at(x, z): height of the model's roof there (−Infinity: it is not there)
-export function liningOf(bands, at, side, lid) {
-  const posts = [];
+export function liningOf(bands, at, side0, lid) {
+  const posts = [], tracks = bands.filter((B) => B.rail).concat(bands.ground || []);
+  // (no wall in the way of a train: not nearer than CAR_SIDE to the middle of a track, from the rail up to CAR_TOP)
+  const side = (ax, az, bx, bz, lo, hi) => {
+    const x = (ax + bx) / 2, z = (az + bz) / 2;
+    for (const B of tracks) {
+      for (const [px, pz] of [[x, z], [ax, az], [bx, bz]]) {
+        const s = along(B, px, pz), e = beside(B, px, pz);
+        if (s < -0.5 || s > B.l + 0.5 || Math.abs(e) > CAR_SIDE) continue;
+        const y = B.y0 + B.bed + B.k * s;
+        if (hi < y + 0.3 || lo > y + CAR_TOP) continue;
+        if (hi > y + CAR_TOP + 0.3) { lo = y + CAR_TOP; continue; }
+        return;
+      }
+    }
+    side0(ax, az, bx, bz, lo, hi);
+  };
   let by = null;      // the other bands that lie where the walls of one are looked at (0.6 m beside it)
   const over = (x, z, y) => { let h = -Infinity; for (const B of by) { const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) h = Math.max(h, B.y0 + B.k * s + B.h); } return h; };      // (the ceiling of the band beside it)
   const within = (x, z, y) => { for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
@@ -258,17 +298,22 @@ export function liningOf(bands, at, side, lid) {
       }
     }
     // the ceiling, where something of the model is left above: in strips along the way
+    // (four places across a strip are looked at: where the model ends within the strip, the ceiling ends there too, half a cell of the height map farther)
     const wide = B.b - B.a, c = Math.max(1, Math.round(wide / 2.2)), w = wide / c;
     for (let i = 0; i < c; i++) {
-      const e0 = B.a + w * i, e1 = e0 + w, e = (e0 + e1) / 2;
-      for (let j = 0, from = -1; j <= n; j++) {
-        const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s, on = j < n && at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.04;
-        if (on && from < 0) from = j;
-        if (from >= 0 && (!on || (Math.abs(B.k) > 0.002 && j - from >= 4))) {
-          const s0 = from * d - LAP, s1 = j * d + LAP, P = (u, v) => [B.x + B.ux * u + B.uz * v, B.z + B.uz * u - B.ux * v];
-          lid([P(s0, e0 - LAP), P(s1, e0 - LAP), P(s1, e1 + LAP), P(s0, e1 + LAP)], B.y0 + B.h + B.k * (s0 + s1) / 2);
-          from = on ? j : -1;
-        }
+      const e0 = B.a + w * i;
+      let from = -1, f0 = 4, f1 = -1;
+      for (let j = 0; j <= n; j++) {
+        const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s;
+        let g0 = 4, g1 = -1;
+        if (j < n) for (let f = 0; f < 4; f++) { const e = e0 + w * (f + 0.5) / 4; if (at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.04) { if (f < g0) g0 = f; g1 = f; } }
+        const on = g1 >= 0;
+        if (on && from < 0) { from = j; f0 = g0; f1 = g1; }
+        else if (from >= 0 && (!on || Math.abs(g0 - f0) + Math.abs(g1 - f1) > 1 || (Math.abs(B.k) > 0.002 && j - from >= 4))) {
+          const s0 = from * d - LAP, s1 = j * d + LAP, a = f0 ? e0 + w * (f0 - 0.5) / 4 : e0 - LAP, b = f1 < 3 ? e0 + w * (f1 + 1.5) / 4 : e0 + w + LAP, P = (u, v) => [B.x + B.ux * u + B.uz * v, B.z + B.uz * u - B.ux * v];
+          lid([P(s0, a), P(s1, a), P(s1, b), P(s0, b)], B.y0 + B.h + B.k * (s0 + s1) / 2);
+          from = on ? j : -1; f0 = g0; f1 = g1;
+        } else if (on) { if (g0 < f0) f0 = g0; if (g1 > f1) f1 = g1; }
       }
     }
     // the posts of the roof over a platform: one row down the middle, two on a wide one, nearer to the back where trains stop on one side only
