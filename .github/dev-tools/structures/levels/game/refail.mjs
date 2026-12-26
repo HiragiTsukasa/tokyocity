@@ -1,0 +1,5 @@
+// groups the places of ../out/pts.txt by map tile and walks only there again: node refail.mjs [k n]
+import { spawnSync } from 'child_process'; import fs from 'fs';
+const g=await import(process.env.ROOT+'/js/geo.js?v=7'); const pts=fs.readFileSync(process.env.PTS||'../out/pts.txt','utf8').trim().split('\n').map(l=>l.split(',').map(Number)); const M=new Map();
+for(const p of pts){const q=g.worldToLonLat(p[0],p[1]),la=q.lat??q[1],lo=q.lon??q[0],n=16384,tx=Math.floor((lo+180)/360*n),ty=Math.floor((1-Math.asinh(Math.tan(la*Math.PI/180))/Math.PI)/2*n),k=tx+','+ty;if(!M.has(k))M.set(k,{ll:la.toFixed(6)+','+lo.toFixed(6),p:[]});M.get(k).p.push(p.join(','));}
+const [k,n]=[+(process.argv[2]||0),+(process.argv[3]||1)]; let i=0; for(const t of M.values()){ if(i++%n!==k)continue; const r=spawnSync('node',['xpass.mjs',t.ll,'--list'],{env:{...process.env,NEAR:t.p.join(' ')},encoding:'utf8',maxBuffer:1e8}); for(const l of r.stdout.split('\n'))if(l.startsWith('  ')&&/layer|jump \d/.test(l))console.log(l.trim().slice(0,200)); if(r.status)console.log('ERR',t.ll,r.stderr.slice(0,300)); }

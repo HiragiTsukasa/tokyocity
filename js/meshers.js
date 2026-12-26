@@ -374,6 +374,7 @@ export function mountCell(cell, renderer) {
     m.matrixAutoUpdate = false;
     m.receiveShadow = o.receive; m.castShadow = o.cast; m.renderOrder = o.order; m.name = o.name;
     if (o.near) m.userData.near = o.near;          // (from there on: what is drawn from near by only, js/structures.js)
+    if (o.quads) m.userData.quads = o.quads;       // (its last part square by square: js/wallfaces.js)
     if (o.roofEnd) { m.userData.roofs = o.roofs; m.userData.roofEnd = o.roofEnd; }      // (at its head: roofs over platforms, left out where a real model holds one)
     group.add(m);
     return m;

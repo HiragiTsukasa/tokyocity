@@ -1,0 +1,4 @@
+import { place, geo } from './h.mjs';
+for(const a of process.argv.slice(2)){const [x,z]=a.split(',').map(Number),q=geo.worldToLonLat(x,z),r=await place((q.lat??q[1])+','+(q.lon??q[0]),30);
+ console.log('##',a);for(const t of r.B._tiles.values()){const D=t.data&&t.data.dbg;if(!D)continue;for(const d of D.decks)for(const e of [0,1]){const k=e?d.n-1:0,h=Math.hypot(d.pts[k*2]-x,d.pts[k*2+1]-z);if(h<9){const nd=D.dnodes[e?d.nb:d.na];console.log('tile',h.toFixed(2),d.pts[k*2].toFixed(1),d.pts[k*2+1].toFixed(1),d.cls,'deg',nd.deg,'land',nd.land,'kind',d.kind,!!d.prof,'len',d.cum[d.n-1].toFixed(1),'hw',d.hw,'id',D.decks.indexOf(d));}}}
+ for(const c of r.cells)for(const d of c.decks){if(!d.pts)continue;const m=d.pts.length/2;for(const k of [0,m-1]){const h=Math.hypot(d.pts[k*2]-x,d.pts[k*2+1]-z);if(h<9)console.log('cell',h.toFixed(2),d.pts[k*2].toFixed(1),d.pts[k*2+1].toFixed(1),d.rd&&d.rd.cls,'di',d.rd&&d.rd.di,'ey',d.ey[k].toFixed(2),'l',d.l,'n',m);}}}

@@ -113,13 +113,9 @@ export function* stairSteps(B, cell, tile) {
       const k = e ? path.length - 1 : 0, j = e ? k - 1 : 1, p = path[k], o = path[j], l = Math.hypot(p.x - o.x, p.z - o.z) || 1, ux = (p.x - o.x) / l, uz = (p.z - o.z) / l;
       if (ends.some((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 0.5)) continue;
       // (two flights that meet, measured one by one, may differ by some steps there: the upper one is led to the lower)
-      const m = ends.find((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 1.8);
+      const free = !under && p.y > ground(p.x, p.z) - TIP;
+      const m = free && ends.find((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 1.8);
       if (m) { if (p.y > m[2]) p.y = m[2]; continue; }
-      const a = ends.find((v) => { const dx = v[0] - p.x, dz = v[1] - p.z, d = Math.hypot(dx, dz); return v[3] !== f && d < 2.8 && dx * ux + dz * uz > d * 0.8 && Math.abs(v[2] - p.y) < 1.8; });
-      if (a) {
-        if (p.y > a[2]) { const w = { x: a[0], z: a[1], y: a[2], steps: Math.round((p.y - a[2]) / RISE) }; if (e) path.push(w); else { path.unshift({ ...w, steps: 0 }); path[1].steps = w.steps; } }
-        continue;
-      }
       // the map's bridge begins some metres further than the stair of the data ends: a landing between the two
       const on = toWay(ways, p, ux, uz);
       if (on) { if (on.far) { const v = { x: on.x, z: on.z, y: on.y, steps: 0 }; if (e) path.push(v); else path.unshift(v), path[1].steps = 0; } const D = f.T.deckAt(p.x, p.z, p.y, 0.7), c = D && f.T.deck(D.deck).color; if (c) st.color = c; continue; }
@@ -128,6 +124,11 @@ export function* stairSteps(B, cell, tile) {
         if (D.color) st.color = D.color;
         const more = d.beside + 0.35;                                          // (it goes on to where one stands on the deck)
         if (d.beside < 1.6 && d.beside > 0.01) { const w = { x: p.x + ux * more, z: p.z + uz * more, y: d.y, steps: 0 }; if (e) path.push(w); else path.unshift(w), path[1].steps = 0; }
+        continue;
+      }
+      const a = free && ends.find((v) => { const dx = v[0] - p.x, dz = v[1] - p.z, d = Math.hypot(dx, dz); return v[3] !== f && d < 2.8 && dx * ux + dz * uz > d * 0.8 && Math.abs(v[2] - p.y) < 1.8; });
+      if (a) {
+        if (p.y > a[2]) { const w = { x: a[0], z: a[1], y: a[2], steps: Math.round((p.y - a[2]) / RISE) }; if (e) path.push(w); else { path.unshift({ ...w, steps: 0 }); path[1].steps = w.steps; } }
         continue;
       }
       const g = ground(p.x, p.z), lowEnd = p.y < path[e ? 0 : path.length - 1].y;
@@ -315,7 +316,7 @@ function cuts(cell, st) {
   if (!st.own) return;
   for (const s of [1, -1]) {
     let run = null;
-    const end = () => { if (run && run.pts.length > 2) cell.barriers.push({ pts: Float64Array.from(run.pts), y: Float32Array.from(run.y) }); run = null; };
+    const end = () => { if (run && run.pts.length > 2) cell.barriers.push({ pts: Float64Array.from(run.pts), y: Float32Array.from(run.y), low: 1 }); run = null; };
     for (let i = 0; i <= m; i++) {
       const g = G[i * 3 + (s > 0 ? 0 : 1)];
       if (g - Y[i] < 0.6 || !(st.cut[i] || (i && st.cut[i - 1]))) { end(); continue; }

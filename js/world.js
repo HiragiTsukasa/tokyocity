@@ -12,6 +12,10 @@
 //    the height of the bank; where it is water the ground is opened (js/cellmesh.js) and nobody walks (_keep)
 //  - a bridge, and any other way that crosses water, is a deck stretched from bank to bank: cell.decks. The way's record
 //    keeps its whole line; along a deck it carries the height of every point (rd.ey) and a flag per piece (rd.on)
+//  - stairs, footbridges and ways below the ground are floors in the same list (js/stairs.js, js/footways.js, js/lowways.js):
+//    stair: 1 a flight; low: 1 a floor below the street, open to the sky; low: 2 a tunnel (clear: its height); lid: 1 the cover over
+//    one. Whoever is on a level stays on it: a low floor counts only for feet that are down there, the sides of all of them hold
+//    (_keep), and no single step leads over an edge between two levels (DROP)
 //  - railway tracks have an even level of their own (js/tracks.js). The ground beside them takes it where it lies nearly
 //    there; in cuttings and along walls it is opened, with a bed, slopes and retaining walls inside: cell.beds (js/beds.js)
 //
@@ -1036,9 +1040,15 @@ export class World {
   }
   // ------------------------------------------------------------------ track-side fences
   // pushes a circle off the nearest fence line it overlaps; returns the corrected point or null
+  // The edge of an opening in the ground, at (x, z): is it below a bridge that leads across at the height y?
+  _carried(x, z, y) {
+    if (!this._nDecks) return false;
+    const D = this._decksAt(x, z, y, 0);
+    return D.top > y - DROP && D.deck !== null && !D.deck.low && !D.deck.stair;
+  }
   _fencePush(x, z, r, y) {
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, rr = r + FENCE_R;
-    let hit = false, px = x, pz = z, low, shut;      // (low: he is on a stair or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth)
+    let hit = false, px = x, pz = z, low, shut;      // (low: he is on a stair, on a bridge or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth and ends at the height of the bridge; shut: he is inside a closed room under a viaduct)
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell || !cell._fbb || ((dx || dy) && rectDist(cell, px, pz) > rr)) continue;
@@ -1059,10 +1069,10 @@ export class World {
           const Y = fs[i].y;
           if (T) {     // a retaining wall: for who stands at its foot and for who stands at its head, not for who is on a bridge above it or in a tunnel below
             const f = y === undefined ? this.floorY(px, pz) : y;
-            if (low === undefined) { const D = this._nDecks > 0 ? this._decksAt(x, z, f, 0) : null; low = !!D && (D.low > f - DROP || (D.deck !== null && D.deck.stair === 1 && D.top > f - DROP)); }
+            if (low === undefined) { const D = this._nDecks > 0 ? this._decksAt(x, z, f, 0) : null; low = !!D && (D.low > f - DROP || (D.deck !== null && D.top > f - DROP && (D.deck.stair === 1 || D.top - this.terrainY(x, z) > 1.6))); }
             if (low) continue;
             if (f < Y[k] + (Y[k + 1] - Y[k]) * t - 1.5 || f > T[k] + (T[k + 1] - T[k]) * t + 1.2) continue;
-          } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; }
+          } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; if (fs[i].low && this._carried(cx, cz, y === undefined ? this.floorY(px, pz) : y)) continue; }
           else if (y !== undefined && this._nDecks) {
             const t = fs[i].di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : -Infinity;
             if (Math.abs((t > -Infinity ? t : this.terrainY(cx, cz)) - y) > 2) continue;

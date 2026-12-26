@@ -339,15 +339,37 @@ export class Structures {
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
       const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR;
-      if (w) { const all = here ? w.geometry.index.count : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
+      if (w) { const all = here ? this._quads(w, cell, x, z) : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
       if (!m) continue;
       const u = m.userData, on = !u.near || here;
       if (u.roofEnd) this._roofs(m);
-      const start = u.start || 0, count = (on ? m.geometry.index.count : u.near) - start, r = m.geometry.drawRange;
+      const start = u.start || 0, count = (on ? this._quads(m, cell, x, z) : u.near) - start, r = m.geometry.drawRange;
       if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
       if (on && u.near) n++;
     }
     this.stats.details = n;
+  }
+  // The end of a mesh holds what retaining walls have for near by, square by square (js/wallfaces.js: byQuads). Those the camera is near to are
+  // moved to the front of it (when it comes to another square: some 10 KB), so one range draws them. → where the drawing ends
+  _quads(m, cell, x, z) {
+    const u = m.userData, Q = u.quads, ix = m.geometry.index;
+    if (!Q) return ix.count;
+    const n = Math.round(Math.sqrt(Q.length)), sx = (cell.x1 - cell.x0) / n, sz = (cell.z1 - cell.z0) / n;
+    let mask = 0, all = 0, sum = 0;
+    for (let q = 0; q < Q.length; q++) {
+      all += Q[q];
+      if (!Q[q]) continue;
+      const x0 = cell.x0 + (q % n) * sx, z0 = cell.z0 + Math.floor(q / n) * sz, dx = Math.max(x0 - x, 0, x - x0 - sx), dz = Math.max(z0 - z, 0, z - z0 - sz);
+      if (dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR) { mask |= 1 << q; sum += Q[q]; }
+    }
+    const from = ix.count - all;
+    if (u.mask !== mask) {
+      const A = ix.array;
+      if (!u.tail) u.tail = A.slice(from);
+      for (let pass = 0, o = from; pass < 2; pass++) for (let q = 0, a = 0; q < Q.length; a += Q[q++]) if ((mask >> q & 1) !== pass) { A.set(u.tail.subarray(a, a + Q[q]), o); o += Q[q]; }
+      ix.addUpdateRange(from, all); ix.needsUpdate = true; u.mask = mask;
+    }
+    return from + sum;
   }
   // rails, posts and plants of retaining walls, in a cell without any rigid thing: at the end of its mesh of the streets (js/wallfaces.js)
   _wallMesh(cell) {
@@ -364,6 +386,6 @@ export class Structures {
     if (!changed) return;
     let a = 0, b = off;
     for (let i = 0, k = 0; k < n; i += 4, k++) { const part = u.block.subarray(R[i + 2], R[i + 3]); if (u.held[k]) { A.set(part, a); a += part.length; } else { A.set(part, b); b += part.length; } }
-    ix.needsUpdate = true; u.start = off;
+    ix.addUpdateRange(0, u.roofEnd); ix.needsUpdate = true; u.start = off;
   }
 }
