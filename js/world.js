@@ -47,6 +47,7 @@ const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const DROP = 0.7;           // from a deck nobody steps down further than this …
 const STEP_UP = 0.65;       // … nor up onto one that lies higher than this
 const HEAD = 1.9;           // room somebody needs below a deck (m)
+const LID = 2.9;            // over a stair that goes down the ground closes from this depth on (js/stairs.js)
 const EDGE = 0.3;           // nobody comes nearer than this to the edge of a bank or of a deck (m)
 const now = () => performance.now();
 
@@ -567,9 +568,11 @@ export class World {
     const H = this._deckLevels(x, z);
     let above = 0;
     while (above < H.length && H[above] > y + STEP_UP) above++;
+    if (this._nDecks) { const D = this._decksAt(x, z, y, 0); if (D.low > y - DROP && D.low < this.terrainY(x, z) - 0.3) return { ground: true, above, low: true, y }; }
     return { ground: !(above < H.length && (H[above] > this.terrainY(x, z) || this._wetAt(x, z))), above };
   }
   floorOf(x, z, on) {
+    if (on && on.low) { let b = NaN; for (const h of this._deckLevels(x, z)) if (!(Math.abs(h - on.y) >= Math.abs(b - on.y)) && Math.abs(h - on.y) < 2) b = h; if (b === b) return b; }     // (in a tunnel or a cutting)
     if (!on || !on.above) return this.floorY(x, z);        // (open sky above him: if there is a bridge now, he was on it)
     if (on.ground) return this.terrainY(x, z);
     const H = this._deckLevels(x, z);
@@ -1094,8 +1097,9 @@ export class World {
         if (y === undefined || h <= y + STEP_UP) {
           if ((d.rail || d.motor) && !rails) { if (y !== undefined && h > R.slab) R.slab = h; continue; }     // (nobody walks on the tracks of a bridge, or on an expressway)
           if (inset && !d.ring && O.e > (O.d >= 0 ? d.l : d.r) - inset) continue;
-          if (d.low && y === undefined && d.low === 2) continue;       // (a tunnel: asked from above, the ground counts)
-          if (d.low && h > R.low) { R.low = h; R.open = d.low === 1; R.clear = d.clear || 0; }
+          const lid = d.low === 2 || (d.under && this.terrainY(x, z) - h > LID);
+          if (lid && y === undefined) continue;                        // (a tunnel: asked from above, the ground counts)
+          if (d.low && h > R.low) { R.low = h; R.open = !lid; R.clear = d.clear || 0; }
           if (h > R.top) { R.top = h; R.deck = d; }
           if (h > R.street && !d.ring && !d.path) R.street = h;
         } else if (h - d.th < R.roof) { R.roof = h - d.th; R.over = d; }

@@ -836,6 +836,7 @@ function processTile(buf, tx, ty, known) {
   // 150 m, and the footprint itself. Fitted to the real models (PLATEAU) that stand on 7,000 such footprints in 19 districts:
   // half of the guesses lie within a factor of 1.4 of the real height. A guess never makes a tower: 31 m at most, and one or
   // two storeys in palace grounds, parks, gardens, woods and cemeteries, and for the hall of a temple or shrine.
+  var roofs = [];                  // (footprints of the roofs over the stairs to a station)
   (function guessHeights() {
     var C = 50 * WS, nx = Math.ceil((TX1 - TX0) / C), nz = Math.ceil((TZ1 - TZ0) / C), built = new Float32Array(nx * nz), hs = [], open = [], ctx = [], a, b, m, u, v;
     function cellOf(x, z) { return Math.max(0, Math.min(nz - 1, (z - TZ0) / C | 0)) * nx + Math.max(0, Math.min(nx - 1, (x - TX0) / C | 0)); }
@@ -898,6 +899,43 @@ function processTile(buf, tx, ty, known) {
         h = Math.min(31, Math.max(1, Math.round((h - 0.9) / 3.1)) * 3.1 + 0.5 + r * 0.8);
       }
       b.h = Math.max(3, h * HF);
+    }
+    // A small footprint of unknown height beside a stair or a lift of a station is no house: it is the roof over the way down, or the shaft
+    // (js/stairs.js draws both); another one that stands by itself is a hut, a kiosk or a vent, not a tower.
+    var S = known && known.shapes;
+    if (!S || !S.inBox) return;
+    var gone = 0;
+    for (a = 0; a < blds.length; a++) {
+      b = blds[a];
+      if (!b.guess || b.area * AREAL >= 45) continue;
+      var R = b.rad + 3, near = S.inBox(b.cx - R, b.cz - R, b.cx + R, b.cz + R), what = 0;
+      var by = function (x, z) {
+        if (pointInRing(b.ring, b.ring.length >> 1, x, z)) return true;
+        for (var i = 0, n = b.ring.length, j = n - 2; i < n; j = i, i += 2) {
+          var ex = b.ring[i] - b.ring[j], ez = b.ring[i + 1] - b.ring[j + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - b.ring[j]) * ex + (z - b.ring[j + 1]) * ez) / l2));
+          if (Math.hypot(b.ring[j] + ex * t - x, b.ring[j + 1] + ez * t - z) < 3) return true;
+        }
+        return false;
+      };
+      for (u = 0; u < near.lifts.length && !what; u++) { m = S.lift(near.lifts[u]); if (by(m.x, m.z)) what = 1; }
+      for (u = 0; u < near.stairs.length && what < 2; u++) {
+        m = S.stair(near.stairs[u]);
+        if (!m || !m.path) continue;
+        for (v = 0; v < m.path.length; v++) if (by(m.path[v].x, m.path[v].z) || (v && by((m.path[v].x + m.path[v - 1].x) / 2, (m.path[v].z + m.path[v - 1].z) / 2))) { what = m.build === 'under' ? 2 : 1; break; }
+      }
+      if (what) { b.h = what === 2 ? -2 : -1; gone++; continue; }
+      if (b.h <= 5.9 * HF) continue;
+      var alone = true;
+      for (u = 0; u < blds.length && alone; u++) { var o = blds[u]; if (o !== b && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad + 1.5) alone = gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5); }
+      if (alone) b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
+    }
+    if (gone) for (a = 0, u = 0; a <= blds.length; a++) if (a === blds.length) { blds.length = u; break; } else if (blds[a].h > 0) blds[u++] = blds[a]; else if (blds[a].h < -1) roofs.push(blds[a]);
+    function gapOver(p, q, d) {          // are all corners of p further than d from the outline of q?
+      for (var i = 0; i < p.length; i += 2) for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) {
+        var ex = q[j] - q[k], ez = q[j + 1] - q[k + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((p[i] - q[k]) * ex + (p[i + 1] - q[k + 1]) * ez) / l2));
+        if (Math.hypot(q[k] + ex * t - p[i], q[k + 1] + ez * t - p[i + 1]) < d) return false;
+      }
+      return true;
     }
   })();
   // Mountain valleys (奥多摩, 檜原 …): hardly any buildings, mostly forest. Undivided national and prefectural roads
@@ -2076,6 +2114,8 @@ function processTile(buf, tx, ty, known) {
     brec.push(pushCoords(bo.ring, brn * 2), brn, bo.h, bo.minH, bo.cx, bo.cz, bo.rad, bo.area, bo.est + (bo.col >= 0 ? (bo.col + 1) * 2 : 0), bo.holes.length);
     for (k = 0; k < bo.holes.length; k++) brec.push(pushCoords(bo.holes[k], bo.holes[k].length), bo.holes[k].length >> 1);
   }
+
+  for (i = 0; i < roofs.length; i++) { bo = roofs[i]; cells[cellZ(bo.cz) * K + cellX(bo.cx)].b.push(pushCoords(bo.ring, bo.ring.length), bo.ring.length >> 1, -2, 0, bo.cx, bo.cz, bo.rad, bo.area, 1, 0); }
 
   // ---- elevated motorway height profile. A viaduct only comes down where its free end really joins a road on the
   //      ground (on/off ramps); ends that merely stop in the data keep their height. Ramps are shortened so the deck

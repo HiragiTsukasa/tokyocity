@@ -10,6 +10,7 @@ import './stairs.js?v=7';
 import './waysteps.js?v=7';
 import './footways.js?v=7';
 import './lowways.js?v=7';
+import './plates.js?v=7';
 import './water.js?v=7';
 import './tracks.js?v=7';
 import './beds.js?v=7';

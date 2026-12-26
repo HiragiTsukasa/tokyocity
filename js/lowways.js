@@ -19,7 +19,7 @@ const STEP = 2.5;                     // a place every so many metres along the 
 const DEEP = 0.45;                    // the sides of a ramp have walls from this depth on (m)
 const FOOT = 0.75, WALL = 0.3, PARA = 0.95;   // narrow footway beside the lanes, thickness of the walls, parapet above the street (m)
 const HIGH = 4.7, LOWH = 2.5;         // clear height for cars, for people
-const ROOM = 2.1;                     // a tunnel with less ground above its floor than this all along is a way on the ground, below a house or a railway
+const ROOM = 2.6;                     // a tunnel with less ground above its floor than this all along is a way on the ground, below a house or a railway
 const OFF = [0.5, 1, 1.6, 2.4, 3.4, 4.6, 6];
 
 let WALLC, CEIL, LAMP, CAP, BLACK, KERB, BED;
@@ -30,22 +30,68 @@ export const lowKind = isLow;
 const joins = (a, b) => { const p = a.pts, q = b.pts, e = p.length - 2, f = q.length - 2; return [[0, 0], [0, f], [e, 0], [e, f]].some(([i, j]) => Math.abs(p[i] - q[j]) + Math.abs(p[i + 1] - q[j + 1]) < 0.5); };
 const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l; };
 
+// a stair whose foot is at the place a, and that comes up to the ground
+function stairUp(B, a, h) {
+  for (const t of B._tiles.values()) {
+    const T = t.state === 'ready' && t.data.struct && t.data.struct.shapes;
+    if (!T) continue;
+    for (const i of T.inBox(a[0] - 2, a[1] - 2, a[0] + 2, a[1] + 2).stairs) {
+      const s = T.stair(i), p = s && s.path; if (!p || p.length < 2) continue;
+      for (const [u, v] of [[p[0], p[p.length - 1]], [p[p.length - 1], p[0]]]) if (Math.hypot(u.x - a[0], u.z - a[1]) < 2 && Math.abs(u.y - a[2]) < 1 && Math.abs(h.groundAt(v.x, v.z) - v.y) < 1.2) return true;
+    }
+  }
+  return false;
+}
+
 export function* lowWays(B, cell, tile) {
   const lat = cell.lat, h = B.hydro, R = B._records(tile, cell.gx, cell.gy).roads;
-  const mouthsNear = []; let any = R.some(isLow);
   const ground = (x, z) => (inside(cell, x, z) ? lat.heightAt(x, z) : h.groundAt(x, z));
   // the ends of the ways around: where does a tunnel go on, and is it open?
   const ends = [], near9 = [];
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const gx = cell.gx + dx, gy = cell.gy + dy, t = B._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
     if (!t || t.state !== 'ready') continue;
-    for (const r of B._records(t, gx, gy).roads) { if (!r.tunnel) near9.push(r); if ((r.tunnel || isLow(r)) && r.cls !== 'rail' && r.cls !== 'transit') { const p = r.pts, e = p.length - 2; ends.push([p[0], p[1], r], [p[e], p[e + 1], r]); if (r.tunnel && isLow(r)) { const L = r.pr.s[r.pr.s.length - 1]; if (r.s0 < 0.3) mouthsNear.push([p[0], p[1], profileY(r.pr, 0), r.cls === 'path', r]); if (r.s0 + run(p) > L - 0.3) mouthsNear.push([p[e], p[e + 1], profileY(r.pr, L), r.cls === 'path', r]); } } }
+    for (const r of B._records(t, gx, gy).roads) { if (!r.tunnel) near9.push(r); if ((r.tunnel || isLow(r)) && r.cls !== 'rail' && r.cls !== 'transit') { const p = r.pts, e = p.length - 2; ends.push([p[0], p[1], r], [p[e], p[e + 1], r]); } }
   }
-  for (let i = mouthsNear.length - 1; i >= 0; i--) { const q = mouthsNear[i]; if (mouthsNear.some((v) => v[4] !== q[4] && Math.abs(v[0] - q[0]) + Math.abs(v[1] - q[1]) < 0.8)) mouthsNear.splice(i, 1); }      // (one tunnel goes on in the next)
-  if (!any && !mouthsNear.length) return;
+  const streetsAt = (x, z) => near9.filter((r) => { const p = r.pts, e = p.length - 2; return Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.8 || Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.8; });
+  // Which tunnels are open. Those that hang together have the same say. What the data gives is the floor of a passage when there is room enough
+  // below the ground somewhere, and when every end of it leads out: to a street or a path on the ground, a ramp, a stair that comes up. The
+  // corridors of the stations have ends that lead to a gate or to rooms of which nothing is known; they stay shut.
+  const shut = cell.low.shut = new Set(), mouthsNear = [];
+  {
+    const L = [...new Set(ends.map((q) => q[2]))].filter((r) => r.tunnel && isLow(r));
+    const up = L.map((r, i) => i), root = (i) => { while (up[i] !== i) i = up[i]; return i; }, E = L.map((r) => { const p = r.pts, e = p.length - 2; return [[p[0], p[1], profileY(r.pr, r.s0)], [p[e], p[e + 1], profileY(r.pr, r.s0 + run(p))]]; });
+    const one = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < 0.8;
+    for (let i = 0; i < L.length; i++) for (let j = 0; j < i; j++) if (E[i].some((a) => E[j].some((b) => one(a, b)))) up[root(i)] = root(j);
+    const M = L.map(() => -Infinity), bad = new Set(), wx = (cell.x1 - cell.x0) * 0.99, wz = (cell.z1 - cell.z0) * 0.99;
+    for (let i = 0; i < L.length; i++) {
+      const r = L[i], p = r.pts, k = root(i);
+      for (let j = 0, c = r.s0; j < p.length; j += 2) {
+        if (j) { const l = Math.hypot(p[j] - p[j - 2], p[j + 1] - p[j - 1]); M[k] = Math.max(M[k], h.groundAt((p[j] + p[j - 2]) / 2, (p[j + 1] + p[j - 1]) / 2) - profileY(r.pr, c + l / 2)); c += l; }
+        M[k] = Math.max(M[k], h.groundAt(p[j], p[j + 1]) - profileY(r.pr, c));
+      }
+      for (const a of E[i]) {
+        if (E.some((q, j) => j !== i && q.some((b) => one(a, b)))) continue;
+        mouthsNear.push([...a, r.cls === 'path', r]);
+        if (r.cls !== 'path' && r.cls !== 'service') continue;
+        if (a[0] < cell.x0 - wx || a[0] > cell.x1 + wx || a[1] < cell.z0 - wz || a[1] > cell.z1 + wz) continue;      // (nothing is known of what comes there)
+        const deep = h.groundAt(a[0], a[1]) - a[2];
+        if (!streetsAt(a[0], a[1]).some((o) => o.cls !== 'rail' && o.cls !== 'transit' && (isLow(o) || deep < 3)) && !stairUp(B, a, h)) bad.add(k);
+      }
+    }
+    for (let i = 0; i < L.length; i++) if (bad.has(root(i)) || !(M[root(i)] > ROOM)) shut.add(L[i]);
+    for (let i = mouthsNear.length - 1; i >= 0; i--) if (shut.has(mouthsNear[i][4])) mouthsNear.splice(i, 1);
+  }
+  // … and a ramp for people is one when it leads to such a passage; what leads to a shut one stays as the ground is
+  {
+    const F = [...new Set(ends.map((q) => q[2]))].filter((r) => !r.tunnel && r.cls === 'path'), tips = mouthsNear.map((m) => [m[0], m[1]]), on = new Set();
+    for (let more = true; more;) { more = false; for (const r of F) if (!on.has(r)) { const p = r.pts, e = p.length - 2; if (tips.some((t) => Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) < 0.8 || Math.abs(t[0] - p[e]) + Math.abs(t[1] - p[e + 1]) < 0.8)) { on.add(r); tips.push([p[0], p[1]], [p[e], p[e + 1]]); more = true; } } }
+    for (const r of F) if (!on.has(r)) shut.add(r);
+  }
+  const isOpen = (r) => isLow(r) && !shut.has(r);
+  if (!R.some(isOpen) && !mouthsNear.length) return;
   paints();
   const at = (x, z, not) => ends.filter((q) => q[2] !== not && Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.8).map((q) => q[2]);
-  const streetsAt = (x, z) => near9.filter((r) => { const p = r.pts, e = p.length - 2; return Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.8 || Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.8; });
   // A street on the ground that leads to the mouth of a tunnel: the elevation data rises to the hill some metres before it. There it has a
   // floor of its own, from that of the tunnel to where the ground is down on it.
   const toMouth = (r, i) => {
@@ -73,7 +119,7 @@ export function* lowWays(B, cell, tile) {
   for (let i = 0; i < R.length; i++) {
     const r = R[i], rd = cell.roads[i];
     if (rd.parts) continue;
-    const pr = isLow(r) ? r.pr : toMouth(r, i);
+    const pr = isOpen(r) ? r.pr : toMouth(r, i);
     if (!pr) continue;
     if ((++n & 3) === 0 && due()) yield;
     const tun = pr.kind === 7, foot = r.cls === 'path', hw = r.width / 2, half = hw + (foot ? 0.05 : FOOT);
@@ -89,7 +135,7 @@ export function* lowWays(B, cell, tile) {
     const N = X.length;
     if (N < 2) continue;
     const NX = new Float64Array(N), NZ = new Float64Array(N), G = [new Float64Array(N), new Float64Array(N)], E = [new Float64Array(N), new Float64Array(N)], M = new Float64Array(N), A = new Float64Array(N);
-    let most = -Infinity, bx0 = Math.min(...X) - half - 8, bx1 = Math.max(...X) + half + 8, bz0 = Math.min(...Z) - half - 8, bz1 = Math.max(...Z) + half + 8;
+    let bx0 = Math.min(...X) - half - 8, bx1 = Math.max(...X) + half + 8, bz0 = Math.min(...Z) - half - 8, bz1 = Math.max(...Z) + half + 8;
     // (the shoulder ends at the next street, or at the next way that is dug in)
     const beside = near9.filter((o) => o !== r && o.x1 > bx0 - 8 && o.x0 < bx1 + 8 && o.z1 > bz0 - 8 && o.z0 < bz1 + 8 && !(o.di >= 0 && o.bridge) && (o.cls !== 'path' || isLow(o)) && o.cls !== 'rail' && o.cls !== 'transit' && !(o.width === r.width && o.name === r.name && joins(o, r)));
     const taken = (x, z) => beside.some((o) => { const p = o.pts, w = o.width / 2 + (isLow(o) ? 0.6 : 0.1); for (let i = 0; i + 3 < p.length; i += 2) { const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((x - p[i]) * ex + (z - p[i + 1]) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(p[i] + ex * t - x, p[i + 1] + ez * t - z) < w) return true; } return false; });
@@ -105,9 +151,8 @@ export function* lowWays(B, cell, tile) {
         if (OFF[e] > 1 && v[e] - v[0] < 0.3) e = 0;
         G[s][k] = v[e]; E[s][k] = half + OFF[e]; A[k] = Math.min(A[k], v[0]);
       }
-      A[k] = Math.min(A[k], M[k]); most = Math.max(most, M[k] - Y[k]);
+      A[k] = Math.min(A[k], M[k]);
     }
-    if (tun && most < ROOM && Math.max(...G[0].map((g, k) => Math.min(g, G[1][k]) - Y[k])) < ROOM) { rd.flat = true; continue; }
     // (a passage with less ground above it than cars need: as high as there is room, not a box in the street above)
     if (tun) { let deep = 0; for (let k = 0; k < N; k++) deep = Math.max(deep, (G[0][k] + G[1][k]) / 2 - Y[k]); H = Math.max(2.3, Math.min(H, deep - 0.4)); }
     // evened out: a wall has no teeth
@@ -116,31 +161,38 @@ export function* lowWays(B, cell, tile) {
     const on = new Uint8Array(N - 1), lid = new Uint8Array(N - 1);
     for (let k = 0; k + 1 < N; k++) {
       const d = (j) => Math.max(G[0][j], G[1][j], M[j]) - Y[j];
-      on[k] = tun || (Math.max(d(k), d(k + 1)) > DEEP && !(S[k] < pr.from - 0.1 || S[k + 1] > pr.to + 0.1)) ? 1 : 0;
+      on[k] = tun ? 2 : (Math.max(d(k), d(k + 1)) > DEEP && !(S[k] < pr.from - 0.1 || S[k + 1] > pr.to + 0.1)) ? 1 : 0;
       if (tun) lid[k] = Math.min(A[k] - Y[k], A[k + 1] - Y[k + 1]) > H + 0.45 ? 2 : 1;
+    }
+    // (near its mouths a small tunnel whose roof would stand in the street above like a box: a cutting there, its real mouth lies further in)
+    if (tun && (foot || r.cls === 'service' || r.cls === 'minor')) {
+      const out = (k) => Y[k] + H + 0.45 - Math.max(G[0][k], G[1][k]) > 0.9;
+      for (let k = 0; k + 1 < N; k++) if (lid[k] === 1 && out(k) && out(k + 1)) { on[k] = 1; lid[k] = 0; }
+      for (let a = 0; a < N - 1;) { let b = a; while (b < N - 1 && on[b] === on[a]) b++; if (S[b] - S[a] < 5 && a > 0 && b < N - 1) for (let k = a; k < b; k++) { on[k] = 3 - on[k]; lid[k] = on[k] === 2 ? 1 : 0; } a = b; }
     }
     for (let k = 0, off = -1; k <= N - 1; k++) if (k < N - 1 && !on[k]) { if (off < 0) off = k; } else { if (off > 0 && k < N - 1 && S[k] - S[off] < 12) on.fill(1, off, k); off = -1; }
     if (!on.some((v) => v)) continue;
     // ---- the record of the way in pieces: on the ground, low
-    rd.parts = []; rd.low = tun ? 2 : 1;
+    rd.parts = []; rd.low = on.some((v) => v === 2) ? 2 : 1;
     if (tun) { Object.defineProperty(rd, 'tunnel', { value: false, enumerable: true, configurable: true, writable: true }); rd.tun = false; }
     const pts = new Float64Array(N * 2), ey = new Float32Array(N).fill(NaN), up = new Uint8Array(N);
-    for (let k = 0; k < N; k++) { pts[k * 2] = X[k]; pts[k * 2 + 1] = Z[k]; if (on[k] || (k && on[k - 1])) ey[k] = Y[k]; if (k < N - 1) up[k] = on[k]; }
+    for (let k = 0; k < N; k++) { pts[k * 2] = X[k]; pts[k * 2 + 1] = Z[k]; if (on[k] || (k && on[k - 1])) ey[k] = Y[k]; if (k < N - 1) up[k] = on[k] ? 1 : 0; }
     for (let a = 0; a < N - 1;) {
       let b = a; while (b < N - 1 && on[b] === on[a]) b++;
       const q = Object.assign({}, rd, { parts: null, pts: pts.slice(a * 2, b * 2 + 2), s0: S[a], len: S[b] - S[a], sidewalk: 0, di: -1, tunnel: false });
-      if (on[a]) { q.ey = ey.slice(a, b + 1); q.touch = [0, 0]; q.lowPart = true; q.dark = tun; }
+      if (on[a]) { q.ey = ey.slice(a, b + 1); q.touch = [0, 0]; q.lowPart = true; q.dark = on[a] === 2; }
       rd.parts.push(q);
       if (on[a]) {
-        const W = { rd: q, tun, foot, half, H, X: X.slice(a, b + 1), Z: Z.slice(a, b + 1), Y: Y.slice(a, b + 1), S: S.slice(a, b + 1), NX: NX.slice(a, b + 1), NZ: NZ.slice(a, b + 1), M: M.slice(a, b + 1), G: [G[0].slice(a, b + 1), G[1].slice(a, b + 1)], E: [E[0].slice(a, b + 1), E[1].slice(a, b + 1)], lid: lid.slice(a, b), n: b - a + 1, mouth: [0, 0], dark: [0, 0], len: pr.s[pr.s.length - 1], wide: [0, 0] };
+        const W = { rd: q, tun: on[a] === 2, foot, half, H, X: X.slice(a, b + 1), Z: Z.slice(a, b + 1), Y: Y.slice(a, b + 1), S: S.slice(a, b + 1), NX: NX.slice(a, b + 1), NZ: NZ.slice(a, b + 1), M: M.slice(a, b + 1), G: [G[0].slice(a, b + 1), G[1].slice(a, b + 1)], E: [E[0].slice(a, b + 1), E[1].slice(a, b + 1)], lid: lid.slice(a, b), n: b - a + 1, mouth: [0, 0], dark: [0, 0], len: pr.s[pr.s.length - 1], wide: [0, 0] };
         for (const e of [0, 1]) {
           const j = e ? b : a, x = X[j], z = Z[j];
+          if (j !== (e ? N - 1 : 0) && on[a] === 2 && on[e ? j : j - 1] === 1) { W.mouth[e] = 1; continue; }
           if (j !== (e ? N - 1 : 0) || (S[j] > 0.3 && S[j] < W.len - 0.3)) continue;       // (cut there only for the cell)
           const O = at(x, z, r);
           for (const o of streetsAt(x, z)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
-          for (const o of O) if (isLow(o)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
-          if (tun) W.mouth[e] = O.some((o) => o.tunnel && isLow(o)) ? 0 : 1;
-          else W.dark[e] = O.some((o) => o.tunnel && !(o.pr && o.pr.kind === 7)) ? 1 : 0;
+          for (const o of O) if (isOpen(o)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
+          if (W.tun) W.mouth[e] = O.some((o) => o.tunnel && isOpen(o)) ? 0 : 1;
+          else if (!tun && O.some((o) => o.tunnel && !isOpen(o))) { W.dark[e] = 1; rd.dark = (rd.dark || 0) | (e ? 1 : 2); }
         }
         cell.low.ways.push(W);
       }

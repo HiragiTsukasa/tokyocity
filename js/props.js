@@ -1551,6 +1551,8 @@ export class Props {
     }
     cand.sort((a, b) => a.key - b.key);
     if (cand.length > maxSigns) cand.length = maxSigns;
+    // names on footbridges and over the stairs of stations (js/plates.js): always
+    for (const q of (cell.plates || []).slice(0, 10)) cand.push({ p: q, plate: q, name: q.text, h: 0, st: q.kind === 'exit' ? { bg: '#f4f6f7', fg: '#14284f', band: '#14284f' } : { bg: '#f2f4f2', fg: '#1b3f78', band: null }, key: 0, big: 38, pxW: 0, wide: false });
     // how the names are set on boards, and further down the picture of all boards: worked out by js/helper.js if it can, else here
     if (cand.length) {
       const s = ask({ names: cand.map((c) => [c.name, c.big]) });
@@ -1596,6 +1598,13 @@ export class Props {
     for (const c of cand) {
       if ((++nc & 3) === 0) yield;
       const p = c.p, nch = clen(c.name);
+      if (c.plate) {
+        const wpx = drawH(c, c.wide && p.w / p.h > 5 ? 2 * SLOT_W : SLOT_W), Hd = Math.min(p.h, p.w * SLOT_H / wpx), Wd = Hd * wpx / SLOT_H;
+        stand(P_WALL, p.x, p.z, p.y - 1); S.at(0); T.at(0);
+        S.c(0x565b60); S.box(p.x, p.y, p.z, -p.nz * (Wd / 2 + 0.03), 0, p.nx * (Wd / 2 + 0.03), 0, Hd / 2 + 0.03, 0, p.nx * 0.03, 0, p.nz * 0.03);
+        T.panel(p.x + p.nx * 0.036, p.y, p.z + p.nz * 0.036, p.nx, p.nz, Wd, Hd, UV);
+        stood(); continue;
+      }
       const nr = nearestRoad(p.x, p.z, 45, false), rx = nr ? nr.x : 0, rz = nr ? nr.z : 0;
       const inB = buildingAt(p.x, p.z);
       let wl = null;
