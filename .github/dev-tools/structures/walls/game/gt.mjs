@@ -1,0 +1,2 @@
+import { place } from './h.mjs'; import {P} from './places.mjs';
+for(const [n,p] of [...Object.entries(P),['yoyogi','35.6705,139.6990'],['kiyotaki','35.63111,139.26667']]){const r=await place(p,300);let g=0,all=0;for(const c of r.cells)for(const m of c.meshes){const t=m.a.index.length/3;all+=t;if(m.name==='ground')g+=t;}console.log(n.padEnd(10),'cells',r.cells.length,'ground',g,'all',all,'ms/cell',(r.cells.reduce((s,c)=>s+c.ms,0)/r.cells.length).toFixed(0));}

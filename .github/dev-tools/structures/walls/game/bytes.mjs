@@ -1,0 +1,3 @@
+import fs from 'fs';const D='/tmp/claude-0/s/543019230490/scratchpad/wt/struct-walls/data/struct/';let t=0,n=0;for(const f of fs.readdirSync(D))if(/^14_.*bin$/.test(f)){t+=fs.statSync(D+f).size;n++;}
+console.log('struct files',n,'bytes',t,'per km2',Math.round(t/(n*1.985*1.985)));
+import { place } from './h.mjs';import {P} from './places.mjs';let a=0,b=0,k=0;for(const p of Object.values(P)){const r=await place(p,300);for(const c of r.cells){k++;for(const m of c.meshes)for(const q in m.a)if(ArrayBuffer.isView(m.a[q]))b+=m.a[q].byteLength;}}console.log('mesh bytes per km2',Math.round(b/(k*.248*.248)),'cells',k);

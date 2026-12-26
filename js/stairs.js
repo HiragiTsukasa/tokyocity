@@ -250,8 +250,9 @@ function toWay(ways, p, ux, uz) {
 }
 const D0 = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 // is a piece of a way one of these stairs, all along?
+// (what the map's line knows of its height is its two ends only: it may lie some metres off in between, if it rises the same way along the same line)
 function isStair(list, p) {
-  const q = p.pts, n = q.length >> 1;
+  const q = p.pts, n = q.length >> 1, up = p.ey ? p.ey[n - 1] - p.ey[0] : 0;
   let ok = 0, all = 0;
   for (let i = 0; i + 1 < n; i++) for (const t of [0.15, 0.5, 0.85]) {
     const x = q[i * 2] + (q[i * 2 + 2] - q[i * 2]) * t, z = q[i * 2 + 1] + (q[i * 2 + 3] - q[i * 2 + 1]) * t, y = p.ey ? p.ey[i] + (p.ey[i + 1] - p.ey[i]) * t : NaN, w = Math.hypot(q[i * 2 + 2] - q[i * 2], q[i * 2 + 3] - q[i * 2 + 1]);
@@ -260,10 +261,14 @@ function isStair(list, p) {
       const b = s.box;
       if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
       const h = deckAt(s.flat || (s.flat = flatOf(s.L)), s.L.y, x, z, D0);
-      if (D0.e < 0.9 && !(Math.abs(h - y) > 1.8)) { ok += w; break; }
+      if (D0.e < 0.9 && !(Math.abs(h - y) > (sameWay(s, q, n, up) ? 5.5 : 1.8))) { ok += w; break; }
     }
   }
   return ok >= all * (p.ey ? 0.45 : 0.8);          // (the map draws a stair up to the middle of its bridge)
+}
+function sameWay(s, q, n, up) {
+  const L = s.L, k = L.n - 1, dx = L.x[k] - L.x[0], dz = L.z[k] - L.z[0], ex = q[n * 2 - 2] - q[0], ez = q[n * 2 - 1] - q[1], c = (dx * ex + dz * ez) / ((Math.hypot(dx, dz) * Math.hypot(ex, ez)) || 1);
+  return Math.abs(c) > 0.94 && (L.y[k] - L.y[0]) * c * up > 0;
 }
 const flatOf = (L) => { const p = new Float64Array(L.n * 2); for (let i = 0; i < L.n; i++) { p[i * 2] = L.x[i]; p[i * 2 + 1] = L.z[i]; } return p; };
 function inHouse(cell, x, z) {
