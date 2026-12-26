@@ -2,9 +2,9 @@
 // materials (js/meshers.js, on the main thread), and the layers of the generated textures (painted in js/textures.js). No
 // three.js, no DOM.
 
-export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, REVET: 9, MASONRY: 10, COUNT: 11 };
+export const GROUND = { ASPHALT: 0, CONCRETE: 1, PAVER: 2, STONE: 3, SOIL: 4, GRASS: 5, TRACK: 6, STRIP: 7, PAINT: 8, REVET: 9, MASONRY: 10, BRICK: 11, STEEL: 12, FORM: 13, COUNT: 14 };
 // metres covered by one repeat (world-anchored layers must divide 64 m; TRACK and STRIP are laid along the way)
-export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4, 6, 6];
+export const GROUND_PERIOD = [8, 8, 3.2, 4, 8, 8, 2.4, 2.4, 4, 6, 6, 3.2, 4, 4];
 export const TRACK_ACROSS = 3.2;                       // metres covered across the track by the TRACK layer
 export const BAND = { KERB: 0, STEPS: 1, TACTILE: 2, PLANKS: 3 }; // quarter-height bands of the STRIP layer
 export const TACTILE_PERIOD = 1.2;                     // metres per repeat of the tactile band (4 blocks of 30 cm)
@@ -18,7 +18,8 @@ export const FACADE = { PLAIN: 24, ROOF_FLAT: 25, ROOF_TILE: 26, COUNT: 27 };
 export const PLAIN_PERIOD = 4, ROOF_FLAT_PERIOD = 8, ROOF_TILE_PERIOD = 2;
 // average colour (linear) of the ground layers and of the four bands of the STRIP layer. Written down here, because the cells are
 // coloured while the textures are still being painted; js/meshers.js compares them with the painted ones and says so if they differ.
-export const GROUND_AVG = [[0.139729, 0.145539, 0.154376], [0.46693, 0.444351, 0.39591], [0.504001, 0.475605, 0.422922], [0.540141, 0.511676, 0.459851], [0.569905, 0.466715, 0.317537], [0.288574, 0.51187, 0.145348], [0.234277, 0.202074, 0.168571], [0.492488, 0.397816, 0.245797], [0.875861, 0.875861, 0.835145], [0.398444, 0.383169, 0.34014], [0.301491, 0.2784, 0.232238]];
+export const GROUND_AVG = [[0.139729, 0.145539, 0.154376], [0.46693, 0.444351, 0.39591], [0.504001, 0.475605, 0.422922], [0.540141, 0.511676, 0.459851], [0.569905, 0.466715, 0.317537], [0.288574, 0.51187, 0.145348], [0.234277, 0.202074, 0.168571], [0.492488, 0.397816, 0.245797], [0.875861, 0.875861, 0.835145], [0.398444, 0.383169, 0.34014], [0.301491, 0.2784, 0.232238],
+  [0.244265, 0.101124, 0.071495], [0.697039, 0.709838, 0.688823], [0.547063, 0.534135, 0.491603]];      // (BRICK, STEEL, FORM: js/spans.js)
 export const BAND_AVG = [[0.525584, 0.514837, 0.480553], [0.407407, 0.3825, 0.33571], [0.738579, 0.480275, 0.039826], [0.298383, 0.213654, 0.1271]];
 // the mask of what is open in the ground of a cell (js/opening.js): points along its side, and how far distances are kept (m)
 export const CUT_SIZE = 513, CUT_RANGE = 1;
@@ -68,11 +69,20 @@ export function setupSurfaces(textured) {
     revet: A(G.REVET, 0x9a988f), masonry: A(G.MASONRY, 0x8d877a), poolWall: W(G.PAVER, 0xcfe0e4), coping: W(G.CONCRETE, 0xb7b5ac),
     bankEarth: W(G.SOIL, 0x857d5c), bankGravel: W(G.SOIL, 0xada591), bankSand: W(G.SOIL, 0xd2c39a),
     luRail: W(G.SOIL, 0x8a8277), luSchool: W(G.SOIL, 0xd0c29c), luCemetery: W(G.STONE, 0xa3ab99), luPitch: W(G.GRASS, 0x7cb262), luPlay: W(G.SOIL, 0xcfc39d),
+    // bodies of viaducts and bridges (js/spans.js): cast concrete, soffits, brick of the old viaducts, stone, the plain top of a slab
+    spConc: W(G.FORM, 0xa9a7a0), spSoffit: W(G.FORM, 0x777c85), spBrick: W(G.BRICK, 0x8a4c3b), spStone: W(G.MASONRY, 0x9a948a), spTop: W(G.CONCRETE, 0x8f8e8b),
+    spBallast: W(G.SOIL, 0x7f766b), spDark: W(G.PAINT, 0x2b2c2f), spWire: W(G.PAINT, 0x4f5357), spTactile: W(G.PAINT, 0xe0b62c), spZinc: W(G.PAINT, 0xa9aeb0), spPipe: W(G.PAINT, 0xb9b8b2), spGlass: W(G.PAINT, 0xb7c9cf),
     luCommercial: W(G.CONCRETE, 0xb9b4ab), luIndustrial: W(G.CONCRETE, 0xa9aaab), luHospital: W(G.CONCRETE, 0xbab6ad), luParking: W(G.ASPHALT, 0x7f8183), luDam: W(G.CONCRETE, 0x9a988f),
   });
   LU_COL = [null, C.luRail, C.luSchool, C.luCemetery, C.luPitch, C.luPlay, C.luCommercial, C.luIndustrial, C.luHospital, C.luParking, C.luDam];
   GREEN_COL = { park: C.park, wood: C.wood, grass: C.grass, farm: C.farm, sand: C.sand };
   RAIL_COL = [0x9fa8a4, 0xd9dbd6, 0x7e9186, 0x6d5c4b, 0x8c9498, 0xb9bdb6, 0x5e6f69].map((h) => W(G.CONCRETE, h));
+}
+/** A surface colour like those of C for any colour 0xRRGGBB: code = a layer (anchored to the world) or ALIGNED + layer (laid by tuv). */
+export function surfaceTint(code, hex) {
+  const av = GROUND_AVG[code >= ALIGNED ? code - ALIGNED : code], l = lin(hex), c = [Math.min(255, Math.round(l[0] / av[0] * 255)), Math.min(255, Math.round(l[1] / av[1] * 255)), Math.min(255, Math.round(l[2] / av[2] * 255))];
+  c.mt = code; c.av = TEXTURED ? null : av;
+  return c;
 }
 export const ROOF_BOTTOM = col(0x8a8c8f);
 

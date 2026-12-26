@@ -26,6 +26,7 @@ import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=7';
 import { SLAB } from './tracks.js?v=7';
 import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=7';
 import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=7';
+import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=7';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=7';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
@@ -588,6 +589,10 @@ function layRails(g, n) {
     wallStrip(g, n, o - 0.05, Y_BALLAST, Y_RAIL, -1, C.rail);
   }
 }
+// a track fastened to a concrete slab (newer viaducts): the slab between the rails, the rails; and the runway of a guideway
+// transit (rubber tyres on two concrete strips, no rails). On a monorail beam nothing is laid: the beam is the track
+function laySlabTrack(g, n) { ribbon(g, n, -1.15, 1.15, Y_BALLAST - 0.03, C.spTop); layRails(g, n); }
+function layGuideway(g, n) { for (let s = -1; s <= 1; s += 2) ribbon(g, n, s * 0.85 - 0.32, s * 0.85 + 0.32, Y_BALLAST - 0.02, C.spConc); }
 // the line of a piece of track whose ends follow the edge of a carriageway (k0, k1: how much further along the track that
 // comes per metre to the left; NaN: a plain end), prepared for the ribbons. Returns its heights
 function prepTrack(L, cell, hw, dip) {
@@ -635,6 +640,7 @@ function buildTrack(g, L, cell) {
   if (L.y.length < 2) return;
   let ys = L.y;
   if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast, as wide as a bridge (buildSpan)
+    if (spanOwns(cell, { pts: L.pts, ey: ys })) return;
     const n = ys.length, w = hw + RAIL_LIP;
     prep(L.pts, n, cell.ox, cell.oz);
     ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB);
@@ -774,7 +780,11 @@ function buildRoad(g, ge, rd, cell) {
   if (n < 2) return;
   prep(rd.pts, n, ox, oz);
   const cls = rd.cls;
-  if (cls === 'rail' || cls === 'transit') { layTrack(g, n, hw); return; }
+  if (cls === 'rail' || cls === 'transit') {
+    const form = DECK ? trackForm(cell, rd) : 'ballast';   // (on a deck: what the line is laid on there, js/spans.js)
+    if (form === 'ballast') layTrack(g, n, hw); else if (form === 'slab') laySlabTrack(g, n); else if (form === 'guideway') layGuideway(g, n);
+    return;
+  }
   if (cls === 'path') {
     const sub = rd.sub;
     const SP = GROUND_PERIOD[GROUND.STRIP];
@@ -1259,6 +1269,7 @@ function buildSpan(g, p, cell) {
   const rail = p.cls === 'rail' || p.cls === 'transit', path = p.cls === 'path', l = hw + p.sidewalk, r = p.swSide === 1 ? hw : l;
   const lip = path ? 0.1 : rail ? RAIL_LIP : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
   if (n < 2 || (path && onPlate(cell, p, hw))) return;
+  if (!path && spanOwns(cell, p)) return;                  // (its body is in the measured data: js/spans.js)
   prep(p.pts, n, ox, oz);
   ribbonDown(g, n, -r - lip, l + lip, C.deckUnder, ys, -th);
   wallStrip(g, n, l + lip, 0, 0, 1, C.deckSide, ys, -th, tl);
@@ -1725,7 +1736,9 @@ export function* buildCellMeshes(cell) {
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
   }
+  if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
+  nearPart(cell);
   yield;
 
   // ---- buildings: rigid, each on its own floor level

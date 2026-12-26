@@ -293,6 +293,81 @@ export function* groundSteps() {
     yield* commit(GROUND.MASONRY, 0.20, 0.20, 0.10, 580);
   }
 
+  // ---- brick of the old viaducts, English bond (3.2 × 3.2 m: 48 courses of 6.7 cm, stretchers 22.9 cm and headers 11.4 cm in
+  //      turn), hard-burnt and sooty, lime bloom below some joints
+  {
+    const rows = 48, h = N / rows, tones = ['#8e4a38', '#813f31', '#96513d', '#874535', '#7a3b2e', '#8b4836', '#9b5a45', '#6b352b', '#a06249', '#5a2e27'];
+    ctx.fillStyle = '#a39b8e'; ctx.fillRect(0, 0, N, N);
+    for (let r = 0; r < rows; r++) {
+      const head = r & 1, n = head ? 28 : 14, w = N / n, off = head ? w / 2 : 0;
+      for (let k = -1; k < n; k++) {
+        const v = R(), x = k * w + off, y = r * h;
+        ctx.fillStyle = tones[Math.min(tones.length - 1, (v * v * 1.15 * tones.length) | 0)]; ctx.fillRect(x + 0.7, y + 0.7, w - 1.4, h - 1.4);
+        ctx.fillStyle = 'rgba(255,236,214,0.10)'; ctx.fillRect(x + 0.7, y + h - 2.2, w - 1.4, 1.5);
+        ctx.fillStyle = 'rgba(20,10,8,0.16)'; ctx.fillRect(x + 0.7, y + 0.7, w - 1.4, 1.5);
+      }
+    }
+    for (let i = 0; i < 16; i++) { const x = R() * N, y = R() * N, r = 26 + R() * 64; wrap9(ctx, N, () => blob(x, y, r, 'rgba(26,22,20,0.17)')); }
+    for (let i = 0; i < 7; i++) {
+      const x = R() * N, y = Math.floor(R() * rows) * h, l = 20 + R() * 70, w = 8 + R() * 30;
+      wrap9(ctx, N, () => { const g = ctx.createLinearGradient(0, y, 0, y - l); g.addColorStop(0, 'rgba(226,220,208,0.20)'); g.addColorStop(1, 'rgba(226,220,208,0)'); ctx.fillStyle = g; ctx.fillRect(x, y - l, w, l); });
+    }
+    yield* commit(GROUND.BRICK, 0.10, 0.12, 0.10, 640);
+  }
+
+  // ---- painted steel of girders and steel piers, near white (the paint is the tint): 4 m along the girder. Upper half: a riveted
+  //      plate girder from its top flange down to its bottom flange (angles with rivets every 10 cm, upright stiffeners every
+  //      metre, a web splice). Lower half: a welded girder or box (stiffeners every 2 m, one bolted splice). Dust from above, rust
+  {
+    const m = N / 4, H = N / 2;
+    ctx.fillStyle = '#dcdedb'; ctx.fillRect(0, 0, N, N);
+    const rivet = (x, y, r) => { ctx.fillStyle = 'rgba(40,42,44,0.34)'; ctx.beginPath(); ctx.arc(x + 0.7, y + 0.8, r, 0, 6.3); ctx.fill(); ctx.fillStyle = 'rgba(250,250,248,0.75)'; ctx.beginPath(); ctx.arc(x - 0.3, y - 0.3, r * 0.75, 0, 6.3); ctx.fill(); };
+    for (let i = 0; i < 40; i++) {                          // dust and water marks running down from the flange above
+      const half = i & 1, x = R() * N, l = 30 + R() * 150, w = 4 + R() * 22, a = 0.04 + R() * 0.09, y = half * H + 10;
+      wrap9(ctx, N, () => { const g = ctx.createLinearGradient(0, y, 0, y + l); g.addColorStop(0, 'rgba(60,58,50,' + a.toFixed(3) + ')'); g.addColorStop(1, 'rgba(60,58,50,0)'); ctx.fillStyle = g; ctx.fillRect(x, y, w, Math.min(l, H - 20)); });
+    }
+    for (const [y0, y1] of [[0, 15], [H - 15, H]]) {        // flange angles of the riveted girder
+      ctx.fillStyle = 'rgba(255,255,255,0.20)'; ctx.fillRect(0, y0, N, y1 - y0);
+      ctx.fillStyle = 'rgba(30,32,34,0.40)'; ctx.fillRect(0, y0 ? y0 - 2 : y1, N, 2);
+      for (let x = 6.4; x < N; x += 12.8) rivet(x, (y0 + y1) / 2, 2.3);
+    }
+    for (let k = 0; k < 4; k++) {
+      const x = k * m + m / 2;                              // stiffener angle: a lit leg and its shadow
+      ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x - 6, 15, 9, H - 30); ctx.fillStyle = 'rgba(30,32,34,0.38)'; ctx.fillRect(x + 3, 15, 3, H - 30);
+      for (let y = 26; y < H - 20; y += 12.8) rivet(x - 1.5, y, 2);
+    }
+    wrap9(ctx, N, () => { ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(-22, 15, 44, H - 30); ctx.strokeStyle = 'rgba(30,32,34,0.30)'; ctx.lineWidth = 1; ctx.strokeRect(-21.5, 15.5, 43, H - 31); for (const o of [-13, 13]) for (let y = 26; y < H - 20; y += 12.8) rivet(o, y, 2); });
+    // welded half
+    ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(0, H, N, 5); ctx.fillStyle = 'rgba(30,32,34,0.34)'; ctx.fillRect(0, H + 5, N, 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(0, N - 5, N, 5); ctx.fillStyle = 'rgba(30,32,34,0.30)'; ctx.fillRect(0, N - 7, N, 2);
+    ctx.fillStyle = 'rgba(30,32,34,0.16)'; ctx.fillRect(0, H + 62, N, 1.5); ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(0, H + 60, N, 2);
+    for (let k = 0; k < 2; k++) { const x = k * 2 * m + m; ctx.fillStyle = 'rgba(255,255,255,0.20)'; ctx.fillRect(x - 2, H + 7, 3, H - 14); ctx.fillStyle = 'rgba(30,32,34,0.30)'; ctx.fillRect(x + 1, H + 7, 2, H - 14); }
+    wrap9(ctx, N, () => { ctx.fillStyle = 'rgba(255,255,255,0.13)'; ctx.fillRect(-30, H + 9, 60, H - 18); ctx.strokeStyle = 'rgba(30,32,34,0.32)'; ctx.lineWidth = 1; ctx.strokeRect(-29.5, H + 9.5, 59, H - 19); for (const o of [-21, -8, 8, 21]) for (let y = H + 18; y < N - 12; y += 11) rivet(o, y, 1.6); });
+    for (let i = 0; i < 12; i++) {                          // rust: at the bottom flanges, under some rivets and stiffeners
+      const half = i & 1, x = R() * N, y = half * H + H - 8 - R() * (i < 6 ? 14 : 150), r = 5 + R() * 13;
+      wrap9(ctx, N, () => blob(x, y, r, 'rgba(126,72,38,0.26)'));
+    }
+    yield* commit(GROUND.STEEL, 0.05, 0.07, 0.05, 700);
+  }
+
+  // ---- concrete cast against formwork (4 × 4 m; on a wall the picture's bottom is up): panels of 1 × 2 m with their joints and
+  //      tie holes, every panel of its own tone, rain marks below the joints, lime runs, patched places
+  {
+    const m = N / 4;
+    ctx.fillStyle = '#c9c7c0'; ctx.fillRect(0, 0, N, N);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { const v = R(), x = ((c * 2 + (r & 1)) * m) % N; wrap9(ctx, N, () => { ctx.fillStyle = v < 0.5 ? 'rgba(74,72,64,' + (0.02 + v * 0.13).toFixed(3) + ')' : 'rgba(246,244,236,' + ((v - 0.5) * 0.18).toFixed(3) + ')'; ctx.fillRect(x, r * m, 2 * m, m); }); }
+    for (let i = 0; i < 44; i++) {
+      const x = R() * N, y = Math.floor(R() * 4) * m, l = (0.3 + R() * 1.6) * m, w = 3 + R() * 18, a = 0.05 + R() * 0.11, k = R() < 0.82 ? '58,58,50' : '232,230,220';
+      wrap9(ctx, N, () => { const g = ctx.createLinearGradient(0, y, 0, y - l); g.addColorStop(0, 'rgba(' + k + ',' + a.toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + k + ',0)'); ctx.fillStyle = g; ctx.fillRect(x, y - l, w, l); });
+    }
+    for (let r = 0; r < 4; r++) { ctx.fillStyle = 'rgba(54,53,48,0.42)'; ctx.fillRect(0, r * m, N, 1.5); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(0, r * m + 1.5, N, 1); }
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { ctx.fillStyle = 'rgba(50,49,45,0.40)'; ctx.fillRect(((c * 2 + (r & 1)) * m) % N, r * m, 1.5, m); }
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const x = (c + 0.5) * m / 2, y = (r + 0.5) * m / 2; ctx.fillStyle = 'rgba(64,63,58,0.42)'; ctx.beginPath(); ctx.arc(x, y, 2.1, 0, 6.3); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.beginPath(); ctx.arc(x - 0.6, y + 0.9, 1.1, 0, 6.3); ctx.fill(); }
+    for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N, w = 40 + R() * 60, h = 30 + R() * 50; wrap9(ctx, N, () => { ctx.fillStyle = 'rgba(236,234,226,0.20)'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = 'rgba(60,58,52,0.22)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w, h); }); }
+    for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => crack(x, y, 50 + R() * 70, 'rgba(40,40,36,0.22)', 1)); }
+    yield* commit(GROUND.FORM, 0.07, 0.10, 0.09, 760);
+  }
+
   cv.width = cv.height = 1;
   return { size: N, layers: L, data, avg, bandAvg };
 }

@@ -32,6 +32,7 @@ import { Streets, REACH } from './streets.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
 import { setupSurfaces } from './surfaces.js?v=7';
 import { buildCellMeshes } from './cellmesh.js?v=7';
+import { planSpans } from './spans.js?v=7';
 // (the structures of the real city: ordinary scripts that put TWStruct and its readers on globalThis)
 import './structdata.js?v=7';
 import './structlevels.js?v=7';
@@ -323,6 +324,7 @@ export class CellBuilder {
     if (relief) yield* this._tracks(cell, tile);
     cell.over = this._overhang(cell);
     yield;
+    if (relief) yield* planSpans(this, cell);                // (the bodies of viaducts and bridges that the measured data holds: js/spans.js)
     yield* buildCellMeshes(cell);
     cell.over = null;
     yield;
