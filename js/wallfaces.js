@@ -4,8 +4,9 @@
 // Where a wall stands, how high it is and how it leans is measured (js/walldata.js). What it is made of nobody has written down but for
 // a few: look() of walldata.js gives what is usual for the place, the use, the height and the lean. Each wall has a tone, an age and a
 // size of block of its own, from a number that belongs to its place, so the same wall looks the same whichever cell draws it.
-// Walls of rivers, tracks and expressways are not drawn here (others do), nor banks (those are slopes of the ground).
+// Walls of rivers and tracks are not drawn here (others do), nor banks (those are slopes of the ground).
 import { C, GROUND, GROUND_PERIOD } from './surfaces.js?v=7';
+import { stands } from './cellwalls.js?v=7';
 import { hash2 as mix } from './meshwriter.js?v=7';
 
 const hash2 = (x, z) => mix(x, z) / 4294967296;      // 0 … 1
@@ -49,7 +50,7 @@ export function append(g, fine) {
 /** Draws the walls of a cell into g, and into `fine` what is seen from near by only (rails, posts, plants). walls: those of its map tile. A generator (one step per some walls); → number of triangles */
 export function* buildWalls(g, fine, cell, walls) {
   const n0 = g.ni, list = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1;
-  walls.each(x0 - 2, z0 - 2, x1 + 2, z1 + 2, (p) => { const m = walls.mark[p]; if ((m === 0 || m >= 4) && !walls.bank(p)) list.push(p); });
+  walls.each(x0 - 2, z0 - 2, x1 + 2, z1 + 2, (p) => { if (stands(walls, p) && !walls.bank(p)) list.push(p); });
   // the mouths of tunnels in these walls
   const mouths = [];
   for (let j = 0, o = walls.open; j < walls.openings; j++) { const q = j * 8; if (o[q + 2] === MOUTH && o[q] > x0 - 20 && o[q] < x1 + 20 && o[q + 1] > z0 - 20 && o[q + 1] < z1 + 20) mouths.push(q); }
@@ -59,7 +60,7 @@ export function* buildWalls(g, fine, cell, walls) {
     if (abutted(cell, walls, p)) continue;
     const L = walls.look(p), k = walls.first[p], e = walls.end1[p] > 2 && walls.end1[p] < 7 ? k + walls.count[p] - 1 : k, sx = walls.P[e * 2], sz = walls.P[e * 2 + 1];
     // (a chain of parts is one wall: it keeps the look of its place)
-    const r = hash2(sx * 7.31, sz * 3.17), r2 = hash2(sz * 5.77, sx * 2.39), S = skin(walls.mark[p] === 5 ? 0 : L.material, r);
+    const r = hash2(sx * 7.31, sz * 3.17), r2 = hash2(sz * 5.77, sx * 2.39), S = skin(walls.mark[p] === 5 || walls.mark[p] === 3 ? 0 : L.material, r);
     walls.strip(p, x0, z0, x1, z1, (s) => { const q = plain(s); face(g, fine, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5) stop(cell, walls, p, q); });
   }
   return (g.ni - n0) / 3;
