@@ -68,6 +68,7 @@ const KERB_REACH = 16;                // a pavement of the next cell counts this
 const EPS_Y = 0.004;                  // a prop is moved when the ground at its foot has changed by more than this (m)
 const PAINT_Y = 0.075;                // crosswalks and stop lines above the ground
 const WAIT = 1;                       // the generator yields this while it waits for js/helper.js
+const SIGN_CLEAR = 110;                // m around a station within which no props may be missing any more when its sign is put up early
 const NEAR = 130;                     // m around the place of an arrival within which the props stand before anything is shown (see work)
 const ITEM = 11;                      // numbers per prop in rec.items: kind, x, z, height of its foot, the same again when that is on
                                       // a bridge (else NaN), and its vertices [from, to) in the solid, the lamp and the board mesh
@@ -705,6 +706,7 @@ export class Props {
     const fresh = this._fresh; this._fresh = false;        // the world delivered (and uploads) a new cell this frame
     if (this._seats.length) this._seatSome(2);
     if (this._job) { this._step(fresh ? 2 : 4); return; }
+    if (this.queue.length && (this._placing || this._signFirst())) { this._signStep(); return; }
     if (this.queue.length) {
       if (fresh && this._skips < 2) { this._skips++; return; }   // never start generating in the frame of a world upload
       this._skips = 0;
@@ -724,11 +726,7 @@ export class Props {
       return;
     }
     if (!G.rail || !G.rail.stations) return;
-    if (this._placing) {                                   // a station's sign on its way, a few ms in a frame
-      begin();
-      try { if (this._placing.next().done) this._placing = null; } catch (e) { this._placing = null; console.warn('props: station sign failed', e); }
-      return;
-    }
+    if (this._placing) { this._signStep(); return; }
     if (this.stationPending.size) {
       for (const key of this.stationPending) { const rec = this.recs.get(key); if (rec) this._markStations(rec.cell); }
       this.stationPending.clear();
@@ -738,6 +736,27 @@ export class Props {
       this.stDirty.delete(it[0]);
       this._placing = this._placeSteps(this._placingOf = it[1]);
     }
+  }
+
+  // a station's sign on its way, a few ms in a frame
+  _signStep() {
+    begin();
+    try { if (this._placing.next().done) this._placing = null; } catch (e) { this._placing = null; console.warn('props: station sign failed', e); }
+  }
+  // While the props of cells further off are still waiting: a station here that has no sign yet and whose surroundings are complete gets
+  // it before them (it is looked at once more, like all the others, when everything stands).
+  _signFirst() {
+    if (!this.stDirty.size || !this.G.player) return false;
+    const p = this.G.player.pos, off = (c, s) => Math.hypot(Math.max(c.x0 - s.x, 0, s.x - c.x1), Math.max(c.z0 - s.z, 0, s.z - c.z1));
+    let st = null, bd = 400;
+    for (const s of this.stDirty.values()) {
+      const d = Math.hypot(s.x - p.x, s.z - p.z);
+      if (d < bd && !this.pylons.has(s.id + '#0') && this._cellAt(s.x, s.z) && !this.queue.some((c) => off(c, s) < SIGN_CLEAR)) { bd = d; st = s; }
+    }
+    if (!st) return false;
+    this.stDirty.delete(st.id);
+    this._placing = this._placeSteps(this._placingOf = st);
+    return true;
   }
 
   _start(cell) {
