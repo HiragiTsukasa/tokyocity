@@ -109,7 +109,12 @@
       for (k = m + 1, o = len(m); k < z && to > o; k++) { l = len(k); if (l > 0) at.push([k, 0, Math.min(1, (to - o) / l)]); o += l; }
     }
     function len(k) { return Math.hypot(P[k * 2 + 2] - P[k * 2], P[k * 2 + 3] - P[k * 2 + 1]); }
-    if (!at.length) return 0;
+    if (at.length) part(T, at);
+    return num;
+  }
+  // takes the pieces at: [[number of the piece, from, to (0 … 1)], …] out
+  function part(T, at) {
+    var P = T.P, p, k, j, l;
     // the pieces are divided at the ends of the openings, then the middle is taken out
     var by = new Map(); at.forEach(function (a) { l = by.get(a[0]); if (l) l.push(a); else by.set(a[0], [a]); });
     var Q = [], F = [], H = [], gone = [], first = new Int32Array(T.parts + 1), count = new Uint16Array(T.parts), put = function (k, t, g) { Q.push(P[k * 2] + (t ? (P[k * 2 + 2] - P[k * 2]) * t : 0), P[k * 2 + 1] + (t ? (P[k * 2 + 3] - P[k * 2 + 1]) * t : 0)); F.push(T.F[k] + (t ? (T.F[k + 1] - T.F[k]) * t : 0)); H.push(T.H[k] + (t ? (T.H[k + 1] - T.H[k]) * t : 0)); gone.push(g ? 1 : 0); };
@@ -124,7 +129,6 @@
     }
     first[T.parts] = F.length; T.P = new Float32Array(Q); T.F = new Float32Array(F); T.H = new Float32Array(H); T.first = first; T.count = count; T.vertices = F.length;
     cut(T, gone); T._idx = null; T._bank = null;
-    return num;
   }
   // Two walls of the same height of which one begins where the other ends, a step or two apart, are one wall: the measurement lost it at a
   // corner or behind a tree. Not where an entrance, stairs or a lane is known to lie between them. Run before fit() and gaps(), which open it
@@ -165,5 +169,125 @@
     T.P = Q; T.F = F; T.H = H; T.first = first; T.vertices = V; T._idx = null; T._bank = null;
     return num;
   }
-  root.TWWallFit = { fit: fit, gaps: gaps, join: join };
+  // The abutments of bridges. The deck of a bridge begins where the street has come to the edge of the bank; the wall below it is measured
+  // up to a few metres off, or only beside the street, and the surface, whose squares have 7.75 m there, would pull the last metres of the
+  // street down to the ground below the bridge. So a wall that crosses the street there is led around it to the end of the deck, and where
+  // only the walls beside the street are known they are joined across it. heads: [{ x, z, ux, uz, w, y, long }]: end of the deck, the direction
+  // from there on to the land, half the width, height, length of the deck. Run before fit() and gaps(). Tells how many abutments it made.
+  var BACK = 0.8, AHEAD = 7, UNDER = 10, SIDEWAYS = 6.5;
+  function heads(T, list) {
+    var P = T.P, C = 16, G = new Map(), new_ = [], done = [], num = 0, p, k, i, j, key = function (a, b) { return a * 65537 + b; }, at = [];
+    for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) {
+      var gx0 = Math.floor(Math.min(P[k * 2], P[k * 2 + 2]) / C), gx1 = Math.floor(Math.max(P[k * 2], P[k * 2 + 2]) / C), gz0 = Math.floor(Math.min(P[k * 2 + 1], P[k * 2 + 3]) / C), gz1 = Math.floor(Math.max(P[k * 2 + 1], P[k * 2 + 3]) / C);
+      for (var u = gx0; u <= gx1; u++) for (var v = gz0; v <= gz1; v++) { var l = G.get(key(u, v)); if (!l) G.set(key(u, v), l = []); l.push([p, k]); }
+    }
+    list = list.slice().sort(function (a, b) { return b.w - a.w || a.x - b.x || a.z - b.z; });
+    for (i = 0; i < list.length; i++) {
+      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + W + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
+      for (a = c0; a <= c1; a++) for (b = r0; b <= r1; b++) { var L = G.get(key(a, b)); if (L) for (k = 0; k < L.length; k++) {
+        p = L[k][0]; var q = L[k][1]; if (seen.has(q)) continue; seen.add(q);
+        var ax = P[q * 2] - h.x, az = P[q * 2 + 1] - h.z, bx = P[q * 2 + 2] - h.x, bz = P[q * 2 + 3] - h.z, s0 = ax * h.ux + az * h.uz, s1 = bx * h.ux + bz * h.uz, t0 = ax * dx + az * dz, t1 = bx * dx + bz * dz, e = Math.sqrt((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)); if (e < 0.02) continue;
+        var up = (T.H[q] + T.H[q + 1]) / 2, low = (T.F[q] + T.F[q + 1]) / 2; if (Math.abs(up - h.y) > 1.3 || low > h.y - 0.6) continue;
+        // the piece of it that lies within the width of the street
+        var f0 = 0, f1 = 1; if (Math.abs(t1 - t0) > 1e-6) { var m0 = (-W - t0) / (t1 - t0), m1 = (W - t0) / (t1 - t0); f0 = Math.max(0, Math.min(m0, m1)); f1 = Math.min(1, Math.max(m0, m1)); } else if (Math.abs(t0) > W) f1 = -1;
+        if (f1 > f0) { var g0 = s0 + (s1 - s0) * f0, g1 = s0 + (s1 - s0) * f1, r = T.run[p] / 2; if (Math.max(g0, g1) + r > -back && Math.min(g0, g1) < AHEAD && (t1 - t0) > 0.3 * e) { across.push([p, q, f0, f1]); lo = Math.min(lo, t0 + (t1 - t0) * f0); hi = Math.max(hi, t0 + (t1 - t0) * f1); continue; }
+          if (Math.max(g0, g1) + r <= -back && Math.min(g0, g1) > -UNDER && (t1 - t0) > 0.3 * e) { under += (t1 - t0) * (f1 - f0); continue; } }
+        var w = -(ax * (bx - ax) + az * (bz - az)) / (e * e); w = Math.max(0, Math.min(1, w)); var d = Math.sqrt(Math.pow(ax + (bx - ax) * w, 2) + Math.pow(az + (bz - az) * w, 2)); if (d < best) { best = d; side = [low, p]; }
+        // … and how far it is along the end of the deck to a wall beside the street
+        if ((s0 + back) * (s1 + back) <= 0 && s0 !== s1) { w = (-back - s0) / (s1 - s0); d = t0 + (t1 - t0) * w; j = d < 0 ? 0 : 1; if (Math.abs(d) >= W - 0.4 && Math.abs(d) < Math.max(W, h.w + 3)) reach[j] = Math.abs(d); }
+      } }
+      // (the measured one stands below the deck, across most of the street: the ground goes on up to it)
+      if (under > 1.2 * h.w) continue;
+      // (nothing is measured there, but the carriageway or the footway beside it has got its abutment: one more, as deep as that one)
+      if (!across.length && !side) for (k = 0; k < done.length && !side; k++) { a = done[k][0]; b = Math.abs((a.x - h.x) * dx + (a.z - h.z) * dz); if (Math.abs(a.y - h.y) < 1.5 && Math.abs((a.x - h.x) * h.ux + (a.z - h.z) * h.uz) < 5 && b < W + a.w + 3) side = [done[k][2], done[k][3]]; }
+      if (!across.length && !side) { if (!h.again) { h.again = true; list.push(h); } continue; }
+      // (beside another bridge: up to that one; on it, as a footway is: nothing)
+      for (k = 0, a = false; k < done.length; k++) {
+        var o = done[k][0], ox = o.x - h.x, oz = o.z - h.z, ot = ox * dx + oz * dz; if (Math.abs(ox) + Math.abs(oz) > 40 || Math.abs(o.y - h.y) > 1.5 || o.ux * h.ux + o.uz * h.uz < 0.7 || Math.abs(ox * h.ux + oz * h.uz) > 5) continue;
+        b = Math.abs(ot) - done[k][1][ot > 0 ? 0 : 1]; if (b < 0.3) { a = true; break; } j = ot > 0 ? 1 : 0; if (b < reach[j]) reach[j] = b;
+      }
+      if (a) continue;
+      // (no wider than what is measured: beyond that the ground may be low)
+      if (across.length) { if (lo > -W + 0.02) reach[0] = Math.min(reach[0], Math.max(0.5, -lo)); if (hi < W - 0.02) reach[1] = Math.min(reach[1], Math.max(0.5, hi)); }
+      var F0 = Infinity, F1 = Infinity, from = across.length ? across[0][0] : side[1];
+      across.forEach(function (x) {
+        var q = x[1], y0, t; at.push([q, x[2], x[3]]);
+        [x[2], x[3]].forEach(function (f, o) { y0 = T.F[q] + (T.F[q + 1] - T.F[q]) * f; var X = P[q * 2] + (P[q * 2 + 2] - P[q * 2]) * f, Z = P[q * 2 + 1] + (P[q * 2 + 3] - P[q * 2 + 1]) * f; t = (X - h.x) * dx + (Z - h.z) * dz; if (t < 0) F0 = Math.min(F0, y0); else F1 = Math.min(F1, y0);
+          if (Math.abs(Math.abs(t) - W) < 0.02 && !ends[o]) ends[o] = [X, Z, y0, T.H[q] + (T.H[q + 1] - T.H[q]) * f]; });
+      });
+      if (F0 > 1e8) F0 = F1 < 1e8 ? F1 : side[0]; if (F1 > 1e8) F1 = F0;
+      var A = [h.x - h.ux * back - dx * reach[0], h.z - h.uz * back - dz * reach[0], F0, h.y], B = [h.x - h.ux * back + dx * reach[1], h.z - h.uz * back + dz * reach[1], F1, h.y], far = function (a, b) { return Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) > 0.04; }, run = [];
+      if (ends[0] && far(ends[0], A)) run.push([[ends[0], A], T.mark[from] === 4 ? 4 : 0]);
+      run.push([[A, B], 4]);
+      if (ends[1] && far(ends[1], B)) run.push([[B, ends[1]], T.mark[from] === 4 ? 4 : 0]);
+      new_.push([run, from, T.kind[from]]); done.push([h, reach, Math.max(F0, F1), from]); num++;
+    }
+    if (at.length) part(T, at);
+    if (new_.length) add(T, new_);
+    return num;
+  }
+  // appends chains of parts: [[[points [x, z, foot, head]], mark], …], the part whose kind they take over (its number before anything was cut)
+  function add(T, L) {
+    var names = ['kind', 'mark', 'run', 'top', 'ev', 'end0', 'end1'], n = T.parts, V = T.vertices, c = T.chains, m = 0, v = 0; L.forEach(function (x) { x[0].forEach(function (r) { m++; v += r[0].length; }); });
+    var P = new Float32Array((V + v) * 2), F = new Float32Array(V + v), H = new Float32Array(V + v), first = new Int32Array(n + m + 1), count = new Uint16Array(n + m), chain = new Int32Array(n + m); P.set(T.P.subarray(0, V * 2)); F.set(T.F.subarray(0, V)); H.set(T.H.subarray(0, V)); first.set(T.first.subarray(0, n)); count.set(T.count); chain.set(T.chain);
+    names.forEach(function (s) { var a = new T[s].constructor(n + m); a.set(T[s]); T[s] = a; });
+    L.forEach(function (x) { x[0].forEach(function (r, i) { first[n] = V; count[n] = r[0].length; chain[n] = c; T.kind[n] = x[2] || 0; T.mark[n] = r[1]; T.run[n] = 0; T.top[n] = 0; T.ev[n] = 0; T.end0[n] = i ? 7 : 1; T.end1[n] = i + 1 < x[0].length ? 7 : 1; r[0].forEach(function (q) { P[V * 2] = q[0]; P[V * 2 + 1] = q[1]; F[V] = q[2]; H[V] = q[3]; V++; }); n++; }); c++; });
+    first[n] = V; T.P = P; T.F = F; T.H = H; T.first = first; T.count = count; T.chain = chain; T.parts = n; T.vertices = V; T.chains = c; T._idx = null; T._bank = null;
+  }
+  // Walls of railway land (mark 2) are made with the bed of the track beside them (js/beds.js), as far as that reaches. One that stands farther
+  // off is a wall like any other: the edge of the plaza above a yard. rails: [{ pts, n }]. Tells how many metres.
+  var BEDS = 3.2;
+  function yards(T, rails) {
+    var G = new Map(), C = 16, S = [], i, k, p, u, v, l, P = T.P, sum = 0;
+    for (i = 0; i < rails.length; i++) for (k = 0; k + 1 < rails[i].n; k++) {
+      var q = rails[i].pts, ax = q[k * 2], az = q[k * 2 + 1], bx = q[k * 2 + 2], bz = q[k * 2 + 3], M = BEDS + 2;
+      for (u = Math.floor((Math.min(ax, bx) - M) / C); u <= Math.floor((Math.max(ax, bx) + M) / C); u++) for (v = Math.floor((Math.min(az, bz) - M) / C); v <= Math.floor((Math.max(az, bz) + M) / C); v++) { l = G.get(u * 65537 + v); if (!l) G.set(u * 65537 + v, l = []); l.push(S.length); }
+      S.push([ax, az, bx - ax, bz - az]);
+    }
+    function near(x, z, r) { var l = G.get(Math.floor(x / C) * 65537 + Math.floor(z / C)), j, s, t, dx, dz; if (l) for (j = 0; j < l.length; j++) { s = S[l[j]]; t = ((x - s[0]) * s[2] + (z - s[1]) * s[3]) / (s[2] * s[2] + s[3] * s[3] || 1); t = t < 0 ? 0 : t > 1 ? 1 : t; dx = s[0] + s[2] * t - x; dz = s[1] + s[3] * t - z; if (dx * dx + dz * dz < r * r) return true; } return false; }
+    for (p = 0; p < T.parts; p++) {
+      if (T.mark[p] !== 2) continue;
+      var r = BEDS + T.run[p] / 2, free = true, len = 0;
+      for (k = T.first[p]; k < T.first[p] + T.count[p] - 1 && free; k++) { var ex = P[k * 2 + 2] - P[k * 2], ez = P[k * 2 + 3] - P[k * 2 + 1], L = Math.sqrt(ex * ex + ez * ez), m = Math.max(1, Math.ceil(L / 2)); len += L; for (i = 0; i <= m && free; i++) if (near(P[k * 2] + ex * i / m, P[k * 2 + 1] + ez * i / m, r)) free = false; }
+      if (free) { T.mark[p] = 0; sum += len; }
+    }
+    return sum;
+  }
+  // Where a building stands in a slope with its front in the line of a wall, the survey has no ground and the wall ends on either side of it. Two
+  // such ends in one line, with the same foot and the same head, are joined along the front: the ground behind it is inside of the house.
+  // rings: outlines of buildings that stand on the ground. Tells how many it joined.
+  var LONG = 25;
+  function fronts(T, rings) {
+    var A = [], B = [], L = [], P = T.P, p, q, k, i, num = 0, good = function (p) { return (T.mark[p] === 0 || T.mark[p] === 6) && !T.bank(p); };
+    // the free ends; a last piece of less than 3 m that climbs into the slope there does not count
+    var len = function (p) { for (var k = T.first[p], l = 0; k < T.first[p] + T.count[p] - 1; k++) l += Math.sqrt(Math.pow(P[k * 2 + 2] - P[k * 2], 2) + Math.pow(P[k * 2 + 3] - P[k * 2 + 1], 2)); return l; };
+    for (p = 0; p < T.parts; p++) {
+      if (T.end0[p] < 2) { q = p; if (len(p) < 3 && T.end1[p] === 7) q = p + 1; if (good(q)) B.push([q, q === p ? -1 : p]); }
+      if (T.end1[p] < 2) { q = p; if (len(p) < 3 && T.end0[p] === 7) q = p - 1; if (good(q)) A.push([q, q === p ? -1 : p]); }
+    }
+    var N = new Map(), key = function (x, z) { return Math.floor(x / LONG) * 65537 + Math.floor(z / LONG); }, near = []; B.forEach(function (o, k) { var b = T.first[o[0]], c = key(P[b * 2], P[b * 2 + 1]), l = N.get(c); if (l) l.push(k); else N.set(c, [k]); });
+    for (i = 0; i < A.length; i++) { var m = T.first[A[i][0]] + T.count[A[i][0]] - 1; if (T.H[m] - T.F[m] < 1.5) continue; for (var u = -1; u < 2; u++) for (var v = -1; v < 2; v++) { var l = N.get(key(P[m * 2] + u * LONG, P[m * 2 + 1] + v * LONG)); if (l) for (k = 0; k < l.length; k++) near.push(i, l[k]); } }
+    for (var c = 0; c < near.length; c += 2) {
+      i = near[c]; k = near[c + 1]; p = A[i][0]; q = B[k][0]; if (p === q) continue;
+      var a = T.first[p] + T.count[p] - 1, b = T.first[q], x = P[a * 2], z = P[a * 2 + 1], ex = P[b * 2] - x, ez = P[b * 2 + 1] - z, d = Math.sqrt(ex * ex + ez * ez);
+      if (d < REACH || d > LONG || T.H[a] - T.F[a] < 1.5 || T.H[b] - T.F[b] < 1.5 || Math.abs(T.F[a] - T.F[b]) > ALIKE || Math.abs(T.H[a] - T.H[b]) > ALIKE) continue;
+      var ux = x - P[a * 2 - 2], uz = z - P[a * 2 - 1], vx = P[b * 2 + 2] - P[b * 2], vz = P[b * 2 + 3] - P[b * 2 + 1]; ex /= d; ez /= d;
+      if (ux * ex + uz * ez < 0.94 * Math.sqrt(ux * ux + uz * uz) || vx * ex + vz * ez < 0.94 * Math.sqrt(vx * vx + vz * vz)) continue;
+      // (a front along at least two thirds of it, no farther than 2 m away, the house on the high side)
+      var most = 0; for (var r = 0; r < rings.length; r++) { var R = rings[r], n = R.length >> 1, sum = 0; if (Math.abs(R[0] - x) + Math.abs(R[1] - z) > 400) continue;
+        for (var j = 0, g = n - 1; j < n; g = j++) { var fx = R[j * 2] - R[g * 2], fz = R[j * 2 + 1] - R[g * 2 + 1], f = Math.sqrt(fx * fx + fz * fz); if (f < 0.5 || Math.abs(fx * ez - fz * ex) > 0.2 * f) continue; var ox = R[g * 2] - x, oz = R[g * 2 + 1] - z, t0 = ox * ex + oz * ez, t1 = t0 + fx * ex + fz * ez, off = ox * ez - oz * ex; if (Math.abs(off) > 2) continue; sum += Math.max(0, Math.min(d, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1))); }
+        if (sum > most && inside(R, x + ex * d / 2 + ez * 3, z + ez * d / 2 - ex * 3)) most = sum; }
+      if (most < d * 0.66) continue;
+      L.push([d, i, k, a, b]);
+    }
+    L.sort(function (a, b) { return a[0] - b[0] || a[3] - b[3] || a[4] - b[4]; });
+    var out = [], ua = new Set(), ub = new Set(); L.forEach(function (l) {
+      if (ua.has(l[1]) || ub.has(l[2])) return; ua.add(l[1]); ub.add(l[2]); [A[l[1]][1], B[l[2]][1]].forEach(function (o) { if (o >= 0) T.mark[o] = 2; });
+      out.push([[[[[P[l[3] * 2], P[l[3] * 2 + 1], T.F[l[3]], T.H[l[3]]], [P[l[4] * 2], P[l[4] * 2 + 1], T.F[l[4]], T.H[l[4]]]], 0]], 0, T.kind[A[l[1]][0]]]); num++;
+    });
+    if (out.length) add(T, out);
+    return num;
+  }
+  function inside(R, x, z) { for (var c = false, n = R.length >> 1, i = 0, j = n - 1; i < n; j = i++) { var a = R[i * 2 + 1], b = R[j * 2 + 1]; if ((a > z) !== (b > z) && x < (R[j * 2] - R[i * 2]) * (z - a) / (b - a) + R[i * 2]) c = !c; } return c; }
+  root.TWWallFit = { fronts: fronts, fit: fit, gaps: gaps, join: join, heads: heads, yards: yards };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

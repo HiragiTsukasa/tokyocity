@@ -1,0 +1,9 @@
+// ground 0.3 … 4 m before the ends of bridge decks: how far below the deck, walls on and off
+import { place } from './h.mjs';import {P} from './places.mjs';
+const A={...P,okutama:'35.80713,139.09835',hatonosu:'35.8150,139.1280',kiyotaki:'35.63111,139.26667',todoroki:'35.6060,139.6465',ochanomizu:'35.6995,139.7650',akabane:'35.7780,139.7180',ome:'35.7900,139.2580'};
+let N=0,n1=0,n0=0;for(const [n,p] of Object.entries(A)){const res={};for(const off of [1,0]){if(off)process.env.NOWALLS='1';else delete process.env.NOWALLS;const r=await place(p,300);
+ for(const c of r.cells)for(const d of c.decks){if(!d.pts||!d.ey||d.low||d.rail)continue;const m=d.pts.length/2;for(const e of [0,1]){const k=e?m-1:0,q=e?m-2:1;if(q<0||q>=m)continue;const x=d.pts[k*2],z=d.pts[k*2+1],dx=x-d.pts[q*2],dz=z-d.pts[q*2+1],l=Math.hypot(dx,dz)||1;let worst=0,ok=false;
+   for(const s of [.4,1,2,3,4]){const X=x+dx/l*s,Z=z+dz/l*s,cc=r.cells.find(t=>X>=t.x0&&X<t.x1&&Z>=t.z0&&Z<t.z1);if(!cc)continue;ok=true;if(cc.decks.some(o=>o!==d&&o.pts&&(()=>{for(let i=0;i+3<o.pts.length;i+=2){const ex=o.pts[i+2]-o.pts[i],ez=o.pts[i+3]-o.pts[i+1],L=ex*ex+ez*ez||1,t=Math.max(0,Math.min(1,((X-o.pts[i])*ex+(Z-o.pts[i+1])*ez)/L));if(Math.hypot(o.pts[i]+ex*t-X,o.pts[i+1]+ez*t-Z)<1.5)return true;}return false;})()))continue;worst=Math.max(worst,d.ey[k]-cc.lat.heightAt(X,Z));}
+   if(ok)(res[[x.toFixed(0),z.toFixed(0)]]??={})[off]=worst;}}}
+ const V=Object.entries(res).filter(([,v])=>v[0]!==undefined&&v[1]!==undefined),b0=V.filter(([,v])=>v[1]>.6),b1=V.filter(([,v])=>v[0]>.6),nw=V.filter(([,v])=>v[0]>.6&&v[1]<=.6);N+=V.length;n0+=b0.length;n1+=b1.length;console.log(n,'heads',V.length,'pit > 0.6 m without walls',b0.length,'with',b1.length,'new:',nw.slice(0,5).map(([k,v])=>k+' '+v[1].toFixed(1)+'->'+v[0].toFixed(1)).join(' | '));}
+console.log('ALL',N,n0,n1);

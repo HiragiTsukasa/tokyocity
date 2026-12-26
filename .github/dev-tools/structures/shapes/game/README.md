@@ -15,6 +15,8 @@ One browser at a time. Every tool writes one line of JSON per place, so a run th
   `WAY=1` lays a street through it.
 - `t_line.mjs <x> <z>`: the known answer for the rule that keeps columns off the centre line of a street (`offLine`): a street is laid
   through a column, one way (moved), both ways and narrow (moved), both ways and wide (stays), in a tunnel (stays).
+  `t_abut.mjs <x> <z>`: an abutment with a street through it, on ground at the level of the deck (its box stays) and 2.4 m below
+  (left out). `t_wall.mjs`: the wall pier of 新宿大ガード with a street through its last metres (trimmed) and through its middle (stays).
 - `t_lmbox.mjs <key> <lat> <lon> …`: the pier boxes of a landmark bridge near places.
 
 ## In the browser

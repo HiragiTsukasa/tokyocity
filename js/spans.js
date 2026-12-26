@@ -105,10 +105,30 @@ function settle(b, S) { return offLine(byRule(b, S), S); }
 // No column, measured or not, on the line along which a street of the map is walked and driven (the survey and the map differ by a metre
 // or two, and the map draws no median): it moves along its bent, under the same cap, as far as 2.5 m, else it is left out. In the middle
 // of a street with traffic both ways and a lane's room on either side it stays: that is the median it really stands in
+// An abutment is left out where a street of the map runs through it on ground that lies below its head: there the map keeps the
+// street lower than the measured deck, and the abutment would stand as a wall across it
+// A wall pier ends 0.6 m before such a line that crosses its last 6 m (a measured wall that reaches beyond its deck into the street beside it)
 function offLine(b, S) {
-  if (!b.cols.length || b.kind === 'abutment' || b.kind === 'wall' || b.kind === 'arch') return b;
+  if (!b.cols.length || b.kind === 'arch') return b;
   const R = S.lines || (S.lines = centreLines(S.cell));
   if (!R.length) return b;
+  if (b.kind === 'wall') {
+    let cut = false;
+    for (const c of b.cols) {
+      const p = plan(b, 0, c.o), h = c.b / 2, X = [];
+      onLine(R, p[0], p[1], b.dx, b.dz, c.a / 2 + 0.6, h + 0.6, Infinity, X);
+      let lo = -h, hi = h;
+      for (let i = 0; i < X.length; i += 2) { if (X[i] > h - 6 && X[i] > 0) hi = Math.min(hi, X[i] - 0.6); else if (X[i + 1] < 6 - h && X[i + 1] < 0) lo = Math.max(lo, X[i + 1] + 0.6); }
+      if (hi - lo < c.b - 0.01) { cut = true; c.o += (lo + hi) / 2; c.b = Math.max(0, hi - lo); }
+    }
+    if (cut) { b.cols = b.cols.filter((c) => c.b >= 1); if (!b.cols.length) b.capRoot = 0; }
+    return b;
+  }
+  if (b.kind === 'abutment') {
+    const lat = S.cell.lat;
+    if (lat && onLine(R, b.x, b.z, b.dx, b.dz, b.cols[0].a / 2 + 0.6, b.width / 2 + 0.4, Infinity) && lat.heightAt(b.x, b.z) < b.y - b.depth - 0.3) { b.cols = []; b.capRoot = 0; }
+    return b;
+  }
   const hw = b.width / 2, on = (c, o) => { const p = plan(b, 0, o); return onLine(R, p[0], p[1], b.dx, b.dz, c.a / 2 + 0.6, c.b / 2 + 0.6, Math.max(c.a, c.b) / 2 + 3); };
   let keep = null;
   for (const c of b.cols) {
@@ -125,8 +145,9 @@ function offLine(b, S) {
   return b;
 }
 // does one of the lines R ([x0, z0, x1, z1, room] …) pass through the box at (cx, cz), half sizes ha along (ux, uz) and hb across?
-// (a line with at least `need` of room on either side is that of a wide street with traffic both ways: not asked)
-function onLine(R, cx, cz, ux, uz, ha, hb, need) {
+// (a line with at least `need` of room on either side is that of a wide street with traffic both ways: not asked;
+// with `out`: every crossing is written there as the stretch [from, to] across the box that it covers, and all lines are looked at)
+function onLine(R, cx, cz, ux, uz, ha, hb, need, out) {
   for (let i = 0; i < R.length; i += 5) {
     if (R[i + 4] >= need) continue;
     const ax = R[i] - cx, az = R[i + 1] - cz, bx = R[i + 2] - cx, bz = R[i + 3] - cz;
@@ -134,9 +155,12 @@ function onLine(R, cx, cz, ux, uz, ha, hb, need) {
     if (s0 < -ha && s1 < -ha || s0 > ha && s1 > ha || o0 < -hb && o1 < -hb || o0 > hb && o1 > hb) continue;
     let t0 = 0, t1 = 1;
     const clip = (p, q) => { if (Math.abs(p) < 1e-9) return q >= 0; const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; };
-    if (clip(s0 - s1, s0 + ha) && clip(s1 - s0, ha - s0) && clip(o0 - o1, o0 + hb) && clip(o1 - o0, hb - o0)) return true;
+    if (clip(s0 - s1, s0 + ha) && clip(s1 - s0, ha - s0) && clip(o0 - o1, o0 + hb) && clip(o1 - o0, hb - o0)) {
+      if (!out) return true;
+      const a = o0 + (o1 - o0) * t0, b = o0 + (o1 - o0) * t1; out.push(Math.min(a, b), Math.max(a, b));
+    }
   }
-  return false;
+  return !!out && out.length > 0;
 }
 function byRule(b, S) {
   if (b.src !== 'assumed' || !b.cols.length) return b;

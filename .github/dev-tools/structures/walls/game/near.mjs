@@ -1,0 +1,4 @@
+import { place } from './h.mjs';const r=await place('-60538.6,-13971.9',30),X=r.w.x,Z=r.w.z;
+const D=(ax,az,bx,bz)=>{const ex=bx-ax,ez=bz-az,l=ex*ex+ez*ez||1,t=Math.max(0,Math.min(1,((X-ax)*ex+(Z-az)*ez)/l));return Math.hypot(ax+ex*t-X,az+ez*t-Z);};
+for(const c of r.cells){for(const f of c.barriers){if(!f.top)continue;for(let k=0;k+3<f.pts.length;k+=2){const d=D(f.pts[k],f.pts[k+1],f.pts[k+2],f.pts[k+3]);if(d<5)console.log('barrier d',d.toFixed(1),[0,1,2,3].map(q=>(f.pts[k+q]-(q&1?Z:X)).toFixed(1)).join(' '),'foot',f.y[k/2].toFixed(1),'top',f.top[k/2].toFixed(1),'run',f.run);}}
+ for(const w of c.roads)for(let i=0;i+3<w.pts.length;i+=2){const d=D(w.pts[i],w.pts[i+1],w.pts[i+2],w.pts[i+3]);if(d<9)console.log('road',w.cls,w.sub||'',w.name||'','w',w.width.toFixed(1),'br',w.bridge,'tun',w.tunnel,'d',d.toFixed(1),[0,1,2,3].map(q=>(w.pts[i+q]-(q&1?Z:X)).toFixed(1)).join(' '));}}
