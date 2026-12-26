@@ -523,7 +523,7 @@ export class Plateau {
     tile.job = id;
     this.jobs.set(id, { id, tile, texBudget, sharp: texBudget > this.q.texBudget * 1.2, cancelled: false });
     const shape = texBudget ? null : this._shapeUrl(lf);
-    this.worker.postMessage({ type: 'load', id, url: shape || lf.url, shape: !!shape, plain: lf.set.whole, ox: tile.ox, oz: tile.oz, texBudget });
+    this.worker.postMessage({ type: 'load', id, url: shape || lf.url, shape: !!shape, plain: lf.set.whole, ox: tile.ox, oz: tile.oz, texBudget, like: tile.bld ? tile.bld.slice() : null });
   }
   // Where a tile comes from while it is shown without photos, if not from its own file: the no-texture edition of the
   // set, while the data saver is on. Most tiles then never get photos, and the same shapes without photo coordinates
@@ -609,6 +609,7 @@ export class Plateau {
     if (!first || t.group) { this._clearMeshes(t); S.rebuilt++; }
     t.group = B.group; t.meshes = B.meshes; t.bids = B.bids; t.texs = B.texs; t.texMB = B.texMB; t.texPx = B.texPx; t.tris = m.stats.tris;
     t.bud = p.job.texBudget; t.sharp = p.job.sharp && B.texs.length > 0; t.textured = B.texs.length > 0; t.job = 0;
+    const alike = !t.cv || this._alike(p);
     t.bld = m.bld; t.segs = m.segs; t.segb = m.segb; t.skc = m.skc; t.hm = m.hm;
     t.skirt = B.skirt; t.seat = null;
     // tall models whose roofs cover little of their outline (see _covers)
@@ -616,7 +617,7 @@ export class Plateau {
     for (let o = 0, B = t.bld; o < B.length; o += BST) {
       if (B[o + 4] >= OPEN_FRAME_H && B[o + 7] < (B[o + 2] - B[o]) * (B[o + 3] - B[o + 1]) * 0.45) (t.tall || (t.tall = [])).push(o);
     }
-    if (t.cv && (t.cv.length !== t.bld.length / BST || (t.open && t.open.length !== t.hm.nx * t.hm.nz))) {
+    if (t.cv && (!alike || (t.open && t.open.length !== t.hm.nx * t.hm.nz))) {
       // the tile came back from another edition with other buildings (never seen, but nothing below may rely on it): decide again
       for (let i = 0; i < t.cv.length; i++) if (t.cv[i] >= 2) S.canopies--;
       t.cv = null; t.seen = null; t.open = null; t.cut = null; t.look = null;
@@ -1543,12 +1544,12 @@ export class Plateau {
   }
   // building i of a tile seen from above, for survey in js/openings.js: { on: what it stands on, up: its roofs }, triangles as in _standsOn
   _model(t, i) { const on = this._standsOn(t, i), up = this._roofs; return { on, up: up.length === on.length && up.every((v, k) => v === on[k]) ? on : new Float64Array(up) }; }
-  // how much of the map under building i of a tile has come in: ALL, or 1 + the number of places (its corners, and
-  // places between them if it is larger than a map cell) where it has
+  // how much of the map that counts for building i of a tile has come in: ALL, or 1 + the number of places where it has (the corners of the building with
+  // the ways around it that _ways gives, and places between them if that is larger than a map cell). What it is must not depend on where one comes from.
   _standing(t, i) {
-    const world = this.G.world, B = t.bld, o = i * BST, nx = Math.ceil((B[o + 2] - B[o]) / 200) || 1, nz = Math.ceil((B[o + 3] - B[o + 1]) / 200) || 1;
+    const world = this.G.world, B = t.bld, o = i * BST, m = PORTAL_REACH + 4, x = B[o] - m, z = B[o + 1] - m, w = B[o + 2] + m - x, d = B[o + 3] + m - z, nx = Math.ceil(w / 200) || 1, nz = Math.ceil(d / 200) || 1;
     let n = 0;
-    for (let r = 0; r <= nz; r++) for (let c = 0; c <= nx; c++) if (world.cellAt(B[o] + (B[o + 2] - B[o]) * c / nx, B[o + 1] + (B[o + 3] - B[o + 1]) * r / nz)) n++;
+    for (let r = 0; r <= nz; r++) for (let c = 0; c <= nx; c++) if (world.cellAt(x + w * c / nx, z + d * r / nz)) n++;
     return n === (nx + 1) * (nz + 1) ? ALL : n + 1;
   }
   // streets, footways and open railway lines of the map around a tile (reach: how far around, 18 m unless given):
@@ -1859,13 +1860,23 @@ export class Plateau {
     if (C.res) for (const k of C.res.keys()) (t.stale || (t.stale = new Set())).add(k);
     t.cut.delete(i); t.wNew = true; t.rev = (t.rev | 0) + 1;
   }
+  // whether the buildings of a tile that comes again are those of the tile on screen, one by one (js/plateauworker.js numbers them alike)
+  _alike(p) {
+    if (p.alike === undefined) {
+      const A = p.t.bld, B = p.m.bld;
+      let same = !!A && A.length === B.length;
+      for (let o = 0; same && o < B.length; o += BST) if (Math.abs(A[o] - B[o]) + Math.abs(A[o + 1] - B[o + 1]) + Math.abs(A[o + 2] - B[o + 2]) + Math.abs(A[o + 3] - B[o + 3]) + Math.abs(A[o + 4] - B[o + 4]) > 1.6) same = false;
+      p.alike = same;
+    }
+    return p.alike;
+  }
   // The meshes of a tile are about to be replaced (sharper photos, the other edition): what is opened below in the old ones is
   // opened in the new ones first, in slices like _preseat, and the tile is swapped in with it. p.next: the tile as it will be, as far
   // as the openings need it (src: what each of them was made from). Whatever is opened, or opened otherwise, in the tile on
   // screen meanwhile is taken over as well. → true when all is done.
   _preopen(p) {
     const t = p.t, m = p.m, B = p.built, end = this._applyEnd, n = m.bld.length / BST;
-    const cut = t.cut && t.cv && t.cv.length === n && t.open.length === m.hm.nx * m.hm.nz ? t.cut : null;      // (otherwise it is decided anew, see _applyStep)
+    const cut = t.cut && t.cv && this._alike(p) && t.open.length === m.hm.nx * m.hm.nz ? t.cut : null;      // (otherwise it is decided anew, see _applyStep)
     let N = p.next;
     if (!N) {
       if (!cut || !cut.size) return true;

@@ -82,7 +82,7 @@ export function streetHouses(builder, cell) {
   }
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
-    if (b.at || !b.ring || b.ring.length < 6 || b.minH > 2.4) continue;
+    if ((b.at && b.at[0] === b.at[0]) || !b.ring || b.ring.length < 6 || b.minH > 2.4) continue;
     for (const r of R) {
       if (r.x1 < b.cx - b.rad || r.x0 > b.cx + b.rad || r.z1 < b.cz - b.rad || r.z0 > b.cz + b.rad) continue;
       const Z = streetZone(b, r, ends, key);

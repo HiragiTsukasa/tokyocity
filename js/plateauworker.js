@@ -444,6 +444,26 @@ async function load(m, sig) {
   }
   if (!sn) throw new Error('empty tile');
   const hs = CFG.hs, ox = m.ox, oz = m.oz;
+  // The editions of a tile (with photos, without) hold the same buildings in another order: numbered as in the tile on screen, whose openings go by number
+  if (m.like && m.like.length === nb * ST) {
+    const L = m.like, to = new Int32Array(nb).fill(-1), used = new Uint8Array(nb);
+    let all = true;
+    for (let b = 0; b < nb && all; b++) {
+      const r = b * ST, h = (top[b] - gmin[b]) * hs;
+      let best = 1.5, at = -1;
+      const none = !(bld[r] < Infinity);      // (a number that no triangle has)
+      for (let q = 0; q < nb; q++) {
+        const o = q * ST, d = none || !(L[o] < Infinity) ? none && !(L[o] < Infinity) ? 0 : Infinity : Math.abs(L[o] - bld[r]) + Math.abs(L[o + 1] - bld[r + 1]) + Math.abs(L[o + 2] - bld[r + 2]) + Math.abs(L[o + 3] - bld[r + 3]) + Math.abs(L[o + 4] - h);
+        if (d < best && !used[q]) { best = d; at = q; }
+      }
+      if (at < 0) all = false; else { to[b] = at; used[at] = 1; }
+    }
+    if (all) {
+      const b0 = bld.slice(), g0 = gmin.slice(), t0 = top.slice();
+      for (let b = 0; b < nb; b++) { const q = to[b]; gmin[q] = g0[b]; top[q] = t0[b]; for (let k = 0; k < ST; k++) bld[q * ST + k] = b0[b * ST + k]; }
+      for (const p of prims) if (p.B) for (let i = 0; i < p.nv; i++) p.B[i] = to[p.B[i] | 0];
+    }
+  }
   for (let b = 0; b < nb; b++) {
     const r = b * ST;
     bld[r + 4] = Number.isFinite(top[b]) ? (top[b] - gmin[b]) * hs : 0;
