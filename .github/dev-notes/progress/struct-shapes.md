@@ -184,6 +184,19 @@ Start: checkout clean at 89cf588 = the shared head; struct-levels and struct-wal
   | 日本橋 (bridge) | the two stone arches under the expressway, seen from the water | – |
   | レインボーブリッジ | tower, main cables and hangers in the haze from above; approach viaduct | two of four cameras stand at a wall (job of run 1); the view from the beach is taken again (`rb2`) |
 
+- 11:53–12:15 **Ramming, final tree** (keyboard, `ram.js`; a walker is «inside» when he gets deeper than 5 cm into a box):
+  | Place | boxes of supports in the cells | tried | stopped (nearest 0.35 m) | inside | through | held |
+  |---|---|---|---|---|---|---|
+  | 有楽町 | 212 | 10 | 10 | 0 | 0 | 0 |
+  | 日本橋 / 江戸橋 | 59 | 10 + 10 | 9 + 10 | 0 | 0 | 1 + 0 |
+  | 中目黒 | 199 | 10 | 10 | 0 | 0 | 0 |
+  | 昭和通り (秋葉原) | 574 | 10 | 10 | 0 | 0 | 0 |
+  | known answer (有楽町, boxes emptied) | 212 | 10 | 0 | 10 | – | – |
+  The one «held» at 江戸橋 ((862.2, −247.6), between the piers of the junction): after sliding along the pier he stepped back 0.35 m in 1.3 s (the test wants 0.4 m), three neighbours there 0.63 to 1.33 m. `ram.js` now tries eight headings from such a place before it calls it held; the second run of the same place: 10 of 10, none needed it. Together 49 of 50 stopped and free, 0 inside, 0 through.
+  - **Lines of the closed rooms** (`ramwall.js`): 御徒町 (140 lines): from outside 16 of 16 stopped, none through; from inside 12 of 12 rooms left, `isBlocked` true in 12 of 12; walking backwards after leaving, 8 of 12 stayed outside and 4 stood inside a room again: they had left sideways under a crossbeam into the 0.5 m between two rooms, where the lines of both reach them. Nobody is held there (inside a room every room line is open) and nobody from outside reaches that slot (the ends of the lines keep a walker 0.47 m away). With 有楽町 (09:30): 32 of 32 stopped from outside, 24 of 24 rooms left.
+- 12:00 **レインボーブリッジ from the beach of お台場** (`rb2`): shown at once: `rainbow`, `rainbow-daiba-1`, `rainbow-daiba-2`, `rainbow-shibaura` (the loop of 芝浦 was left out in run 1: the four files now count as one bridge for `FAR_MAX`), `teleport`, `teleport-mast`, `yume`.
+- 12:05–12:20 **Piers against the data** (`pier.js`, final tree): 東京 1,213 columns of the data kept by the rules, 1,124 with a box of the game at their place (the others moved or left out by the rules for streets and tracks), 0 on a track, 11 in a band of a carriageway: the outer columns of 東海道本線 north of the station, which the data marks as standing in a median and which stand 4.5–4.8 m from the line of a street 10 m wide (0.2–0.5 m inside its band; kept since run 2, with islands). 秋葉原 931 / 905, 41 in a band (all measured, 首都高速1号上野線 in 昭和通り, as in run 1). 日本橋 497 / 449, 13 in a band (12 of the row above, 1 assumed column of 首都高速1号上野線 4.2 m from the line of a street 9.5 m wide, marked median). No column on a track at any place.
+
 ## Tools (scratch, `ss/tools/`; copies in `.github/dev-tools/structures/shapes/game/`)
 
 Environment: `export NODE_PATH=$(npm root -g) NODE_USE_ENV_PROXY=1 NODE_NO_WARNINGS=1`; `ROOT` = the checkout that is served. All of them use the harness of the gate (`scratchpad/gate/tools/g.js`, cached real responses) and write one line of JSON per place.

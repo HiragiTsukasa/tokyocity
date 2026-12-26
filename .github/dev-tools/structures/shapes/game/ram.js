@@ -45,7 +45,18 @@ const [name, lat, lon, COUNT = 10] = process.argv.slice(2);
       const moved = Math.hypot(a.last[0] - t.sx, a.last[1] - t.sz), back = Math.hypot(b[0] - a.last[0], b[1] - a.last[1]), far = Math.hypot(a.last[0] - t.x, a.last[1] - t.z);
       out.tried++;
       const rec = { at: [+t.x.toFixed(1), +t.z.toFixed(1)], min: +a.min.toFixed(3), moved: +moved.toFixed(2), back: +back.toFixed(2), lm: t.lm };
-      if (a.min < 0.35 - 0.06) { out.inside++; rec.bad = 'inside'; } else if (back < 0.4) { out.stuck++; rec.bad = 'stuck'; } else if (moved < 0.5) { rec.bad = 'did not walk'; out.skipped++; out.tried--; } else out.ok++;
+      // he could not step back: is he held, or does only something stand behind him? Eight headings from where he is: free when one of them takes him 1.2 m away
+      let way = -1, freeD = 0;
+      if (!(a.min < 0.35 - 0.06) && back < 0.4) {
+        for (let k = 0; k < 8 && way < 0; k++) {
+          await pg.evaluate(([x, z, h]) => { const G = window.__tw; G.player.teleport(x, z, h); G.followCam.yaw = h; G.followCam.snap && G.followCam.snap(); }, [b[0], b[1], k * Math.PI / 4]);
+          await pg.waitForTimeout(150); await pg.keyboard.down('KeyW'); await pg.waitForTimeout(1300); await pg.keyboard.up('KeyW'); await pg.waitForTimeout(120);
+          const q = await pg.evaluate(() => { const p = window.__tw.player.pos; return [p.x, p.z]; }), d = Math.hypot(q[0] - b[0], q[1] - b[1]);
+          if (d > freeD) freeD = d; if (d >= 1.2) way = k;
+        }
+        rec.end = [+b[0].toFixed(1), +b[1].toFixed(1)]; rec.way = way; rec.free = +freeD.toFixed(2);
+      }
+      if (a.min < 0.35 - 0.06) { out.inside++; rec.bad = 'inside'; } else if (back < 0.4 && way < 0) { out.stuck++; rec.bad = 'stuck'; } else if (moved < 0.5) { rec.bad = 'did not walk'; out.skipped++; out.tried--; } else out.ok++;
       out.list.push(rec);
     }
     out.errors = H.errs().length;
