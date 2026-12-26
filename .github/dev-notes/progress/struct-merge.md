@@ -107,3 +107,9 @@ Started 2026-12-25 23:37 UTC on e12e6fe. wt-cell-worker 739ee82 (its last commit
 - 01:30 UTC start cost against the new state of the cell worker: 東京 +10.5 %, 渋谷 +9.1 %. Mended without a change of the result: `liningOf` looks at the bands beside a band only, one box around all bands first (`bands.box`), models that are
   only passed by raised ways skip the geometry of triangles far from them, the cells with decks are listed once per pass (`_dc`). 3 places, 117 tiles of real models: meshes and blocking lines identical (`meshsum.js`). Now the table in F.
 - `wallNear()` finds the walls of models again that were only cut for raised ways (signs hang on them).
+- 02:20 UTC final code (`?v=7`, 183 places), checked:
+  - boots 東京, 渋谷, 上野, 銀座, 八王子, 葛西, phone and desktop: 12 of 12, 0 errors, 0 warnings, 0 failed requests. Street bot: 銀座 0, 渋谷 2 (allowed 3), 八王子 0.
+  - one step earlier (the later changes only make js/plateau.js and js/deckcut.js faster, meshes identical): heights at 62 places (28,791 of 29,272 within 0.3 m) and 11 lines word for word those of struct-heights;
+    crossings on 110 map tiles word for word the same; workers missing or failing 34 of 34; late and broken data 16 of 16; join of the data 10,282 of 10,282; real models in the room over decks 東京 34 m², 上野 13, 渋谷 0.
+  - not repeated after the merge of the roofs release: the slow link (before it: first script 1.3 s later, playable about 2 s later on 1.5 Mbit/s). Nothing was tried on a real phone. The audit's own detector and the train rides of roofs were not run on the merged code.
+- Left for struct-levels: raised platforms (the posts of roofs over viaducts go down to the ground between the decks, as at 神田) and rooms that begin at the deck (a station model has one closed box with a tunnel for the trains).
