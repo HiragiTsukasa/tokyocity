@@ -20,6 +20,8 @@
 import { CONFIG } from './config.js?v=7';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=7';
 import { maskSteps, openBlocks } from './opening.js?v=7';
+import { buildWalls } from './wallfaces.js?v=7';
+import { fillArea, takenSquares } from './fill.js?v=7';
 import { due } from './step.js?v=7';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
 import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=7';
@@ -29,6 +31,7 @@ import { buildStairs } from './stairs.js?v=7';
 import { buildLow } from './lowways.js?v=7';
 import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=7';
 import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=7';
+import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=7';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=7';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
@@ -436,6 +439,11 @@ function buildShelter(g, b, ox, oz, tb, cell) {
     for (const sg of [-1, 1]) for (let o = 0.1; o < 2.6; o += 0.4) { const v = sg < 0 ? v0 - o : v1 + o; if (toTrack(X(v), Z(v)) > 1.9) { put(v, false); break; } }
   }
 }
+// the ground OUT metres before a wall with the direction dx, dz, seen from the floor of the building (0 where another cell knows it)
+function groundAt(cell, b, x, z, dx, dz) {
+  const l = Math.sqrt(dx * dx + dz * dz) || 1, L = cell.lat, X = x + dz / l * OUT, Z = z - dx / l * OUT;
+  return X > L.x0 && X < L.x1 && Z > L.z0 && Z < L.z1 ? L.heightAt(X, Z) - b.baseY : 0;
+}
 // sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
 function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
   if (b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) { buildShelter(g, b, ox, oz, tb, cell); return; }
@@ -462,11 +470,11 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
   const slab = y0 > 0.5 && wallTop - y0 < floorH * 0.6;   // a deck, beam or gantry thinner than a storey has no row of windows
   const rings = b.holes.length ? [ring].concat(b.holes) : null;
   const nr = rings ? rings.length : 1;
-  // a detached house has one front door: only its longest wall gets the ground-floor (door) layer
+  // a detached house has one front door: only its longest wall (of those with level ground before them) gets the ground-floor (door) layer
   let doorEdge = -1;
   if (house) {
     let best = 0;
-    for (let i = 0, j = n - 1; i < n; j = i++) { const dx = ring[i * 2] - ring[j * 2], dz = ring[i * 2 + 1] - ring[j * 2 + 1], l2 = dx * dx + dz * dz; if (l2 > best * 1.02) { best = l2; doorEdge = i; } }
+    for (let i = 0, j = n - 1; i < n; j = i++) { const dx = ring[i * 2] - ring[j * 2], dz = ring[i * 2 + 1] - ring[j * 2 + 1], s = groundAt(cell, b, (ring[i * 2] + ring[j * 2]) / 2, (ring[i * 2 + 1] + ring[j * 2 + 1]) / 2, dx, dz), l2 = (dx * dx + dz * dz) * (Math.abs(s) < 0.5 ? 1 : 0.1); if (l2 > best * 1.02) { best = l2; doorEdge = i; } }
   }
   for (let ri = 0; ri < nr; ri++) {
     const rg = rings ? rings[ri] : ring, m = rg.length >> 1;
@@ -482,7 +490,14 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
       if (slab || len < bayW * 0.55) { st = -1; u1 = len / PLAIN_PERIOD; va = y0 / PLAIN_PERIOD; vb = wallTop / PLAIN_PERIOD; } // short return: plain wall
       else if (house && (ri > 0 || i !== doorEdge)) { va = 1; vb = 1 + floors; }
       // the footing continues the wall below the floor line (same facade, so nothing shows where the ground is cut)
-      const yb = y0 > 0.5 ? y0 : y0 - sk, vs = y0 > 0.5 ? va : va - sk / (st === -1 ? PLAIN_PERIOD : floorH);
+      // … but where more than a step of it shows, a foundation of plain concrete stands there
+      const bare = y0 > 0.5 || slab ? 0 : Math.min(groundAt(cell, b, (ax * 5 + bx) / 6, (az * 5 + bz) / 6, dx, dz), groundAt(cell, b, (ax + bx * 5) / 6, (az + bz * 5) / 6, dx, dz)) < -0.35;
+      if (bare) {
+        const k = 150 + ((hv >>> 9) & 31), P = PLAIN_PERIOD, q = g.vf(lax, y0 - sk, laz, nx, 0, nz, k, k - 3, k - 9, 0, -sk / P, -1), r = g.vf(lbx, y0 - sk, lbz, nx, 0, nz, k, k - 3, k - 9, len / P, -sk / P, -1);
+        const s = g.vf(lbx, y0, lbz, nx, 0, nz, k, k - 3, k - 9, len / P, 0, -1), t = g.vf(lax, y0, laz, nx, 0, nz, k, k - 3, k - 9, 0, 0, -1);
+        g.tri(r, q, t); g.tri(r, t, s);
+      }
+      const yb = y0 > 0.5 ? y0 : bare ? y0 : y0 - sk, vs = y0 > 0.5 ? va : bare ? va : va - sk / (st === -1 ? PLAIN_PERIOD : floorH);
       const b0 = g.vf(lax, yb, laz, nx, 0, nz, tr, tg, tbl, 0, vs, st), b1 = g.vf(lbx, yb, lbz, nx, 0, nz, tr, tg, tbl, u1, vs, st);
       const t1 = g.vf(lbx, wallTop, lbz, nx, 0, nz, tr, tg, tbl, u1, vb, st), t0 = g.vf(lax, wallTop, laz, nx, 0, nz, tr, tg, tbl, 0, vb, st);
       g.tri(b1, b0, t0); g.tri(b1, t0, t1);
@@ -593,6 +608,10 @@ function layRails(g, n) {
     wallStrip(g, n, o - 0.05, Y_BALLAST, Y_RAIL, -1, C.rail);
   }
 }
+// a track fastened to a concrete slab (newer viaducts): the slab between the rails, the rails; and the runway of a guideway
+// transit (rubber tyres on two concrete strips, no rails). On a monorail beam nothing is laid: the beam is the track
+function laySlabTrack(g, n) { ribbon(g, n, -1.15, 1.15, Y_BALLAST - 0.03, C.spTop); layRails(g, n); }
+function layGuideway(g, n) { for (let s = -1; s <= 1; s += 2) ribbon(g, n, s * 0.85 - 0.32, s * 0.85 + 0.32, Y_BALLAST - 0.02, C.spConc); }
 // the line of a piece of track whose ends follow the edge of a carriageway (k0, k1: how much further along the track that
 // comes per metre to the left; NaN: a plain end), prepared for the ribbons. Returns its heights
 function prepTrack(L, cell, hw, dip) {
@@ -640,6 +659,7 @@ function buildTrack(g, L, cell) {
   if (L.y.length < 2) return;
   let ys = L.y;
   if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast, as wide as a bridge (buildSpan)
+    if (spanOwns(cell, { pts: L.pts, ey: ys })) return;
     const n = ys.length, w = hw + RAIL_LIP;
     prep(L.pts, n, cell.ox, cell.oz);
     ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB);
@@ -781,7 +801,11 @@ function buildRoad(g, ge, rd, cell) {
   if (n < 2) return;
   prep(rd.pts, n, ox, oz);
   const cls = rd.cls;
-  if (cls === 'rail' || cls === 'transit') { layTrack(g, n, hw); return; }
+  if (cls === 'rail' || cls === 'transit') {
+    const form = DECK ? trackForm(cell, rd) : 'ballast';   // (on a deck: what the line is laid on there, js/spans.js)
+    if (form === 'ballast') layTrack(g, n, hw); else if (form === 'slab') laySlabTrack(g, n); else if (form === 'guideway') layGuideway(g, n);
+    return;
+  }
   if (cls === 'path') {
     const sub = rd.sub;
     const SP = GROUND_PERIOD[GROUND.STRIP];
@@ -1267,6 +1291,7 @@ function buildSpan(g, p, cell) {
   const rail = p.cls === 'rail' || p.cls === 'transit', path = p.cls === 'path', l = hw + p.sidewalk, r = p.swSide === 1 ? hw : l;
   const lip = path ? 0.1 : rail ? RAIL_LIP : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
   if (n < 2 || (path && onPlate(cell, p, hw))) return;
+  if (!path && spanOwns(cell, p)) return;                  // (its body is in the measured data: js/spans.js)
   prep(p.pts, n, ox, oz);
   const foot = path && p.known ? footDeck(cell, p) : null;       // (its paint, girders and railing: js/footways.js)
   if (foot) { th = foot.slab; girders(g, cell, p, foot, l, r); prep(p.pts, n, ox, oz); }
@@ -1595,6 +1620,29 @@ const FOOTING = 1.5;
 // border take the level from the ends of the cut (the same for both halves). Returns the level; SKIRT = how far the
 // walls must reach below it to stay in the ground everywhere.
 let SKIRT = FOOTING;
+// The floor of a building on uneven ground lies at the level of most of the ground around it, and no more than SUNK below the highest
+// of it, so no window looks into the hill; on the low side its foundation shows. The ground is measured OUT metres before the walls:
+// a wall that stands a hand's breadth inside the outline does not count.
+const SUNK = 0.8, OUT = 0.9, SITE = [];
+function siteLevel(cell, ring, n, lo) {
+  const lat = cell.lat;
+  let area = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) area += ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
+  const s = area > 0 ? 1 : -1;
+  SITE.length = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2], az = ring[j * 2 + 1], ex = ring[i * 2] - ax, ez = ring[i * 2 + 1] - az, l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 0.5) continue;
+    const m = Math.max(1, Math.min(40, Math.round(l / 2.5))), nx = ez / l * s * OUT, nz = -ex / l * s * OUT;
+    for (let k = 0; k < m; k++) {
+      const t = (k + 0.5) / m, x = ax + ex * t + nx, z = az + ez * t + nz, y = x > lat.x0 && x < lat.x1 && z > lat.z0 && z < lat.z1 ? lat.heightAt(x, z) : cell.demY(x, z);
+      if (y === y) SITE.push(y);
+    }
+  }
+  if (SITE.length < 3) return lo;
+  SITE.sort((a, b) => a - b);
+  return Math.max(SITE[SITE.length >> 1] - 0.2, SITE[Math.min(SITE.length - 1, SITE.length * 0.9 | 0)] - SUNK);
+}
 function buildingBase(cell, b, tb) {
   const ring = b.ring, n = ring.length >> 1;
   cell.lat.rangeUnder(ring, RNG);
@@ -1619,11 +1667,11 @@ function buildingBase(cell, b, tb) {
     if (cell.beyond) { cell.beyond(ring, RNB); if (RNB.min < lo) lo = RNB.min; }
   }
   if (!(lo < Infinity)) lo = cell.lat.heightAt(b.cx, b.cz);
-  let base = lo, seam = Infinity;
+  let base = Math.max(lo, siteLevel(cell, ring, n, lo)), seam = Infinity;
   for (let i = 0, j = n - 1; i < n; j = i++) {
     const ax = ring[j * 2], az = ring[j * 2 + 1], bx = ring[i * 2], bz = ring[i * 2 + 1];
     if ((ax === bx && (Math.abs(ax - tb.x0) < 1e-6 || Math.abs(ax - tb.x1) < 1e-6)) || (az === bz && (Math.abs(az - tb.z0) < 1e-6 || Math.abs(az - tb.z1) < 1e-6))) {
-      seam = Math.min(seam, cell.demY(ax, az), cell.demY(bx, bz));
+      seam = (cell.demY(ax, az) + cell.demY(bx, bz)) / 2;      // (the same for both halves)
     }
   }
   if (seam < Infinity) base = Math.round(seam * 16) / 16;
@@ -1661,11 +1709,11 @@ export function* buildCellMeshes(cell) {
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
   // Where a fill covers a whole lattice triangle that triangle is drawn once, in the fill's surface.
   {
-    const sf = new GB(false, 512), gg = new GB(false, 1024);
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.01, C.sand, false); }        // (a beach is a part of the park around it)
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; if (lu.kind !== DAM || steepDam(lat, lu.ring)) fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
+    const sf = new GB(false, 512), gg = new GB(false, 1024), taken = takenSquares();
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillArea(sf, gr.ring, cell, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, taken); }
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillArea(sf, gr.ring, cell, ox, oz, 0.01, C.sand, taken); }        // (a beach is a part of the park around it)
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillArea(sf, gr.ring, cell, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, taken); }
+    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; if (lu.kind !== DAM || steepDam(lat, lu.ring)) fillArea(sf, lu.ring, cell, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, taken); }
     if (cell.lawns && cell.lawns.length) fillLawns(sf, cell);
     yield;
     const cover = makeCover(lat);
@@ -1746,9 +1794,13 @@ export function* buildCellMeshes(cell) {
     const g = beds ? ge : gf;
     if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' || L.kind === 'flat' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
     for (const f of cell.fences) if (f.y) { buildFence(g, f.pts, cell, f.y); if ((++t & 31) === 0) yield; }
+    // retaining walls: with the rigid things where the cell has some, else no mesh of their own for them
+    if (cell.walls) cell.wallTris = yield* buildWalls(ge.ni ? ge : gf, cell, cell.walls);
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
   }
+  if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
+  nearPart(cell);
   yield;
 
   // ---- buildings: rigid, each on its own floor level

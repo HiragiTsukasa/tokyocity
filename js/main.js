@@ -16,6 +16,7 @@ import { Rail } from './rail.js?v=7';
 import { Places } from './places.js?v=7';
 import { Save } from './save.js?v=7';
 import { Plateau, meteredConnection } from './plateau.js?v=7';
+import { Structures } from './structures.js?v=7';
 import { texturesReady, cellMaterials } from './meshers.js?v=7';
 import { prepare, prepared } from './programs.js?v=7';
 
@@ -135,6 +136,7 @@ function frame(now) {
   // bridge that carried him if it was one (World.beforeSwap → player.hold)
   if (world.terrainStats.rebuilds !== swaps) player.reseat();
   if (G.plateau) guard('plateau', () => G.plateau.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z));
+  if (G.structures) guard('structures', () => G.structures.update(dt, f ? f.x : player.pos.x, f ? f.z : player.pos.z));
 
   if (!G.noRender) {
     G.followCam.update(dt);
@@ -229,6 +231,7 @@ async function boot() {
   G.followCam = new FollowCamera(G);
   G.props = new Props(G);
   G.traffic = new Traffic(G);
+  G.structures = new Structures(G);                         // landmark bridges, and what of the viaducts is only seen from near by
   ui.onQuality = () => { autoQuality = false; applyQuality(); };   // an explicit choice ends the automatic step-down
   window.__bootOK();          // from here on failures are handled with in-game dialogs
 

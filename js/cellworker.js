@@ -6,6 +6,8 @@ import { startBuilder } from './cellbuilder.js?v=7';
 import { packCell } from './cellpack.js?v=7';
 // (what those two import, and what that imports: named here, too, it is all asked for at once and not one layer after the other)
 import './cellmesh.js?v=7';
+import './spans.js?v=7';
+import './platforms.js?v=7';
 import './stairs.js?v=7';
 import './waysteps.js?v=7';
 import './footways.js?v=7';
@@ -27,6 +29,12 @@ import './structdata.js?v=7';
 import './structlevels.js?v=7';
 import './structshapes.js?v=7';
 import './walldata.js?v=7';
+import './wallground.js?v=7';
+import './wallsquares.js?v=7';
+import './cellwalls.js?v=7';
+import './wallfaces.js?v=7';
+import './greenedge.js?v=7';
+import './fill.js?v=7';
 import './stationdata.js?v=7';
 
 const SLICE = 12;        // ms of work between two looks at the messages

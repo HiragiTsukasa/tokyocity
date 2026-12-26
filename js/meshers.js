@@ -79,7 +79,7 @@ function patchGround(mat, tex) {
           float tlim = abs(tl - ${GROUND.STRIP}.0) < 0.5 ? 0.012 : 1000.0;
           vec4 tx = textureGrad(twGround, vec3(vTuv, tl), clamp(tdx, -tlim, tlim), clamp(tdy, -tlim, tlim));
           if (tb) {                                 // (21° … 27°)
-            float ts = 1.0 - smoothstep(0.891, 0.934, vNy);
+            float ts = (1.0 - smoothstep(0.891, 0.934, vNy)) * smoothstep(0.42, 0.55, vNy);      // (steeper than 60° nothing grows: the short pieces between the ends of walls)
             if (ts > 0.0) tx.rgb = mix(tx.rgb, textureGrad(twGround, vec3(vTuv, ${GROUND.GRASS}.0), tdx, tdy).rgb * twSteep, ts);
           }
           if (tm > 39.5 && tm < 40.5) {
@@ -373,6 +373,8 @@ export function mountCell(cell, renderer) {
     const m = new THREE.Mesh(g, MATS[o.mat]);
     m.matrixAutoUpdate = false;
     m.receiveShadow = o.receive; m.castShadow = o.cast; m.renderOrder = o.order; m.name = o.name;
+    if (o.near) m.userData.near = o.near;          // (from there on: what is drawn from near by only, js/structures.js)
+    if (o.roofEnd) { m.userData.roofs = o.roofs; m.userData.roofEnd = o.roofEnd; }      // (at its head: roofs over platforms, left out where a real model holds one)
     group.add(m);
     return m;
   });
