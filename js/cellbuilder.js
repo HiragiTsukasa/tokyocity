@@ -97,6 +97,25 @@ function between(L, a, b) {
   return { pts: P, y: Y };
 }
 
+// What is left of an outline when strips are taken out of it: L = [[nx, nz, c, half], …], a strip is where |nx x + nz z - c| < half
+function withoutBands(ring, L) {
+  const half = (r, nx, nz, c) => {      // (the part where nx x + nz z > c)
+    const out = [];
+    for (let i = 0, n = r.length, k = n - 2; i < n; k = i, i += 2) {
+      const p = nx * r[k] + nz * r[k + 1] - c, q = nx * r[i] + nz * r[i + 1] - c;
+      if ((p > 0) !== (q > 0)) { const t = p / (p - q); out.push(r[k] + (r[i] - r[k]) * t, r[k + 1] + (r[i + 1] - r[k + 1]) * t); }
+      if (q > 0) out.push(r[i], r[i + 1]);
+    }
+    let a = 0;
+    for (let i = 0, n = out.length, k = n - 2; i < n; k = i, i += 2) a += out[k] * out[i + 1] - out[i] * out[k + 1];
+    return Math.abs(a) > 8 ? Float64Array.from(out) : null;
+  };
+  let P = [ring];
+  for (const [nx, nz, c, h] of L) { const N = []; for (const r of P) { const a = half(r, nx, nz, c + h), b = half(r, -nx, -nz, h - c); if (a) N.push(a); if (b) N.push(b); } P = N; }
+  return P;
+}
+
+
 export class CellBuilder {
   /**
    * o: { send(message), wake() or null (see startBuilder), terrain: a Terrain (js/terrain.js), tiles: the tile worker or a port to it
@@ -950,9 +969,30 @@ export class CellBuilder {
       }
       return false;
     };
+    // (and one that a street of the ground covers, though the map has no bridge there — 甲州街道 over the tracks of 新宿 — ends at the edges of that street)
+    const parts = (ring) => {
+      const b = bounds({}, ring), L = [];
+      for (const R of recs) for (const r of R.ground) {
+        if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
+        for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
+          const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), n = Math.ceil(l / 2);
+          for (let k = 0; k <= n && l > 0.1; k++) {
+            const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;
+            if (!(x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) || !pointInRing(ring, x, z)) continue;
+            St = St || this.tracks._streets(cell.gx, cell.gy);
+            if (St.levelAt(x, z) - this.tracks.at(x, z, 14) > 2.5) { L.push([-ez / l, ex / l, (-ez * p[i] + ex * p[i + 1]) / l, r.width / 2 + r.sidewalk]); break; }
+          }
+        }
+      }
+      return L.length ? withoutBands(ring, L) : null;
+    };
+    for (const a of cell.areas.slice()) if (a.kind === 'platform' && a.y !== a.y && !a.over) {
+      const q = parts(a.ring);
+      if (q) cell.areas.splice(cell.areas.indexOf(a), 1, ...q.map((ring) => Object.assign({}, a, { ring })));
+    }
     const own = cell.areas.filter((a) => a.kind === 'platform' && a.y !== a.y && !a.over && !above(a.ring));
     for (const a of own) plats.push(a.ring);
-    for (const R of recs) if (R !== this._records(tile, cell.gx, cell.gy)) for (const a of R.areas) if (a.kind === 'platform' && near(bounds({}, a.ring), 0) && !above(a.ring)) plats.push(a.ring);
+    for (const R of recs) if (R !== this._records(tile, cell.gx, cell.gy)) for (const a of R.areas) if (a.kind === 'platform' && near(bounds({}, a.ring), 0) && !above(a.ring)) for (const q of parts(a.ring) || [a.ring]) plats.push(q);
     if (this.tracks.open) { cell.settled = false; this.tracks.open = false; }
     yield;
     for (const r of rails) {

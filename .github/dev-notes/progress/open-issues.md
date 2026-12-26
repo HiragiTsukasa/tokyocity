@@ -44,6 +44,8 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    Also until item 5: ramps to an underpass that run within 6 m beside a street are filled up to it (中目黒の山手通り, 昭和通り, 多摩モノレール通り); other ramps end at the closed mouth of the
    tunnel; the foot of a bank beside a street is a grass slope of 3 m, not a retaining wall.
    (struct-heights, 2026-12-25) a, c: the street below or beside a viaduct keeps its own level where the data knows it (錦糸町 四ツ目通り 53 → 8 %, 代田橋 甲州街道 44 → 7 %). Still open: 目黒 (−4528, 4631), 43 % over 10 m where the 2号線 comes down between the carriageways.
+   (struct-levels, run 2) 目黒 (−4528, 4631) FIXED (js/water.js `near`, js/streets.js `high`), 昭和通り (850, −194) FIXED; 代田橋 (−9667, 984) and 道玄坂 (−6250, 2604) are level with a wall beside them; 職安通り (−6109, −1862) level; 中目黒の山手通り (−6040, 4215) has a hump of
+   1.3 m; d) the ground round 奥多摩駅 is level across (below 3 %). 多摩モノレール通り was not looked at. a) needs the real widths, as before.
 11. (fix-loading, 2026-12-25, from review:fidelity) **Some mountain brooks lie on the hillside beside their valley** (奥多摩): the line in the map is up to about 10 m off. 80 of 260 points of
    the outlines lie more than 0.5 m above the lowest ground within 6 m, at most +11.6 m at (−61286, −15129), +9.0 m at (−60974, −14955), +8.4 m at (−61055, −14772). The median
    (item 3) is right, these are the outliers. Needed, in js/water.js before `_channel` / `_bed` cut the bed: move the middle line of a narrow stream (class LINEW) across its direction to the
@@ -77,12 +79,16 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    環七 (−9616, 4292), 平和島 (−2097, 11125), 新河岸 (−10993, −12747), 中川 (9284, −5282). Item 5: the upper street becomes a deck, the lower one is dug. Program: scratchpad `tv/tools/miss.mjs`, `dips2.mjs`.
    (struct-heights) better: 新河岸 4.5 → 0.2 m, 台場 1.6 → 0.15, 江戸川区 1.4 → 0.3, 汐留 5.6 → 2.6, 環七 4.3 → 2.2. Unchanged: 柴又 5.5, 隼町 1.3. Worse: 中川 (9284, −5282) 2.3 → 3.9, (9037, −5788) 0.9 → 1.1 (the bank of a flyover beside a side street whose drawn width overlaps it: retaining wall). (Largest step on a way within 2 m; the total over 110 tiles was NOT measured again: `miss.mjs` does not run with the cell worker.)
    (struct-levels) unchanged at all the coordinates listed: none of them is a way that the structure data has below or above the ground, so nothing opens or lifts it there.
-   Also still filled up: 代田橋 (the east-bound ramp), 道玄坂 (−6250, 2604) (a minor street: the rule of the exits does not open it), 目黒 (−4528, 4631) (a ramp of an expressway).
+   (struct-levels, run 2, measured with the retaining walls that the game has) the main cause was the slope at the free end of a wall that ran across the street: fixed (js/wallground.js `own`). Dips and humps over 1.2 m on main streets of 26 map tiles
+   79 → 53, counted by `humps.mjs`; about a third of the rest is the counting walker changing to another deck. Level now: 台場, 江戸川区, 高島通り, 四面道, (9037, −5788), 東京湾岸道路 (417, 6409), 蔵前橋通り (6246, −2434). Left: 汐留 (−786, 2159) 0.8 m dip,
+   新河岸 (−10993, −12747) 1.2 m hump, 環七 (−9616, 4292) 1 m kink, 中川 (9284, −5282) 4 m hump below a flyover, 柴又 国道298号 (11998, −9097) 2 m step, 隼町 (−2244, −64) 4 m step among the tunnels of 三宅坂, 新大橋通り (704, 1240) 5 m dip where the dry canal
+   has a bridge that the map does not have, 目黒通り (−5308, 5373) 4 m notch at the bridge over 目黒川, 青海 (834, 6067), 目白通り (−2254, −2982), and a hole beside the tunnel mouth at 王子 (5, −8316), where a street passes over the last metres of the tunnel.
 17. (release gate, 2026-12-25) **Steps at the ends of footbridges**: 27 of 14,623 walks along a way over tracks, bridges and water meet a step of 0.7 to 3.5 m, nearly all of them where a footbridge or a cycle way
    ends at a bank or a quay (上野駅 (834, −3512), 築地大橋 (265, 2321), 池袋 (−5210, −5126), 有明 (1575, 6051)); 182 cannot be walked (22 streets, most of them minor ones in the mountains). Item 5 (stairs and ramps).
    (struct-heights) 71 of 26,697 now, up to 5.75 m: stairs that turn back over themselves, where the walker changes from one flight to the other (多摩センター (−30992.9, 6338.9), (−30889.6, 6567.4); 台場 (443, 6062); (3222, −6010.6)). The share rose from 0.18 to 0.27 %, and the largest ones are higher (3.5 → 5.75 m).
    (struct-levels) of 163 ends of raised footways at the eight places listed 137 meet a floor at their height; the 26 others end at a closed railing (上野 (873,−3545), (865,−3491), 築地大橋 (264.9,2321.3),
    池袋 (−5211.5,−5133.4), 有明 (1586.8,6085.6), 多摩センター (−30935,6541) …): most lead into a building, which opens with item 11 (interiors). `node .github/dev-tools/structures/levels/game/ends.mjs x,z`
+   (struct-levels, run 2) 26 of 209 ends meet a closed railing. Crossing test with walls, 110 tiles: 33,415 walks, 107 blocked (0.32 %), 81 steps over 0.7 m (0.24 %; 105 before run 2).
 18. (coordinator, 2026-12-25) **Humpy ground in the gaps between buildings**: behind 道玄坂 at (−6327.7, 2585.2) the paving between two houses is a dune of 1 to 2 m, where in reality there is level paving
    with a wall or steps. Item 5 (retaining walls, level lots). Picture: scratchpad `rel/shots/02_dogenzaka_down.png`.
 19. (struct-shapes, 2026-12-26) **Raised walkways of the real models that still stand as walls** (audit J16). PARTLY FIXED. The pavement roofs (浅草 雷門通り) are open on frames since the work

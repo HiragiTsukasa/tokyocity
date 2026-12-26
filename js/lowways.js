@@ -304,7 +304,16 @@ export function* lowWays(B, cell, tile) {
   }
 }
 // the plate above a tunnel near its mouth: level with the ground around it, but above its room
-const lidY = (W, k) => { const g = Math.max(W.M[k], (W.G[0][k] + W.G[1][k]) / 2); return W.road || W.small ? Math.max(W.Y[k] + W.C[k] + 0.3, g) : Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 4, g)); };
+const lidY = (W, k) => { const g = Math.max(W.M[k], (W.G[0][k] + W.G[1][k]) / 2); return W.road || W.small ? Math.max(W.Y[k] + W.C[k] + 0.3, g) : Math.max(W.Y[k] + W.H + 0.45, Math.min(W.Y[k] + W.H + 4, (W.top || (W.top = tops(W)))[k])); };
+// The street above a tunnel, where the elevation data dips into the ramp beside it: it is as high as the higher side, and has no hollow of its own
+function tops(W) {
+  const n = W.n, T = new Float64Array(n);
+  for (let k = 0; k < n; k++) { const a = W.G[0][k], b = W.G[1][k]; T[k] = Math.max(W.M[k], Math.abs(a - b) > 1.5 ? Math.max(a, b) : (a + b) / 2); }
+  const L = T.slice(), R = T.slice();
+  for (let k = 1; k < n; k++) { L[k] = Math.max(T[k], L[k - 1]); R[n - 1 - k] = Math.max(T[n - 1 - k], R[n - k]); }
+  for (let k = 0; k < n; k++) T[k] = Math.min(L[k], R[k]);
+  return T;
+}
 
 export function* buildLow(g, cell) {
   const L = cell.low && cell.low.ways, ox = cell.ox, oz = cell.oz;

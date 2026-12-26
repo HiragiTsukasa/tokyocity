@@ -23,3 +23,4 @@ of `h.mjs`, results in `slv/out/`): set them to yours. `ROOT=<checkout>` chooses
 - `humps.mjs <tile>`, `humplist.sh <prefix> <root> <file>`, `hcmp.py <a> <b>`: dips and humps along the finished streets (open point 16), and two runs compared.
 - `fine.mjs <x,z>`: ground, deck and elevation data every metre along the nearest street; `cross.mjs`: the ground across it; `wallsat.mjs`: fitted walls; `near2.mjs`, `nodes.mjs`, `prof.mjs`: ways, bridge ends, height profiles near a place.
 - `houses.mjs`: raised ways that pass through houses. `why.js`, `whyall.sh`: what stopped the real player in the failures of a result file; `fl.py` lists those. `mksnap.sh`, `run_real.sh`: a copy of the tree, and the real player on it, so that editing does not disturb a long run.
+- `hnear.mjs <x,z>`: houses of the map near a place as the cell worker leaves them; `shel.mjs`: roofs on posts and stand-in houses that let through who is on a raised floor (`js/clearhouses.js`).
