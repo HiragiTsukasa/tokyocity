@@ -326,7 +326,7 @@ function support(pen, det, S, b, L) {
       g.ink(C.spConc, k * 0.9).prism(colPlan(b, c, 0.12), c.foot - 0.3, c.foot + 0.25, true);
       if (L.motor || L.road) { const p = plan(b, c.a / 2 + 0.09, c.o + c.b * 0.3 * (hashN(b.x, c.o) & 1 ? 1 : -1)); g.ink(C.spPipe, 0.95).bar([p[0], c.foot, p[1]], [p[0], bot, p[1]], 0.16, 0.16, 1); }
     }
-    if (det && ((b.flags | c.flags) & FL.median) && !(c.flags & FL.water)) island(det(b.x, b.z), S, b, c, k);
+    if (det && !(c.flags & FL.water) && (((b.flags | c.flags) & FL.median) || (b.src !== 'assumed' && inLane(S, plan(b, 0, c.o))))) island(det(b.x, b.z), S, b, c, k);
   }
   if (!b.capRoot) return;
   // crossbeam or hammerhead: an upright slab across the deck
@@ -344,8 +344,15 @@ function support(pen, det, S, b, L) {
   for (let i = 1; i < n; i++) { const j = (i + 1) % n, eo = (pr[i][0] + pr[j][0]) / 2 - co, ey = (pr[i][1] + pr[j][1]) / 2 - cy; pen.face([A[i], A[j], B[j], B[i]], -b.dz * eo, ey, b.dx * eo); }
 }
 
-// the island with a kerb around a pier that stands in the median of a street (the map draws the street as one band): a low
-// plinth along the street, 1.8 m beyond the pier at either end
+// does a place lie in a carriageway of the map as the game draws it?
+function inLane(S, p) {
+  const R = S.lanes || (S.lanes = carriageways(S.cell));
+  for (let i = 0; i < R.length; i += 5) { const dx = R[i + 2] - R[i], dz = R[i + 3] - R[i + 1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((p[0] - R[i]) * dx + (p[1] - R[i + 1]) * dz) / l2)); if (Math.hypot(p[0] - R[i] - dx * t, p[1] - R[i + 1] - dz * t) < R[i + 4] - 0.05) return true; }
+  return false;
+}
+// the island with a kerb around a pier that stands in the median of a street (the map draws the street as one band), or that was
+// measured where the map draws a carriageway (the real street leaves it room): a low plinth along the street, 1.8 m beyond the pier
+// at either end
 function island(g, S, b, c, k) {
   const R = S.lines || (S.lines = centreLines(S.cell)), p = plan(b, 0, c.o), lat = S.cell.lat;
   let ux = b.dx, uz = b.dz, bd = 144;
