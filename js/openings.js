@@ -124,9 +124,10 @@ export function survey(t, i, ways, mapped, stands, railY) {
   // what the map has over the cells of a window (dx, dz: from world coordinates to those of the window)
   let flat = false;    // only the ways on the ground count: it is opened below for them alone (js/deckcut.js takes care of the raised ones)
   let below = false;   // it stands under the viaduct that carries the tracks (see below): they do not count for it
+  const carried = (k) => !!(ways.up && ways.up[k / 7]) || ways.decks.has(k);      // (a track on a deck)
   const map = (F, w, dx, dz) => {
     for (const k of near) {
-      if ((below && ways[k + 5] === 1) || (flat && ways.up && ways.up[k / 7])) continue;
+      if ((below && ways[k + 5] === 1 && carried(k)) || (flat && ways.up && ways.up[k / 7])) continue;
       const ax = ways[k] + dx, az = ways[k + 1] + dz, ex = ways[k + 2] + dx, ez = ways[k + 3] + dz, kind = ways[k + 5];
       stamp(F, w, ax, az, ex, ez, ways[k + 4], kind === 1 ? TRACKS : kind === 2 ? FOOTWAY : STREET);
       if (kind === 0) stamp(F, w, ax, az, ex, ez, ways[k + 6], CARRIAGE);
@@ -187,8 +188,13 @@ export function survey(t, i, ways, mapped, stands, railY) {
     if (y === undefined) return { need: 'rails', bed };
     up = nu * 6 > bed.length;
     if ((t.seat ? t.seat[i] : 0) + B[o + 4] - y < UNDER_DECK) {
-      below = true; bed = []; nRail = 0;
+      // (a track on the ground that passes below the viaduct, and through it, counts all the same: 世田谷線 under the 小田急 at 豪徳寺)
+      below = true; bed = bed.filter((v, k) => !bed[k - k % 3 + 2]); nRail = 0; up = false;
       for (let q = 0; q < N; q++) F[q] &= ~(TRACKS | TRACKBED);
+      if (bed.length) {
+        for (const k of near) if (ways[k + 5] === 1 && !carried(k)) { stamp(F, w, ways[k], ways[k + 1], ways[k + 2], ways[k + 3], ways[k + 4], TRACKS); stamp(F, w, ways[k], ways[k + 1], ways[k + 2], ways[k + 3], ways[k + 4] - 0.8, TRACKBED); }
+        for (let q = 0; q < N; q++) if ((F[q] & 128) && (F[q] & TRACKS)) nRail++;
+      }
     }
   }
   const tall = !low && bed.length > 0;   // higher than what is opened otherwise, with a track bed of the map in its box: opened if the track passes under the model itself (below)

@@ -33,6 +33,8 @@ import { lowWays } from './lowways.js?v=7';
 import { plates } from './plates.js?v=7';
 import { stairSteps } from './stairs.js?v=7';
 import { clearHouses } from './clearhouses.js?v=7';
+import { railHouses } from './railhouses.js?v=7';
+import { hallsOf } from './platforms.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
 import { setupSurfaces } from './surfaces.js?v=7';
 import { buildCellMeshes } from './cellmesh.js?v=7';
@@ -344,7 +346,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); yield; railHouses(this, cell); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);
@@ -1453,7 +1455,7 @@ export class CellBuilder {
       patchesUp: NONE, stopLinesUp: NONE, railCrossingsUp: NONE, maybe: [],   // the same on bridges, and fences that depend on one (_levels)
       // open water and decks (see _openWater, _decks): the body each outline of cell.water belongs to, real shores with the
       // water on their right, what the ground opens for, areas that cover water, decks (and piers) one can stand on
-      waterBody: [], shores: [], opening: null, covered: [], decks: [], levels: null,
+      waterBody: [], shores: [], opening: null, covered: [], decks: [], halls: null, levels: null,
       // what they were made from, to see whether better data moves them (_moved)
       settled: true, serial: 0, probes: [], deckProbes: [], railProbes: new Map(), levelsFinal: true, cooked: null,
       // tracks at their own level: lines with heights [{ rd, pts, y, air: only its underside, above a street }], and what

@@ -11,7 +11,7 @@ import { Lattice } from './lattice.js?v=7';
 const KEEP = ['key', 'id', 'tx', 'ty', 'cx', 'cy', 'gx', 'gy', 'x0', 'z0', 'x1', 'z1', 'ox', 'oz', 'tileRect', 'buildMs',
   'buildings', 'roads', 'nodes', 'pois', 'places', 'green', 'landuse', 'areas', 'walks', 'junctionBoxes',
   'patches', 'patchesUp', 'stopLines', 'stopLinesUp', 'railCrossings', 'railCrossingsUp', 'fences', 'barriers', 'columns', 'plates',
-  'water', 'waterBody', 'levels', 'covered', 'shores', 'decks', 'tracks', 'beds',
+  'water', 'waterBody', 'levels', 'covered', 'shores', 'decks', 'halls', 'tracks', 'beds',
   'lat', 'dem', 'terrainQuality', 'demScore', 'settled', 'overMissing', '_col', '_fbb', '_cbb', 'meshes', 'mask'];
 // What stays there of the records in them: only the builder reads it (ways cut into parts, whole shore lines, drawing data of the surface).
 const LOCAL = new Set(['parts', 'pr', 'carried', 'P', 'room', 'nrm', 'eb', 'ebn', 'free']);

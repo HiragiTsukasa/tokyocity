@@ -395,6 +395,7 @@ function pickStyle(b, hv, urban, lu) {
   _ps.style = style; _ps.tint = tint;
   return _ps;
 }
+const COLUMN = [176, 174, 168];      // (concrete, of the columns of a storey over tracks)
 // The roof of a platform that the map has as a footprint only (js/tileworker.js, "shelters"): a thin plate on steel posts, one row
 // down the middle, two on a wide one, about 5 m apart, none on a track (the posts are an estimate: the map has only the outline).
 function buildShelter(g, b, ox, oz, tb, cell) {
@@ -428,7 +429,7 @@ function buildShelter(g, b, ox, oz, tb, cell) {
       const x = X(v), z = Z(v);
       if (inside && !pointInRingAbs(ring, x, z)) return;
       any = true;
-      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, -0.6, y0, post, post);
+      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, b.post0 === undefined ? -0.6 : b.post0 - b.baseY - 0.05, y0, post, post);
     };
     for (const v of row) if (toTrack(X(v), Z(v)) >= 2.2) put(v, true);
     if (any) continue;
@@ -545,6 +546,8 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
     }
   }
   if (y0 > 0.5) roofPoly(g, ring, b.holes, ox, oz, y0, ROOF_BOTTOM, true, -1);
+  // (the columns of a storey over tracks: js/railhouses.js)
+  if (b.cols) for (let i = 0, K = b.cols; i < K.length; i += 4) box(g, K[i] - ox - K[i + 3], K[i + 1] - oz - K[i + 3], K[i] - ox + K[i + 3], K[i + 1] - oz + K[i + 3], K[i + 2] - b.baseY - 0.6, y0, COLUMN, COLUMN);
 }
 // horizontal cap; code −2 = flat-roof layer, −1 = plain (soffits). uv anchored to the world so it does not depend on the cell
 function roofPoly(g, ring, holes, ox, oz, y, c, down, code) {
@@ -1822,6 +1825,7 @@ export function* buildCellMeshes(cell) {
     const b = cell.buildings[i], v0 = gb.nv;
     b._i0 = gb.ni;
     const base = b.baseY = buildingBase(cell, b, tb);
+    if (b.at) { if (b.at[0] === b.at[0]) b.minH = b.at[0] - base; if (b.at[1] === b.at[1]) b.h = Math.max(b.at[1] - base, b.minH + 0.3); }      // (js/railhouses.js)
     buildBuilding(gb, b, ox, oz, tb, urban, cell, SKIRT);
     for (let k = v0 * 3 + 1, e = gb.nv * 3, P = gb.p; k < e; k += 3) P[k] += base;
     b._i1 = gb.ni;   // index range of this building in the cell's building mesh (js/meshers.js: applyHiddenBuildings)

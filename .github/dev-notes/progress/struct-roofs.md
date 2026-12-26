@@ -3,3 +3,12 @@
 - 2026-12-26 17:35 UTC start. No earlier run. Fast-forward to 37233a9; struct-shapes, struct-levels, struct-walls contained (merge-base).
   origin/main 74a3aff holds BOTH releases (roofs + cell worker, gate PASS). 57ec4d5 was in already (struct-merge); the merge brought
   only notes, gate tools and one line of the README. No conflict, no js change, one query version ?v=7 (259).
+- 17:55 UTC the detector of the audit (gates/air-sweep/measure.js) read `rd.elev`, a field that has not existed since struct-heights (now `rd.on`, `rd.ey`): raised tracks were judged at the ground or at the highest deck
+  over the place. Mended (measured height of every piece), landmark bridges count as decks, and a new part `ride.js`: a train 2.9 m wide, 0.4 to 4.0 m over the rail, every 2 m along every track against all triangles of
+  real models, liners and generated houses; every post against tracks and carriageways at its height. js/plateau.js keeps `C.roof.foot`, `.top` for it. All "before" numbers are measured with the mended detector on 8c11e93.
+  Scratch: `/tmp/claude-0/s/543019230490/scratchpad/sr` (snap/base = tree after the merge; air/two.sh <root> <name> = sweep in two browsers; res/).
+- 17:47 UTC built (not yet seen in the browser), decisions:
+  - **J05**: `cell.halls` (js/platforms.js `hallsOf`): the raised platforms as straight pieces, sent to the main thread. js/deckcut.js `hallBands`: a platform inside a model is a band like that of a track; tracks, platforms and
+    gaps up to 4.5 m between them get ONE ceiling (the lower roofs of the model less 0.4 m, 2.9 m over the platform to 5.8 m over the bed). Below the deck the rooms and the walls stay as they are. Posts stand on platforms (`Plateau._platformY`).
+  - `Structures.modelRoof(x, z, y)` asks `Plateau.roofOver`: a model roof counts only if it is still there (not taken out with a band) and 2 m above the platform; the map's own thin roof is asked on the main thread, too (`_mapRoof`).
+  - **J06/J26**: new js/railhouses.js in the cell builder after clearHouses.  **J30**: `_shift` takes the bed of a cutting for the foot of the foundation walls only; the seat of the building does not change.

@@ -3,7 +3,7 @@
 // station with everything from the ground to the platform roof as one closed block, and the roof of a shop under the tracks
 // as a flat lid at its highest point. Calculation only: no three.js, no DOM.
 //
-//   bandsOf(cells, box, y0, y1, ox, oz) → the pieces of deck that pass a model with that outline between those heights (below)
+//   bandsOf(cells, box, y0, y1, ox, oz, …, halls) → the pieces of deck that pass a model with that outline between those heights (below)
 //   near(B, x0, y0, z0, x1, y1, z1)     → does a box (that of a triangle, places relative to (ox, oz)) come near one of them? If not there is nothing to cut
 //   cutBands(B, poly, out, mix)         → takes the bands out of a convex polygon: out gets what is left; true if anything was taken
 //   liningOf(B, at, side, lid)          → what closes the hollow model again along them: side(ax, az, bx, bz, bottom, top), lid(ring, height)
@@ -17,6 +17,12 @@ const ROOM_RAIL = 4.4, ROOM_MOTOR = 4.6, ROOM_ROAD = 4.6, ROOM_PATH = 2.6;   // 
 const JOINT = 0.4;                     // m: pieces of deck reach this far over their ends (bends)
 const RAIL_HALF = 1.65, EDGE = 0.35;   // half the width a train needs; what a model may stand over the edge of a deck when it only touches it
 const STEP = 1.5;                      // m: length of the pieces of the lining
+// A platform beside the tracks (js/platforms.js: hallsOf) is one hall with them: its room goes from below its floor up to the roof of the
+// model, no lower than HALL_LEAST over that floor and no higher than HALL_MOST over the bed (what is higher is a storey over it).
+const HALL_LEAST = 2.9, HALL_MOST = 5.8, HALL_SKIN = 0.4, HALL_FLOOR = 0.5, HALL_BACK = 0.25;
+const LAP = 0.06;                      // m: pieces of the ceiling reach over each other, so that no light falls through between them
+const POST_STEP = 7.5, POST = 0.26;    // m: the posts under the roof of a platform
+const GAP_MOST = 4.5, GAP_DY = 1.5;    // m: what is left of the model between two tracks, or a track and a platform, at one level goes as well: up to this width
 
 // A piece of a raised footway whose model is the walkway itself, drawn down to the ground by the survey (audit J16: the bridge of
 // 品川セントラルガーデン stood there as a wall of 13 m across the garden). Along the run that is taken out the model reaches the deck
@@ -54,7 +60,7 @@ function walkwayPiece(d, ax, az, ux, uz, l, ya, yb, base, at) {
 
 // ground: the model is nothing else there (js/plateau.js _decide): pieces of raised footways that are the model itself are taken out
 // from the ground (B.ground; B.over: the cells of the model up to this height are free below)
-export function bandsOf(cells, box, y0, y1, ox, oz, at, ground) {
+export function bandsOf(cells, box, y0, y1, ox, oz, at, ground, halls) {
   const out = [];
   for (const c of cells) for (const d of c.decks) {
     if (d.ring || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
@@ -77,7 +83,7 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at, ground) {
       for (let q = 0, n = Math.ceil(l / 1.5); q <= n && !there; q++) { const s = l * q / n, y = ya + (yb - ya) * q / n - d.th - UNDER, x = ax + ux * s, z = az + uz * s; for (const e of [d.l - EDGE, d.l / 2, -d.r / 2, EDGE - d.r]) if (at(x + uz * e, z - ux * e) > y) { there = true; break; } }
       if (!there) continue;
       const cut = (e) => deep ? e : Math.max(0.4, d.rail ? Math.min(e, RAIL_HALF) : e - EDGE);
-      const B = { x: ax - ox, z: az - oz, ux, uz, l, a: -cut(d.r), b: cut(d.l), y0: ya - d.th - UNDER, k: (yb - ya) / l, h: d.th + UNDER + room, box: null };
+      const B = { x: ax - ox, z: az - oz, ux, uz, l, a: -cut(d.r), b: cut(d.l), y0: ya - d.th - UNDER, k: (yb - ya) / l, h: d.th + UNDER + room, box: null, rail: d.rail, deep, bed: d.th + UNDER };
       B.box = boxOf(B);
       out.push(B);
     }
@@ -92,9 +98,68 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at, ground) {
       A.B.box = boxOf(A.B); N.B.box = boxOf(N.B);
     }
   }
+  if (halls && halls.length) hallBands(out, halls, box, y0, y1, ox, oz, at);
   const all = out.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];      // (around all of them)
   for (const { box } of out) for (let k = 0; k < 3; k++) { if (box[k] < all[k]) all[k] = box[k]; if (box[k + 3] > all[k + 3]) all[k + 3] = box[k + 3]; }
   return out;
+}
+
+// the platforms that lie in the model, and one ceiling for them and the tracks beside them
+function hallBands(out, halls, box, y0, y1, ox, oz, at) {
+  const mine = [], rails = out.filter((B) => B.rail);
+  for (const p of halls) {
+    if (p.x0 > box[2] || p.x1 < box[0] || p.z0 > box[3] || p.z1 < box[1] || !(Math.max(p.ya, p.yb) + p.H + HALL_LEAST > y0 && Math.min(p.ya, p.yb) - HALL_FLOOR < y1)) continue;
+    const dx = p.bx - p.ax, dz = p.bz - p.az, l = Math.sqrt(dx * dx + dz * dz);
+    if (l < 0.05) continue;
+    const ux = dx / l, uz = dz / l, n = Math.max(1, Math.ceil(l / 2));
+    let deep = false, edge = false;
+    for (let q = 0; q <= n && !deep; q++) for (const e of [0, -p.hw / 2, p.hw / 2, EDGE - p.hw, p.hw - EDGE]) if (at(p.ax + ux * l * q / n + uz * e, p.az + uz * l * q / n - ux * e) > p.ya + (p.yb - p.ya) * q / n - HALL_FLOOR) { if (Math.abs(e) > p.hw / 2 + 0.01) edge = true; else deep = true; }
+    if (!deep && !edge) continue;
+    const w = deep ? p.hw + HALL_BACK : p.hw - EDGE, B = { x: p.ax - ox, z: p.az - oz, ux, uz, l, a: -w, b: w, y0: p.ya - HALL_FLOOR, k: (p.yb - p.ya) / l, h: 0, box: null, hall: p.H, back: p.back, hw: p.hw, bed: HALL_FLOOR };
+    B.up = ceiling(B, at, ox, oz, p.H + HALL_LEAST);
+    mine.push(B);
+  }
+  if (!mine.length && rails.length < 2) return;
+  // (what lies beside what: over a stretch of more than a metre, at one level)
+  const beds = rails.concat(mine), level = (A, B) => { const s = along(A, B.x + B.ux * B.l / 2, B.z + B.uz * B.l / 2); return Math.abs(A.y0 + A.bed + A.k * Math.max(0, Math.min(A.l, s)) - B.y0 - B.bed - B.k * B.l / 2) < GAP_DY; };
+  for (const B of rails) B.up = ceiling(B, at, ox, oz, ROOM_RAIL);
+  for (const B of rails) {
+    if (!B.deep) continue;
+    const by = beds.filter((A) => A !== B && Math.abs(A.ux * B.ux + A.uz * B.uz) > 0.9 && level(A, B)), n = Math.max(1, Math.round(B.l / 3)), wide = [0, 0];
+    for (const sg of [0, 1]) {
+      let hit = 0, most = 0;
+      for (let q = 0; q <= n; q++) {
+        const s = B.l * (q + 0.5) / (n + 1);
+        for (let g = 0.1; g <= GAP_MOST; g += 0.3) {
+          const e = sg ? B.b + g : B.a - g, x = B.x + B.ux * s + B.uz * e, z = B.z + B.uz * s - B.ux * e;
+          if (by.some((A) => { const u = along(A, x, z), v = beside(A, x, z); return u > -JOINT && u < A.l + JOINT && v > A.a0 && v < A.b0; })) { hit++; if (g > most) most = g; break; }
+        }
+      }
+      if (hit > n * 0.6) wide[sg] = most + 0.1;
+    }
+    B.w = wide;
+  }
+  for (const B of rails) if (B.w) { B.a -= B.w[0]; B.b += B.w[1]; }
+  // one ceiling where they touch: the lowest that every one of them can have (js/plateau.js draws it), so the hall is not a row of tunnels
+  for (const B of mine) out.push(B);
+  for (let pass = 0; pass < 3; pass++) for (const B of beds) for (const A of beds) {
+    if (A === B || !(B.up > A.up) || B.up - A.up > 1.4 || !level(A, B)) continue;
+    const m = [B.x + B.ux * B.l / 2, B.z + B.uz * B.l / 2], u = along(A, m[0], m[1]), v = beside(A, m[0], m[1]), wB = (B.b - B.a) / 2;
+    if (u > -B.l / 2 && u < A.l + B.l / 2 && v > A.a - wB - 1 && v < A.b + wB + 1) B.up = Math.max(A.up, B.hall ? B.hall + HALL_LEAST : ROOM_RAIL);
+  }
+  for (const B of beds) { if (mine.length) B.h = B.bed + B.up; B.box = boxOf(B); }
+}
+// how high over the bed the room of a band can be: up to the lower roofs of the model there
+function ceiling(B, at, ox, oz, least) {
+  const H = [], n = Math.max(2, Math.ceil(B.l / 2));
+  B.a0 = B.a; B.b0 = B.b;
+  for (let q = 0; q <= n; q++) for (const f of [0.2, 0.5, 0.8]) {
+    const s = B.l * q / n, e = B.a + (B.b - B.a) * f, v = at(B.x + ox + B.ux * s + B.uz * e, B.z + oz + B.uz * s - B.ux * e) - B.y0 - B.bed - B.k * s;
+    if (v > least) H.push(v);
+  }
+  if (!H.length) return least;
+  H.sort((a, b) => a - b);
+  return Math.max(least, Math.min(HALL_MOST, H[Math.floor(H.length * 0.15)] - HALL_SKIN));
 }
 
 function boxOf(B) {
@@ -174,7 +239,9 @@ export function cutBands(bands, poly, out, mix) {
 
 // at(x, z): height of the model's roof there (−Infinity: it is not there)
 export function liningOf(bands, at, side, lid) {
+  const posts = [];
   let by = null;      // the other bands that lie where the walls of one are looked at (0.6 m beside it)
+  const over = (x, z, y) => { let h = -Infinity; for (const B of by) { const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) h = Math.max(h, B.y0 + B.k * s + B.h); } return h; };      // (the ceiling of the band beside it)
   const within = (x, z, y) => { for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
   for (const B of bands) {
     const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n, q = B.box;
@@ -183,12 +250,47 @@ export function liningOf(bands, at, side, lid) {
       const s = i * d, m = s + d / 2, lo = B.y0 + B.k * m, hi = lo + B.h, P = (u, e) => [B.x + B.ux * u + B.uz * e, B.z + B.uz * u - B.ux * e];
       for (let k = 0; k < 2; k++) {
         const e = k ? B.b : B.a, o = e + (e < 0 ? -0.6 : 0.6), x = B.x + B.ux * m + B.uz * o, z = B.z + B.uz * m - B.ux * o, t = at(x, z);
-        if (!(t > lo + 0.4) || within(x, z, lo + 1)) continue;
-        const a = P(s, e), b = P(s + d, e);
+        if (!(t > lo + 0.4)) continue;
+        const a = P(s, e), b = P(s + d, e), c = over(x, z, lo + 1);
+        if (c > -Infinity) { if (B.up && c < hi - 0.05 && t > c + 0.05) { if (e < 0) side(a[0], a[1], b[0], b[1], c, Math.min(hi, t)); else side(b[0], b[1], a[0], a[1], c, Math.min(hi, t)); } continue; }
         // (seen from the way: the outside of the wall is towards it)
         if (e < 0) side(a[0], a[1], b[0], b[1], lo, Math.min(hi, t)); else side(b[0], b[1], a[0], a[1], lo, Math.min(hi, t));
       }
-      if (at(B.x + B.ux * m, B.z + B.uz * m) > hi + 0.2) lid([P(s, B.a), P(s + d, B.a), P(s + d, B.b), P(s, B.b)], hi);
+    }
+    // the ceiling, where something of the model is left above: in strips along the way
+    const wide = B.b - B.a, c = Math.max(1, Math.round(wide / 2.2)), w = wide / c;
+    for (let i = 0; i < c; i++) {
+      const e0 = B.a + w * i, e1 = e0 + w, e = (e0 + e1) / 2;
+      for (let j = 0, from = -1; j <= n; j++) {
+        const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s, on = j < n && at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.2;
+        if (on && from < 0) from = j;
+        if (from >= 0 && (!on || (Math.abs(B.k) > 0.002 && j - from >= 4))) {
+          const s0 = from * d - LAP, s1 = j * d + LAP, P = (u, v) => [B.x + B.ux * u + B.uz * v, B.z + B.uz * u - B.ux * v];
+          lid([P(s0, e0 - LAP), P(s1, e0 - LAP), P(s1, e1 + LAP), P(s0, e1 + LAP)], B.y0 + B.h + B.k * (s0 + s1) / 2);
+          from = on ? j : -1;
+        }
+      }
+    }
+    // the posts of the roof over a platform: one row down the middle, two on a wide one, nearer to the back where trains stop on one side only
+    if (B.hall && B.hw > 1.3) {
+      const np = Math.max(1, Math.round(B.l / POST_STEP)), row = B.back ? [B.back * B.hw * 0.48] : B.hw > 4.25 ? [-B.hw * 0.4, B.hw * 0.4] : [0], c = POST / 2;
+      for (let i = 0; i < np; i++) for (const e of row) {
+        const s = B.l * (i + 0.5) / np, hi = B.y0 + B.k * s + B.h, x = B.x + B.ux * s + B.uz * e, z = B.z + B.uz * s - B.ux * e;
+        if (!(at(x, z) > hi + 0.15) || posts.some((p) => Math.abs(p[0] - x) < 3.5 && Math.abs(p[1] - z) < 3.5)) continue;      // (two records of one platform)
+        posts.push([x, z]);
+        const lo = B.y0 + B.k * s + B.bed + B.hall - 0.05, q = [[-c, -c], [c, -c], [c, c], [-c, c]].map(([u, v]) => [x + B.ux * u + B.uz * v, z + B.uz * u - B.ux * v]);
+        for (let k = 0; k < 4; k++) side(q[(k + 1) % 4][0], q[(k + 1) % 4][1], q[k][0], q[k][1], lo, hi);
+      }
+    }
+    // where a platform ends in the model: the wall across its end
+    if (B.hall) for (const end of [0, 1]) {
+      const s = end ? B.l + JOINT : -JOINT, o = end ? s + 0.6 : s - 0.6, c = Math.max(1, Math.round((B.b - B.a) / STEP)), w = (B.b - B.a) / c, lo = B.y0 + B.k * s;
+      for (let i = 0; i < c; i++) {
+        const e = B.a + w * (i + 0.5), x = B.x + B.ux * o + B.uz * e, z = B.z + B.uz * o - B.ux * e, t = at(x, z);
+        if (!(t > lo + 0.4) || within(x, z, lo + 1)) continue;
+        const p = [B.x + B.ux * s + B.uz * (e - w / 2), B.z + B.uz * s - B.ux * (e - w / 2)], q = [B.x + B.ux * s + B.uz * (e + w / 2), B.z + B.uz * s - B.ux * (e + w / 2)];
+        if (end) side(p[0], p[1], q[0], q[1], lo, Math.min(lo + B.h, t)); else side(q[0], q[1], p[0], p[1], lo, Math.min(lo + B.h, t));
+      }
     }
   }
 }

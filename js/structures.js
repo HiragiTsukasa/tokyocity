@@ -10,6 +10,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import './structdata.js?v=7';
 import './structshapes.js?v=7';
+import { pointInRing } from './grid.js?v=7';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
 const DETAIL_NEAR = 70;                        // the details of a cell are drawn when the camera is in it or this near to it (m)
@@ -322,12 +323,21 @@ export class Structures {
     return !free;
   }
   /**
-   * Does a real model on screen hold the roof over a platform at (x, z)? THE one place that decides between the two sources of such a
-   * roof: where this says yes, the roof made from the station data (js/platforms.js) is not drawn. Never both.
+   * Does a real model on screen hold the roof over a platform at (x, z), its floor at height y? THE one place that decides between the
+   * sources of such a roof: where this says yes, the roof made from the station data (js/platforms.js) is not drawn. Never both, and never
+   * none: a model whose roof was taken away there with the room of the trains, or that ends under the platform, holds nothing.
    */
-  modelRoof(x, z) {
+  modelRoof(x, z, y) {
     const p = this.G.plateau;
-    return !!(p && p.enabled && (p.openAt(x, z) || p.heightAt(x, z) >= 0));
+    return !!(p && p.enabled && p.roofOver(x, z, y));
+  }
+  // … or is it the roof that the map has there, as long as that one is drawn (no real model stands for it)?
+  _mapRoof(cell, x, z) {
+    for (const b of cell.buildings) {
+      if (b.hidden || !(b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) || x < b.cx - b.rad || x > b.cx + b.rad || z < b.cz - b.rad || z > b.cz + b.rad) continue;
+      if (pointInRing(b.ring, x, z)) return true;
+    }
+    return false;
   }
   // what of the mesh 'elevated' of each cell is drawn: without the roofs over platforms that a real model holds, and with what is
   // seen from near by only for the cells around the camera
@@ -342,7 +352,7 @@ export class Structures {
       if (w) { const all = here ? this._quads(w, cell, x, z) : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
       if (!m) continue;
       const u = m.userData, on = !u.near || here;
-      if (u.roofEnd) this._roofs(m);
+      if (u.roofEnd) this._roofs(m, cell);
       const start = u.start || 0, count = (on ? this._quads(m, cell, x, z) : u.near) - start, r = m.geometry.drawRange;
       if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
       if (on && u.near) n++;
@@ -377,15 +387,15 @@ export class Structures {
     return cell.wallMesh;
   }
   // the roofs over platforms at the head of a mesh: is each still held by a real model (modelRoof)? Looked at four times a second
-  _roofs(m) {
+  _roofs(m, cell) {
     // the pieces a model holds are moved to the head of the roof block and the drawing starts behind them: what is not drawn costs nothing
-    const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array, n = R.length / 4;
+    const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array, n = R.length / 6;
     if (!u.held) { u.held = new Uint8Array(n); u.block = A.slice(0, u.roofEnd); u.start = 0; }
     let changed = false, off = 0;
-    for (let i = 0, k = 0; k < n; i += 4, k++) { const h = this.modelRoof(R[i], R[i + 1]) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
+    for (let i = 0, k = 0; k < n; i += 6, k++) { const h = this.modelRoof(R[i], R[i + 1], R[i + 4]) || (R[i + 5] && this._mapRoof(cell, R[i], R[i + 1])) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
     if (!changed) return;
     let a = 0, b = off;
-    for (let i = 0, k = 0; k < n; i += 4, k++) { const part = u.block.subarray(R[i + 2], R[i + 3]); if (u.held[k]) { A.set(part, a); a += part.length; } else { A.set(part, b); b += part.length; } }
+    for (let i = 0, k = 0; k < n; i += 6, k++) { const part = u.block.subarray(R[i + 2], R[i + 3]); if (u.held[k]) { A.set(part, a); a += part.length; } else { A.set(part, b); b += part.length; } }
     ix.addUpdateRange(0, u.roofEnd); ix.needsUpdate = true; u.start = off;
   }
 }

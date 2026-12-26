@@ -3,7 +3,7 @@
 // (js/stationdata.js, t.stations) by the rules of .github/dev-notes/structures-data.md. Runs with the cell builder: no three.js.
 //
 //   platformRoofs(pen, cell, S)     the roofs with their posts, written first of all (js/spans.js moves them to the head of the mesh):
-//                                   S.roofs = [x, z, from, to, …]: a place under each piece and its triangles. js/structures.js leaves
+//                                   S.roofs = [x, z, from, to, y, m, …]: a place on the floor under each piece, its triangles, and whether the map has a roof there, too. js/structures.js leaves
 //                                   a piece out where a real model holds the roof there (Structures.modelRoof: the one place that
 //                                   decides it; never both)
 //   planPlatforms(cell, S)          what carries a floor where no deck of the data lies below it (the viaduct of the data is often only
@@ -66,7 +66,6 @@ export function platformRoofs(pen, cell, S) {
       const len = r.v1 - r.v0, nu = r.u.length;
       if (len < 1 || nu < 2) continue;
       const m = p.at((r.v0 + r.v1) / 2), cu = (m.a + m.b) / 2, cx = m.x + m.nx * cu, cz = m.z + m.nz * cu;
-      if (mapRoofAt(cell, cx, cz)) continue;
       const from = pen.g.ni, ns = Math.max(1, Math.ceil(len / 14));
       let prev = null;
       for (let s = 0; s <= ns; s++) {
@@ -97,7 +96,7 @@ export function platformRoofs(pen, cell, S) {
           if (len < 6) break;
         }
       }
-      S.roofs.push(cx, cz, from, pen.g.ni);
+      S.roofs.push(cx, cz, from, pen.g.ni, m.y, mapRoofAt(cell, cx, cz) ? 1 : 0);
     }
   }
 }
@@ -124,6 +123,39 @@ function freeGround(cell, S, x, z) {
   for (const b of cell.buildings || []) if (b.ring && !(b.minH > 2.4) && x > b.cx - b.rad && x < b.cx + b.rad && z > b.cz - b.rad && z < b.cz + b.rad && inRing(b.ring)) return null;
   const g = cell.lat ? cell.lat.heightAt(x, z) : NaN;
   return g === g ? g : null;
+}
+/**
+ * The raised platforms over the cell as straight pieces, for whoever has to know on the main thread where one lies: js/deckcut.js takes
+ * their room out of the real models, js/plateau.js stands posts on them. [{ ax, az, bx, bz (the middle of the floor), ya, yb (the bed of the
+ * tracks there), hw (half the width), H (the floor over the bed), roof (the scan has seen one over that platform), back (0: trains stop on both
+ * sides; else the side of its back, 1: on (dz, −dx) of the direction from a to b), x0, z0, x1, z1 }]. A platform gives each cell the pieces whose middle lies in it.
+ */
+const HALL_STEP = 5;
+export function hallsOf(cell, struct) {
+  const out = [], st = struct && struct.tile(cell.tx, cell.ty), t = st && st.stations, ST = globalThis.TWStations, seen = new Set();
+  if (!t || !ST) return out;
+  t.each(cell.x0, cell.z0, cell.x1, cell.z1, (p) => {
+    if (seen.has(p.id) || !p.rings.length || !(p.length > 4)) return;
+    seen.add(p.id);
+    const H = ST.HEIGHT[p.kind] || 1.2, n = Math.max(1, Math.round(p.length / HALL_STEP)), Q = [];
+    for (let i = 0; i <= n; i++) { const q = p.at(p.length * i / n), u = (q.a + q.b) / 2; Q.push({ x: q.x + q.nx * u, z: q.z + q.nz * u, y: q.y - H, w: Math.abs(q.b - q.a) / 2, nx: q.nx, nz: q.nz }); }
+    for (let i = 0; i < n;) {
+      let e = i + 1;
+      for (let k = e + 1; k <= n; k++) {      // (as long as they lie on one line and are equally wide)
+        const A = Q[i], B = Q[k], dx = B.x - A.x, dz = B.z - A.z, l = Math.hypot(dx, dz) || 1;
+        let ok = Math.abs(B.w - A.w) < 0.3;
+        for (let j = i + 1; j < k && ok; j++) { const C = Q[j], f = (j - i) / (k - i); ok = Math.abs((C.x - A.x) * dz - (C.z - A.z) * dx) / l < 0.12 && Math.abs(C.y - A.y - (B.y - A.y) * f) < 0.12 && Math.abs(C.w - A.w) < 0.3; }
+        if (!ok) break;
+        e = k;
+      }
+      const A = Q[i], B = Q[e], mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2, bed = (A.y + B.y) / 2, hw = Math.max(A.w, B.w);
+      i = e;
+      if (mx < cell.x0 || mx >= cell.x1 || mz < cell.z0 || mz >= cell.z1 || !(hw > 0.5)) continue;
+      if (!struct.deckAt(mx, mz, bed, 2.5) && !(cell.lat && bed - cell.lat.heightAt(mx, mz) > 3)) continue;
+      out.push({ ax: A.x, az: A.z, bx: B.x, bz: B.z, ya: A.y, yb: B.y, hw, H, roof: p.roofs.length > 0, back: p.tracks.length > 1 ? 0 : (B.z - A.z) * A.nx - (B.x - A.x) * A.nz > 0 ? 1 : -1, x0: Math.min(A.x, B.x) - hw, z0: Math.min(A.z, B.z) - hw, x1: Math.max(A.x, B.x) + hw, z1: Math.max(A.z, B.z) + hw });
+    }
+  });
+  return out;
 }
 /**
  * What carries the floors of the raised platforms of the cell where they hang beside the viaduct of the data: a step of planSpans.

@@ -809,7 +809,7 @@ export function* buildSpans(ge, cell) {
   platformRoofs(pen, cell, S);
   const nr = ge.ni - v0;
   if (nr && v0) { const blk = ge.i.slice(v0, ge.ni); ge.i.copyWithin(nr, 0, v0); ge.i.set(blk, 0); }
-  for (let i = 2; i < S.roofs.length; i += 4) { S.roofs[i] -= v0; S.roofs[i + 1] -= v0; }
+  for (let i = 2; i < S.roofs.length; i += 6) { S.roofs[i] -= v0; S.roofs[i + 1] -= v0; }
   S.roofEnd = nr;
   yield;
   for (const i of S.bents) {
