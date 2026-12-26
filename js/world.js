@@ -1024,7 +1024,7 @@ export class World {
   // pushes a circle off the nearest fence line it overlaps; returns the corrected point or null
   _fencePush(x, z, r, y) {
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, rr = r + FENCE_R;
-    let hit = false, px = x, pz = z;
+    let hit = false, px = x, pz = z, low;      // (low: he is on a stair or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth)
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell || !cell._fbb || ((dx || dy) && rectDist(cell, px, pz) > rr)) continue;
@@ -1044,6 +1044,8 @@ export class World {
           const Y = fs[i].y;
           if (T) {     // a retaining wall: for who stands at its foot and for who stands at its head, not for who is on a bridge above it or in a tunnel below
             const f = y === undefined ? this.floorY(px, pz) : y;
+            if (low === undefined) { const D = this._nDecks > 0 ? this._decksAt(x, z, f, 0) : null; low = !!D && (D.low > f - DROP || (D.deck !== null && D.deck.stair === 1 && D.top > f - DROP)); }
+            if (low) continue;
             if (f < Y[k] + (Y[k + 1] - Y[k]) * t - 1.5 || f > T[k] + (T[k + 1] - T[k]) * t + 1.2) continue;
           } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; }
           else if (y !== undefined && this._nDecks) {

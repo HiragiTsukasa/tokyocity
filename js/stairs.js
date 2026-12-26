@@ -12,6 +12,7 @@
 import { mappedEntrances } from './entrances.js?v=7';
 import { deckAt, profileY } from './levels.js?v=7';
 import { lowKind } from './lowways.js?v=7';
+import { railRun } from './footways.js?v=7';
 import { due } from './step.js?v=7';
 import { RAIL_COL, paint } from './surfaces.js?v=7';
 import { inside, face, box, tint, strip, railing, KEYM, K } from './waysteps.js?v=7';
@@ -111,6 +112,14 @@ export function* stairSteps(B, cell, tile) {
     for (let e = 0; e < 2; e++) {
       const k = e ? path.length - 1 : 0, j = e ? k - 1 : 1, p = path[k], o = path[j], l = Math.hypot(p.x - o.x, p.z - o.z) || 1, ux = (p.x - o.x) / l, uz = (p.z - o.z) / l;
       if (ends.some((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 0.5)) continue;
+      // (two flights that meet, measured one by one, may differ by some steps there: the upper one is led to the lower)
+      const m = ends.find((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 1.8);
+      if (m) { if (p.y > m[2]) p.y = m[2]; continue; }
+      const a = ends.find((v) => { const dx = v[0] - p.x, dz = v[1] - p.z, d = Math.hypot(dx, dz); return v[3] !== f && d < 2.8 && dx * ux + dz * uz > d * 0.8 && Math.abs(v[2] - p.y) < 1.8; });
+      if (a) {
+        if (p.y > a[2]) { const w = { x: a[0], z: a[1], y: a[2], steps: Math.round((p.y - a[2]) / RISE) }; if (e) path.push(w); else { path.unshift({ ...w, steps: 0 }); path[1].steps = w.steps; } }
+        continue;
+      }
       // the map's bridge begins some metres further than the stair of the data ends: a landing between the two
       const on = toWay(ways, p, ux, uz);
       if (on) { if (on.far) { const v = { x: on.x, z: on.z, y: on.y, steps: 0 }; if (e) path.push(v); else path.unshift(v), path[1].steps = 0; } const D = f.T.deckAt(p.x, p.z, p.y, 0.7), c = D && f.T.deck(D.deck).color; if (c) st.color = c; continue; }
@@ -386,25 +395,28 @@ function split(p, y, w) {
 }
 
 // ---------------------------------------------------------------------------------------------
-export function* buildStairs(g, cell) {
+/** fine: a mesh for what is seen from near by only (handrails, small bars, the steps in the ground) */
+export function* buildStairs(g, cell, fine) {
   if (!cell.stairs) return;
   let n = 0;
   for (const st of cell.stairs) {
     if (st.indoors) continue;
-    body(g, cell, st);
+    body(g, cell, st, fine || g);
     if ((++n & 3) === 0 && due()) yield;
   }
-  for (const st of cell.stairs) if (st.roof) entrance(g, cell, st);
-  for (const l of cell.lifts) lift(g, cell, l);
+  for (const st of cell.stairs) if (st.roof) entrance(g, cell, st, fine || g);
+  for (const l of cell.lifts) if (!inHouse(cell, l.x, l.z)) lift(g, cell, l, fine || g);     // (a shaft in a house is the affair of that house)
 }
-function body(g, cell, st) {
+function body(g, cell, st, fine) {
   const { L, half, S, G, Y, m } = st, ox = cell.ox, oz = cell.oz, solid = st.build !== 'open', a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0], d = [0, 0, 0], q = [0, 0, 0];
   const mine = (s) => { at(L, s, 0, q); return inside(cell, q[0], q[2]); };
   const pc = st.color ? tone(parseInt(st.color.slice(1), 16)) : RAIL_COL[Math.abs(Math.floor(L.x[0] / 60) * 7 + Math.floor(L.z[0] / 60) * 13) % RAIL_COL.length];
   const moving = st.kind !== 'steps', tc = moving ? RIB : solid && !st.under ? STONE : TREADC, rc = moving ? METAL : solid && !st.under ? STONER : RISERC, side = moving ? METAL : solid ? WALLC : pc;
   const loc = (v) => { v[0] -= ox; v[2] -= oz; return v; };
   const deep = (s) => { if (!st.under) return 1; let i = Math.min(m - 1, Math.floor(s / S[m] * m)); const e = Math.max(G[i * 3 + 2] - Y[i], 0); return e > LID ? Math.max(0.12, 0.5 - (e - LID) * 0.12) : e > 1 ? 1 - (e - 1) * 0.24 : 1; };
-  const w = moving ? half - 0.05 : half;
+  const w = moving ? half - 0.05 : half, gs = st.under ? fine : g;
+  let rc0 = null, rh = 0;
+  const run = railRun((...p) => railing(fine, rc0, ...p, rh)), bar = (c, ax, ay, az, bx, by, bz, sa, sb, H) => { if (c !== rc0 || H !== rh) { run.end(); rc0 = c; rh = H; } run.add(ax, ay, az, bx, by, bz, sa, sb); };
   for (const [i0, i1, k] of L.run) {
     const s0 = L.c[i0], s1 = L.c[i1], y0 = L.y[i0], y1 = L.y[i1], l = s1 - s0;
     if (l < 0.02) continue;
@@ -425,10 +437,10 @@ function body(g, cell, st) {
       const y = up ? y0 + r * (e + 1) : y0 + r * e, low = up ? y - r : y + r, v = up ? u0 : u1, f = deep(sm);
       loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
       a[1] = b[1] = c[1] = d[1] = y;
-      face(g, tint(tc, f), a, b, c, d, 0, 1, 0);
+      face(gs, tint(tc, f), a, b, c, d, 0, 1, 0);
       loc(at(L, v, w, a)); loc(at(L, v, -w, b));
       const dx = b[2] - a[2], dz = a[0] - b[0], o = up ? -1 : 1;                 // (the riser looks down the flight)
-      face(g, tint(rc, f), [a[0], low, a[2]], [b[0], low, b[2]], [b[0], y, b[2]], [a[0], y, a[2]], dx * o, 0, dz * o);
+      face(gs, tint(rc, f), [a[0], low, a[2]], [b[0], low, b[2]], [b[0], y, b[2]], [a[0], y, a[2]], dx * o, 0, dz * o);
     }
     if (!solid) for (let i = i0; i < i1; i++) {                                 // the plate below the steps
       const u0 = L.c[i], u1 = L.c[i + 1];
@@ -455,20 +467,21 @@ function body(g, cell, st) {
         const over = moving ? 0.9 : 0.14, sunk0 = g0 > ya + 0.1, sunk1 = g1 > yb + 0.1;
         const ta = lid ? ya + LID - 0.3 : Math.max(ya + over, sunk0 ? g0 + (st.under ? 0.15 : 0.08) : -1e9), tb = lid ? yb + LID - 0.3 : Math.max(yb + over, sunk1 ? g1 + (st.under ? 0.15 : 0.08) : -1e9);
         const ba = solid ? Math.min(ya, g0) - 0.4 : ya - 0.3, bb = solid ? Math.min(yb, g1) - 0.4 : yb - 0.3, nx = c[0] - a[0], nz = c[2] - a[2], k = tint(side, f);
-        face(g, k, [a[0], ya - 0.2, a[2]], [b[0], yb - 0.2, b[2]], [b[0], tb, b[2]], [a[0], ta, a[2]], -nx, 0, -nz);
+        face(gs, k, [a[0], ya - 0.2, a[2]], [b[0], yb - 0.2, b[2]], [b[0], tb, b[2]], [a[0], ta, a[2]], -nx, 0, -nz);
         if (!lid) {
           face(g, k, [c[0], ba, c[2]], [d[0], bb, d[2]], [d[0], tb, d[2]], [c[0], ta, c[2]], nx, 0, nz);
           face(g, k, [a[0], ta, a[2]], [b[0], tb, b[2]], [d[0], tb, d[2]], [c[0], ta, c[2]], 0, 1, 0);
           const mx = (a[0] + c[0]) / 2, mz = (a[2] + c[2]) / 2, ex = (b[0] + d[0]) / 2, ez = (b[2] + d[2]) / 2;
-          if (moving) strip(g, DARK, [mx, ta, mz], [ex, tb, ez], 0.05, 0.06);
-          else if (st.under || g0 - ya > 1 || g1 - yb > 1) { if (Math.max(g0 - ya, g1 - yb) > 0.5) railing(g, pc, mx, ta, mz, ex, tb, ez, arc + v0, arc + v1, st.under ? 1.0 : 1.05); }
-          else if (rail) railing(g, solid ? METAL : pc, mx, ta, mz, ex, tb, ez, arc + v0, arc + v1, solid ? 0.85 : OPEN - 0.14);
+          if (moving) strip(fine, DARK, [mx, ta, mz], [ex, tb, ez], 0.05, 0.06);
+          else if (st.under || g0 - ya > 1 || g1 - yb > 1) { if (Math.max(g0 - ya, g1 - yb) > 0.5) bar(pc, mx, ta, mz, ex, tb, ez, arc + v0, arc + v1, st.under ? 1.0 : 1.05); }
+          else if (rail) bar(solid ? METAL : pc, mx, ta, mz, ex, tb, ez, arc + v0, arc + v1, solid ? 0.85 : OPEN - 0.14);
         } else if (s > 0) {                                                       // the ceiling below the ground
           const e0 = loc(at(L, v0, -half, [0, 0, 0])), e1 = loc(at(L, v1, -half, [0, 0, 0]));
-          face(g, tint(WALLC, f * 0.8), [a[0], ta, a[2]], [b[0], tb, b[2]], [e1[0], tb, e1[2]], [e0[0], ta, e0[2]], 0, -1, 0);
+          face(gs, tint(WALLC, f * 0.8), [a[0], ta, a[2]], [b[0], tb, b[2]], [e1[0], tb, e1[2]], [e0[0], ta, e0[2]], 0, -1, 0);
         }
       }
     }
+    run.end();
     // the ends of the sides
     for (const e of [0, 1]) {
       const v = e ? L.c[L.n - 1] : 0;
@@ -481,7 +494,7 @@ function body(g, cell, st) {
   if (!moving && (st.center || half > 2.4)) for (const [i0, i1, k] of L.run) if (k > 2) for (let i = i0; i < i1; i++) {
     if (!mine((L.c[i] + L.c[i + 1]) / 2)) continue;
     loc(at(L, L.c[i], 0, a)); loc(at(L, L.c[i + 1], 0, b));
-    railing(g, METAL, a[0], a[1], a[2], b[0], b[1], b[2], L.c[i], L.c[i + 1], 0.85, true);
+    railing(fine, METAL, a[0], a[1], a[2], b[0], b[1], b[2], L.c[i], L.c[i + 1], 0.85, true);
   }
   // posts below a landing that hangs free (the data has the columns of the bridge, not those of its stairs)
   if (!solid) for (const [i0, i1, k] of L.run) {
@@ -513,7 +526,7 @@ function free(cell, x, z, r) {
 }
 // The entrance to a station: a low roof on posts over the stair that goes down, open at its front, a sign with the name of the station
 // under its edge; panes above the walls at the sides and at the back.
-function entrance(g, cell, st) {
+function entrance(g, cell, st, fine) {
   const { L, half } = st, R = st.roof, all = L.c[L.n - 1], S = (d) => (R.e ? all - d : d), P = (d, o) => { const v = at(L, Math.max(0, Math.min(all, S(d))), o, [0, 0, 0]); return [v[0] - cell.ox, v[2] - cell.oz]; };
   const a = at(L, S(0), 0, [0, 0, 0]);
   if (!inside(cell, a[0], a[2])) return;
@@ -523,14 +536,14 @@ function entrance(g, cell, st) {
     if (!k) { p0[0] += ux * out; p0[1] += uz * out; q0[0] += ux * out; q0[1] += uz * out; }
     const v = (p, h) => [p[0], h, p[1]];
     face(g, FRAME, v(p0, y1 + 0.22), v(p1, y1 + 0.22), v(q1, y1 + 0.22), v(q0, y1 + 0.22), 0, 1, 0);
-    face(g, STONE, v(p0, y1), v(p1, y1), v(q1, y1), v(q0, y1), 0, -1, 0);
+    face(fine, STONE, v(p0, y1), v(p1, y1), v(q1, y1), v(q0, y1), 0, -1, 0);
     for (const [s, t, o] of [[p0, p1, 1], [q0, q1, -1]]) {
       const nx = (s[1] - t[1]), nz = (t[0] - s[0]), f = (nx * (p0[0] - q0[0]) + nz * (p0[1] - q0[1])) * o > 0 ? 1 : -1;
       face(g, FRAME, v(s, y1), v(t, y1), v(t, y1 + 0.22), v(s, y1 + 0.22), nx * f, 0, nz * f);
       const m0 = P(d0, o * (half + HALF / 2)), m1 = P(d1, o * (half + HALF / 2));
       box(g, FRAME, m0[0], m0[1], 0.05, 0.05, ux, uz, y - 0.1, y1);
       if (k === n - 1) box(g, FRAME, m1[0], m1[1], 0.05, 0.05, ux, uz, y - 0.1, y1);
-      strip(g, METAL, [m0[0], y + 1.95, m0[1]], [m1[0], y + 1.95, m1[1]], 0.02, 0.05);
+      strip(fine, METAL, [m0[0], y + 1.95, m0[1]], [m1[0], y + 1.95, m1[1]], 0.02, 0.05);
     }
     if (!k) face(g, FRAME, v(p0, y1), v(q0, y1), v(q0, y1 + 0.22), v(p0, y1 + 0.22), ux, 0, uz);
     if (k === n - 1) {
@@ -540,13 +553,13 @@ function entrance(g, cell, st) {
   }
 }
 // A lift: a shaft of glass in a steel frame, closed; doors at each level it serves
-function lift(g, cell, l) {
+function lift(g, cell, l, fine) {
   const x = l.x - cell.ox, z = l.z - cell.oz, ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y0 = Math.min(l.y0, l.y1) - 0.3, y1 = Math.max(l.y0, l.y1) + 2.8;
   box(g, GLASS, x, z, a - 0.04, w - 0.04, ux, uz, y0, y1 - 0.15);
   box(g, FRAME, x, z, a + 0.05, w + 0.05, ux, uz, y1 - 0.2, y1);
   for (const s of [1, -1]) for (const t of [1, -1]) box(g, FRAME, x + ux * a * s - uz * w * t, z + uz * a * s + ux * w * t, 0.07, 0.07, ux, uz, y0, y1 - 0.2);
   for (const y of [l.y0, l.y1]) {
-    box(g, FRAME, x, z, a + 0.03, w + 0.03, ux, uz, y + 2.25, y + 2.4);
-    for (const s of [1, -1]) { const e = a + 0.02; for (const t of [0.24, -0.24]) box(g, METAL, x + ux * e * s - uz * t * 2 * w * 0.45, z + uz * e * s + ux * t * 2 * w * 0.45, 0.02, w * 0.24, ux, uz, y, y + 2.1); }
+    box(fine, FRAME, x, z, a + 0.03, w + 0.03, ux, uz, y + 2.25, y + 2.4);
+    for (const s of [1, -1]) { const e = a + 0.02; for (const t of [0.24, -0.24]) box(fine, METAL, x + ux * e * s - uz * t * 2 * w * 0.45, z + uz * e * s + ux * t * 2 * w * 0.45, 0.02, w * 0.24, ux, uz, y, y + 2.1); }
   }
 }
