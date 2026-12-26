@@ -46,3 +46,9 @@ Hand-over log (roadmap 5). Checkout `/tmp/claude-0/s/543019230490/scratchpad/wt/
 - Triangles in view for walls, worst: 麻布 33,822, 田園調布 22,266, 神楽坂 20,666, 多摩 20,122, 目白台 20,100, others below 20,000.
 - Bytes per km2: wall part of the structure files about 7.0 KB packed; meshes 7.85 MB baseline, 9.46 MB with the other structures, 14.38 MB with walls and ground steps (ten places).
 - Camera with a wall behind the player: 0 of 30 inside the ground.
+
+## State at the end, and what is open
+- Final tree, street bot: 渋谷 3 (3 allowed), 神楽坂 0, 田園調布 0, 八王子 0 pass; 道玄坂 1 (玉川通り 35.65607,139.69608, the same with the walls switched off); 奥多摩 2 (1 allowed): one is of the walls. Regression programs: controls 19/19 and 23/23, travel list 23/23, collisions 歌舞伎町 11 of 12 and 道玄坂 11 of 12 (the same two fail with the walls switched off).
+- **Pits before bridges (open, of the walls)**: about 24 of 1,107 bridge heads (tools: heads.mjs) have the last metres of the street pulled down to the lower level, 0.6 to 4 m: 奥多摩 (-60539,-13973), (-60747,-14338); 渋谷 (-5753,2594); 麻布 (-2857,2951); 多摩 (-30762,5761), (-30769,5765); 八王子 (-39390,4839); 等々力 (-11028,8368). Tried: taking out the walls within 2.5 m of the street there. It did not help (403 instead of 399 heads, 奥多摩 deeper) and was taken back. What should work: in the last 5 m before a bridge js/cellwalls.js returns the elevation data as it is (without walls these heads are within 0.4 m), and the same heads have to be known to the neighbour cells.
+- 10e (上野 中央通り) and 13 (公園口): walls of tracks (mark 2) and the bank before UENO3153 were only checked by numbers (open.mjs), not in pictures: ground of 0.5 to 2 m per metre is still 32 % (before 43 %), 29, 27, 22 % (before 29, 27, 27 %). Not solved. 18 (behind 道玄坂): a wall stands there now. Abutments 駒込, 池袋, 中川: not solved here, not looked at in pictures.
+- 赤坂見附 (10a): the measured wall is taken out, it lies too deep in the lane of the map.

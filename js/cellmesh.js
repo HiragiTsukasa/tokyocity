@@ -1734,7 +1734,8 @@ export function* buildCellMeshes(cell) {
     yield;
   }
   if (beds) { buildBeds(ge, cell); yield; }
-  yield* buildStairs(ge, cell);
+  const stairFine = new GB(false, 1024);                        // (of the stairs, what is seen from near by only)
+  yield* buildStairs(ge, cell, stairFine);
   buildFootBents(ge, cell);
   yield* buildLow(ge, cell);
 
@@ -1807,7 +1808,8 @@ export function* buildCellMeshes(cell) {
     if (roadsNear) cell.meshes[cell.meshes.length - 1].near = roadsNear;
   }
   if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
-  const wallsNear = wallFine ? ge.ni : 0;
+  const wallsNear = wallFine || stairFine.ni ? ge.ni : 0;
+  if (stairFine.ni) append(ge, stairFine);
   if (wallFine) append(ge, wallFine);
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
   nearPart(cell);
