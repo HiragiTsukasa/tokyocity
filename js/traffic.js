@@ -32,7 +32,7 @@ const PED_BOXES = 10, PED_HEADS = 2;
 const TRAIN_CAR = 20.0, TRAIN_GAP = 0.6, TRAIN_SPEED = 16.7, MAX_TRAINS = 2, MAX_TRAIN_CARS = 15, CHAIN = 64;
 const BOGIE = 7.1;              // … from the middle of the car (see geoTrain)
 const AHEAD = 30, LOOK = 170, GRADE = 0.25; // a train chooses its way this far ahead (m); steeper than this no drawn track is followed
-const S_OFF = 0, S_IN = 1, S_ON = 2, S_OUT = 3;
+const S_OFF = 0, S_IN = 1, S_ON = 2, S_OUT = 3, S_DARK = 4;       // (S_DARK: a car on its way behind the black of a portal, js/lowways.js)
 
 function lin(hex) { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }
 const BODY_COLORS = [0xf4f4f2, 0xf4f4f2, 0xe9e9e6, 0xc9ccd0, 0xb4b8bd, 0x8d9299, 0x4b4f55, 0x1c1d20, 0x1c1d20,
@@ -350,7 +350,7 @@ function railCourse(L) {
 export class Traffic {
   constructor(G) {
     this.G = G;
-    this.segs = { veh: [], ped: [], rail: [] };
+    this.segs = { veh: [], ped: [], rail: [], dark: [] };
     this._rev = 0;                                   // counts the cells that have come and gone
     this._cellSegs = new Map();
     this._hash = new Map();
@@ -475,7 +475,7 @@ export class Traffic {
     this._rev++;
     for (const s of list) {
       if ((s.kind & K_VEH) && !s.major && this._banked(s)) s.kind &= ~K_VEH;
-      if (s.kind & K_VEH) this.segs.veh.push(s);
+      if (s.kind & K_VEH) { this.segs.veh.push(s); if (s.dark) this.segs.dark.push(s); }
       if (s.pedW > 0) this.segs.ped.push(s);
       if (s.kind & K_RAIL) this.segs.rail.push(s);
       for (let v = 0; v < s.n; v++) {
@@ -539,7 +539,7 @@ export class Traffic {
     }
     this._from = cell.next ? { next: cell.next, list } : null;      // (it is being built anew: _moveOver)
     const alive = (s) => s.alive;
-    this.segs.veh = this.segs.veh.filter(alive); this.segs.ped = this.segs.ped.filter(alive); this.segs.rail = this.segs.rail.filter(alive);
+    this.segs.dark = this.segs.dark.filter(alive); this.segs.veh = this.segs.veh.filter(alive); this.segs.ped = this.segs.ped.filter(alive); this.segs.rail = this.segs.rail.filter(alive);
   }
 
   _mkSeg(road, cell) {
@@ -579,7 +579,7 @@ export class Traffic {
     return {
       road, cell, cls, sub, kind, pedW, width, sidewalk, ow, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false,
       ds, dh, lay: cls === 'path' ? Y_PATH : ROAD_Y[cls] || 0.03,          // … and how high its surface lies on the ground or on a bridge
-      endRev: -1, known: 0, blind: 0,           // is the way a dead end for cars (_deadEnd)
+      dark: road.dark || 0, endRev: -1, known: 0, blind: 0,           // is the way a dead end for cars (_deadEnd)
       swSide: sidewalk > 0 && (road.swSide | 0) === 1 ? 1 : 0,   // 1: divided-road half, sidewalk on the left of the polyline only
       major: cls !== 'minor' && (kind & K_VEH) !== 0, speed: VEH_SPEED[cls] || 5.6,
     };
@@ -634,7 +634,7 @@ export class Traffic {
     if (seg.cls === 'motorway') return up ? this._deck(seg, i, s) : g;                  // (nothing but its own carriageway: walkers do not count it as a floor)
     const h = up ? this._deck(seg, i, s) : g, D = w._decksAt(x, z, up && more ? h + more : h, 0), t = D.top;
     this._roof = D.roof;
-    if (t > h - 1) return t >= g || w._wetAt(x, z) ? t : g;
+    if (t > h - 1) return t >= g || (t === D.low && (up || D.open)) || w._wetAt(x, z) ? t : g;       // (low: a tunnel, a cutting, steps in the ground; js/lowways.js)
     return !up || (Math.abs(g - h) < 1 && !w._wetAt(x, z)) ? g : h;
   }
   // height at which a way passes its point v
@@ -700,6 +700,7 @@ export class Traffic {
   // Is there no way on for cars at the end of `seg` in direction d, although the world goes on there?
   _deadEnd(seg, d) {
     const k = d > 0 ? 1 : 2;
+    if (seg.dark & k) return false;                                    // (into a tunnel that goes on out of sight)
     if (seg.endRev !== this._rev) { seg.endRev = this._rev; seg.known = seg.blind = 0; }
     if ((seg.known & k) === 0) {
       seg.known |= k;
@@ -800,8 +801,9 @@ export class Traffic {
   }
 
   _spawnCar(burst) {
-    const list = this.segs.veh, seg = list[(Math.random() * list.length) | 0];
+    const list = this.segs.veh, dk = !burst && Math.random() < 0.25 && this.segs.dark.length > 0, from = dk ? this.segs.dark : list, seg = from[(Math.random() * from.length) | 0];
     if (!seg || !seg.alive) return false;
+    if (dk) return this._emerge(seg);
     if (Math.random() > (seg.major ? 1 : 0.4) * Math.min(1, seg.len / 30)) return false;
     const s = Math.random() * seg.len, i = this._pieceAt(seg, s);
     this._sample(seg, i, s);
@@ -838,6 +840,23 @@ export class Traffic {
     if (!burst) { this._looks--; if (this._seenCar(c)) { this._off(c); return false; } }
     this._into = !this._into; this._vainCar = 0;
     c.st = burst ? S_ON : S_IN; c.scale = burst ? 1 : 0.02;
+    return true;
+  }
+
+  // a car comes out of a tunnel that goes on out of sight
+  _emerge(seg) {
+    const d = seg.dark & 2 && seg.ow >= 0 ? 1 : seg.dark & 1 && seg.ow <= 0 ? -1 : 0, r = Math.random(), type = r < 0.5 ? T_SEDAN : r < 0.7 ? T_TAXI : r < 0.85 ? T_KEI : T_TRUCK;
+    if (!d) return false;
+    const i = d > 0 ? 0 : seg.n - 2, s = d > 0 ? -CAR_LEN[type] * 0.5 - 0.6 : seg.len + CAR_LEN[type] * 0.5 + 0.6; this._sample(seg, i, s);
+    const x = this._sx, z = this._sz; let c = null;
+    if (Math.max(Math.abs(x - this._px), Math.abs(z - this._pz)) > Math.min(this._view * 0.92, CAR_R)) return false;
+    for (const o of this.cars) if (o.st === S_OFF) c = c || o; else if (Math.abs(o.x - x) + Math.abs(o.z - z) < 24) return false;
+    if (!c) return false;
+    const col = pick(type === T_SEDAN ? BODY_COLORS : type === T_KEI ? KEI_COLORS : type === T_TAXI ? TAXI_COLORS : TRUCK_COLORS);
+    c.type = type; c.len = CAR_LEN[type]; c.hw = CAR_HALF_W[type]; c.r = col[0]; c.g = col[1]; c.b = col[2];
+    c.seg = seg; c.dir = d; c.s = s; c.i = i; c.lane = Math.random() < 0.5 ? 0 : 1; c.laneSign = Math.random() < 0.5 ? -1 : 1; c.off = this._carLane(c, seg);
+    c.hx = seg.dx[i] * d; c.hz = seg.dz[i] * d; c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = d > 0 ? 0 : seg.len; c.jx = c.jz = 0;
+    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
     return true;
   }
 
@@ -892,6 +911,7 @@ export class Traffic {
       let seg = c.seg;
       if (!seg || !seg.alive) { this._off(c); continue; }
       if (c.st === S_IN) { c.scale += dt * 2.5; if (c.scale >= 1) { c.scale = 1; c.st = S_ON; } }
+      else if (c.st === S_DARK) { const way = Math.max(3, c.v) * dt; c.x += c.hx * way; c.z += c.hz * way; c.gone -= way; if (c.gone <= 0) this._off(c); continue; }
       else if (c.st === S_OUT) {
         c.scale -= dt * 3; if (c.scale <= 0.02) { this._off(c); continue; }
         const way = c.v * dt; c.x += c.hx * way; c.z += c.hz * way; c.s += c.dir * way; this._pose(c, dt, way); continue;
@@ -910,7 +930,7 @@ export class Traffic {
         if (this._pickNext(seg, c.dir, K_VEH, c.type >= T_TRUCK)) { c.nSeg = this._oSeg; c.nDir = this._oDir; c.nVi = this._oVi; c.nDot = this._oDot; }
         else c.nSeg = null;
       }
-      if (c.nPicked && !c.nSeg) { const gap = dEnd - c.len * 0.5 - 0.5, lim = gap > 0 ? Math.sqrt(BRAKE * gap) : 0; if (lim < vmax) vmax = lim; }      // nothing to drive on: it stops there
+      if (c.nPicked && !c.nSeg && !(seg.dark & (c.dir > 0 ? 1 : 2))) { const gap = dEnd - c.len * 0.5 - 0.5, lim = gap > 0 ? Math.sqrt(BRAKE * gap) : 0; if (lim < vmax) vmax = lim; }      // nothing to drive on: it stops there
       if (c.nPicked && c.nSeg && c.nDot < 0.75) { const lim = 3.2 + dEnd * 0.55; if (lim < vmax) vmax = lim; }
       const j = c.i + c.dir;                                    // bend inside the polyline
       if (j >= 0 && j < seg.n - 1) {
@@ -974,6 +994,7 @@ export class Traffic {
         if (!c.nPicked || (c.nSeg && !c.nSeg.alive)) {
           if (this._pickNext(seg, c.dir, K_VEH, c.type >= T_TRUCK)) { c.nSeg = this._oSeg; c.nDir = this._oDir; c.nVi = this._oVi; } else c.nSeg = null;
         }
+        if (!c.nSeg && seg.dark & (c.dir > 0 ? 1 : 2)) { c.st = S_DARK; c.gone = c.len + 1; c.s = c.dir > 0 ? seg.len : 0; break; }
         if (!c.nSeg) { c.s = c.dir > 0 ? seg.len : 0; c.v = 0; break; }
         const e = c.dir > 0 ? seg.n - 1 : 0;
         c.pSeg = seg; c.pDir = c.dir; c.pS = seg.cum[e];

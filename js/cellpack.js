@@ -10,7 +10,7 @@ import { Lattice } from './lattice.js?v=7';
 // What the main thread gets of a cell (its fields: CellBuilder._makeCell). All else stays with the builder and is gone when the cell is.
 const KEEP = ['key', 'id', 'tx', 'ty', 'cx', 'cy', 'gx', 'gy', 'x0', 'z0', 'x1', 'z1', 'ox', 'oz', 'tileRect', 'buildMs',
   'buildings', 'roads', 'nodes', 'pois', 'places', 'green', 'landuse', 'areas', 'walks', 'junctionBoxes',
-  'patches', 'patchesUp', 'stopLines', 'stopLinesUp', 'railCrossings', 'railCrossingsUp', 'fences', 'barriers', 'columns',
+  'patches', 'patchesUp', 'stopLines', 'stopLinesUp', 'railCrossings', 'railCrossingsUp', 'fences', 'barriers', 'columns', 'plates',
   'water', 'waterBody', 'levels', 'covered', 'shores', 'decks', 'tracks', 'beds',
   'lat', 'dem', 'terrainQuality', 'demScore', 'settled', 'overMissing', '_col', '_fbb', '_cbb', 'meshes', 'mask'];
 // What stays there of the records in them: only the builder reads it (ways cut into parts, whole shore lines, drawing data of the surface).
@@ -22,7 +22,7 @@ export function packCell(cell) {
   for (const k of KEEP) if (cell[k] !== undefined) o[k] = cell[k];
   // (of the opened ground: whether there is any, and what is walked on in it; of a deck: how wide its way is)
   if (o.beds) o.beds = { cut: !!cell.beds.cut, at: cell.beds.at || null };
-  o.decks = cell.decks.map((d) => (d.rd ? Object.assign({}, d, { rd: { width: d.rd.width, di: d.rd.di } }) : d));
+  o.decks = cell.decks.map((d) => (d.rd ? Object.assign({}, d, { rd: { width: d.rd.width, di: d.rd.di, low: d.rd.lowPart } }) : d));
   for (const m of cell.meshes || []) for (const k in m.a) if (ArrayBuffer.isView(m.a[k])) own.add(m.a[k]);
   if (cell.mask) own.add(cell.mask.data);
   if (cell.dem) own.add(cell.dem);

@@ -84,6 +84,12 @@ export function surfaceTint(code, hex) {
   c.mt = code; c.av = TEXTURED ? null : av;
   return c;
 }
+/** a painted or concrete surface of the colour hex (after setupSurfaces) */
+export function paint(hex) {
+  const l = lin(hex), v = GROUND_AVG[GROUND.CONCRETE], c = l.map((x, i) => Math.min(255, Math.round(x / v[i] * 255)));
+  c.mt = GROUND.CONCRETE; c.av = TEXTURED ? null : v;
+  return c;
+}
 export const ROOF_BOTTOM = col(0x8a8c8f);
 
 // wall tints per family (the facade textures are near-white where the wall takes the building's colour)
