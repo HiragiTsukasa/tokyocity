@@ -117,23 +117,25 @@ function hallBands(out, halls, box, y0, y1, ox, oz, at) {
     for (let q = 0; q <= n && !deep; q++) for (const e of [0, -p.hw / 2, p.hw / 2, EDGE - p.hw, p.hw - EDGE]) if (at(p.ax + ux * l * q / n + uz * e, p.az + uz * l * q / n - ux * e) > p.ya + (p.yb - p.ya) * q / n - HALL_FLOOR) { if (Math.abs(e) > p.hw / 2 + 0.01) edge = true; else deep = true; }
     if (!deep && !edge) continue;
     const w = deep ? p.hw + HALL_BACK : p.hw - EDGE, B = { x: p.ax - ox, z: p.az - oz, ux, uz, l, a: -w, b: w, y0: p.ya - HALL_FLOOR, k: (p.yb - p.ya) / l, h: 0, box: null, hall: p.H, back: p.back, hw: p.hw, bed: HALL_FLOOR };
-    B.up = ceiling(B, at, ox, oz, p.H + HALL_LEAST);
+    B.up = ceiling(B, at, ox, oz, p.H + HALL_LEAST); B.box = boxOf(B);
     mine.push(B);
   }
   if (!mine.length && rails.length < 2) return;
   // (what lies beside what: over a stretch of more than a metre, at one level)
   const beds = rails.concat(mine), level = (A, B) => { const s = along(A, B.x + B.ux * B.l / 2, B.z + B.uz * B.l / 2); return Math.abs(A.y0 + A.bed + A.k * Math.max(0, Math.min(A.l, s)) - B.y0 - B.bed - B.k * B.l / 2) < GAP_DY; };
   for (const B of rails) B.up = ceiling(B, at, ox, oz, ROOM_RAIL);
+  // (could the one reach the other? false: they are farther apart than d)
+  const close = (A, B, d) => { const m = (A.l + B.l) / 2 + Math.max(-A.a, A.b) + Math.max(-B.a, B.b) + d, x = A.x + A.ux * A.l / 2 - B.x - B.ux * B.l / 2, z = A.z + A.uz * A.l / 2 - B.z - B.uz * B.l / 2; return x * x + z * z < m * m; };
   for (const B of rails) {
     if (!B.deep) continue;
-    const by = beds.filter((A) => A !== B && Math.abs(A.ux * B.ux + A.uz * B.uz) > 0.9 && level(A, B)), n = Math.max(1, Math.round(B.l / 3)), wide = [0, 0];
+    const by = beds.filter((A) => A !== B && Math.abs(A.ux * B.ux + A.uz * B.uz) > 0.9 && close(A, B, GAP_MOST + 1) && level(A, B)), n = Math.max(1, Math.round(B.l / 3)), wide = [0, 0];
     for (const sg of [0, 1]) {
       let hit = 0, most = 0;
       for (let q = 0; q <= n; q++) {
         const s = B.l * (q + 0.5) / (n + 1);
         for (let g = 0.1; g <= GAP_MOST; g += 0.3) {
           const e = sg ? B.b + g : B.a - g, x = B.x + B.ux * s + B.uz * e, z = B.z + B.uz * s - B.ux * e;
-          if (by.some((A) => { const u = along(A, x, z), v = beside(A, x, z); return u > -JOINT && u < A.l + JOINT && v > A.a0 && v < A.b0; })) { hit++; if (g > most) most = g; break; }
+          if (by.some((A) => { if (x < A.box[0] || x > A.box[3] || z < A.box[2] || z > A.box[5]) return false; const u = along(A, x, z), v = beside(A, x, z); return u > -JOINT && u < A.l + JOINT && v > A.a0 && v < A.b0; })) { hit++; if (g > most) most = g; break; }
         }
       }
       if (hit > n * 0.6) wide[sg] = most + 0.1;
@@ -144,7 +146,7 @@ function hallBands(out, halls, box, y0, y1, ox, oz, at) {
   // one ceiling where they touch: the lowest that every one of them can have (js/plateau.js draws it), so the hall is not a row of tunnels
   for (const B of mine) out.push(B);
   for (let pass = 0; pass < 3; pass++) for (const B of beds) for (const A of beds) {
-    if (A === B || !(B.up > A.up) || B.up - A.up > 1.4 || !level(A, B)) continue;
+    if (A === B || !(B.up > A.up) || B.up - A.up > 1.4 || !close(A, B, A.l + B.l + 2) || !level(A, B)) continue;
     const m = [B.x + B.ux * B.l / 2, B.z + B.uz * B.l / 2], u = along(A, m[0], m[1]), v = beside(A, m[0], m[1]), wB = (B.b - B.a) / 2;
     if (u > -B.l / 2 && u < A.l + B.l / 2 && v > A.a - wB - 1 && v < A.b + wB + 1) B.up = Math.max(A.up, B.hall ? B.hall + HALL_LEAST : ROOM_RAIL);
   }
@@ -264,13 +266,18 @@ export function wallBeside(bands, ax, az, bx, bz, lo, hi, out) {
 
 // at(x, z): height of the model's roof there (−Infinity: it is not there)
 export function liningOf(bands, at, side0, lid) {
-  const posts = [], tracks = bands.filter((B) => B.rail).concat(bands.ground || []);
+  const posts = [], tracks = bands.filter((B) => B.rail).concat(bands.ground || []), T = [];      // T: a box around what each track keeps free: x0, z0, x1, z1
+  for (const B of tracks) { const m = CAR_SIDE + 0.8, x = B.x + B.ux * B.l, z = B.z + B.uz * B.l; T.push(Math.min(B.x, x) - m, Math.min(B.z, z) - m, Math.max(B.x, x) + m, Math.max(B.z, z) + m); }
+  const about = [];      // the tracks near the band that is lined
   // (no wall in the way of a train: not nearer than CAR_SIDE to the middle of a track, from the rail up to CAR_TOP)
   const side = (ax, az, bx, bz, lo, hi) => {
-    const x = (ax + bx) / 2, z = (az + bz) / 2;
-    for (const B of tracks) {
-      for (const [px, pz] of [[x, z], [ax, az], [bx, bz]]) {
-        const s = along(B, px, pz), e = beside(B, px, pz);
+    const x = (ax + bx) / 2, z = (az + bz) / 2, x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz);
+    for (let i = 0; i < about.length; i++) {
+      const g = about[i] * 4;
+      if (x1 < T[g] || x0 > T[g + 2] || z1 < T[g + 1] || z0 > T[g + 3]) continue;
+      const B = tracks[about[i]];
+      for (let k = 0; k < 3; k++) {
+        const px = k ? k > 1 ? bx : ax : x, pz = k ? k > 1 ? bz : az : z, s = along(B, px, pz), e = beside(B, px, pz);
         if (s < -0.5 || s > B.l + 0.5 || Math.abs(e) > CAR_SIDE) continue;
         const y = B.y0 + B.bed + B.k * s;
         if (hi < y + 0.3 || lo > y + CAR_TOP) continue;
@@ -281,11 +288,13 @@ export function liningOf(bands, at, side0, lid) {
     side0(ax, az, bx, bz, lo, hi);
   };
   let by = null;      // the other bands that lie where the walls of one are looked at (0.6 m beside it)
-  const over = (x, z, y) => { let h = -Infinity; for (const B of by) { const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) h = Math.max(h, B.y0 + B.k * s + B.h); } return h; };      // (the ceiling of the band beside it)
+  const over = (x, z, y) => { let h = -Infinity; for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) h = Math.max(h, B.y0 + B.k * s + B.h); } return h; };      // (the ceiling of the band beside it)
   const within = (x, z, y) => { for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
   for (const B of bands) {
     const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n, q = B.box;
     by = bands.filter((A) => A !== B && A.box[0] < q[3] + 0.7 && A.box[3] > q[0] - 0.7 && A.box[2] < q[5] + 0.7 && A.box[5] > q[2] - 0.7);
+    about.length = 0;
+    for (let i = 0; i < tracks.length; i++) if (T[i * 4] < q[3] + 1 && T[i * 4 + 2] > q[0] - 1 && T[i * 4 + 1] < q[5] + 1 && T[i * 4 + 3] > q[2] - 1) about.push(i);
     for (let i = 0; i < n; i++) {
       const s = i * d, m = s + d / 2, lo = B.y0 + B.k * m, hi = lo + B.h, P = (u, e) => [B.x + B.ux * u + B.uz * e, B.z + B.uz * u - B.ux * e];
       for (let k = 0; k < 2; k++) {

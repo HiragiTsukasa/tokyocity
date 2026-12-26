@@ -28,3 +28,6 @@
 - 19:38 UTC sweep n11 (all 438, 0 errors) and the starting state again with the same detector (base2). Heights at 62 places 28,310 of 29,272 and the 11 lines: word for word those of the state this stage started from (the 28,791 of
   struct-merge had already changed before; the tools under `structures/heights` now import `?v=7`). Found with it: 片倉 (house on a slope: `over` looks at the lowest and highest ground), 南町田 13209:5#309 (floor of the model 1.1 m over
   the lower tracks: `_levels` takes the rail as the lower end). Final sweep n13 is running.
+- 20:45 UTC costs at five stations (cost5.js, before / after in turns, 3 runs) showed 東京 at 730 to 800 ms for cutting the sheds instead of 90 to 140, single steps of 75 to 128 ms. Cause: the height map holds one height per place, not whose it is; each
+  of the eight long sheds was cut and lined for all tracks and platforms of the station. Mended: `_ownOf` (js/plateau.js: a mask of the model's own cells), bands kept while decks and platforms are the same (`t.bandsOf`), bands and mask as
+  steps of their own in `_look`, boxes first in js/deckcut.js. Same meshes with and without the caches (meshsum.js, 東京 39 tiles, 北千住 14). The mask itself changes what is built (fewer walls inside other models): sweep again.
