@@ -99,8 +99,46 @@ function lookOf(S, d) {
 
 // What is drawn of a support whose columns were set by rule (not measured): a rigid frame stands inside its own deck (where the slab
 // was laid under the ways afterwards its rows of columns can reach into the viaduct beside it: 新橋 – 有楽町, into the brick arches),
-// and no such column stands in a carriageway or on a track of the map (17 + 0 of 73,057 in the data; measured piers stay where they are)
-function settle(b, S) {
+// and no such column stands in a carriageway or on a track of the map (17 + 0 of 73,057 in the data; measured piers stay where they are,
+// offLine() apart)
+function settle(b, S) { return offLine(byRule(b, S), S); }
+// No column, measured or not, on the line along which a street of the map is walked and driven (the survey and the map differ by a metre
+// or two, and the map draws no median): it moves along its bent, under the same cap, as far as 2.5 m, else it is left out. In the middle
+// of a street with traffic both ways and a lane's room on either side it stays: that is the median it really stands in
+function offLine(b, S) {
+  if (!b.cols.length || b.kind === 'abutment' || b.kind === 'wall' || b.kind === 'arch') return b;
+  const R = S.lines || (S.lines = centreLines(S.cell));
+  if (!R.length) return b;
+  const hw = b.width / 2, on = (c, o) => { const p = plan(b, 0, o); return onLine(R, p[0], p[1], b.dx, b.dz, c.a / 2 + 0.6, c.b / 2 + 0.6, Math.max(c.a, c.b) / 2 + 3); };
+  let keep = null;
+  for (const c of b.cols) {
+    if (!on(c, c.o)) { if (keep) keep.push(c); continue; }
+    if (!keep) keep = b.cols.slice(0, b.cols.indexOf(c));
+    const lo = Math.min(-hw, b.capLeft || 0) + c.b / 2, hi = Math.max(hw, b.capRight || 0) - c.b / 2;
+    search: for (let d = 0.5; d <= 2.5; d += 0.5) for (let sg = -1; sg <= 1; sg += 2) {
+      const o = c.o + sg * d;
+      if (o < lo || o > hi || on(c, o) || b.cols.some((q) => q !== c && Math.abs(q.o - o) < (q.b + c.b) / 2 + 0.2)) continue;
+      c.o = o; keep.push(c); break search;
+    }
+  }
+  if (keep && keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; }
+  return b;
+}
+// does one of the lines R ([x0, z0, x1, z1, room] …) pass through the box at (cx, cz), half sizes ha along (ux, uz) and hb across?
+// (a line with at least `need` of room on either side is that of a wide street with traffic both ways: not asked)
+function onLine(R, cx, cz, ux, uz, ha, hb, need) {
+  for (let i = 0; i < R.length; i += 5) {
+    if (R[i + 4] >= need) continue;
+    const ax = R[i] - cx, az = R[i + 1] - cz, bx = R[i + 2] - cx, bz = R[i + 3] - cz;
+    const s0 = ax * ux + az * uz, o0 = az * ux - ax * uz, s1 = bx * ux + bz * uz, o1 = bz * ux - bx * uz;
+    if (s0 < -ha && s1 < -ha || s0 > ha && s1 > ha || o0 < -hb && o1 < -hb || o0 > hb && o1 > hb) continue;
+    let t0 = 0, t1 = 1;
+    const clip = (p, q) => { if (Math.abs(p) < 1e-9) return q >= 0; const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; };
+    if (clip(s0 - s1, s0 + ha) && clip(s1 - s0, ha - s0) && clip(o0 - o1, o0 + hb) && clip(o1 - o0, hb - o0)) return true;
+  }
+  return false;
+}
+function byRule(b, S) {
   if (b.src !== 'assumed' || !b.cols.length) return b;
   const FL = F(), hw = b.width / 2;
   if (b.kind !== 'abutment') { const keep = b.cols.filter((c) => !(c.flags & (FL.road | FL.track))); if (keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; } }
@@ -417,7 +455,7 @@ export function roomsBelow(cell) {
     out.push({ kind: a.kind === 'frame' && b.kind === 'frame' && len < 17 ? 'frame' : 'girder', x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, clear,
       depth: Math.min(a.width, b.width), y0: foot, y1, state: wet ? 'water' : wayBelow(cell, a, b, foot) ? 'open' : 'free', line: L.name, cls: L.dk.cls, sides: 3 });
   }
-  S.B = null; S.ways = null;
+  S.B = null; S.ways = null; S.lanes = null; S.lines = null;
   return out;
 }
 // the carriageways on the ground, [ax, az, bx, bz, half width]×n: where no column may stand that the data only assumes
@@ -426,6 +464,17 @@ function carriageways(cell) {
   for (const rd of cell.roads) {
     if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || rd.cls === 'path' || !(rd.width > 0)) continue;
     const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.width / 2); };
+    if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
+  }
+  return out;
+}
+// the lines along which the streets on the ground are walked and driven, with the room beside them: 0 where the traffic goes one way
+// (the line lies in a lane), else half the width of the street
+function centreLines(cell) {
+  const out = [];
+  for (const rd of cell.roads) {
+    if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || rd.cls === 'path' || !(rd.width > 0)) continue;
+    const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.oneway ? 0 : rd.width / 2); };
     if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
   }
   return out;
@@ -583,7 +632,7 @@ export function* buildSpans(ge, cell) {
   const base = ge.nv - gd.nv;
   for (let k = 0; k < gd.ni; k += 3) ge.tri(base + gd.i[k], base + gd.i[k + 1], base + gd.i[k + 2]);
   ge.rk = 0;
-  S.B = null; S.ways = null;
+  S.B = null; S.ways = null; S.lanes = null; S.lines = null;
 }
 /** After emit(cell, 'elevated', …): where the part for near by begins in that mesh. */
 export function nearPart(cell) {
