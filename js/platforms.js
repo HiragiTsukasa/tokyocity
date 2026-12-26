@@ -6,6 +6,9 @@
 //                                   S.roofs = [x, z, from, to, …]: a place under each piece and its triangles. js/structures.js leaves
 //                                   a piece out where a real model holds the roof there (Structures.modelRoof: the one place that
 //                                   decides it; never both)
+//   planPlatforms(cell, S)          what carries a floor where no deck of the data lies below it (the viaduct of the data is often only
+//                                   as wide as its tracks): crossbeams at the level of the deck, with a column under the free edge where
+//                                   the ground is free; S.carry, and the columns as boxes in cell.columns (they stop walkers)
 //   buildPlatforms(pen, det, cell, S)   the bodies; det: what is seen from near by only (tactile strips, the panels of the doors)
 // A platform on the ground keeps the flat area of the map (js/cellmesh.js): to be more it needs a way up (roadmap 12–13). The way up
 // to a raised platform is not built either: its floor is closed (no open holes), walls stand at every edge without a track.
@@ -14,6 +17,7 @@ import { triangulate } from './meshwriter.js?v=7';
 
 const WALL_H = 1.15, NOSE = 0.22, INSET = 0.3;     // wall at an edge without a track; the lip of the floor over the track and how far the face below stands back
 const POST_STEP = 7.5, POST = 0.24, ROOF_T = 0.14, FASCIA = 0.32, SCREEN_H = 1.3;
+const CARRY_STEP = 9, BEAM_D = 0.75, BEAM_W = 0.6, COL = 0.7, UNDER = 0.12;      // carriers of a floor that hangs: a crossbeam every so many metres, its depth and width, its column; the floor's box ends so far below the bed
 const POST_PAINT = [0xe2dfd2, 0xcdd1d0, 0x86958c, 0xb7c1c9, 0xd8d4c6], ROOF_PAINT = [0xc6c9c6, 0xb9bdbb, 0xd2d0c8, 0xaeb6b4];
 const TINTS = new Map();
 const tint = (code, hex) => { const k = code * 16777216 + hex; let c = TINTS.get(k); if (!c) TINTS.set(k, c = surfaceTint(code, hex)); return c; };
@@ -98,8 +102,69 @@ export function platformRoofs(pen, cell, S) {
   }
 }
 
+// the ground at a place where a column may stand, or null: not in a carriageway, on a footway or a track of the map on the ground, not in
+// water, not in a house of the map
+function freeGround(cell, S, x, z) {
+  let R = S.keepOut;
+  if (!R) {
+    R = S.keepOut = [];
+    for (const rd of cell.roads) {
+      if (rd.tunnel) continue;
+      const rail = rd.cls === 'rail' || rd.cls === 'transit', r = rail ? 2.4 : rd.cls === 'path' ? Math.max(1.1, (rd.width || 2) / 2 + 0.3) : (rd.width || 4) / 2 + (rd.sidewalk || 0) + 0.4;
+      const add = (q) => { for (let i = 0; i + 3 < q.length; i += 2) R.push(q[i], q[i + 1], q[i + 2], q[i + 3], r); };
+      if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
+    }
+  }
+  for (let i = 0; i < R.length; i += 5) {
+    const dx = R[i + 2] - R[i], dz = R[i + 3] - R[i + 1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - R[i]) * dx + (z - R[i + 1]) * dz) / l2)), ex = x - R[i] - dx * t, ez = z - R[i + 1] - dz * t;
+    if (ex * ex + ez * ez < R[i + 4] * R[i + 4]) return null;
+  }
+  const inRing = (r) => { let on = false; for (let i = 0, n = r.length >> 1, j = n - 1; i < n; j = i++) if ((r[i * 2 + 1] > z) !== (r[j * 2 + 1] > z) && x < (r[j * 2] - r[i * 2]) * (z - r[i * 2 + 1]) / (r[j * 2 + 1] - r[i * 2 + 1]) + r[i * 2]) on = !on; return on; };
+  for (const w of cell.water || []) if (inRing(w)) return null;
+  for (const b of cell.buildings || []) if (b.ring && !(b.minH > 2.4) && x > b.cx - b.rad && x < b.cx + b.rad && z > b.cz - b.rad && z < b.cz + b.rad && inRing(b.ring)) return null;
+  const g = cell.lat ? cell.lat.heightAt(x, z) : NaN;
+  return g === g ? g : null;
+}
+/**
+ * What carries the floors of the raised platforms of the cell where they hang beside the viaduct of the data: a step of planSpans.
+ * S.carry = [{ x, z, nx, nz (the line across the floor), y (top of the beam), u0, u1 (from, to along that line), cols: [{ x, z, g }] }]
+ */
+export function planPlatforms(cell, S) {
+  S.carry = [];
+  for (const { p, H } of raised(cell, S)) {
+    if (!(p.length > 6)) continue;
+    const n = Math.max(1, Math.round((p.length - 3) / CARRY_STEP));
+    for (let j = 0; j <= n; j++) {
+      const v = 1.5 + (p.length - 3) * j / n, q = p.at(v), W = q.b - q.a;
+      if (!(W > 1.2)) continue;
+      const bed = q.y - H, m = Math.max(2, Math.ceil(W / 0.8)), on = [];
+      for (let k = 0; k <= m; k++) { const u = q.a + W * k / m, d = S.P.deckAt(q.x + q.nx * u, q.z + q.nz * u, bed, 2.2); on.push(!!d && !(d.beside > 0.25)); }
+      for (let k = 0; k <= m;) {
+        if (on[k]) { k++; continue; }
+        let e = k;
+        while (e < m && !on[e + 1]) e++;
+        const u0 = q.a + W * k / m, u1 = q.a + W * e / m, left = k === 0, right = e === m;      // (the run reaches the near, the far edge of the floor)
+        if (u1 - u0 >= 1.2 || (left && right)) {
+          const c = { x: q.x, z: q.z, nx: q.nx, nz: q.nz, y: bed - UNDER, u0: left ? u0 + 0.05 : u0 - 0.7, u1: right ? u1 - 0.05 : u1 + 0.7, cols: [] };
+          for (const [free, u] of [[left, u0 + 0.5], [right, u1 - 0.5]]) {
+            if (!free || (left && right && c.cols.length && u1 - u0 < 2.4)) continue;      // (a narrow floor that nothing carries: one column)
+            const x = q.x + q.nx * u, z = q.z + q.nz * u, g = freeGround(cell, S, x, z);
+            if (g === null || c.y - BEAM_D - g < 2.2) continue;
+            c.cols.push({ x, z, g });
+            cell.columns.push({ x, z, ux: q.nx, uz: q.nz, a: COL / 2, w: COL / 2, y1: c.y - BEAM_D });
+          }
+          S.carry.push(c);
+        }
+        k = e + 1;
+      }
+    }
+  }
+  S.keepOut = null;
+}
+
 /** The bodies of the raised platforms of the cell. */
 export function buildPlatforms(pen, det, cell, S) {
+  carriers(pen, S);
   for (const { p, H, h, k } of raised(cell, S)) {
     const g = det(), wallC = tint(GROUND.PAINT, [0xd9d8d0, 0xcfd2d1, 0xc9c4b4][(h >>> 13) % 3]);
     for (const r of p.rings) {
@@ -109,10 +174,12 @@ export function buildPlatforms(pen, det, cell, S) {
       const tr = triangulate(flat, null), V = (i, d) => [r.x[i], r.y[i] + (d || 0), r.z[i]];
       pen.ink(C.platform, k);
       for (let i = 0; i + 2 < tr.length; i += 3) pen.face([V(tr[i]), V(tr[i + 1]), V(tr[i + 2])], 0, 1, 0);
+      pen.ink(C.spSoffit, k);                                // the underside of its box (seen where the floor hangs beside the viaduct)
+      for (let i = 0; i + 2 < tr.length; i += 3) pen.face([V(tr[i], -H - UNDER), V(tr[i + 1], -H - UNDER), V(tr[i + 2], -H - UNDER)], 0, -1, 0);
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n, dx = r.x[j] - r.x[i], dz = r.z[j] - r.z[i], l = Math.hypot(dx, dz);
         if (l < 0.05) continue;
-        const ox = -dz / l, oz = dx / l, A = V(i), B = V(j), low = -H - 0.12, at = (P, d, y) => [P[0] - ox * d, P[1] + y, P[2] - oz * d];        // (ox, oz): outwards, the floor is on the left
+        const ox = -dz / l, oz = dx / l, A = V(i), B = V(j), low = -H - UNDER, at = (P, d, y) => [P[0] - ox * d, P[1] + y, P[2] - oz * d];        // (ox, oz): outwards, the floor is on the left
         if (r.edge[i] >= 0) {                               // where a train stops: the lip of the floor, the dark face under it set back
           pen.ink(C.spConc, k * 1.08); pen.face([at(A, 0, -NOSE), at(B, 0, -NOSE), B, A], ox, 0, oz);
           pen.face([at(A, 0, -NOSE), at(B, 0, -NOSE), at(B, INSET, -NOSE), at(A, INSET, -NOSE)], 0, -1, 0);
@@ -147,6 +214,17 @@ export function buildPlatforms(pen, det, cell, S) {
         for (let d = 5 - (s % 5); d < l - 1; d += 5) { const f0 = (d - 1) / l, f1 = (d + 1) / l; if (f0 < 0) continue; g.face([P(f0, -0.1, 0.12), P(f1, -0.1, 0.12), P(f1, -0.1, hgt - 0.1), P(f0, -0.1, hgt - 0.1)], ox, 0, oz); g.face([P(f0, 0.1, 0.12), P(f1, 0.1, 0.12), P(f1, 0.1, hgt - 0.1), P(f0, 0.1, hgt - 0.1)], -ox, 0, -oz); }
         s += l;
       }
+    }
+  }
+}
+// the crossbeams and columns under the floors that hang (planPlatforms)
+function carriers(pen, S) {
+  for (const c of S.carry || []) {
+    const P = (u, y) => [c.x + c.nx * u, y, c.z + c.nz * u], k = 0.95 + (hashS(Math.round(c.x) + '|' + Math.round(c.z)) % 9) * 0.01;
+    pen.ink(C.spConc, k); pen.bar(P(c.u0, c.y - BEAM_D / 2), P(c.u1, c.y - BEAM_D / 2), BEAM_W, BEAM_D, 11);
+    for (const o of c.cols) {
+      const h = COL / 2, Q = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([s, t]) => [o.x + c.nx * s - c.nz * t, o.z + c.nz * s + c.nx * t]);
+      pen.prism(Q, o.g - 0.5, c.y - BEAM_D + 0.02, false);
     }
   }
 }

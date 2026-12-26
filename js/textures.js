@@ -352,18 +352,19 @@ export function* groundSteps() {
   }
 
   // ---- concrete cast against formwork (4 × 4 m; on a wall the picture's bottom is up): panels of 1 × 2 m with their joints and
-  //      tie holes, every panel of its own tone, rain marks below the joints, lime runs, patched places
+  //      tie holes, every panel of a tone a little its own, rain marks below the joints, lime runs, patched places. The joints are fine
+  //      lines: with strong ones a pier reads as laid of blocks
   {
     const m = N / 4;
     ctx.fillStyle = '#c9c7c0'; ctx.fillRect(0, 0, N, N);
-    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { const v = R(), x = ((c * 2 + (r & 1)) * m) % N; wrap9(ctx, N, () => { ctx.fillStyle = v < 0.5 ? 'rgba(74,72,64,' + (0.02 + v * 0.13).toFixed(3) + ')' : 'rgba(246,244,236,' + ((v - 0.5) * 0.18).toFixed(3) + ')'; ctx.fillRect(x, r * m, 2 * m, m); }); }
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { const v = R(), x = ((c * 2 + (r & 1)) * m) % N; wrap9(ctx, N, () => { ctx.fillStyle = v < 0.5 ? 'rgba(74,72,64,' + (0.015 + v * 0.075).toFixed(3) + ')' : 'rgba(246,244,236,' + ((v - 0.5) * 0.10).toFixed(3) + ')'; ctx.fillRect(x, r * m, 2 * m, m); }); }
     for (let i = 0; i < 44; i++) {
       const x = R() * N, y = Math.floor(R() * 4) * m, l = (0.3 + R() * 1.6) * m, w = 3 + R() * 18, a = 0.05 + R() * 0.11, k = R() < 0.82 ? '58,58,50' : '232,230,220';
       wrap9(ctx, N, () => { const g = ctx.createLinearGradient(0, y, 0, y - l); g.addColorStop(0, 'rgba(' + k + ',' + a.toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + k + ',0)'); ctx.fillStyle = g; ctx.fillRect(x, y - l, w, l); });
     }
-    for (let r = 0; r < 4; r++) { ctx.fillStyle = 'rgba(54,53,48,0.42)'; ctx.fillRect(0, r * m, N, 1.5); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(0, r * m + 1.5, N, 1); }
-    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { ctx.fillStyle = 'rgba(50,49,45,0.40)'; ctx.fillRect(((c * 2 + (r & 1)) * m) % N, r * m, 1.5, m); }
-    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const x = (c + 0.5) * m / 2, y = (r + 0.5) * m / 2; ctx.fillStyle = 'rgba(64,63,58,0.42)'; ctx.beginPath(); ctx.arc(x, y, 2.1, 0, 6.3); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.beginPath(); ctx.arc(x - 0.6, y + 0.9, 1.1, 0, 6.3); ctx.fill(); }
+    for (let r = 0; r < 4; r++) { ctx.fillStyle = 'rgba(54,53,48,0.20)'; ctx.fillRect(0, r * m, N, 1.2); ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(0, r * m + 1.2, N, 1); }
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) { ctx.fillStyle = 'rgba(50,49,45,0.18)'; ctx.fillRect(((c * 2 + (r & 1)) * m) % N, r * m, 1.2, m); }
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const x = (c + 0.5) * m / 2, y = (r + 0.5) * m / 2; ctx.fillStyle = 'rgba(64,63,58,0.34)'; ctx.beginPath(); ctx.arc(x, y, 1.9, 0, 6.3); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.beginPath(); ctx.arc(x - 0.6, y + 0.9, 1.1, 0, 6.3); ctx.fill(); }
     for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N, w = 40 + R() * 60, h = 30 + R() * 50; wrap9(ctx, N, () => { ctx.fillStyle = 'rgba(236,234,226,0.20)'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = 'rgba(60,58,52,0.22)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w, h); }); }
     for (let i = 0; i < 3; i++) { const x = R() * N, y = R() * N; wrap9(ctx, N, () => crack(x, y, 50 + R() * 70, 'rgba(40,40,36,0.22)', 1)); }
     yield* commit(GROUND.FORM, 0.07, 0.10, 0.09, 760);

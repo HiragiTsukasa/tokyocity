@@ -1140,7 +1140,7 @@ export class Traffic {
         p.kT = this._pedLayer(seg, p.x, p.z, p.fy);
         // where the pavement is narrower beside a river than the street's own width says: nearer to the street
         if (p.off && this.G.world.isWater(p.x, p.z)) p.off -= Math.sign(p.off) * Math.min(Math.abs(p.off), 0.3);
-        // the way ends half a metre on, at a wall, at a drop or under the low end of a bridge (stairs that nobody has built yet, the mouth of a tunnel)
+        // the way ends half a metre on, at a wall, at a drop or under the low end of a bridge (a stair that ends at a closed gate, the mouth of a tunnel)
         if (!(p.idle > 0)) {
           const a = Math.min(seg.len, Math.max(0, p.s + p.dir * 0.5)), i = this._pieceAt(seg, a); this._sample(seg, i, a);
           const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off, f = this._floor(seg, i, a, x, z, this._gy(x, z), 0.5);

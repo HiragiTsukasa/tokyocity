@@ -291,7 +291,7 @@ export function* lowWays(B, cell, tile) {
     }
     for (const s of [0, 1]) {
       let run = null;
-      const end = () => { if (run && run.pts.length > 2) cell.barriers.push({ pts: Float64Array.from(run.pts), y: Float32Array.from(run.y) }); run = null; };
+      const end = () => { if (run && run.pts.length > 2) cell.barriers.push({ pts: Float64Array.from(run.pts), y: Float32Array.from(run.y), low: 1 }); run = null; };
       for (let k = 0; k < W.n; k++) {
         if (W.tun || (W.open[s][Math.min(k, W.n - 2)] && W.open[s][Math.max(0, k - 1)]) || W.G[s][k] - W.Y[k] < DEEP) { end(); continue; }
         const e = side(k, s, W.half + WALL);

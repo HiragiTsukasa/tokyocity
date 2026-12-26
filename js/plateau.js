@@ -1533,8 +1533,8 @@ export class Plateau {
   _decide(t, i, C, mapped, ways) {
     const was = t.cut && t.cut.get(i), c = t.cv[i] = C ? C.kind : mapped ? 1 : 0;
     if (!C || C.plan) {      // raised ways that pass it (see js/deckcut.js)
-      const bands = this._bands(t, i);
-      if (bands.length) C = C || { kind: 1, cells: NOTHING, lim: 0, lines: NOTHING, nStand: 0, plan: { ways: [] }, w: null, shut: NOTHING, res: null, ceil: null, close: null };
+      const bands = this._bands(t, i, !C);
+      if (bands.length) C = C || { kind: 1, cells: bands.cells || NOTHING, lim: 0, lines: NOTHING, nStand: 0, plan: { ways: [] }, w: null, shut: NOTHING, res: null, ceil: null, close: null };
       if (C) C.bands = bands.length ? bands : null;
     }
     if (was) this._close(t, i, was);
@@ -1551,14 +1551,33 @@ export class Plateau {
     t.wNew = true;
   }
   // the raised ways of the map that pass building i of a tile
-  _bands(t, i) {
+  _bands(t, i, ground) {
     const B = t.bld, o = i * BST, y0 = t.seat ? t.seat[i] : 0, cells = [];
     if (!this._dc) { this._dc = []; for (const c of this.G.world.cells.values()) if (c.decks.length) this._dc.push(c); }      // (the cells with decks: listed once for all buildings that _look decides in one go)
     for (const c of this._dc) if (c.x0 < B[o + 2] + 30 && c.x1 > B[o] - 30 && c.z0 < B[o + 3] + 30 && c.z1 > B[o + 1] - 30) {
       const q = c._dbx;      // (the box around all its decks: js/world.js deckBoxes)
       if (!q || (q[0] <= B[o + 2] && q[2] >= B[o] && q[1] <= B[o + 3] && q[3] >= B[o + 1])) cells.push(c);
     }
-    return cells.length ? bandsOf(cells, [B[o], B[o + 1], B[o + 2], B[o + 3]], y0, y0 + B[o + 4], t.ox, t.oz, (x, z) => this._topOf(t, i, x, z)) : cells;
+    if (!cells.length) return cells;
+    const bands = bandsOf(cells, [B[o], B[o + 1], B[o + 2], B[o + 3]], y0, y0 + B[o + 4], t.ox, t.oz, (x, z) => this._topOf(t, i, x, z), ground);
+    if (ground && bands.some((b) => b.ground)) bands.cells = this._underWalk(t, i, bands);
+    return bands;
+  }
+  // the cells of the height map of a tile where building i is a raised walkway that js/deckcut.js takes out from the ground
+  // (bands with .ground): nothing stands there any more, the way below is free
+  _underWalk(t, i, bands) {
+    const h = t.hm, res = h.res, out = new Set();
+    for (const b of bands) {
+      if (!b.ground) continue;
+      const c0 = Math.max(0, Math.floor((b.box[0] + t.ox - h.x0) / res)), c1 = Math.min(h.nx - 1, Math.floor((b.box[3] + t.ox - h.x0) / res)), r0 = Math.max(0, Math.floor((b.box[2] + t.oz - h.z0) / res)), r1 = Math.min(h.nz - 1, Math.floor((b.box[5] + t.oz - h.z0) / res));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+        const x = h.x0 + (c + 0.5) * res, z = h.z0 + (r + 0.5) * res, dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux;
+        if (s < -0.4 || s > b.l + 0.4 || e < b.a || e > b.b) continue;
+        const y = this._topOf(t, i, x, z);
+        if (y > -Infinity && y <= b.over) out.add(r * h.nx + c);
+      }
+    }
+    return Int32Array.from(out);
   }
   // world height of the roof of building i of a tile at a place, −Infinity where it is not (or where another one is higher)
   _topOf(t, i, x, z) {
