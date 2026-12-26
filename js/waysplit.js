@@ -24,6 +24,9 @@
     for (var i = 0; i < n; i++) { x += pts[i * 2] / n; z += pts[i * 2 + 1] / n; }
     return list.some(function (b) { return x > b[0] && x < b[2] && z > b[1] && z < b[3]; });
   }
+  // A tunnel whose mouths are both known has a height all along; one no longer than this (m) is open to walk and drive through: its floor goes
+  // out with it (deep), for js/lowways.js. All others end at a dark portal.
+  var DEEP = 320;
   var TINY = 0.6;            // no piece is shorter than this (m)
 
   /** Height of a profile { s, y } at arc length s (flat beyond its ends); null: NaN. */
@@ -306,6 +309,21 @@
       }
     }
   }
+  // Passages for people that hang together below the ground over more than ROOMS metres, or lead indoors, belong to a station: they stay shut.
+  // A short one is a passage below a street.
+  var ROOMS = 160;
+  function stationRooms(all, T) {
+    var at = new Map(), list = [], i, k;
+    function key(x, z) { return Math.round(x * 2) * 1e7 + Math.round(z * 2); }
+    all.forEach(function (q) { if (q.ci === 7 && q.tunnel) list.push(q); });
+    if (!list.length) return;
+    var up = list.map(function (q, i) { return i; });
+    function root(i) { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }
+    for (i = 0; i < list.length; i++) for (k = 0; k < list[i].n; k++) { var h = key(list[i].pts[k * 2], list[i].pts[k * 2 + 1]), j = at.get(h); if (j === undefined) at.set(h, i); else up[root(i)] = root(j); }
+    var len = new Map();
+    for (i = 0; i < list.length; i++) { var q = list[i], r = root(i), l = q.kind === 10 || (!q.deep && q.sub !== 'steps') ? ROOMS : T.cumLen(q.pts, q.n)[q.n - 1]; len.set(r, (len.get(r) || 0) + l); }
+    for (i = 0; i < list.length; i++) if (list[i].deep && len.get(root(i)) > ROOMS) list[i].deep = null;
+  }
   // height that the reader gives at q metres along a line of the map
   function heightOf(r, q) {
     for (var k = 0; k + 1 < r.n; k++) if (r.q[k] <= q + 1e-6 && r.q[k + 1] >= q && r.q[k + 1] > r.q[k]) return r.y[k] + (r.y[k + 1] - r.y[k]) * (q - r.q[k]) / (r.q[k + 1] - r.q[k]);
@@ -330,9 +348,11 @@
           q.kind = p.kind; q.src = p.src; q.bridge = p.m === UP; q.tunnel = p.m === DOWN; q.elevated = false;
           q.layer = p.m === UP ? Math.max(1, rd.layer) : p.m === DOWN ? Math.min(-1, rd.layer) : 0;
           if (rd.tunnel && p.m !== UP && p.m !== DOWN && rd.ci >= 1 && rd.ci <= 6) q.surf = (rd.surf || 0) | 64;      // (level with the ground, and built over: models are opened above it)
-          q.sw = q.tunnel ? 0 : rd.sw0; q.veh = rd.ci <= 5 && !q.tunnel && !(rd.ci === 0 && q.bridge);
+          q.sw = q.tunnel || p.kind === 6 ? 0 : rd.sw0;     // (a ramp between walls has no pavement: js/lowways.js)
+          q.veh = rd.ci <= 5 && !q.tunnel && !(rd.ci === 0 && q.bridge);
           if (p.kind === 1 && rd.ci && rd.ci < 7 && within(WRONG, q.pts)) { q.bridge = false; q.layer = 0; q.kind = -1; q.veh = rd.ci <= 5; out.push(q); continue; }
           if (p.s && p.m !== DOWN) q.prof = slice(p, p.a, p.b);
+          else if (p.s && p.kind === 7 && rd.ci >= 1 && rd.ci <= 7 && rd.sub !== 'steps' && p.b - p.a <= DEEP && p.s[0] < p.a + 1 && p.s[p.s.length - 1] > p.b - 1) q.deep = slice(p, p.a, p.b);
         }
         out.push(q);
       }
@@ -340,6 +360,7 @@
     out = passOver(out, R, T);
     out = overStreets(runOut(out, T), T);
     landings(out, T);
+    stationRooms(out, T);
     openEnds(out, T.box, T);
     return out;
   }

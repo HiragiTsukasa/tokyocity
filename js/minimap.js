@@ -10,7 +10,7 @@ const RASTER_MS = 4;                                                  // time fo
 const COL = {
   void: '#cdc8bb', land: '#ece8de', green: '#cfe4bd', wood: '#bcd8a8', water: '#a5cdea', bldg: '#d6cfc2',
   casing: '#b9b2a4', minor: '#ffffff', mid: '#fff6c9', major: '#ffd98a', motorway: '#f3a96c', path: '#f8f4ea',
-  rail: '#6b7280', railDash: '#f2f2f2',
+  rail: '#6b7280', railDash: '#f2f2f2', low: '#9aa3b5', lowIn: '#dfe3ec', deck: '#f3ecd9', steps: '#a79d8a',
 };
 // draw order, low → high
 const ROAD_ORDER = ['path', 'minor', 'mid', 'major', 'motorway'];
@@ -79,7 +79,9 @@ export class Minimap {
 
   _build(cell) {
     const ox = cell.ox, oz = cell.oz;
-    const e = { ox, oz, x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, water: null, park: null, wood: null, bldg: null, roads: {}, bridges: {} };
+    const e = { ox, oz, x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, water: null, park: null, wood: null, bldg: null, roads: {}, bridges: {}, low: {}, plaza: null, steps: null };
+    // (what lies above the ground is drawn over it, with an edge; what lies below it under it, in outline)
+    if (cell.decks) for (const d of cell.decks) if (d.ring && !d.rail) { if (!e.plaza) e.plaza = new Path2D(); ringPath(e.plaza, d.ring, ox, oz); }
     if (cell.water && cell.water.length) { e.water = new Path2D(); for (const r of cell.water) ringPath(e.water, r, ox, oz); }
     if (cell.green && cell.green.length) {
       for (const g of cell.green) {
@@ -91,20 +93,20 @@ export class Minimap {
     this._buildings(e, cell);
     if (cell.roads) {
       for (const r of cell.roads) {
-        if (r.tunnel) continue;
         const g = roadGroup(r);
-        if (!g) continue;
+        if (!g || (r.tunnel && (g === 'rail' || r.sub === 'steps'))) continue;
         const p = r.pts;
         if (!p || p.length < 4) continue;
         let path;
         if (g === 'rail') path = e.roads.rail || (e.roads.rail = new Path2D());
         else {                                         // one path per colour group and width
-          const set = r.bridge ? e.bridges : e.roads, byW = set[g] || (set[g] = new Map()), w = roadWidth(r, g);
+          const set = r.tunnel || r.low === 2 ? e.low : r.bridge ? e.bridges : e.roads, byW = set[g] || (set[g] = new Map()), w = roadWidth(r, g);
           path = byW.get(w);
           if (!path) byW.set(w, path = new Path2D());
         }
         path.moveTo(p[0] - ox, p[1] - oz);
         for (let i = 2; i < p.length; i += 2) path.lineTo(p[i] - ox, p[i + 1] - oz);
+        if (g === 'path' && r.sub === 'steps') { const s = e.steps || (e.steps = new Path2D()); s.moveTo(p[0] - ox, p[1] - oz); for (let i = 2; i < p.length; i += 2) s.lineTo(p[i] - ox, p[i + 1] - oz); }
       }
     }
     this._cache.set(cell.key, e);
@@ -222,7 +224,7 @@ export class Minimap {
     const minW = (cssPx) => cssPx * u / sc;         // metres that equal `cssPx` on screen
     const strokeSet = (key, casing) => {
       for (const g of ROAD_ORDER) {
-        if (casing && g === 'path') continue;
+        if (casing && g === 'path' && key === 'roads') continue;
         const floor = minW(g === 'path' ? 0.9 : g === 'minor' ? 1.5 : 2.4), edge = casing ? minW(1.4) : 0;
         ctx.strokeStyle = casing ? COL.casing : COL[g];
         for (const e of cells) {
@@ -233,6 +235,22 @@ export class Minimap {
         }
       }
     };
+    // below the ground: two broken lines, or, for somebody who is down there himself, over all the rest
+    const lowSet = (near) => {
+      ctx.lineCap = 'butt';
+      for (const g of ROAD_ORDER) for (const e of cells) {
+        const byW = e.low[g]; if (!byW) continue;
+        T(e);
+        for (const [w, p] of byW) {
+          const l = Math.max(w, minW(g === 'path' ? 1.6 : 2.4));
+          ctx.setLineDash(near ? [] : [minW(3), minW(2)]); ctx.strokeStyle = COL.low; ctx.lineWidth = l + minW(1.4); ctx.stroke(p);
+          ctx.setLineDash([]); ctx.strokeStyle = near ? COL[g] : COL.lowIn; ctx.lineWidth = l; ctx.stroke(p);
+        }
+      }
+      ctx.lineCap = 'round';
+    };
+    const below = !!world.isBelow && world.isBelow(px, pz, G.player.terrainY);
+    lowSet(false);
     strokeSet('roads', true); strokeSet('roads', false);
     // rails: dark line with light dashes
     for (let pass = 0; pass < 2; pass++) {
@@ -243,7 +261,12 @@ export class Minimap {
       for (const e of cells) { const p = e.roads.rail; if (p) { T(e); ctx.stroke(p); } }
     }
     ctx.setLineDash([]); ctx.lineCap = 'round';
+    for (const e of cells) if (e.plaza) { T(e); ctx.fillStyle = COL.deck; ctx.fill(e.plaza, 'evenodd'); ctx.strokeStyle = COL.casing; ctx.lineWidth = minW(0.8); ctx.stroke(e.plaza); }
     strokeSet('bridges', true); strokeSet('bridges', false);
+    ctx.lineCap = 'butt'; ctx.setLineDash([minW(0.8), minW(1)]); ctx.strokeStyle = COL.steps;
+    for (const e of cells) if (e.steps) { T(e); ctx.lineWidth = Math.max(2, minW(1.8)); ctx.stroke(e.steps); }
+    ctx.setLineDash([]); ctx.lineCap = 'round';
+    if (below) lowSet(true);
 
     // ---- overlays in device pixels
     ctx.setTransform(1, 0, 0, 1, 0, 0);

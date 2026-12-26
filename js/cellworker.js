@@ -6,6 +6,13 @@ import { startBuilder } from './cellbuilder.js?v=7';
 import { packCell } from './cellpack.js?v=7';
 // (what those two import, and what that imports: named here, too, it is all asked for at once and not one layer after the other)
 import './cellmesh.js?v=7';
+import './spans.js?v=7';
+import './platforms.js?v=7';
+import './stairs.js?v=7';
+import './waysteps.js?v=7';
+import './footways.js?v=7';
+import './lowways.js?v=7';
+import './plates.js?v=7';
 import './water.js?v=7';
 import './tracks.js?v=7';
 import './beds.js?v=7';

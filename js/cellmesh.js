@@ -27,7 +27,11 @@ import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
 import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=7';
 import { SLAB } from './tracks.js?v=7';
 import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=7';
+import { buildStairs } from './stairs.js?v=7';
+import { buildLow } from './lowways.js?v=7';
+import { footDeck, girders, buildFootBents } from './footways.js?v=7';
 import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=7';
+import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=7';
 import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=7';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
@@ -72,6 +76,8 @@ const NOCUT = { rings: [], quads: [], edges: [] };
 function* groundCut(cell) {
   const O = cell.opening, B = cell.beds && cell.beds.cut;       // (open water, and what lies along tracks)
   const o = Object.assign({}, !B ? O || NOCUT : !O ? B : { rings: O.rings.concat(B.rings), quads: O.quads.concat(B.quads), edges: outsideBeds(cell.beds, O.edges).concat(B.edges) });
+  const W = cell.low && cell.low.cut;                            // (stairs and ways below the ground: js/stairs.js, js/lowways.js)
+  if (W && W.quads.length) { o.quads = o.quads.concat(W.quads); o.edges = o.edges.concat(W.edges); }
   if (cell.decks.length) o.also = (put) => underDecks(cell, put);
   const m = yield* maskSteps(o, cell), sx = (CUT_SIZE - 1) / CUT_SIZE / (cell.x1 - cell.x0), sz = (CUT_SIZE - 1) / CUT_SIZE / (cell.z1 - cell.z0);
   cell.mask = { data: m.data, map: [sx, sz, (cell.ox - cell.x0) * sx + 0.5 / CUT_SIZE, (cell.oz - cell.z0) * sz + 0.5 / CUT_SIZE] };
@@ -602,6 +608,10 @@ function layRails(g, n) {
     wallStrip(g, n, o - 0.05, Y_BALLAST, Y_RAIL, -1, C.rail);
   }
 }
+// a track fastened to a concrete slab (newer viaducts): the slab between the rails, the rails; and the runway of a guideway
+// transit (rubber tyres on two concrete strips, no rails). On a monorail beam nothing is laid: the beam is the track
+function laySlabTrack(g, n) { ribbon(g, n, -1.15, 1.15, Y_BALLAST - 0.03, C.spTop); layRails(g, n); }
+function layGuideway(g, n) { for (let s = -1; s <= 1; s += 2) ribbon(g, n, s * 0.85 - 0.32, s * 0.85 + 0.32, Y_BALLAST - 0.02, C.spConc); }
 // the line of a piece of track whose ends follow the edge of a carriageway (k0, k1: how much further along the track that
 // comes per metre to the left; NaN: a plain end), prepared for the ribbons. Returns its heights
 function prepTrack(L, cell, hw, dip) {
@@ -649,6 +659,7 @@ function buildTrack(g, L, cell) {
   if (L.y.length < 2) return;
   let ys = L.y;
   if (L.kind === 'air') {                                  // a street passes below: a plain slab under the ballast, as wide as a bridge (buildSpan)
+    if (spanOwns(cell, { pts: L.pts, ey: ys })) return;
     const n = ys.length, w = hw + RAIL_LIP;
     prep(L.pts, n, cell.ox, cell.oz);
     ribbonDown(g, n, -w, w, C.deckUnder, ys, -SLAB);
@@ -770,15 +781,17 @@ function pathColour(rd, cell) {
   return sub === 'cycleway' ? C.cycle : C.path;
 }
 function buildRoad(g, ge, rd, cell) {
-  if (rd.tunnel) return;
+  if (rd.tunnel || rd.stepped) return;                      // (stepped: a stair with real steps, js/stairs.js)
   if (rd.parts) {                                          // partly a bridge: each part where it lies
     for (const p of rd.parts) {
       if (!p.ey) { p.len = rd.len; buildRoad(g, ge, p, cell); continue; }
       if (!ge || p.skip) continue;
       const whole = Object.assign({}, p, { parts: null, len: rd.len });
       DECK = p.ey;
+      const v0 = ge.nv;
       buildRoad(ge, null, whole, cell);
       DECK = null;
+      if (p.lowPart) { if (p.dark) for (let k = v0 * 3; k < ge.nv * 3; k++) ge.c[k] *= 0.55; continue; }      // (its walls: js/lowways.js)
       buildSpan(ge, p, cell);
       if (rd.cls !== 'rail' && rd.cls !== 'transit') for (let e = 0; e < 2; e++) buildBend(p.touch[e] ? g : ge, p, e, cell);
     }
@@ -788,7 +801,11 @@ function buildRoad(g, ge, rd, cell) {
   if (n < 2) return;
   prep(rd.pts, n, ox, oz);
   const cls = rd.cls;
-  if (cls === 'rail' || cls === 'transit') { layTrack(g, n, hw); return; }
+  if (cls === 'rail' || cls === 'transit') {
+    const form = DECK ? trackForm(cell, rd) : 'ballast';   // (on a deck: what the line is laid on there, js/spans.js)
+    if (form === 'ballast') layTrack(g, n, hw); else if (form === 'slab') laySlabTrack(g, n); else if (form === 'guideway') layGuideway(g, n);
+    return;
+  }
   if (cls === 'path') {
     const sub = rd.sub;
     const SP = GROUND_PERIOD[GROUND.STRIP];
@@ -1188,7 +1205,7 @@ function hillBank(g, S, cell, c, reach) {
 // A straight piece of steel railing between two foot points (local x / z, absolute y); sa, sb: its place along the whole
 // railing, which puts the posts (every 2 m) of successive pieces in one rhythm.
 const POST = 2;
-function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c) {
+export function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c, plain) {
   const dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz);
   if (l < 0.02) return;
   const ux = dx / l, uz = dz / l, nx = uz, nz = -ux, r = c[0], gg = c[1], b = c[2], dy = (by - ay) / l;
@@ -1198,7 +1215,7 @@ function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c) {
     const p = g.v(x0, ay + h0, z0, nx * s, 0, nz * s, r, gg, b), q = g.v(x1, by + h0, z1, nx * s, 0, nz * s, r, gg, b), u = g.v(x1, by + h1, z1, nx * s, 0, nz * s, r, gg, b), v = g.v(x0, ay + h1, z0, nx * s, 0, nz * s, r, gg, b);
     if (s > 0) { g.tri(q, p, v); g.tri(q, v, u); } else { g.tri(p, q, u); g.tri(p, u, v); }
   };
-  for (let q = 1; q <= 3; q++) { const h = H * (0.06 + q * 0.22); strip(0, h, h + 0.03, 1); strip(0, h, h + 0.03, -1); }
+  if (!plain) for (let q = 1; q <= 3; q++) { const h = H * (0.06 + q * 0.22); strip(0, h, h + 0.03, 1); strip(0, h, h + 0.03, -1); }
   strip(0.035, H - 0.06, H, 1); strip(-0.035, H - 0.06, H, -1);
   const t0 = g.v(ax - nx * 0.035, ay + H, az - nz * 0.035, 0, 1, 0, r, gg, b), t1 = g.v(ax + nx * 0.035, ay + H, az + nz * 0.035, 0, 1, 0, r, gg, b);
   const t2 = g.v(bx - nx * 0.035, by + H, bz - nz * 0.035, 0, 1, 0, r, gg, b), t3 = g.v(bx + nx * 0.035, by + H, bz + nz * 0.035, 0, 1, 0, r, gg, b);
@@ -1269,14 +1286,19 @@ function onPlate(cell, p, hw) {
  * where the real structure of a bridge belongs: girders, arches, piers under p.pts at the heights p.ey (buildColumns: simple ones).
  */
 function buildSpan(g, p, cell) {
-  const n = p.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = p.width / 2, ys = p.ey, th = p.th;
+  const n = p.pts.length >> 1, ox = cell.ox, oz = cell.oz, hw = p.width / 2, ys = p.ey;
+  let th = p.th;
   const rail = p.cls === 'rail' || p.cls === 'transit', path = p.cls === 'path', l = hw + p.sidewalk, r = p.swSide === 1 ? hw : l;
   const lip = path ? 0.1 : rail ? RAIL_LIP : 0.24, road = path ? Y_PATH : rail ? 0 : ROAD_Y[p.cls] || 0.03, tl = p.sidewalk > 0 ? Y_SW : road, tr = p.swSide === 1 ? road : tl;
   if (n < 2 || (path && onPlate(cell, p, hw))) return;
+  if (!path && spanOwns(cell, p)) return;                  // (its body is in the measured data: js/spans.js)
   prep(p.pts, n, ox, oz);
+  const foot = path && p.known ? footDeck(cell, p) : null;       // (its paint, girders and railing: js/footways.js)
+  if (foot) { th = foot.slab; girders(g, cell, p, foot, l, r); prep(p.pts, n, ox, oz); }
   ribbonDown(g, n, -r - lip, l + lip, C.deckUnder, ys, -th);
-  wallStrip(g, n, l + lip, 0, 0, 1, C.deckSide, ys, -th, tl);
-  wallStrip(g, n, -r - lip, 0, 0, -1, C.deckSide, ys, -th, tr);
+  const sc = foot ? foot.paint : C.deckSide;
+  wallStrip(g, n, l + lip, 0, 0, 1, sc, ys, -th, tl);
+  wallStrip(g, n, -r - lip, 0, 0, -1, sc, ys, -th, tr);
   ribbon(g, n, l, l + lip, 0, C.deck, ys, tl);
   ribbon(g, n, -r - lip, -r, 0, C.deck, ys, tr);
   const c = C.deckSide, ct = C.deck;
@@ -1326,7 +1348,7 @@ function buildSpan(g, p, cell) {
         const at = (t, o, y) => { const mx = MXS[i] + (MXS[i + 1] - MXS[i]) * t, mz = MZS[i] + (MZS[i + 1] - MZS[i]) * t; return [LP[i * 2] + dx * L * t + mx * s * o, ys[i] + (ys[i + 1] - ys[i]) * t + y, LP[i * 2 + 1] + dz * L * t + mz * s * o]; };
         if (path) {
           const a = at(t0, e + 0.04, top), b = at(t1, e + 0.04, top);
-          railPiece(g, a[0], a[1], a[2], b[0], b[1], b[2], arc + L * t0, arc + L * t1, 1.1, rc);
+          railPiece(g, a[0], a[1], a[2], b[0], b[1], b[2], arc + L * t0, arc + L * t1, foot ? foot.rail : 1.1, foot ? foot.paint : rc);
           continue;
         }
         const H = top + (solid ? PARA_H : 0.2);
@@ -1672,7 +1694,7 @@ const ORDER_ROADS = 20, ORDER_GROUND = 21;   // after everything that may hide t
 export function* buildCellMeshes(cell) {
   const ox = cell.ox, oz = cell.oz, lat = cell.lat;
   cell.meshes = [];
-  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = !!(cell.opening || beds || (cell.decks.length && anyUnder(cell))), skip = cut ? yield* groundCut(cell) : null;
+  const beds = cell.beds && cell.beds.cut ? cell.beds : null, cut = !!(cell.opening || beds || (cell.low && cell.low.cut.quads.length) || (cell.decks.length && anyUnder(cell))), skip = cut ? yield* groundCut(cell) : null;
   if (cut) yield;
 
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
@@ -1703,6 +1725,9 @@ export function* buildCellMeshes(cell) {
     yield;
   }
   if (beds) { buildBeds(ge, cell); yield; }
+  yield* buildStairs(ge, cell);
+  buildFootBents(ge, cell);
+  yield* buildLow(ge, cell);
 
   // ---- paved areas, roads, rails: built as on a level plain …
   for (let i = 0; i < cell.areas.length; i++) {
@@ -1764,7 +1789,9 @@ export function* buildCellMeshes(cell) {
     if (cell.walls) cell.wallTris = yield* buildWalls(ge.ni ? ge : gf, cell, cell.walls);
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
   }
+  if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
+  nearPart(cell);
   yield;
 
   // ---- buildings: rigid, each on its own floor level
