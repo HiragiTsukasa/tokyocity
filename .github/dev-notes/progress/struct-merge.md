@@ -57,12 +57,21 @@ out of real models (js/deckcut.js): do not list as a deck what is not one.
 ## E. Questions on the main thread
 
 `G.world`: `floorY(x, z, y)`, `terrainY`, `groundY` (with kerb), `roofY(x, z, y)` (underside of the lowest deck above feet at y), `standing(x, z, y)`, `collide(x, z, r, y)`, `isBlocked(x, z, r, water, y)`, `cellAt(x, z)`, `isWater`, `onCellBuilt(fn)`, `onCellDisposed(fn)`.
-Always give `y` where levels lie above each other. On a road record there: `rd.ey`, `rd.on` (height, on a deck: per point), `rd.high` (more than 4.5 m up over all its length in the cell), `rd.covered`, `rd.line` (tracks: `profileY(rd.line, s)`).
+Always give `y` where levels lie above each other. The boxes of `cell.decks`, `patches`, `patchesUp` are kept at the first question (`_dbx`, `_pbx`, `_pbu`): these lists do not change after the cell has arrived. On a road record there: `rd.ey`, `rd.on` (height, on a deck: per point), `rd.high` (more than 4.5 m up over all its length in the cell), `rd.covered`, `rd.line` (tracks: `profileY(rd.line, s)`).
 To hand over a field of your own: put it on the cell and add its name to `KEEP` in js/cellpack.js; plain objects, arrays, typed arrays only (a Map, Set or function throws or is dropped); 1000 small objects cost the main thread about 0.5 ms.
 
 ## F. Load: what new work may cost
 
-Start cost is counted on the main thread only; see the table below. Work per triangle of real models (js/plateau.js `_cut`) is the dearest place: reject by a box first (js/deckcut.js `near`).
+Start, phone profile, 5 pairs in turns on the shared machine (load 12 to 15), thread time of the main thread until playable:
+
+| | cell worker alone (739ee82) | merged | |
+|---|---|---|---|
+| 東京 | 744 ms, playable after 10.9 s | 808 ms, 10.9 s | +8.6 % |
+| 渋谷 | 809 ms, 13.3 s | 865 ms, 13.6 s | +7 % |
+
+The 10 % allowed for structures are used up: what comes on top has to go to a worker or be paid for by something saved. Tools: `.github/dev-tools/structures/merge/` (cost.sh, mean.sh: pairs; prof.sh, sum.mjs, top.mjs: where the time goes;
+dump.mjs: checksums of all tile and cell data, before and after a change that must change nothing; worldeq.mjs, cuteq.mjs: the same for the questions of js/world.js and for js/deckcut.js).
+ Work per triangle of real models (js/plateau.js `_cut`) is the dearest place: reject by a box first (js/deckcut.js `near`).
 
 ## Log
 Started 2026-12-25 23:37 UTC on e12e6fe. wt-cell-worker 739ee82 (its last commit) was already merged by struct-heights; nothing missing. Task left: check, interface note.
@@ -75,3 +84,9 @@ Started 2026-12-25 23:37 UTC on e12e6fe. wt-cell-worker 739ee82 (its last commit
 - 00:12 UTC main thread again: `kerbAt`, `_onSidewalk`, `_decksAt` (js/world.js) look at boxes first (`_dbx`, `_pbx`, `_pbu`, made on the cell when first asked for), the lining in js/deckcut.js without spare arrays.
   Same answers: 180,000 places at 渋谷, 東京, 箱崎, floor, decks, roof, kerb, collision: 0 different, 30 to 40 % less time (`sm/tools/worldeq.mjs`).
   Start, 5 pairs in turns, load 12 to 15, thread time until playable: 東京 744 → 808 ms (+8.6 %), 渋谷 809 → 865 (+7 %); playable after 10.9 → 10.9 s, 13.3 → 13.6 s.
+- 00:20 to 01:05 UTC checks on this code (snapshot new4 = the committed scripts):
+  - boots at 東京, 渋谷, 上野, 銀座, 八王子, 奥多摩, phone and desktop: 12 of 12, 0 errors, 0 warnings, 0 failed requests; pictures looked at.
+  - street bot, streets where it is stuck: 銀座 0 (allowed 0), 渋谷 2 (3), 八王子 0 (0), as before. Crossing test over the map tiles of struct-heights' list: word for word the same (26,476 walk through, 150 blocked, 71 jumps).
+  - real models inside the room over decks: 東京 34 m², 上野 16, 渋谷 18: as struct-heights left it. Join of the data 10,282 of 10,282. Workers missing or failing 34 of 34, late and broken data 16 of 16.
+  - slow link (1.5 Mbit/s, page and workers 4 times slower, 東京, 11 pairs): playable after 32.1 s (cell worker alone), 34.0 s (merged), single runs 26 to 43 s; thread time the same. The merged state loads 239 kB more there
+    (about 90 kB scripts, 150 kB structure files), the first script of the game runs about 1.3 s later.
