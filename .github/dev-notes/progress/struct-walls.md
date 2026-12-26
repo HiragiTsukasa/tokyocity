@@ -10,3 +10,11 @@ Hand-over log (roadmap 5). Checkout `/tmp/claude-0/s/543019230490/scratchpad/wt/
 - `js/wallfaces.js` (faces, copings, what stands on top, hanging plants) + `js/walltextures.js` (five ground layers: KENCHI, OYA, RUBBLE, BLOCK, FRAME; averages in `GROUND_AVG`). Written into the elevated mesh of the cell (no new draw call); strips are simplified by 5 cm (`plain`). Pictures: `node pics.js denen1,… ` with `views.json` in ws/tools.
 - hash2 of meshwriter.js returns a 32-bit integer, not 0 … 1.
 - Next: collision, buildings, open points.
+
+## 04:05 UTC: walking and buildings
+- Barriers with `top` and `run` = retaining walls (made in js/wallfaces.js `stop`, read in js/world.js `_fencePush`).
+- `TWWallFit.gaps`: walls are opened where a mapped way crosses them.
+- `siteLevel` (js/cellmesh.js): floor of generated buildings from the ground 0.9 m before the walls; plain foundation where it shows; door on a wall with level ground.
+- ws/tools/cross.js walks against every wall, ALWAYS with its control (barriers off). The first version probed places outside the ready radius: `_hop` returns null there and "0 crossings" meant nothing. Now: on 35 of 9,104 walks cross, off 5,211 of 9,474 (five places).
+- ws/tools/base.mjs: ground > 0.85 m above the floor: 3,883 of 12,765 generated buildings before, 0 after (measured with the same sample points as the rule, so it proves the rule, not the real floor heights); foundation > 1.5 m: 0 → 1,128.
+- ws/tools/seat.js (real models, seven places): moved from true height 1,801 of 4,752 → 1,507 of 4,742; floor > 0.5 m above the low ground 0.9 m before the wall: 114 → 227.

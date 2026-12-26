@@ -73,5 +73,47 @@
     for (V = 0, q = 0; q < n; q++) { p = K[q][0]; a = K[q][1]; e = K[q][2] + 1; first[q] = V; count[q] = e - a; chain[q] = K[q][3]; P.set(T.P.subarray(a * 2, e * 2), V * 2); F.set(T.F.subarray(a, e), V); H.set(T.H.subarray(a, e), V); names.forEach(function (s) { N[s][q] = T[s][p]; }); N.end0[q] = K[q][4]; N.end1[q] = q + 1 < n && K[q + 1][3] === K[q][3] ? 7 : K[q][5] === 7 ? 0 : K[q][5]; V += e - a; }
     first[n] = V; T.P = P; T.F = F; T.H = H; T.first = first; T.count = count; T.chain = chain; names.forEach(function (s) { T[s] = N[s]; }); T.parts = n; T.vertices = V; T.chains = c + 1;
   }
-  root.TWWallFit = { fit: fit };
+  // Where a mapped way goes through a wall there is a way through: the wall is open there, a little wider than the way (few are left, most
+  // openings are in the data). ways: [{ pts, n, width, skip }]
+  function gaps(T, ways) {
+    var G = new Map(), B = [], p, k, i, j, u, v, l, P = T.P, at = [], num = 0;
+    var span = function (ax, az, bx, bz, f) { for (var u = Math.floor(Math.min(ax, bx) / CELL); u <= Math.floor(Math.max(ax, bx) / CELL); u++) for (var v = Math.floor(Math.min(az, bz) / CELL); v <= Math.floor(Math.max(az, bz) / CELL); v++) f(u * 65537 + v); };
+    for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) { i = B.length; B.push([p, k]); span(P[k * 2], P[k * 2 + 1], P[k * 2 + 2], P[k * 2 + 3], function (c) { l = G.get(c); if (l) l.push(i); else G.set(c, [i]); }); }
+    for (i = 0; i < ways.length; i++) {
+      var W = ways[i], q = W.pts, h = Math.max(0.9, W.width / 2) + 0.4; if (W.skip) continue;
+      for (k = 0; k + 1 < W.n; k++) {
+        var ax = q[k * 2], az = q[k * 2 + 1], ex = q[k * 2 + 2] - ax, ez = q[k * 2 + 3] - az, e = Math.sqrt(ex * ex + ez * ez), seen = new Set(); if (e < 1e-3) continue;
+        span(ax, az, ax + ex, az + ez, function (c) { var L = G.get(c), z; if (L) for (z = 0; z < L.length; z++) seen.add(L[z]); });
+        seen.forEach(function (b) {
+          var m = B[b][1], cx = P[m * 2], cz = P[m * 2 + 1], fx = P[m * 2 + 2] - cx, fz = P[m * 2 + 3] - cz, x = ex * fz - ez * fx, f = Math.sqrt(fx * fx + fz * fz); if (f < 0.01 || Math.abs(x) < 0.2 * e * f) return;
+          var t = ((cx - ax) * fz - (cz - az) * fx) / x, s = ((cx - ax) * ez - (cz - az) * ex) / x; if (t < 0 || t > 1 || s < 0 || s > 1) return;
+          num++; open(B[b][0], m, s * f, h * e * f / Math.abs(x));
+        });
+      }
+    }
+    // opens w metres to both sides of the place s on piece m, on into the next pieces of the same part
+    function open(p, m, s, w) {
+      var a = T.first[p], z = a + T.count[p] - 1, k, l, from = s - w, to = s + w, o = 0;
+      for (k = m; k >= a && from < o; k--) { if (k < m) o -= len(k); l = len(k); if (l > 0) at.push([k, Math.max(0, from - o) / l, k === m ? Math.min(1, to / l) : 1]); }
+      for (k = m + 1, o = len(m); k < z && to > o; k++) { l = len(k); if (l > 0) at.push([k, 0, Math.min(1, (to - o) / l)]); o += l; }
+    }
+    function len(k) { return Math.hypot(P[k * 2 + 2] - P[k * 2], P[k * 2 + 3] - P[k * 2 + 1]); }
+    if (!at.length) return 0;
+    // the pieces are divided at the ends of the openings, then the middle is taken out
+    var by = new Map(); at.forEach(function (a) { l = by.get(a[0]); if (l) l.push(a); else by.set(a[0], [a]); });
+    var Q = [], F = [], H = [], gone = [], first = new Int32Array(T.parts + 1), count = new Uint16Array(T.parts), put = function (k, t, g) { Q.push(P[k * 2] + (t ? (P[k * 2 + 2] - P[k * 2]) * t : 0), P[k * 2 + 1] + (t ? (P[k * 2 + 3] - P[k * 2 + 1]) * t : 0)); F.push(T.F[k] + (t ? (T.F[k + 1] - T.F[k]) * t : 0)); H.push(T.H[k] + (t ? (T.H[k + 1] - T.H[k]) * t : 0)); gone.push(g ? 1 : 0); };
+    for (p = 0; p < T.parts; p++) {
+      first[p] = F.length; var z = T.first[p] + T.count[p] - 1;
+      for (k = T.first[p]; k < z; k++) {
+        l = by.get(k); if (!l) { put(k, 0, 0); continue; }
+        var c = [0, 1]; l.forEach(function (a) { c.push(a[1], a[2]); }); c.sort(function (a, b) { return a - b; });
+        for (j = 0; j + 1 < c.length; j++) { if (c[j + 1] - c[j] < 1e-4) continue; var mid = (c[j] + c[j + 1]) / 2; put(k, c[j], l.some(function (a) { return mid > a[1] && mid < a[2]; })); }
+      }
+      put(z, 0, 0); count[p] = F.length - first[p];
+    }
+    first[T.parts] = F.length; T.P = new Float32Array(Q); T.F = new Float32Array(F); T.H = new Float32Array(H); T.first = first; T.count = count; T.vertices = F.length;
+    cut(T, gone); T._idx = null; T._bank = null;
+    return num;
+  }
+  root.TWWallFit = { fit: fit, gaps: gaps };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

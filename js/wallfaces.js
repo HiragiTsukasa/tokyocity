@@ -48,9 +48,22 @@ export function* buildWalls(g, cell, walls) {
     const L = walls.look(p), k = walls.first[p], e = walls.end1[p] > 2 && walls.end1[p] < 7 ? k + walls.count[p] - 1 : k, sx = walls.P[e * 2], sz = walls.P[e * 2 + 1];
     // (a chain of parts is one wall: it keeps the look of its place)
     const r = hash2(sx * 7.31, sz * 3.17), r2 = hash2(sz * 5.77, sx * 2.39), S = skin(walls.mark[p] === 5 ? 0 : L.material, r);
-    walls.strip(p, x0, z0, x1, z1, (s) => face(g, cell, walls, p, plain(s), L, S, r, r2, mouths));
+    walls.strip(p, x0, z0, x1, z1, (s) => { const q = plain(s); face(g, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5) stop(cell, walls, p, q); });
   }
   return (g.ni - n0) / 3;
+}
+// Nobody climbs a wall or falls down it (js/world.js: _fencePush): lines with the height of the foot and of the head
+const STEP = 0.45;
+function stop(cell, W, p, S) {
+  const n = S.length / 9, run = W.run[p] / 2, deep = W.run[p] < 0.5 ? 0.5 : 1;
+  let pts = [], y = [], top = [];
+  const end = () => { if (y.length > 1) cell.barriers.push({ pts: Float64Array.from(pts), y: Float32Array.from(y), top: Float32Array.from(top), run }); pts = []; y = []; top = []; };
+  for (let i = 0; i < n; i++) {
+    const o = i * 9, f = S[o + 1] + deep;
+    if (S[o + 4] - f < STEP) { end(); continue; }
+    pts.push((S[o] + S[o + 3]) / 2, (S[o + 2] + S[o + 5]) / 2); y.push(f); top.push(S[o + 4]);
+  }
+  end();
 }
 // The strip without the points that change nothing (less than THIN to the side, up or down): fewer triangles, the same wall
 const THIN = 0.05;

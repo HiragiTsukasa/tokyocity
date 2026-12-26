@@ -1474,7 +1474,8 @@ export class CellBuilder {
         const p = fs[i].pts;
         let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
         for (let k = 0; k < p.length; k += 2) { if (p[k] < ax) ax = p[k]; if (p[k] > bx) bx = p[k]; if (p[k + 1] < az) az = p[k + 1]; if (p[k + 1] > bz) bz = p[k + 1]; }
-        fb[i * 4] = ax; fb[i * 4 + 1] = az; fb[i * 4 + 2] = bx; fb[i * 4 + 3] = bz;
+        const e = fs[i].run || 0;        // (a retaining wall is as thick as it leans)
+        fb[i * 4] = ax - e; fb[i * 4 + 1] = az - e; fb[i * 4 + 2] = bx + e; fb[i * 4 + 3] = bz + e;
       }
     }
     cell._cbb = null;

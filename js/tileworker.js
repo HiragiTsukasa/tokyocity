@@ -2608,7 +2608,8 @@ function processTile(buf, tx, ty, known) {
   });
   wt.pf = pf; wt.pfi = pfi; wt.tl = tl;
   // retaining walls that would stand in one of these streets (js/wallfit.js)
-  if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; })); } catch (e) { /* (they stay where they are) */ } }
+  if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; }));
+    self.TWWallFit.gaps(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.sub === 'platform' }; })); } catch (e) { /* (they stay where they are) */ } }
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
