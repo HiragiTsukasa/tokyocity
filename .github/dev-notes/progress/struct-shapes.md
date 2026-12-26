@@ -8,7 +8,7 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/ss/` (`tools/`, `out/` = pictu
 
 | Thing | Who | Where |
 |---|---|---|
-| Bodies of decks of the classes rail, road, motorway, monorail in the tile files (slab, side walls, noise barriers, girders, arches, frames, piers, abutments), the survey models of `T.meshes` | struct-shapes | `js/spans.js`, into the mesh `elevated` of the cell; details into meshes `spandetail` |
+| Bodies of decks of the classes rail, road, motorway, monorail in the tile files (slab, side walls, noise barriers, girders, arches, frames, piers, abutments), the survey models of `T.meshes` | struct-shapes | `js/spans.js`, into the mesh `elevated` of the cell; what is seen from near by only is the tail of the same mesh |
 | Decks of the class `foot` (footbridges, pedestrian decks), stairs, lifts | struct-levels | their writer; `js/spans.js` skips `cls === 'foot'`; `buildSpan` of js/cellmesh.js is untouched for paths |
 | Landmark bridges (`data/struct/landmarks`), also those that are footbridges (桜橋 …) | struct-shapes | `js/structures.js` (main thread) |
 | Track on a deck: ballast, slab track, guideway, nothing on a monorail beam | struct-shapes | `trackForm()` of `js/spans.js`, asked by `buildRoad` of js/cellmesh.js |
@@ -48,6 +48,30 @@ Scratch: `/tmp/claude-0/s/543019230490/scratchpad/ss/` (`tools/`, `out/` = pictu
 - 04:20 UTC merged tree against the shared head without this work (`ss/base2` = 17b06ee), desktop, preset mid, largest of eight directions, draw calls / triangles: 東京 120 / 323,676 → 124 / 380,259; 秋葉原 128 / 364,178 → 132 / 377,810; 日本橋 109 / 430,848 → 119 / 443,545 (**+10, over the limit of 8**: not the landmarks, they are 1 to 2 calls; looked for in the bounding spheres of the meshes `elevated`); 渋谷 125 / 464,714 → 124 / 470,418. Roof pieces that a model holds were still counted (their indices folded): now they lie at the head of the roof block and the draw range starts behind them.
 - Piers against the data in the running game (`ss/tools/pier.js`, every column of the shipped files in the loaded cells against the nearest collision box): 有楽町 644 columns, 595 exactly at the place of the data (0.00 m), 49 assumed frame columns moved by up to 2.5 m or left out by the two rules above; none in a carriageway, none on a track. 日本橋 497 columns, 462 exact, 35 moved; 14 assumed columns stood up to 0.5 m inside the edge of a carriageway as the game draws it (the data had not marked them): `settle()` now moves such a column under its deck by up to 2.5 m or leaves it out.
 - Ramming with the real keyboard (`ss/tools/ram.js`; known answer first: with the boxes taken away all 4 of 4 are found inside): 有楽町 10 of 10 stopped at 0.35 m (the radius of the walker), free to walk back; 日本橋 10 of 10.
+- 04:35 UTC passability bot (`fxt/tools/pass_all.sh`, old = `ss/base2`, new = this tree): 有楽町 A 4 of 416 streets stalled / B 12 of 330 in both; 秋葉原 A 2 of 917 / B 2 of 732 in both; 中目黒 A 0 of 482 / B 0 of 428 in both. On the way there: the first new run had 8 more stalled streets at 中目黒 and 1 at 秋葉原 in bot A, the one that asks without a height: all of them street bridges over 目黒川 and 神田川, whose abutment boxes stand under the roadway. Two changes: an abutment whose top the ground behind it reaches and that has water or ground as high in front gets no box (`buried()` in js/spans.js); and `World._columnPush` gives whoever asks without a height the floor of `floorY` there, so that a pier under the bridge he stands on does not stop him (js/world.js, one line; a walker with a height is treated as before).
+- 05:05 UTC pictures at 21 places (`ss/out/f20_<place>_sheet.png`, views: eye level, beside, from below, 60 m beside, from above; 0 errors, 0 warnings in all 21 boots). What is seen, and what differs from the real place:
+
+| Place | Seen | Differs from the real place |
+|---|---|---|
+| 有楽町 | red brick arches along the west side, vault laid in brick, platforms with roofs from above | the fronts in the arches are blind walls (restaurants: roadmap 7); eye-level view hits a house |
+| 新橋 | brick arches with blind fronts beside a concrete T pier and the later viaduct | the same; the station hall is the blurred real model |
+| 神田 | brick walls with arches, concrete piers, the second deck of the 上野東京ライン above the Shinkansen | brick only on the piers the data marks; steel girder over the street is a plain plate girder |
+| 秋葉原 | high rigid frame of the 総武線 with rows of columns and beams | hidden between the real models of the station; soffit was darker than the beams (colour changed afterwards) |
+| 中目黒 | RC viaduct on T piers with hammerheads, side walls with panels | nothing below it (shops: roadmap 7) |
+| 渋谷 | 山手線 viaduct on wall piers, wide slab | undersides looked like plywood (tan): the lift clipped, fixed afterwards (汐留 shows the result) |
+| 赤羽 | tall Shinkansen rigid frame, two rows of columns, beams, walls | drain pipes read as hanging rods from far |
+| 日本橋 | the C1 on its piers in the river, steel girders, the stone bridge with pillars and lamp posts below | stone has no joints (one colour per part); statues are simple blocks |
+| 箱崎 | stacked decks on tall piers with two hammerheads | the automatic view from beside lies under the ground |
+| 天王洲アイル | two slim monorail beams on T piers, open between; expressway beside | the station is the real model |
+| 有明 | elevated road on portal frames | a grass bank of a ramp with a saw-tooth edge (terrain, not this work) |
+| 多摩センター | station box on columns, monorail beams on T piers leaving it | undersides of the foot decks (struct-levels) are brown |
+| 汐留 | ゆりかもめ: smooth concrete guideway, no ballast, single columns; undersides neutral grey | – |
+| 永代橋 | blue tied arch over the 隅田川, seen from the bank | the real rib is a solid plate, here a lattice between two chords |
+| 清洲橋 | blue suspension bridge, two towers, chains with hangers | piers are plain boxes; chains are thin lines |
+| 勝鬨橋 | two tied arches, flat bascule span between, four houses on the piers | plain forms at the piers |
+| 吾妻橋 | three red deck arches, the 6号 expressway on piers behind | – |
+| 聖橋 | concrete arch over the valley with 神田川 and the tracks | the side view of the tool lies inside the wall |
+| レインボーブリッジ | from お台場, 1.5 km away and beyond the loaded cells: approach viaduct and deck in the haze; from above: towers, cables, hangers | no eye-level picture from the beach (the view hit a wall) |
 
 ## Tools (scratch, `ss/tools/`)
 
