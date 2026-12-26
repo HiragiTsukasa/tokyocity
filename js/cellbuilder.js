@@ -39,6 +39,7 @@ import './structshapes.js?v=7';
 import './walldata.js?v=7';
 import './stationdata.js?v=7';
 import { CellWalls, hasWalls } from './cellwalls.js?v=7';
+import { softenGreen, roughGreen } from './greenedge.js?v=7';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;      // their files
 
@@ -750,6 +751,11 @@ export class CellBuilder {
         ts.latticeMs += now() - t0; yield; t0 = now();
       }
       cell.cooked = cooks.get(gx * KEYM + gy).ck;
+      if (cell.green.length) softenGreen(cell.green, cell.tileRect, (x, z) => {
+        const g = cellCoord(x, z, { gx: 0, gy: 0 }), a = this._tiles.get(Math.floor(g.gx / K) * KEYM + Math.floor(g.gy / K));
+        return a && a.state === 'ready' ? this._records(a, g.gx, g.gy).green : null;
+      });
+      roughGreen(cell.green, cell);
       // the retaining walls around it
       const near = [];
       for (let q = 0; q < 9; q++) { const a = this._tiles.get(Math.floor((gx + (q % 3 - 1) * 2) / K) * KEYM + Math.floor((gy + (Math.floor(q / 3) - 1) * 2) / K)); if (a && a.state === 'ready' && a.walls && near.indexOf(a.walls) < 0) near.push(a.walls); }

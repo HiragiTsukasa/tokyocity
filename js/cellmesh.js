@@ -21,6 +21,7 @@ import { CONFIG } from './config.js?v=7';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=7';
 import { maskSteps, openBlocks } from './opening.js?v=7';
 import { buildWalls } from './wallfaces.js?v=7';
+import { fillArea, takenSquares } from './fill.js?v=7';
 import { due } from './step.js?v=7';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=7';
 import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=7';
@@ -1677,11 +1678,11 @@ export function* buildCellMeshes(cell) {
   // ---- ground: the fills from the top-most down (woods, other green, land use), then the surface itself.
   // Where a fill covers a whole lattice triangle that triangle is drawn once, in the fill's surface.
   {
-    const sf = new GB(false, 512), gg = new GB(false, 1024);
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillPoly(sf, gr.ring, null, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.01, C.sand, false); }        // (a beach is a part of the park around it)
-    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillPoly(sf, gr.ring, null, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, false); }
-    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; if (lu.kind !== DAM || steepDam(lat, lu.ring)) fillPoly(sf, lu.ring, null, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, false); }
+    const sf = new GB(false, 512), gg = new GB(false, 1024), taken = takenSquares();
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind === 'wood') fillArea(sf, gr.ring, cell, ox, oz, 0.012, GREEN_COL[gr.tone] || C.grass, taken); }
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.tone === 'sand') fillArea(sf, gr.ring, cell, ox, oz, 0.01, C.sand, taken); }        // (a beach is a part of the park around it)
+    for (let i = 0; i < cell.green.length; i++) { const gr = cell.green[i]; if (gr.kind !== 'wood' && gr.tone !== 'sand') fillArea(sf, gr.ring, cell, ox, oz, 0.008, GREEN_COL[gr.tone] || C.grass, taken); }
+    for (let i = 0; i < cell.landuse.length; i++) { const lu = cell.landuse[i]; if (lu.kind !== DAM || steepDam(lat, lu.ring)) fillArea(sf, lu.ring, cell, ox, oz, 0.004, LU_COL[lu.kind] || C.ground, taken); }
     if (cell.lawns && cell.lawns.length) fillLawns(sf, cell);
     yield;
     const cover = makeCover(lat);

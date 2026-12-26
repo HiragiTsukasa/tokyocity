@@ -10,7 +10,8 @@ import { hash2 as mix } from './meshwriter.js?v=7';
 
 const hash2 = (x, z) => mix(x, z) / 4294967296;      // 0 … 1
 
-const LIFT = [0.06, 0.10, 0.08, 0.05, 0.06, 0.04, 0.12, 0.08, 0.05, 0.05, 0, 0, 0];     // how far a coping stands above the ground behind it, by material
+const LIFT = [0.06, 0.10, 0.08, 0.05, 0.06, 0.04, 0.12, 0.08, 0.05, 0.05, 0.03, 0.03, 0.03];     // how far a coping stands above the ground behind it, by material
+// (never 0: the layers of the ground lie up to 12 mm apart, and the lower ones would show at the rim)
 const COPE = [0.25, 0.28, 0.24, 0.30, 0.22, 0.15, 0.35, 0.25, 0.25, 0.30, 0.1, 0.1, 0.1];
 const MOUTH = 8;
 
@@ -66,7 +67,7 @@ function stop(cell, W, p, S) {
   end();
 }
 // The strip without the points that change nothing (less than THIN to the side, up or down): fewer triangles, the same wall
-const THIN = 0.05;
+const THIN = 0.05, AHEAD = 0.08;
 function plain(S) {
   const n = S.length / 9, keep = [0], off = (a, b, i) => {
     const t = (S[i * 9 + 8] - S[a * 9 + 8]) / (S[b * 9 + 8] - S[a * 9 + 8] || 1);
@@ -76,9 +77,21 @@ function plain(S) {
   };
   const cut = (a, b) => { let m = THIN, k = -1; for (let i = a + 1; i < b; i++) { const d = off(a, b, i); if (d > m) { m = d; k = i; } } if (k > 0) { cut(a, k); cut(k, b); } else keep.push(b); };
   cut(0, n - 1);
-  if (keep.length === n) return S;
-  const o = new Float32Array(keep.length * 9);
+  const o = new Float32Array(keep.length * 9), m = keep.length;
   keep.forEach((k, i) => o.set(S.subarray(k * 9, k * 9 + 9), i * 9));
+  // the face stands a little before the edge of the ground, or that would look out over it here and there
+  const px = [], pz = [];
+  for (let i = 0; i < m; i++) {
+    let nx = 0, nz = 0;
+    for (const j of [i - 1, i]) {
+      if (j < 0 || j + 1 >= m) continue;
+      let ex = 0, ez = 0;
+      for (const q of [3, 0]) { ex = o[j * 9 + 9 + q] - o[j * 9 + q]; ez = o[j * 9 + 11 + q] - o[j * 9 + 2 + q]; if (ex * ex + ez * ez > 1e-4) break; }
+      const l = Math.sqrt(ex * ex + ez * ez) || 1; nx -= ez / l; nz += ex / l;
+    }
+    const l = Math.sqrt(nx * nx + nz * nz) || 1; px.push(nx / l * AHEAD); pz.push(nz / l * AHEAD);
+  }
+  for (let i = 0; i < m; i++) { o[i * 9] += px[i]; o[i * 9 + 2] += pz[i]; o[i * 9 + 3] += px[i]; o[i * 9 + 5] += pz[i]; }
   return o;
 }
 // an abutment is drawn with its bridge (js/cellmesh.js) where there is one
@@ -94,7 +107,7 @@ function abutted(cell, W, p) {
 
 function face(g, cell, W, p, S, L, skn, r, r2, mouths) {
   const n = S.length / 9, ox = cell.ox, oz = cell.oz, [c, layer, size] = skn, inside = W.mark[p] === 5, H = L.height, m = L.material;
-  const lift = inside || W.mark[p] === 4 ? 0 : LIFT[m], deep = COPE[m], P = layer >= 0 ? GROUND_PERIOD[layer] * size : 1;
+  const lift = inside || W.mark[p] === 4 ? 0.03 : LIFT[m], deep = COPE[m], P = layer >= 0 ? GROUND_PERIOD[layer] * size : 1;
   // tone: lighter or darker, older ones greyer and greener
   const old = Math.min(1, L.age / 70), f = (0.86 + 0.24 * r) * (1.06 - 0.20 * old), F = [f * (1 - 0.03 * old), f * (1 + 0.02 * old), f * (1 - 0.07 * old * r2)];
   const vert = (x, y, z, nx, ny, nz, q, u, w) => { const v = g.v(x - ox, y, z - oz, nx, ny, nz, clamp(c[0] * F[0] * q), clamp(c[1] * F[1] * q), clamp(c[2] * F[2] * q)); if (layer >= 0) g.uv(v, u, w); return v; };

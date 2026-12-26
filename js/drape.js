@@ -194,7 +194,7 @@ function corners(turned, up, fu, fv, z, N1) {
  */
 export function makeCover(lat) {
   const m = lat.n * lat.n * 2 + (lat.wc ? lat.wt.length / 9 : 0);      // (the triangles of the squares with walls after those of the blocks)
-  return { has: new Uint8Array(m), col: new Uint8Array(m * 3), mt: new Uint8Array(m) };
+  return { has: new Uint8Array(m), col: new Uint8Array(m * 3), mt: new Uint8Array(m), up: new Float32Array(m) };
 }
 
 /**
@@ -216,9 +216,11 @@ export function layerRank(dy) {
  *   parapets) keep their height and normal and are cut where their foot line crosses a bend of the surface.
  * opt.y       added to every source y (layer offset of the whole buffer)
  * opt.level   keep the source normals of up-facing faces (water); otherwise they take the smooth surface normal
- * opt.cover   makeCover() record. For layers handed in from the top-most down: a piece that fills a whole block
- *             triangle is not emitted but recorded (emitGround() then draws that triangle once, in the fill's surface,
- *             in place of the bare ground), and pieces under a recorded triangle are dropped.
+ * opt.cover   makeCover() record. For layers handed in from the top-most down: where the pieces of a layer fill a whole
+ *             block triangle together, none is emitted but the triangle recorded (emitGround() then draws it once, in the
+ *             fill's surface, in place of the bare ground), and what lies below it is dropped. (A wood of many corners is
+ *             cut into fans of slivers. Drawn as such over the lawn below, their depth is not exact enough: the lawn came
+ *             through in light streaks.) The source is gone through twice for that: measured, then drawn.
  * opt.skip    1 at the north-west square of every block where nothing of the ground is left (js/opening.js: openBlocks)
  * opt.every   primitives per chunk (default 192)
  */
@@ -228,7 +230,16 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   const sp = src.p, sn = src.n, sc = src.c, sm = src.m, st = src.t, si = src.i, ni = src.ni;
   const remap = new Int32Array(src.nv).fill(-1);
   const cover = opt.cover || null, skip = opt.skip || null, level = !!opt.level, yAdd = opt.y || 0, every = opt.every || 192;
-  let curM = 0;
+  let curM = 0, counting = false;
+  // measured: the area of each layer (surface, colour, height) in each block triangle, in order of appearance: from the top down
+  const LAY = cover ? new Map() : null, SUM = [], SIZE = cover ? new Float32Array(cover.has.length) : null;
+  const layerOf = (p) => {
+    const o = p * NA, key = curM + '/' + PA[o + 1] + '/' + PA[o + 2] + '/' + PA[o + 3] + '/' + PA[o];
+    let l = LAY.get(key);
+    if (l === undefined) { l = LAY.size; LAY.set(key, l); SUM.push({ a: new Float32Array(cover.has.length), mt: curM, up: PA[o] + yAdd, r: PA[o + 1] + 0.5, g: PA[o + 2] + 0.5, b: PA[o + 3] + 0.5 }); }
+    return l;
+  };
+  let layer = -1;            // that of the primitive at hand
 
   const load = (s) => {
     if (np >= CAP) grow();
@@ -319,13 +330,8 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     if (a2 < 1e-9) return;
     if (cover) {
       const t = (j * n + i) * 2 + (up ? 1 : 0);
-      if (cover.has[t]) return;
-      if (a2 > 0.999999 * z * z) {
-        const o = L[0] * NA;
-        cover.has[t] = 1; cover.mt[t] = curM;
-        cover.col[t * 3] = PA[o + 1] + 0.5; cover.col[t * 3 + 1] = PA[o + 2] + 0.5; cover.col[t * 3 + 2] = PA[o + 3] + 0.5;
-        return;
-      }
+      if (counting) { SUM[layer].a[t] += a2; SIZE[t] = z * z; return; }
+      if (cover.has[t] && layer >= cover.has[t] - 1) return;
     }
     const c = seamed(L, m, i, j, z);
     if (c) {
@@ -364,12 +370,9 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     if (a2 < 0) a2 = -a2;
     if (a2 < 1e-7) return;
     if (cover) {
-      if (cover.has[W0 + t]) return;
-      if (a2 > 0.9999 * Math.abs((T[o + 3] - T[o]) * (T[o + 8] - T[o + 2]) - (T[o + 6] - T[o]) * (T[o + 5] - T[o + 2])) * ax * az) {
-        const c = L[0] * NA, k = W0 + t;
-        cover.has[k] = 1; cover.mt[k] = curM; cover.col[k * 3] = PA[c + 1] + 0.5; cover.col[k * 3 + 1] = PA[c + 2] + 0.5; cover.col[k * 3 + 2] = PA[c + 3] + 0.5;
-        return;
-      }
+      const k = W0 + t;
+      if (counting) { SUM[layer].a[k] += a2; SIZE[k] = Math.abs((T[o + 3] - T[o]) * (T[o + 8] - T[o + 2]) - (T[o + 6] - T[o]) * (T[o + 5] - T[o + 2])) * ax * az; return; }
+      if (cover.has[k] && layer >= cover.has[k] - 1) return;
     }
     const q = squareAt(t), c = seamed(L, m, (q % lat.wn) * lat.wz, Math.floor(q / lat.wn) * lat.wz, lat.wz);
     if (c) {
@@ -451,6 +454,7 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   };
   // a triangle without area in plan: lifted as it is, on the block triangle under its middle
   const lift = (a, b, c) => {
+    if (counting) return;
     const um = (PU[a] + PU[b] + PU[c]) / 3, vm = (PV[a] + PV[b] + PV[c]) / 3;
     if (um < 0 || vm < 0 || um > n || vm > n) return;
     const w = underWall(um, vm);
@@ -461,6 +465,8 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
   };
 
   let count = 0;
+  for (let pass = cover ? 0 : 1; pass < 2; pass++) {
+  counting = pass === 0;
   for (let k = 0; k < ni;) {
     const A = si[k], B = si[k + 1], C = si[k + 2];
     let D = -1;
@@ -468,6 +474,7 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     curM = sm ? sm[A] : 0;
     np = 0;
     load(A); load(B); load(C);
+    if (cover) layer = layerOf(0);
     const uA = PU[0], vA = PV[0], uB = PU[1], vB = PV[1], uC = PU[2], vC = PV[2];
     const a1 = (uB - uA) * (vC - vA) - (uC - uA) * (vB - vA);
     let used = 3;
@@ -499,6 +506,19 @@ export function* drape(src, dst, lat, ox, oz, opt = {}) {
     }
     k += used;
     if ((++count % every) === 0) yield;
+  }
+  if (counting) {
+    for (let t = 0, m = cover.has.length; t < m; t++) {
+      if (!SIZE[t]) continue;
+      for (let l = 0; l < SUM.length; l++) {
+        const f = SUM[l].a[t] / SIZE[t], S = SUM[l];
+        if (f < 0.9995 || f > 1.0005) continue;        // (more than all of it: two outlines of the same kind overlap there, and may leave a gap elsewhere)
+        cover.has[t] = l + 1; cover.mt[t] = S.mt; cover.up[t] = S.up; cover.col[t * 3] = S.r; cover.col[t * 3 + 1] = S.g; cover.col[t * 3 + 2] = S.b;
+        break;
+      }
+    }
+    yield;
+  }
   }
 }
 
@@ -563,9 +583,11 @@ export function emitGround(dst, lat, ox, oz, cover, ground, skip) {
   const D = new Int32Array(3);
   forEachTriangle(lat, (V, quad, half, K, t) => {
     if (skip && skip[quad]) return;
-    let r = g0, g = g1, b = g2, mt = gm;
-    if (cover && cover.has[t]) { r = cover.col[t * 3]; g = cover.col[t * 3 + 1]; b = cover.col[t * 3 + 2]; mt = cover.mt[t]; }
-    const key = ((r & 255) << 24 | (g & 255) << 16 | (b & 255) << 8 | mt) | 0;
+    // (a square that a layer fills lies as high as that layer: at its own height a slot of some millimetres would stay open between it and
+    // the pieces of the layer beside it, a dotted line of light on dark ground)
+    let r = g0, g = g1, b = g2, mt = gm, up = 0;
+    if (cover && cover.has[t]) { r = cover.col[t * 3]; g = cover.col[t * 3 + 1]; b = cover.col[t * 3 + 2]; mt = cover.mt[t]; up = cover.up[t]; }
+    const key = ((r & 255) << 24 | (g & 255) << 16 | (b & 255) << 8 | mt) ^ Math.imul(Math.round(up * 1000), 0x9e3779b1);
     let s = 0;
     while (s < slots && slotKey[s] !== key) s++;
     if (s === slots) { if (slots < SLOTS) slotKey[slots++] = key; else s = -1; }
@@ -576,11 +598,11 @@ export function emitGround(dst, lat, ox, oz, cover, ground, skip) {
         if (dst.nv >= dst.cap) dst._growV();
         d = dst.nv++;
         const k = d * 3, o = q * 6;
-        dst.p[k] = V[o] - ox; dst.p[k + 1] = V[o + 2]; dst.p[k + 2] = V[o + 1] - oz;
+        dst.p[k] = V[o] - ox; dst.p[k + 1] = V[o + 2] + up; dst.p[k + 2] = V[o + 1] - oz;
         dst.n[k] = V[o + 3]; dst.n[k + 1] = V[o + 4]; dst.n[k + 2] = V[o + 5];
         dst.c[k] = r; dst.c[k + 1] = g; dst.c[k + 2] = b;
         if (dst.m) { dst.m[d] = mt; dst.t[d * 2] = 0; dst.t[d * 2 + 1] = 0; }
-        if (dst.r) dst.r[d] = 0;
+        if (dst.r) dst.r[d] = layerRank(up);
         if (c >= 0) NODEV[c] = d;
       }
       D[q] = d;

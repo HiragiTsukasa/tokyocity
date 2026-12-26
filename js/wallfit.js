@@ -115,5 +115,44 @@
     cut(T, gone); T._idx = null; T._bank = null;
     return num;
   }
-  root.TWWallFit = { fit: fit, gaps: gaps };
+  // Two walls of the same height of which one begins where the other ends, a step or two apart, are one wall: the measurement lost it at a
+  // corner or behind a tree. Not where an entrance, stairs or a lane is known to lie between them. Run before fit() and gaps(), which open it
+  // again where a street or a way passes. Tells how many it joined.
+  var REACH = 3.5, ALIKE = 1.2;
+  function join(T) {
+    var B = new Map(), E = [], next = new Int32Array(T.parts).fill(-1), prev = new Int32Array(T.parts).fill(-1), P = T.P, num = 0, p, k, q, u, v, l, key = function (x, z) { return Math.floor(x / 4) * 65537 + Math.floor(z / 4); };
+    var ok = function (p) { return (T.mark[p] === 0 || T.mark[p] === 6) && T.count[p] > 1; };
+    for (p = 0; p < T.parts; p++) if (ok(p) && T.end0[p] < 2) { k = T.first[p]; l = key(P[k * 2], P[k * 2 + 1]); if (B.has(l)) B.get(l).push(p); else B.set(l, [p]); }
+    for (p = 0; p < T.parts; p++) {
+      if (!ok(p) || T.end1[p] > 1) continue;
+      k = T.first[p] + T.count[p] - 1; var x = P[k * 2], z = P[k * 2 + 1], dx = x - P[k * 2 - 2], dz = z - P[k * 2 - 1], dl = Math.sqrt(dx * dx + dz * dz) || 1;
+      if (T.H[k] - T.F[k] < 0.6) continue;
+      for (u = -1; u < 2; u++) for (v = -1; v < 2; v++) {
+        l = B.get(key(x + u * 4, z + v * 4)); if (l) for (q = 0; q < l.length; q++) {
+          var o = l[q], a = T.first[o], ex = P[a * 2] - x, ez = P[a * 2 + 1] - z, d = Math.sqrt(ex * ex + ez * ez); if (o === p || d < 0.05 || d > REACH || T.H[a] - T.F[a] < 0.6 || Math.abs(T.F[a] - T.F[k]) > ALIKE || Math.abs(T.H[a] - T.H[k]) > ALIKE) continue;
+          var fx = P[a * 2 + 2] - P[a * 2], fz = P[a * 2 + 3] - P[a * 2 + 1], fl = Math.sqrt(fx * fx + fz * fz) || 1;
+          if (ex * dx + ez * dz < -0.35 * d * dl || ex * fx + ez * fz < -0.35 * d * fl) continue;      // (it would turn back on itself)
+          E.push([d, p, o]);
+        }
+      }
+    }
+    E.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; });
+    for (q = 0; q < E.length; q++) {
+      p = E[q][1]; k = E[q][2]; if (next[p] >= 0 || prev[k] >= 0) continue;
+      var m = T.first[p] + T.count[p] - 1, n = T.first[k], mx = (P[m * 2] + P[n * 2]) / 2, mz = (P[m * 2 + 1] + P[n * 2 + 1]) / 2, free = true;
+      for (l = 0; l < T.openings && free; l++) { var dq = T.open[l * 8] - mx, dr = T.open[l * 8 + 1] - mz; if (dq * dq + dr * dr < 9) free = false; }
+      if (!free) continue;
+      next[p] = k; prev[k] = p; num++;
+    }
+    if (!num) return 0;
+    var V = T.vertices + num, Q = new Float32Array(V * 2), F = new Float32Array(V), H = new Float32Array(V), first = new Int32Array(T.parts + 1);
+    for (V = 0, p = 0; p < T.parts; p++) {
+      var a0 = T.first[p], c = T.count[p]; first[p] = V; Q.set(P.subarray(a0 * 2, (a0 + c) * 2), V * 2); F.set(T.F.subarray(a0, a0 + c), V); H.set(T.H.subarray(a0, a0 + c), V); V += c;
+      if (next[p] >= 0) { k = T.first[next[p]]; Q[V * 2] = P[k * 2]; Q[V * 2 + 1] = P[k * 2 + 1]; F[V] = T.F[k]; H[V] = T.H[k]; V++; }
+    }
+    first[T.parts] = V; for (p = 0; p < T.parts; p++) if (next[p] >= 0) { T.count[p]++; T.end1[p] = 1; T.end0[next[p]] = 1; }
+    T.P = Q; T.F = F; T.H = H; T.first = first; T.vertices = V; T._idx = null; T._bank = null;
+    return num;
+  }
+  root.TWWallFit = { fit: fit, gaps: gaps, join: join };
 })(typeof globalThis !== 'undefined' ? globalThis : self);
