@@ -23,7 +23,7 @@ import { clip, split } from './cutout.js?v=7';
 import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=7';
 import { ask as askHelper } from './helper.js?v=7';
 import { roofFrame, lidSlab, overTracks, grown, PORTAL_REACH } from './roofs.js?v=7';
-import { bandsStep, near, cutBands, liningStep, wallBeside } from './deckcut.js?v=7';
+import { bandsStep, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=7';
 import { begin, due, run } from './step.js?v=7';
 
 const VER = '?v=7';
@@ -103,6 +103,7 @@ const ROOF_POST = [205, 208, 206];     // the paint of the steel posts under a r
 const LINER_DEEP = 0.6;                // m: the walls along a way through a building begin this far under the lowest ground of the way
 const ALL = 65535, NOTHING = new Float32Array(0);
 const NEED = {};
+const STREET_ROOM = 4.6;                // m: over a public street through a building
 const SURVEYS = 3;                     // tiles whose models are being looked at away from the main thread at a time (see _look)
 const LOADING = 1, PREPARING = 2, SHOWN = 3;
 const resolveQuery = (code) => '{area(code:' + JSON.stringify(code) + '){datasets(input:{includeTypes:["bldg"]}){items{url format ... on PlateauDatasetItem{lod texture}}}}}';
@@ -1410,14 +1411,15 @@ export class Plateau {
     if (t.wNew || !t.mapRev) t.mapRev = (t.mapRev | 0) + 1;      // the footprint raster changed (the minimap draws it)
     t.wNew = false;
     let segs = t.segs, items = [], more = segs.length, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    const L = new Map();
     if (t.cut) {   // the lines of the models that have been opened stand behind those of the tile
-      for (const C of t.cut.values()) more += C.lines.length;
+      for (const [i, C] of t.cut) { const l = this._kerb(t, i, C); if (l) { L.set(i, l); more += l.length; } }
       segs = new Float32Array(more); segs.set(t.segs); more = t.segs.length;
     }
     for (let i = 0; i < n; i++) {
-      const o = i * BST, C = cv[i] >= 2 ? t.cut.get(i) : null;
+      const o = i * BST, C = cv[i] >= 2 ? t.cut.get(i) : null, own = L.get(i);
       let first = B[o + 8], cnt = B[o + 9];
-      if (C) { segs.set(C.lines, more); first = more / 4; cnt = C.lines.length / 4; more += C.lines.length; }
+      if (own) { segs.set(own, more); first = more / 4; cnt = own.length / 4; more += own.length; }
       if (!cnt || B[o + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;
       const e = C && C.roof ? C.roof.reach + 0.5 : 0;   // (a post may stand beside its roof)
       items.push(B[o] - e, B[o + 1] - e, B[o + 2] + e, B[o + 3] + e, first, cnt);
@@ -1426,6 +1428,16 @@ export class Plateau {
     this.stats.walls += items.length / 6 - (t.walls || 0); t.walls = items.length / 6;
     world.setWalls('plateau:' + t.key, items.length ? { x0, z0, x1, z1, ox: t.ox, oz: t.oz, items: new Float64Array(items), segs } : null);
     return false;
+  }
+  // the lines of building i, opened as C says, that block a walker (null: all of its own). Beside the trains and through streets that were taken out of it
+  // (low bands in js/deckcut.js) they follow the walls that were put there.
+  _kerb(t, i, C) {
+    const low = C.bands && C.bands.some((b) => b.low);
+    if (!low) return C.kind >= 2 ? C.lines : null;
+    const B = t.bld, o = i * BST, out = [], S = C.close || NOTHING;
+    if (C.kind === 1) linesBeside(C.bands, t.segs, B[o + 8], B[o + 8] + B[o + 9], out); else linesBeside(C.bands, C.lines, 0, C.lines.length / 4, out);
+    for (let j = 0; j < S.length; j += 6) if (lowWall(C.bands, (S[j] + S[j + 2]) / 2, (S[j + 1] + S[j + 3]) / 2)) out.push(S[j], S[j + 1], S[j + 2], S[j + 3]);
+    return new Float32Array(out);
   }
   // Looks at the buildings of a tile under which more of the map has come in since the last time (t.seen), and opens those below
   // that have to be. What a building is, is worked out by js/openings.js in the helper worker (js/helper.js): first for all of
@@ -1440,20 +1452,20 @@ export class Plateau {
       let busy = 0;
       for (const o of this._shown) if (o.look && o.look.slip && !o.look.slip.done) busy++;
       if (busy >= SURVEYS) return true;
-      const B = t.bld, ask = [];
+      const B = t.bld, ask = [], small = [];
       for (let i = 0; i < t.cv.length; i++) {
-        if (t.seen[i] === ALL || B[i * BST + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H) continue;   // (height above the ground: a floor can lie under it)
+        if (t.seen[i] === ALL) continue;
         const c = this._standing(t, i);
-        if (c > t.seen[i]) ask.push(i, c);
+        if (c > t.seen[i]) (B[i * BST + 4] - (t.dip ? t.dip[i] : 0) < WALL_MIN_H ? small : ask).push(i, c);   // (height above the ground: a floor can lie under it)
       }
-      if (!ask.length) { t.wRev = t.came | 0; return false; }
-      L = t.look = { cv: t.cv, bld: B, hm: t.hm, dip: t.dip ? t.dip.slice() : null, ask, out: null, slip: null, here: false, k: 0, rev: t.came | 0, skip: new Set(), ways: this._ways(t) };
+      if (!ask.length && !small.length) { t.wRev = t.came | 0; return false; }
+      L = t.look = { cv: t.cv, bld: B, hm: t.hm, dip: t.dip ? t.dip.slice() : null, ask, small, out: null, slip: null, here: false, k: 0, rev: t.came | 0, skip: new Set(), ways: this._ways(t) };
       if (performance.now() > until) return true;
     }
     if (!L.asked) {
       L.asked = true;
-      L.slip = this._survey(t, L, L.ask.map((c, k) => k & 1 ? +(c === ALL) : c), null, null);
-      L.here = !L.slip;
+      if (L.ask.length) L.slip = this._survey(t, L, L.ask.map((c, k) => k & 1 ? +(c === ALL) : c), null, null);
+      L.here = !L.slip && L.ask.length > 0;
     }
     while (L.slip || L.more) {
       if (!L.more) {
@@ -1490,6 +1502,14 @@ export class Plateau {
       for (;;) { begin(); if (g.next().done) break; if (performance.now() > until) return true; }
       L.now = null;
     }
+    // (a low one is no obstacle and never a roof, but a platform or a shed of it can stand too near to a track: _lowRails)
+    for (; L.small.length; L.small.length -= 2) {
+      const i = L.small[L.small.length - 2], b = i * BST;
+      if (!L.now && !this._lowRails(L.ways, t.bld[b], t.bld[b + 1], t.bld[b + 2], t.bld[b + 3]).length) { t.seen[i] = L.small[L.small.length - 1]; if (performance.now() > until) return true; continue; }
+      const g = L.now || (L.now = this._openStep(t, L, i, L.small[L.small.length - 1], null));
+      for (;;) { begin(); if (g.next().done) break; if (performance.now() > until) return true; }
+      L.now = null;
+    }
     t.look = null; t.wRev = L.rev; this._dc = null;
     return t.wRev !== (t.came | 0);      // (map cells have come in meanwhile)
   }
@@ -1499,11 +1519,11 @@ export class Plateau {
     const here = L.here && (!L.out || (A && A.need));
     if (!here && (!A || A.plan)) {      // (the raised ways through it: worked out first, _decide finds it done)
       for (let n = 0; n < 4; n++) {      // (again, if map cells or better heights have come in meanwhile)
-        const bands = yield* this._bandsStep(t, i, !A);
-        if (bands.length) { this._beside(t, bands, L.ways); yield* this._liningStep(t, i, bands); }
+        const bands = yield* this._bandsStep(t, i, !A, L.ways, A);
+        if (!bands.length) break;
         if (due()) yield;
         this._dc = null;
-        if (this._bandsFrom(t, i, !A).was) break;
+        if (this._bandsFrom(t, i, !A, L.ways, A).was) break;
       }
       if ((L.dip && t.dip[i] !== L.dip[i]) || L.skip.has(i)) { L.rev = -1; return; }
     }
@@ -1585,9 +1605,10 @@ export class Plateau {
   _decide(t, i, C, mapped, ways) {
     const was = t.cut && t.cut.get(i), c = t.cv[i] = C ? C.kind : mapped ? 1 : 0;
     if (!C || C.plan) {      // raised ways that pass it (see js/deckcut.js)
-      const bands = this._bands(t, i, !C);
+      const bands = this._bands(t, i, !C, ways, C);
       if (bands.length) C = C || { kind: 1, cells: bands.cells || NOTHING, lim: 0, lines: NOTHING, nStand: 0, plan: { ways: [] }, w: null, shut: NOTHING, res: null, ceil: null, close: null };
       if (C) C.bands = bands.length ? bands : null;
+      if (C && bands.cells && C.cells !== bands.cells) C.cells = Int32Array.from(new Set([...C.cells, ...bands.cells]));
       if (C && C.bands) this._beside(t, bands, ways);
     }
     if (was) this._close(t, i, was);
@@ -1616,12 +1637,13 @@ export class Plateau {
     }
   }
   // the walls, ceilings and posts of the rooms along the bands of building i (js/deckcut.js) → { close, ceil }, kept while bands and tracks are the same
-  *_liningStep(t, i, bands) {
+  *_liningStep(t, i, bands, C) {
     const key = []; for (const g of bands.ground) key.push(g.x, g.z, g.l, g.y0, g.k);
     const was = bands.lined;
     if (was && was.key.length === key.length && was.key.every((v, k) => v === key[k])) return was;
     const close = [], ceil = [], own = bands.own;
-    yield* liningStep(bands, (x, z) => !own || own(x + t.ox, z + t.oz) ? this._topOf(t, i, x + t.ox, z + t.oz) : -Infinity, (...w) => close.push(...w), (p, y) => ceil.push(p.map((q) => ({ x: q[0], z: q[1] })), -1 - y));
+    const at = (x, z) => own ? own(x + t.ox, z + t.oz) : -Infinity, f = this._shutAt(t, C);
+    yield* liningStep(bands, at, (...w) => close.push(...w), (p, y) => ceil.push(p.map((q) => ({ x: q[0], z: q[1] })), -1 - y), (x, z) => { const y = at(x, z); return y > -Infinity ? f(x + t.ox, z + t.oz, y) : y; });
     return (bands.lined = { key, close, ceil });
   }
   // the pieces of raised platforms that touch a rectangle (js/platforms.js: hallsOf)
@@ -1665,9 +1687,9 @@ export class Plateau {
     return false;
   }
   // the raised ways of the map that pass building i of a tile
-  _bands(t, i, ground) { return run(this._bandsStep(t, i, ground)); }
+  _bands(t, i, ground, ways, C) { return run(this._bandsStep(t, i, ground, ways, C)); }
   // what they are worked out from → { cells, halls, from, was: the same as the last time: those bands }
-  _bandsFrom(t, i, ground) {
+  _bandsFrom(t, i, ground, ways, C) {
     const B = t.bld, o = i * BST, y0 = t.seat ? t.seat[i] : 0, cells = [];
     if (!this._dc) { this._dc = []; for (const c of this.G.world.cells.values()) if (c.decks.length) this._dc.push(c); }      // (the cells with decks: listed once for all buildings that _look decides in one go)
     for (const c of this._dc) if (c.x0 < B[o + 2] + 30 && c.x1 > B[o] - 30 && c.z0 < B[o + 3] + 30 && c.z1 > B[o + 1] - 30) {
@@ -1675,24 +1697,86 @@ export class Plateau {
       if (!q || (q[0] <= B[o + 2] && q[2] >= B[o] && q[1] <= B[o + 3] && q[3] >= B[o + 1])) cells.push(c);
     }
     const halls = this._halls(B[o], B[o + 1], B[o + 2], B[o + 3]);
-    if (!cells.length && !halls.length) return { was: cells };
+    const low = this._lowRails(ways, B[o], B[o + 1], B[o + 2], B[o + 3]);
+    if (!cells.length && !halls.length && !low.length) return { was: cells };
     // (the same decks and platforms as the last time, at the same height: the same bands. A tile is looked at again with every map cell that comes in)
-    const from = [y0, ground]; for (const c of cells) from.push(c.decks, c.decks.length); for (const p of halls) from.push(p);
+    const from = [y0, ground]; for (const c of cells) from.push(c.decks, c.decks.length); for (const p of halls) from.push(p); for (const v of low) from.push(v);
+    if (low.length) from.push(C && C.plan ? C.plan.lab : null);
     const was = t.bandsOf && t.bandsOf.get(i);
-    return { cells, halls, from, y0, was: was && was.from.length === from.length && was.from.every((v, k) => v === from[k]) ? was.bands : null };
+    return { cells, halls, low, from, y0, was: was && was.from.length === from.length && was.from.every((v, k) => v === from[k]) ? was.bands : null };
   }
-  *_bandsStep(t, i, ground) {
-    const B = t.bld, o = i * BST, { cells, halls, from, y0, was } = this._bandsFrom(t, i, ground);
+  // the open tracks on the ground that pass a rectangle nearer than a train is wide, and the public streets on the ground whose middle runs through it:
+  // [ax, az, bx, bz, height at a, at b, half the width and the height of the room they need, how far beside the middle a model is in the way]×n
+  _lowRails(ways, x0, z0, x1, z1) {
+    const out = [], w = this.G.world;
+    if (!ways || !ways.lines) return out;
+    if (!ways.low) {
+      const L = ways.low = [];
+      for (let k = 0; k < ways.length; k += 7) if (ways[k + 5] === 1 && !(ways.up && ways.up[k / 7]) && !(ways.decks && ways.decks.has(k))) L.push([ways[k], ways[k + 1], ways[k + 2], ways[k + 3], LOW_HALF, LOW_ROOM, 2]);
+      // (a street that ends in the model leads nowhere: its last metres stay as they are)
+      const ends = new Map(), key = (x, z) => Math.round(x) + ',' + Math.round(z);
+      for (const l of ways.lines) for (const k of [0, l[0].length - 2]) { const q = key(l[0][k], l[0][k + 1]); ends.set(q, (ends.get(q) || 0) + 1); }
+      for (const l of ways.lines) {
+        if (l[4] < 1 || l[5]) continue;
+        const p = l[0], n = p.length, half = Math.max(1.4, Math.min(l[1], 5)), a = ends.get(key(p[0], p[1])) > 1, b = ends.get(key(p[n - 2], p[n - 1])) > 1;
+        for (let k = 0; k + 3 < n; k += 2) L.push([p[k], p[k + 1], p[k + 2], p[k + 3], half, STREET_ROOM, 0.5, p, k, a, b]);
+      }
+    }
+    for (const s of ways.low) {
+      const [ax, az, bx, bz, half, room, reach] = s;
+      if (Math.max(ax, bx) < x0 - reach || Math.min(ax, bx) > x1 + reach || Math.max(az, bz) < z0 - reach || Math.min(az, bz) > z1 + reach) continue;
+      const p = s[7], n = p ? p.length : 0;
+      if (p && ((!s[9] && p[0] > x0 && p[0] < x1 && p[1] > z0 && p[1] < z1) || (!s[10] && p[n - 2] > x0 && p[n - 2] < x1 && p[n - 1] > z0 && p[n - 1] < z1))) continue;
+      // (only the part at the model, in pieces between which the ground does not bend: a record of a track can be hundreds of metres long)
+      const dx = bx - ax, dz = bz - az;
+      let u = 0, v = 1;
+      const clip = (p0, d, lo, hi) => { if (Math.abs(d) < 1e-6) return; const f = (lo - p0) / d, g = (hi - p0) / d; u = Math.max(u, Math.min(f, g)); v = Math.min(v, Math.max(f, g)); };
+      clip(ax, dx, x0 - reach - 4, x1 + reach + 4); clip(az, dz, z0 - reach - 4, z1 + reach + 4);
+      if (v - u < 1e-6) continue;
+      const m = Math.max(1, Math.ceil(Math.hypot(dx, dz) * (v - u) / 6)), at = (q) => w.terrainY(ax + dx * (u + (v - u) * q / m), az + dz * (u + (v - u) * q / m));
+      let from = 0, y0 = at(0);
+      for (let q = 1, last = y0; q <= m; q++) {
+        const y = at(q);
+        // (the piece ends one place earlier if the ground there is not on the line from its start to here)
+        if (q - from > 1 && Math.abs(last - (y0 + (y - y0) * (q - 1 - from) / (q - from))) > 0.12) { put(from, q - 1, y0, last); from = q - 1; y0 = last; }
+        last = y;
+        if (q === m) put(from, q, y0, y);
+      }
+      function put(i, j, ya, yb) {
+        if (!(ya === ya && yb === yb)) return;
+        const f = u + (v - u) * i / m, g = u + (v - u) * j / m;
+        // (steeper than any train or street: the wall of an underpass; what crosses it does so on a bridge, which has its own band)
+        if (Math.abs(yb - ya) > Math.hypot(dx, dz) * (g - f) * (p ? 0.35 : 0.12)) return;
+        out.push(ax + dx * f, az + dz * f, ax + dx * g, az + dz * g, Math.round(ya * 20) / 20, Math.round(yb * 20) / 20, half, room, reach);
+      }
+    }
+    return out;
+  }
+  // (x, z, height) → that height, or −Infinity where the ways cut through a model (C.plan) leave nothing of it over the ground anyway
+  _shutAt(t, C) {
+    const w = C && C.plan && C.plan.lab ? C.w : null;
+    if (!w) return (x, z, y) => y;
+    return (x, z, y) => { const c = Math.floor((x - t.ox - w.x0) / w.res), r = Math.floor((z - t.oz - w.z0) / w.res); return c >= 0 && r >= 0 && c < w.nx && r < w.nz && C.plan.lab[r * w.nx + c] > 0 ? -Infinity : y; };
+  }
+  *_bandsStep(t, i, ground, ways, C) {
+    const B = t.bld, o = i * BST, { cells, halls, low, from, y0, was } = this._bandsFrom(t, i, ground, ways, C);
     if (was) return was;
     let own = t.own && t.own.get(i) || null, bands = null;
     if (!own && halls.length) own = yield* this._ownStep(t, i);      // (needed in any case)
-    const at = (x, z) => { if (own && !own(x, z)) return -Infinity; const y = this._topOf(t, i, x, z); if (!own && y > -Infinity) throw NEED; return y; };
+    const h = t.hm, at = (x, z) => {
+      if (own) return own(x, z);
+      if (x < B[o] || x > B[o + 2] || z < B[o + 1] || z > B[o + 3]) return -Infinity;
+      const c = Math.floor((x - h.x0) / h.res), r = Math.floor((z - h.z0) / h.res);
+      if (c >= 0 && r >= 0 && c < h.nx && r < h.nz && h.data[r * h.nx + c] & 32767) throw NEED;
+      return -Infinity;
+    };
+    if (low && low.length) { const f = this._shutAt(t, C); low.at = (x, z) => { const y = at(x, z); return y > -Infinity ? f(x, z, y) : y; }; }
     while (!bands) {
-      try { bands = yield* bandsStep(cells, [B[o], B[o + 1], B[o + 2], B[o + 3]], y0, y0 + B[o + 4], t.ox, t.oz, at, ground, halls); }
+      try { bands = yield* bandsStep(cells, [B[o], B[o + 1], B[o + 2], B[o + 3]], y0, y0 + B[o + 4], t.ox, t.oz, at, ground, halls, low); }
       catch (e) { if (e !== NEED) throw e; own = yield* this._ownStep(t, i); }      // (a deck runs through the place of the model: where exactly it stands has to be known)
     }
     bands.own = own;
-    if (ground && bands.some((b) => b.ground)) bands.cells = this._underWalk(t, i, bands);
+    if (bands.some((b) => (ground && b.ground) || b.low)) bands.cells = this._underWalk(t, i, bands);
     (t.bandsOf || (t.bandsOf = new Map())).set(i, { from, bands });
     return bands;
   }
@@ -1701,22 +1785,23 @@ export class Plateau {
   _underWalk(t, i, bands) {
     const h = t.hm, res = h.res, out = new Set();
     for (const b of bands) {
-      if (!b.ground) continue;
+      if (!b.ground && !b.low) continue;
       const c0 = Math.max(0, Math.floor((b.box[0] + t.ox - h.x0) / res)), c1 = Math.min(h.nx - 1, Math.floor((b.box[3] + t.ox - h.x0) / res)), r0 = Math.max(0, Math.floor((b.box[2] + t.oz - h.z0) / res)), r1 = Math.min(h.nz - 1, Math.floor((b.box[5] + t.oz - h.z0) / res));
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
         const x = h.x0 + (c + 0.5) * res, z = h.z0 + (r + 0.5) * res, dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux;
         if (s < -0.4 || s > b.l + 0.4 || e < b.a || e > b.b) continue;
-        const y = this._topOf(t, i, x, z);
-        if (y > -Infinity && y <= b.over) out.add(r * h.nx + c);
+        const y = b.low ? bands.own ? bands.own(x, z) : -Infinity : this._topOf(t, i, x, z);
+        if (y > -Infinity && (b.low || y <= b.over)) out.add(r * h.nx + c);
       }
     }
     return Int32Array.from(out);
   }
-  // → (x, z) => does building i of a tile stand there (to three quarters of a cell of the height map)? The map holds one height for a place and not whose
-  // it is: the sheds of a large station lie side by side, askew in each other's boxes.
+  // → (x, z) => world height of the roof of building i of a tile there, −Infinity where it does not stand (to three quarters of a cell of the
+  // height map). That map holds one height for a place and not whose it is: the sheds of a large station lie side by side, askew in each other's
+  // boxes, and where two models overlap it knows the higher one only.
   *_ownStep(t, i) {
     const h = t.hm, res = h.res, B = t.bld, o = i * BST, m = res * 0.75, c0 = Math.max(0, Math.floor((B[o] - h.x0) / res) - 1), r0 = Math.max(0, Math.floor((B[o + 1] - h.z0) / res) - 1), nc = Math.min(h.nx - 1, Math.floor((B[o + 2] - h.x0) / res) + 1) - c0 + 1, nr = Math.min(h.nz - 1, Math.floor((B[o + 3] - h.z0) / res) + 1) - r0 + 1;
-    const G = new Uint8Array(Math.max(0, nc) * Math.max(0, nr)), ox = h.x0 + (c0 + 0.5) * res - t.ox, oz = h.z0 + (r0 + 0.5) * res - t.oz;
+    const G = new Float32Array(Math.max(0, nc) * Math.max(0, nr)).fill(-Infinity), E = new Uint8Array(G.length), ox = h.x0 + (c0 + 0.5) * res - t.ox, oz = h.z0 + (r0 + 0.5) * res - t.oz;
     let work = 0;
     for (let k = 0; k < t.meshes.length; k++) {
       if (due()) yield;
@@ -1724,21 +1809,27 @@ export class Plateau {
       for (let u = X.off[i]; u < X.off[i + 1]; u++) {
         if (!(u & 31) && due()) yield;
         const f = X.list[u] * 3, ia = (X.I ? X.I[f] : f) * 3, ib = (X.I ? X.I[f + 1] : f + 1) * 3, ic = (X.I ? X.I[f + 2] : f + 2) * 3;
-        const ax = P[ia], az = P[ia + 2]; let bx = P[ib], bz = P[ib + 2], cx = P[ic], cz = P[ic + 2], d = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+        const ax = P[ia], az = P[ia + 2]; let area = 0, bx = P[ib], bz = P[ib + 2], cx = P[ic], cz = P[ic + 2], d = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+        const d2 = d < 0, seat = t.seat ? t.seat[i] : 0; area = Math.abs(d);
         if (d < 0) { d = bx; bx = cx; cx = d; d = bz; bz = cz; cz = d; } else if (d < 1e-6) continue;      // (a wall)
         const c1 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - m - ox) / res)), c2 = Math.min(nc - 1, Math.floor((Math.max(ax, bx, cx) + m - ox) / res)), r1 = Math.max(0, Math.ceil((Math.min(az, bz, cz) - m - oz) / res)), r2 = Math.min(nr - 1, Math.floor((Math.max(az, bz, cz) + m - oz) / res));
-        const m1 = m * Math.hypot(bx - ax, bz - az), m2 = m * Math.hypot(cx - bx, cz - bz), m3 = m * Math.hypot(ax - cx, az - cz);
+        const ay = P[ia + 1] - seat, y1 = P[d2 ? ic + 1 : ib + 1] - seat - ay, y2 = P[d2 ? ib + 1 : ic + 1] - seat - ay, lo = Math.min(0, y1, y2), hi = Math.max(0, y1, y2), m1 = m * Math.hypot(bx - ax, bz - az), m2 = m * Math.hypot(cx - bx, cz - bz), m3 = m * Math.hypot(ax - cx, az - cz);
         for (let r = r1; r <= r2; r++) {
           if ((work += c2 - c1 + 8) > 4000) { work = 0; if (due()) yield; }
           for (let c = c1, q = r * nc + c1; c <= c2; c++, q++) {
-            if (G[q]) continue;
             const x = ox + c * res, z = oz + r * res;
-            if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > -m1 && (cx - bx) * (z - bz) - (cz - bz) * (x - bx) > -m2 && (ax - cx) * (z - cz) - (az - cz) * (x - cx) > -m3) G[q] = 1;
+            const e1 = (bx - ax) * (z - az) - (bz - az) * (x - ax); if (e1 <= -m1) continue;
+            const e2 = (cx - bx) * (z - bz) - (cz - bz) * (x - bx); if (e2 <= -m2) continue;
+            const e3 = (ax - cx) * (z - cz) - (az - cz) * (x - cx); if (e3 <= -m3) continue;
+            const in1 = e1 >= 0 && e2 >= 0 && e3 >= 0 ? 2 : 1, e = E[q];      // (beside its edge only where nothing else of it lies over the middle of the cell)
+            if (in1 < e) continue;
+            let y = (e3 * y1 + e1 * y2) / area; y = ay + (y < lo ? lo : y > hi ? hi : y);
+            if (in1 > e || y > G[q]) { G[q] = y; E[q] = in1; }
           }
         }
       }
     }
-    const own = (x, z) => { const c = Math.floor((x - h.x0) / res) - c0, r = Math.floor((z - h.z0) / res) - r0; return c >= 0 && r >= 0 && c < nc && r < nr && G[r * nc + c] > 0; };
+    const own = (x, z) => { const c = Math.floor((x - h.x0) / res) - c0, r = Math.floor((z - h.z0) / res) - r0; return c >= 0 && r >= 0 && c < nc && r < nr ? G[r * nc + c] + (t.seat ? t.seat[i] : 0) : -Infinity; };
     (t.own || (t.own = new Map())).set(i, own);      // (kept until the model is moved: _slide)
     return own;
   }
@@ -2098,6 +2189,7 @@ export class Plateau {
     Object.assign(C, D); C.rev = (C.rev | 0) + 1; t.rev = (t.rev | 0) + 1;
   }
   *_cutStep(t, i, C) {
+    if (C.bands) for (const b of C.bands) b.hit = false;
     const ways = C.plan.ways, seat = t.seat ? t.seat[i] : 0, res = new Map(), ceil = [], lids = [], NONE = [];
     let top = -Infinity, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const W of ways) { const b = W.box; if (W.y0 > top) top = W.y0; if (b[0] < x0) x0 = b[0]; if (b[1] < z0) z0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > z1) z1 = b[3]; }
@@ -2179,7 +2271,7 @@ export class Plateau {
       const y = v ? Math.min(W.y0, seat + (v - 1) / 10) : W.y0;
       if (y > W.lo) { if (C.bands) wallBeside(C.bands, ax, az, bx, bz, W.lo - LINER_DEEP, y, close); else close.push(ax, az, bx, bz, W.lo - LINER_DEEP, y); }
     }
-    if (C.bands) { const D = yield* this._liningStep(t, i, C.bands); for (let k = 0; k < D.close.length; k++) close.push(D.close[k]); for (let k = 0; k < D.ceil.length; k++) ceil.push(D.ceil[k]); }
+    if (C.bands) { const D = yield* this._liningStep(t, i, C.bands, C); for (let k = 0; k < D.close.length; k++) close.push(D.close[k]); for (let k = 0; k < D.ceil.length; k++) ceil.push(D.ceil[k]); }
     return { res, ceil, lids, close };
   }
   // the meshes of a tile whose cuts have changed (t.stale) again: the corners as they came, the new ones, and in place of

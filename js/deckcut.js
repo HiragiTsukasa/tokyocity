@@ -25,6 +25,7 @@ const HALL_LEAST = 2.9, HALL_MOST = 5.8, HALL_SKIN = 0.4, HALL_FLOOR = 0.5, HALL
 const LAP = 0.06;                      // m: pieces of the ceiling reach over each other, so that no light falls through between them
 const POST_STEP = 7.5, POST = 0.26;    // m: the posts under the roof of a platform
 const CAR_SIDE = 1.6, CAR_TOP = 4.05;      // m: what a train takes up beside the middle of its track and over the rail
+export const LOW_HALF = 1.65, LOW_ROOM = 4.4, LOW_DEEP = 0.6;      // m: the room of a train on the ground beside a model: half its width, its height, how far it goes under the rail
 const GAP_MOST = 4.5, GAP_DY = 1.5;    // m: what is left of the model between two tracks, or a track and a platform, at one level goes as well: up to this width
 
 // A piece of a raised footway whose model is the walkway itself, drawn down to the ground by the survey (audit J16: the bridge of
@@ -64,7 +65,7 @@ function walkwayPiece(d, ax, az, ux, uz, l, ya, yb, base, at) {
 // ground: the model is nothing else there (js/plateau.js _decide): pieces of raised footways that are the model itself are taken out
 // from the ground (B.ground; B.over: the cells of the model up to this height are free below)
 export function bandsOf(...a) { return run(bandsStep(...a)); }
-export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls) {
+export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls, low) {
   const out = [];
   for (const c of cells) for (const d of c.decks) {
     if (d.ring || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
@@ -103,11 +104,68 @@ export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls) {
       A.B.box = boxOf(A.B); N.B.box = boxOf(N.B);
     }
   }
+  if (low && low.length) yield* lowBands(out, low, y0, ox, oz, low.at || at);
   if (halls && halls.length) yield* hallBands(out, halls, box, y0, y1, ox, oz, at);
   const all = out.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];      // (around all of them)
   for (const { box } of out) for (let k = 0; k < 3; k++) { if (box[k] < all[k]) all[k] = box[k]; if (box[k + 3] > all[k + 3]) all[k + 3] = box[k + 3]; }
   return out;
 }
+
+// Tracks on the ground beside which the model stands nearer than a train is wide (or that run through a corner of it): the survey and the map are
+// two measurements, and the wall of a house is up to 1.5 m out of place against the track. The room of the train is taken out of it.
+// The same for a public street on the ground whose middle runs through the model (audit J24): the survey is some years older than the map, or the
+// corner of a house stands out of place.
+// low: [ax, az, bx, bz, height of the way at a, at b, half its width, its room, how far beside its middle the model counts]×n
+function* lowBands(out, low, y0, ox, oz, at) {
+  for (let k = 0; k < low.length; k += 9) {
+    const ax = low[k], az = low[k + 1], dx = low[k + 2] - ax, dz = low[k + 3] - az, ya = low[k + 4], l = Math.sqrt(dx * dx + dz * dz), rise = (low[k + 5] - ya) / l, half = low[k + 6], room = low[k + 7], reach = low[k + 8];
+    if (l < 0.05 || y0 > Math.max(ya, low[k + 5]) + room - 0.2) continue;      // (the floor of the model lies over it)
+    const ux = dx / l, uz = dz / l, n = Math.max(1, Math.ceil(l / 0.7)), pad = Math.max(0.8, half - 1.2);
+    let s0 = -1, s1 = -1, top = 0;
+    const put = () => {
+      if (s0 < 0) return;
+      const a = Math.max(0, s0 - pad), b = Math.min(l, s1 + pad), h = top < room + 0.9 ? top + 0.3 : room;      // (what would be left over it as a thin slab goes, too)
+      const B = { x: ax + ux * a - ox, z: az + uz * a - oz, ux, uz, l: b - a, a: -half, b: half, y0: ya + rise * a - LOW_DEEP, k: rise, h: LOW_DEEP + Math.max(room, h), box: null, low: true, half, street: room > LOW_ROOM, bed: LOW_DEEP };
+      B.box = boxOf(B); out.push(B); s0 = -1; top = 0;
+    };
+    for (let q = 0; q <= n; q++) {
+      if (due()) yield;
+      const s = l * q / n, y = ya + rise * s;
+      let v = -Infinity;
+      for (let e = -reach; e < reach + 0.1; e += 0.5) { const o = at(ax + ux * s + uz * e, az + uz * s - ux * e) - y; if (o > v) v = o; }
+      if (!(v > 0.45)) continue;
+      if (s0 >= 0 && s - s1 > 4) put();
+      if (s0 < 0) s0 = s;
+      s1 = s; if (v > top) top = v;
+    }
+    put();
+  }
+}
+// the wall lines of a model ([ax, az, bx, bz]×n) without what lies in the room of the trains of its low bands → out
+export function linesBeside(bands, sg, from, to, out) {
+  for (let k = from; k < to; k++) {
+    let L = [[sg[k * 4], sg[k * 4 + 1], sg[k * 4 + 2], sg[k * 4 + 3]]];
+    for (const B of bands) if (B.low) {
+      const N = [];
+      for (const w of L) {
+        const s0 = along(B, w[0], w[1]), s1 = along(B, w[2], w[3]), e0 = beside(B, w[0], w[1]), e1 = beside(B, w[2], w[3]);
+        let u = 0, v = 1;      // (the part of the line inside: between these shares of it)
+        for (const [p, q, a, b] of [[s0, s1, -JOINT, B.l + JOINT], [e0, e1, B.a, B.b]]) {
+          const d = q - p;
+          if (Math.abs(d) < 1e-6) { if (p <= a || p >= b) v = -1; continue; }
+          const t0 = (a - p) / d, t1 = (b - p) / d; u = Math.max(u, Math.min(t0, t1)); v = Math.min(v, Math.max(t0, t1));
+        }
+        if (!(v > u + 1e-6)) { N.push(w); continue; }
+        const P = (f) => [w[0] + (w[2] - w[0]) * f, w[1] + (w[3] - w[1]) * f], len = Math.hypot(w[2] - w[0], w[3] - w[1]);
+        if (u * len > 0.05) N.push([w[0], w[1], ...P(u)]);
+        if ((1 - v) * len > 0.05) N.push([...P(v), w[2], w[3]]);
+      }
+      L = N;
+    }
+    for (const w of L) out.push(w[0], w[1], w[2], w[3]);
+  }
+}
+export const lowWall = (bands, x, z) => bands.some((B) => { if (!B.low) return false; const s = along(B, x, z); return s > -JOINT - 0.1 && s < B.l + JOINT + 0.1 && Math.abs(Math.abs(beside(B, x, z)) - B.half) < 0.1; });
 
 // the platforms that lie in the model, and one ceiling for them and the tracks beside them
 function* hallBands(out, halls, box, y0, y1, ox, oz, at) {
@@ -237,7 +295,7 @@ export function cutBands(bands, poly, out, mix) {
         if (rest.length < 3) break;
       }
       if (rest.length < 3) { next.push(P); continue; }      // (it passes the corner of the band)
-      any = true;
+      any = B.hit = true;
       for (const o of parts) next.push(o);
     }
     left = next;
@@ -250,7 +308,7 @@ export function cutBands(bands, poly, out, mix) {
 // A wall along a street or track on the ground through a model, from lo to hi: without the room of the bands that cross it, in pieces → out
 export function wallBeside(bands, ax, az, bx, bz, lo, hi, out) {
   const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz), l = Math.hypot(bx - ax, bz - az);
-  const by = bands.filter((B) => B.box[0] < x1 && B.box[3] > x0 && B.box[2] < z1 && B.box[5] > z0 && B.box[1] < hi && B.box[4] > lo);
+  const by = bands.filter((B) => !(B.low && !B.hit) && B.box[0] < x1 && B.box[3] > x0 && B.box[2] < z1 && B.box[5] > z0 && B.box[1] < hi && B.box[4] > lo);
   if (!by.length || l < 0.02) { out.push(ax, az, bx, bz, lo, hi); return; }
   const n = Math.max(1, Math.ceil(l / 1.5)), P = (i) => [ax + (bx - ax) * i / n, az + (bz - az) * i / n];
   let from = 0, was = null;
@@ -273,7 +331,7 @@ export function wallBeside(bands, ax, az, bx, bz, lo, hi, out) {
 
 // at(x, z): height of the model's roof there (−Infinity: it is not there)
 export function liningOf(...a) { return run(liningStep(...a)); }
-export function* liningStep(bands, at, side0, lid) {
+export function* liningStep(bands, at1, side0, lid, atLow) {
   const posts = [], tracks = bands.filter((B) => B.rail).concat(bands.ground || []), T = [];      // T: a box around what each track keeps free: x0, z0, x1, z1
   for (const B of tracks) { const m = CAR_SIDE + 0.8, x = B.x + B.ux * B.l, z = B.z + B.uz * B.l; T.push(Math.min(B.x, x) - m, Math.min(B.z, z) - m, Math.max(B.x, x) + m, Math.max(B.z, z) + m); }
   const about = [];      // the tracks near the band that is lined
@@ -283,10 +341,10 @@ export function* liningStep(bands, at, side0, lid) {
     for (let i = 0; i < about.length; i++) {
       const g = about[i] * 4;
       if (x1 < T[g] || x0 > T[g + 2] || z1 < T[g + 1] || z0 > T[g + 3]) continue;
-      const B = tracks[about[i]];
+      const B = tracks[about[i]], reach = lowNow ? 1.5 : CAR_SIDE;
       for (let k = 0; k < 3; k++) {
         const px = k ? k > 1 ? bx : ax : x, pz = k ? k > 1 ? bz : az : z, s = along(B, px, pz), e = beside(B, px, pz);
-        if (s < -0.5 || s > B.l + 0.5 || Math.abs(e) > CAR_SIDE) continue;
+        if (s < -0.5 || s > B.l + 0.5 || Math.abs(e) > reach) continue;
         const y = B.y0 + B.bed + B.k * s;
         if (hi < y + 0.3 || lo > y + CAR_TOP) continue;
         if (hi > y + CAR_TOP + 0.3) { lo = y + CAR_TOP; continue; }
@@ -295,10 +353,13 @@ export function* liningStep(bands, at, side0, lid) {
     }
     side0(ax, az, bx, bz, lo, hi);
   };
+  let lowNow = false, at = at1;      // (a band of lowBands is lined: its own wall is nearer; the places that the model is open at anyway do not count)
   let by = null;      // the other bands that lie where the walls of one are looked at (0.6 m beside it)
   const over = (x, z, y) => { let h = -Infinity; for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) h = Math.max(h, B.y0 + B.k * s + B.h); } return h; };      // (the ceiling of the band beside it)
   const within = (x, z, y) => { for (const B of by) { if (x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
   for (const B of bands) {
+    if (B.low && !B.hit) continue;      // (a roof that reaches out over the train: nothing had to be taken away)
+    lowNow = !!B.low; at = lowNow && atLow ? atLow : at1;
     const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n, q = B.box;
     by = bands.filter((A) => A !== B && A.box[0] < q[3] + 0.7 && A.box[3] > q[0] - 0.7 && A.box[2] < q[5] + 0.7 && A.box[5] > q[2] - 0.7);
     about.length = 0;
@@ -325,7 +386,7 @@ export function* liningStep(bands, at, side0, lid) {
       for (let j = 0; j <= n; j++) {
         const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s;
         let g0 = 4, g1 = -1;
-        if (j < n) for (let f = 0; f < 4; f++) { const e = e0 + w * (f + 0.5) / 4; if (at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.04) { if (f < g0) g0 = f; g1 = f; } }
+        if (j < n) for (let f = 0; f < 4; f++) { const e = e0 + w * (f + 0.5) / 4; if (at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.005) { if (f < g0) g0 = f; g1 = f; } }
         const on = g1 >= 0;
         if (on && from < 0) { from = j; f0 = g0; f1 = g1; }
         else if (from >= 0 && (!on || Math.abs(g0 - f0) + Math.abs(g1 - f1) > 1 || (Math.abs(B.k) > 0.002 && j - from >= 4))) {

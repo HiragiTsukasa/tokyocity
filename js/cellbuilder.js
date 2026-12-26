@@ -33,7 +33,7 @@ import { lowWays } from './lowways.js?v=7';
 import { plates } from './plates.js?v=7';
 import { stairSteps } from './stairs.js?v=7';
 import { clearHouses } from './clearhouses.js?v=7';
-import { railHouses } from './railhouses.js?v=7';
+import { railHouses, streetHouses } from './railhouses.js?v=7';
 import { hallsOf } from './platforms.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
 import { setupSurfaces } from './surfaces.js?v=7';
@@ -346,7 +346,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); yield; railHouses(this, cell); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); yield; railHouses(this, cell); streetHouses(this, cell); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);
@@ -628,6 +628,11 @@ export class CellBuilder {
         if (rails.length) yield* W._trackBeds(lat, rails, cell, S);
       },
     };
+  }
+  // the ways of a cell that lie on the ground, or are on it for a part of their length
+  _groundBy(gx, gy) {
+    const t = this._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
+    return t && t.state === 'ready' ? this._split(t, this._records(t, gx, gy)).ground : [];
   }
   // the tracks at ground level (bridges included) that come within m of a cell's edge, as profiles (js/tracks.js)
   _railsBy(cell, m) {

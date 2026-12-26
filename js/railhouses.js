@@ -8,6 +8,8 @@
 //  - a platform roof that lies on a viaduct is lifted onto the platform there; where the scan has seen the roof of that platform
 //    (js/platforms.js) it is not drawn a second time.
 //
+//   streetHouses(builder, cell) the same for a public street that runs through a house of the map on the ground and goes on behind it: the house bridges it
+//                               where it is high enough and stands on both sides, else what stands in the street is left out
 //   railHouses(builder, cell)   a step of CellBuilder._buildGen, after the decks and before the beds of the tracks
 //
 // A part gets heights of its own (b.at = [underside, top] as heights of the world, NaN: as the house has them; js/cellmesh.js), its columns
@@ -67,6 +69,63 @@ export function railHouses(builder, cell) {
     }
     if (hit) { list.splice(i, 1, ...out); i += out.length - 1; }
   }
+}
+
+const STREET_CLEAR = 4.8, STREET_RUN = 3;      // m: under a house that bridges a street; a street that is in a house for less only touches it
+export function streetHouses(builder, cell) {
+  const list = cell.buildings, R = [], ends = new Map(), key = (x, z) => Math.round(x * 2) + ',' + Math.round(z * 2);
+  if (!list.length) return;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const r of builder._groundBy(cell.gx + dx, cell.gy + dy)) {
+    if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.cls === 'service' || r.cls === 'motorway' || r.x1 < cell.x0 - 60 || r.x0 > cell.x1 + 60 || r.z1 < cell.z0 - 60 || r.z0 > cell.z1 + 60) continue;
+    R.push(r);
+    for (const k of [0, r.pts.length - 2]) { const q = key(r.pts[k], r.pts[k + 1]); ends.set(q, (ends.get(q) || 0) + 1); }
+  }
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (b.at || !b.ring || b.ring.length < 6 || b.minH > 2.4) continue;
+    for (const r of R) {
+      if (r.x1 < b.cx - b.rad || r.x0 > b.cx + b.rad || r.z1 < b.cz - b.rad || r.z0 > b.cz + b.rad) continue;
+      const Z = streetZone(b, r, ends, key);
+      if (!Z) continue;
+      const out = bridge(cell, b, Z);
+      if (!out) continue;
+      list.splice(i, 1, ...out); i--;      // (its parts are looked at again: more than one street can run through a house)
+      break;
+    }
+  }
+}
+// the straight strip of a house that a street needs, or null: it does not run through
+function streetZone(b, r, ends, key) {
+  const p = r.pts, n = p.length;
+  let best = null, run = null;
+  const close = (open) => { if (run && !open && run.l >= STREET_RUN && (!best || run.l > best.l)) best = run; run = null; };
+  for (let k = 0; k + 3 < n; k += 2) {
+    const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], l = Math.sqrt(ex * ex + ez * ez), m = Math.max(1, Math.ceil(l));
+    for (let q = k ? 1 : 0; q <= m; q++) {
+      const x = p[k] + ex * q / m, z = p[k + 1] + ez * q / m;
+      if (!has(b, x, z)) { close(false); continue; }
+      const edge = (k === 0 && q === 0) || (k + 5 > n && q === m);
+      if (!run) run = { P: [], l: 0, open: false };
+      if (edge && !(ends.get(key(x, z)) > 1)) run.open = true;      // (it ends in the house)
+      if (run.P.length) run.l += l / m;
+      run.P.push(x, z);
+    }
+  }
+  if (run) close(run.open);
+  if (!best || best.open) return null;
+  const P = best.P, e = P.length - 2, dx = P[e] - P[0], dz = P[e + 1] - P[1], d = Math.sqrt(dx * dx + dz * dz);
+  if (d < 1) return null;
+  const ux = dx / d, uz = dz / d, half = Math.max(1.5, r.width / 2 + 0.2);
+  let v0 = Infinity, v1 = -Infinity, u0 = Infinity, u1 = -Infinity;
+  for (let k = 0; k < P.length; k += 2) { const u = P[k] * ux + P[k + 1] * uz, v = P[k] * uz - P[k + 1] * ux; v0 = Math.min(v0, v - half); v1 = Math.max(v1, v + half); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+  return v1 - v0 > half * 2 + 8 ? null : { ux, uz, v0, v1, u0: u0 - half - 1.2, u1: u1 + half + 1.2 };
+}
+function bridge(cell, b, Z) {
+  const { mid, sides, a0, a1 } = parted(b, Z), y = floorOf(cell, b, true) + STREET_CLEAR, floor = y - floorOf(cell, b);
+  if (!mid.length || (!sides.length && b.area > 400)) return null;
+  const out = sides.slice(), both = sides.some((p) => p.flank === 1) && sides.some((p) => p.flank === 2);
+  if (both && !b.estimated && b.h > floor + 2.6 && a1 > a0) for (const q of mid) { const p = part(b, q); if (p) { p.minH = floor; p.at = [y, NaN]; out.push(p); } }
+  return out;
 }
 
 // A roof or a part of a house that begins above the ground, with tracks under it: no lower than a train (its height counts from the lowest ground
@@ -137,8 +196,8 @@ function zoneOf(cell, b, inside, S, up, base) {
   return { ux, uz, v0, v1, u0, u1, y, low, up };
 }
 
-// a house without the zone, and the part in the zone → the parts, or null: it stays
-function divide(cell, b, Z, base, S) {
+// a house cut along the edges of a zone → { mid (what lies in it), sides (.flank: 1 and 2 beside it, 0 before and behind), a0, a1 (how far it reaches across) }
+function parted(b, Z) {
   let a0 = Infinity, a1 = -Infinity, e0 = Infinity, e1 = -Infinity;      // (how far it reaches across the zone and along it)
   for (let k = 0, r = b.ring; k < r.length; k += 2) { const u = r[k] * Z.ux + r[k + 1] * Z.uz, v = r[k] * Z.uz - r[k + 1] * Z.ux; a0 = Math.min(a0, v); a1 = Math.max(a1, v); e0 = Math.min(e0, u); e1 = Math.max(e1, u); }
   const v0 = Z.v0 - a0 < THIN ? -Infinity : Z.v0, v1 = a1 - Z.v1 < THIN ? Infinity : Z.v1, u0 = Z.u0 - e0 < THIN ? -Infinity : Z.u0, u1 = e1 - Z.u1 < THIN ? Infinity : Z.u1;
@@ -151,6 +210,11 @@ function divide(cell, b, Z, base, S) {
     mid = next;
   };
   cut(-Z.uz, Z.ux, -v0, 1); cut(Z.uz, -Z.ux, v1, 2); cut(-Z.ux, -Z.uz, -u0, 0); cut(Z.ux, Z.uz, u1, 0);
+  return { mid, sides, a0, a1 };
+}
+// a house without the zone, and the part in the zone → the parts, or null: it stays
+function divide(cell, b, Z, base, S) {
+  const { mid, sides, a0, a1 } = parted(b, Z);
   const out = sides.slice(), both = sides.some((p) => p.flank === 1) && sides.some((p) => p.flank === 2);
   for (const q of mid) {
     const p = part(b, q);
