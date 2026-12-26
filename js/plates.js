@@ -41,7 +41,7 @@ export function plates(cell) {
   for (const st of cell.stairs || []) if (st.roof && st.name) {
     const L = st.L, R = st.roof, i = R.e ? L.n - 1 : 0, ux = -L.mz[i] * (R.e ? 1 : -1), uz = L.mx[i] * (R.e ? 1 : -1), l = Math.hypot(ux, uz) || 1;
     if (!inside(cell, L.x[i], L.z[i])) continue;
-    const t = /駅|出|口|通路/.test(st.name) ? st.name : st.name + '駅';
+    const t = /駅|出|口|通路|[A-Z0-9０-９]$/.test(st.name) ? st.name : st.name + '駅';
     out.push({ text: t, x: L.x[i] + ux / l * 0.74, y: R.y + 2.45, z: L.z[i] + uz / l * 0.74, nx: ux / l, nz: uz / l, w: st.half * 2 + 0.4, h: 0.42, kind: 'exit' });
   }
 }

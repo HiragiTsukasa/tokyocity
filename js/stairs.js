@@ -9,6 +9,7 @@
 // The map draws a stair as a line with a width; the data knows where its flights begin and end, how high they are and how many steps they have.
 // Somebody walks on the line through the middle of the treads, so his feet are on the steps without a jolt at each of them.
 // A stair whose end hangs in the air, or lies in the ground, is led on in its own direction until it meets the ground.
+import { mappedEntrances } from './entrances.js?v=7';
 import { deckAt, profileY } from './levels.js?v=7';
 import { lowKind } from './lowways.js?v=7';
 import { due } from './step.js?v=7';
@@ -87,7 +88,7 @@ export function* stairSteps(B, cell, tile) {
   const own0 = tile.data.struct || (B.struct && B.struct.tile(tile.tx, tile.ty)); cell.shapes = own0 && own0.shapes || null;
   paints();
   const lat = cell.lat, h = B.hydro, found = gather(B, cell);
-  if (!found.length && !cell.lifts.length) return;
+  if (!found.length && !cell.lifts.length && !(cell.pois || []).some((p) => p.sub === 'subway_entrance')) return;
   const ground = (x, z) => (inside(cell, x, z) ? lat.heightAt(x, z) : h.groundAt(x, z)), q = [0, 0, 0];
   // passages below the ground that one can walk through: a stair that ends at one is open
   const deep = [], ways = [], lanes = [];      // (and the raised ways that a stair leads to)
@@ -95,6 +96,7 @@ export function* stairSteps(B, cell, tile) {
     const gx = cell.gx + dx, gy = cell.gy + dy, t = B._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
     if (t && t.state === 'ready') for (const r of B._records(t, gx, gy).roads) if (isLane(r) && !lanes.push(r)); else if (r.pr && !r.pr.rel && !r.tunnel && r.sub !== 'steps' && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'motorway' && ((r.pr.kind > 0 && r.pr.kind < 4) || r.pr.kind === 8 || r.pr.kind === 9)) ways.push(r); else if (r.cls === 'path' && r.tunnel && lowKind(r) && cell.low.shut && !cell.low.shut.has(r)) { const p = r.pts, e = p.length - 2; deep.push([p[0], p[1], profileY(r.pr, r.s0)], [p[e], p[e + 1], profileY(r.pr, r.s0 + r.len)]); }
   }
+  for (const m of mappedEntrances(cell, found, { lanes, ground, clearOf, inHouse, lifts: cell.lifts })) found.push(m);
   const ends = [];            // of all stairs: one that begins where another ends hangs from it
   for (const f of found) { const p = f.s.path, e = p[p.length - 1]; ends.push([p[0].x, p[0].z, p[0].y, f], [e.x, e.z, e.y, f]); }
   let n = 0;
@@ -103,7 +105,7 @@ export function* stairSteps(B, cell, tile) {
     const s = f.s, under = s.build === 'under', half = s.width / 2;
     let path = s.path.map((p) => ({ x: p.x, z: p.z, y: p.y, steps: p.steps }));
     if (path.some((p) => !(p.y === p.y))) continue;
-    const st = { kind: s.kind, build: s.build, under, half, left: s.left, right: s.right, center: s.center, ramp: s.ramp, covered: s.covered, name: s.name, problem: s.problem, shut: null, color: null };
+    const st = { kind: s.kind, build: s.build, under, half, left: s.left, right: s.right, center: s.center, ramp: s.ramp, covered: s.covered, name: s.name, problem: s.problem, mapped: s.mapped, shut: null, color: null };
     let inner = false;
     // ---- its two ends: on a deck, on another stair, or on the ground
     for (let e = 0; e < 2; e++) {
@@ -122,7 +124,13 @@ export function* stairSteps(B, cell, tile) {
       const g = ground(p.x, p.z), lowEnd = p.y < path[e ? 0 : path.length - 1].y;
       if (under && lowEnd) { if (!deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) st.shut = e; continue; }                       // (its foot is below the ground: js/lowways.js knows what is there)
       if (Math.abs(p.y - g) <= TIP) continue;
-      if (under && g - p.y > 1.6 && !deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) { inner = true; break; }      // (begins well below the street: a stair inside the station)
+      if (under && g - p.y > 3.2 && !deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) { inner = true; break; }      // (begins well below the street: a stair inside the station)
+      // the data has the way down to a station only up to the hall below the street: its last flight is led to the pavement, straight on or round a corner
+      if (under && g - p.y > 1.6) {
+        const w = lastFlight(cell, lanes, path, e, half, ground, ux, uz);
+        if (!w) { inner = true; break; }
+        path = w; continue;
+      }
       // led on until it meets the ground
       let far = 0, y = p.y;
       const down = p.y > g ? -1 : 1, slope = RISE / TREAD;
@@ -172,6 +180,25 @@ export function* stairSteps(B, cell, tile) {
 }
 // The way down to a station stands on the pavement. Where the lanes of the map reach under it, it is moved aside; false: there is no room for it.
 const isLane = (r) => !r.tunnel && r.cls !== 'path' && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'motorway' && r.cls !== 'service' && !(r.pr && r.pr.kind > 0 && r.pr.kind < 4);
+// `path` with a flight from its upper end e to the street, going on in the direction (ux, uz) or from a landing to one side; null: no room beside the lanes and houses
+function lastFlight(cell, lanes, path, e, half, ground, ux, uz) {
+  const p = path[e ? path.length - 1 : 0], room = half * 2 + 0.1;
+  for (const t of [0, 1, -1]) {
+    const dx = t ? uz * t : ux, dz = t ? -ux * t : uz, x0 = p.x + (t ? ux * room / 2 + dx * room / 2 : 0), z0 = p.z + (t ? uz * room / 2 + dz * room / 2 : 0);
+    let far = 0, y = p.y, v = 0;
+    while (far < FAR) { far += TREAD; y += RISE; v = ground(x0 + dx * far, z0 + dz * far); if (y >= v) break; }
+    if (far >= FAR) continue;
+    const n = Math.max(1, Math.round((v - p.y) / RISE)), add = t ? [{ x: p.x + ux * room / 2, z: p.z + uz * room / 2, y: p.y, steps: 0 }, { x: x0, z: z0, y: p.y, steps: 0 }] : [];
+    add.push({ x: x0 + dx * far, z: z0 + dz * far, y: v, steps: n });
+    const w = path.map((q) => ({ ...q }));
+    if (e) w.push(...add); else { for (const q of add) { w[0].steps = q.steps; w.unshift({ ...q, steps: 0 }); } }
+    if (!clearOf(lanes, w, half, ground)) continue;
+    const f = e ? w[w.length - 1] : w[0], a = e ? w[w.length - 2] : w[1];
+    if ([0.35, 0.7, 1].some((s) => inHouse(cell, a.x + (f.x - a.x) * s, a.z + (f.z - a.z) * s))) continue;
+    return w;
+  }
+  return null;
+}
 function clearOf(lanes, path, half, ground) {
   const top = path.filter((p) => ground(p.x, p.z) - p.y < LID);
   if (!top.length || path.every((p) => ground(p.x, p.z) - p.y > 1.5)) return true;
