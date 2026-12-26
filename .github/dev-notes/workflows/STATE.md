@@ -305,3 +305,69 @@
   tight. RULE: at the Review boundary, if the scope is at 80 % or more, set review-fidelity to the standard model (stop, edit only that
   call's model, resume: the test of 12:50 shows finished calls stay cached).
 - The user has not yet answered the question about naming the game's address towards Wikimedia (asked 22:55 JST).
+
+## 2026-12-26 16:05 UTC — OWNER ALLOWS THE GAME'S ADDRESS AS CONTACT TOWARDS WIKIMEDIA; STATION TRIAL LAUNCHED (text only)
+- Owner (00:55 JST 12/27): 「laxiel.com/tokyo-walk/で名乗って良い 決して個人情報を出す選択はしないように」. Recorded in decisions.md
+  (notes commit 402a5b3 on the work branch, with the log up to 15:50, WAITNOTE.md, stn-trial.js, facade-prep.js, burn2.py).
+- Tested with the client name  TokyoWalkStationFacts/0.1 (https://laxiel.com/tokyo-walk/)  (single requests): /w/api.php of
+  ja.wikipedia and commons still 429 (also after honouring Retry-After twice), upload.wikimedia.org 960 px and 500 px still 429
+  "does not comply with our robot policy". Ordinary pages /wiki/<title> of ja.wikipedia and commons: 200. Their Robot policy
+  (wikitech Robot_policy) asks robots to read /wiki/<title> without query parameters; higher limits need an authenticated
+  account -> not done (personal data). So: NO PHOTOS from this machine; text by ordinary page views.
+- wf/stn-trial.js adapted (old copy wf/keep/stn-trial.before-wikimedia.js): contact only towards Wikimedia hosts, generic
+  name elsewhere, never personal data; inventory fetches the 650 article pages once into stn/cache/jawiki/; no photos;
+  stn-terms also reports other lawful photo sources (report only, the coordinator decides with the owner).
+- LAUNCHED 16:04 UTC: task w1c27dwyt, run wf_99343738-991, snapshot scratchpad/stn/snap = 402a5b3. Standard model: stn-terms,
+  stn-format, stn-check; lighter model: stn-inventory, stn-fetch; readers: 22 lightest + 6 lighter + 6 standard. No use of
+  the larger model. Launched while only struct-shapes:2 builds: one builder = the load the launch rule was written for.
+- wf/facade-prep.js is NOT launched: week 57 %, the rest of item 5 may need up to 37 points; decide at the Review boundary
+  of item 5 (or when the week has clearly room).
+- When it ends: measure time and cost per station from the transcripts (burn2.py), read stn/stn-check/REPORT.md, tell the
+  owner the measured forecast for all 650 stations (promised: 「最初の20駅ほどで実際の所要を測って、見込みを出し直します」).
+
+## 2026-12-26 16:32 UTC — OWNER ASKS HOW THE LOOK CAN BE MADE ACCURATE; A PHOTO ROUTE WITHOUT PERSONAL DATA FOUND AND STARTED
+- Owner: 「写真とれなくても正確に再現できるの？」 -> answered: shape and layout yes, look of the walls no. Then 「どうすれば正確にできるの？」.
+- Found (single requests, client name with the allowed contact): Wikimedia's own download server carries the offline package
+  of the Japanese Wikipedia WITH pictures: dumps.wikimedia.org/other/kiwix/zim/wikipedia/wikipedia_ja_all_maxi_2026-12.zim
+  (29.6 GB, 18 Dec 2026). Range requests work (206); no robots.txt (404). Header: ZIM 6.3, 4,523,057 entries, 55,733
+  clusters, urlPtrPos 29,558,570,679, clusterPtrPos 29,594,755,135. Wikimedia's robot policy rule 1 asks robots to prefer
+  dumps to live requests -> this is the channel they ask for, not a way around the refusal. Pictures are the small sizes an
+  article shows.
+- LAUNCHED 16:32 UTC: wf/stn-zim.js = task wgrpo4yfg, run wf_a554e3cb-432 (two agents on the standard model: zim-tool builds the
+  reader and takes out articles + pictures of the 22 trial stations into scratchpad/stn/zim/<id>/; zim-verify re-runs it on
+  other stations, audits the requests and says what the pictures tell). Cap 3 GB of download, one connection, 2 requests/s.
+- PLAN: the running trial (wf_99343738-991) stays the text-only baseline. When both are done: a PHOTO PASS over the same 22
+  stations (readers get photos/ as well; the check measures what the pictures add) -> the owner gets "without / with
+  pictures" as measured numbers. Script for that pass: to be written then (needs READERS.md and the schema of stn-format).
+- Options told to the owner that need the owner: own photos of places that matter; full-size photos through another
+  machine (not chosen: the owner's line would show its address; GitHub's machines would need a test file in the deploy
+  folder and may be refused as well) -> only if the small pictures prove too little. Not recommended: Google's 3D tiles
+  (cannot become own data, needs an account with billing).
+
+## 2026-12-26 16:52 UTC — CORRECTION: PHOTOS OF WIKIMEDIA CAN BE FETCHED (thumb.wikimedia.org); TRIAL RESUMED WITH PHOTOS
+- The owner offered to collect photo addresses and gave one to test:
+  https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/Tokyo-STA_Marunouchi-Entrance_2023.jpg/500px-… -> 200, JPEG 500x333.
+  The pages of Wikipedia and Commons point to thumb.wikimedia.org for all thumbnails (330, 960, 1280 px seen); 久我山 at 1280 px
+  and 330 px -> 200. The host has no robots.txt (redirects to the Commons main page). MY EARLIER CONCLUSION WAS WRONG: I had
+  tested only the old address upload.wikimedia.org (429 "robot policy") and the APIs (429). Told the owner plainly (01:48 JST).
+- Told the owner: no need to collect addresses for stations that have photos on Wikimedia; welcome are places without or
+  with old photos, buildings that matter to the owner, own photos; one line per item "place (which side) + address"; sites
+  that refuse robots -> attach the picture; NOT usable: screenshots of Google Street View or map apps, photos from blogs / SNS.
+- wf/stn-zim.js (run wf_a554e3cb-432) FINISHED 16:49 UTC, both agents: the reader for the offline package works and was
+  checked independently (scratchpad/stn/zim/: tools/zim.fixed.mjs, SUMMARY.md, VERIFY.md). 22 stations: 315 pictures, median
+  180 px wide; station recognisable from the side shown: yes 14, partly 8, no 0. All 650: about 2,600 requests, 190 MB,
+  26 minutes. 178 requests in all, every one 206. Stays as the fallback and as the source of "which pictures an article shows".
+- stn-trial so far: stn-terms done (fetch yes: 東急, 西武, 京成, 多摩都市モノレール, ゆりかもめ, りんかい線 = 187 stations; unclear = no:
+  京王, 東武, 小田急, 京急, 東京モノレール, 首都圏新都市鉄道, 北総; refuse: JR東日本, 東京メトロ, 都営 — 318 stations have only these three).
+  stn-format done (schema v1, READERS.md, examples 上野 and 久我山, measured.mjs, validate.mjs). stn-inventory: all 650 have an
+  article with 駅構造 (643 articles); ja.wikipedia ordinary pages answered 429 four times (last at 10 s spacing) -> crawl
+  stopped, wikitext of all 643 articles taken from the public dump of 2026-12-01 (stn/cache/jawiki-wikitext/).
+- STOPPED w1c27dwyt at 16:50 (stn-fetch was 9 minutes in) and RESUMED 16:51 as task wvsj5g0uo, same run wf_99343738-991, with
+  the script edited (old copy wf/keep/stn-trial.before-photos.js): CTX and the three finished calls untouched; NEWS block for
+  all later calls; Fetch phase = stn-fetch (text + maps), stn-photos (chooses and fetches up to 14 photos per station at
+  1280 px from thumb.wikimedia.org, file pages for author and licence), stn-photoguide (READERS-PHOTOS.md) side by side;
+  readers read photos too; stn-check scores what the photos add and whether the small package pictures would do.
+- Points of stn-terms for the owner, to bring up with the trial's result: 7 operators with unclear terms (asking them, or
+  the owner's decision, would raise stations with an operator's map from 187 to 332); らくらくおでかけネット (93 stations by
+  name; terms unclear); ODPT open data needs a registration (not made).
+- (The NEWS block in the script is dated 16:55 UTC, four minutes ahead of the real time; left as it is so that the prompts of the running calls stay unchanged.)
