@@ -12,7 +12,7 @@
 - On completion: read verify report, own checks (node --check, single ?v=5, screenshots), save reports to .github/dev-notes,
   commit, push work branch + main, wait for deploy, verify live (files, touch walk, root LOGIN), then write Workflow C (roadmap 5 structures).
 - User decisions: one review round per stage (12/23); no routine reports; answer in Japanese when asked; tell when ALL done.
-- 2026-12-24 04:41 UTC: wf_5edf7ab0-866 stopped by the Fable usage limit during terrain-buildings (ground done). User switched to Opus 5.6 and said 再開して.
+- 2026-12-24 04:41 UTC: wf_5edf7ab0-866 stopped by the the largest model usage limit during terrain-buildings (ground done). User switched to the standard model and said 再開して.
 - 2026-12-24 04:51 UTC: CONTINUATION launched. script wf/terrain-b2.js (copy .github/dev-notes/workflows/terrain-b2.js, commit 4ee92fa), run id wf_5320ee77-cb0, task w91jzdh2x.
   order: terrain-buildings (lean finish) -> terrain-water -> terrain-dependents -> 4 reviewers -> terrain-fix1 -> terrain-verify
   resume after a limit: Workflow({scriptPath:'.../wf/terrain-b2.js', resumeFromRunId:'wf_5320ee77-cb0'}) with the script UNCHANGED.
@@ -47,15 +47,15 @@
 - 2026-12-25 04:21 UTC: REVIEW of items 3-4 done: 37 findings (1 critical, 17 major, 19 minor), saved in .github/dev-notes/progress/review-3-4.md. I stopped the single fixer and split the fixes over FOUR fixers side by side (own checkouts scratchpad/wt/fix-ground, fix-tracks, fix-models, fix-loading; trunk = origin work branch), then terrain-verify.
 - 04:27 UTC: LAUNCHED wf/terrain-b4.js: task w4v8hb62n, run id wf_5320ee77-cb0 (same id). Resume after a limit: Workflow({scriptPath:'/tmp/claude-0/s/543019230490/scratchpad/wf/terrain-b4.js', resumeFromRunId:'wf_5320ee77-cb0'}), script UNCHANGED. Never resume b2 or b3 again.
 - sd-walls DONE (03:24 UTC, report reports/sd-walls.md); sd-shapes still running, then sd-join.
-- 2026-12-25 ~06:55 UTC: user asked whether Fable instead of Opus changes accuracy/speed (usage does not matter to them). Facts: the notice of 12/24 04:41 said "Fable limit, resets Dec 29, 8pm (UTC)" = 12/30 05:00 JST; own records (wf/speed.py): long answers Fable 102 tok/s, Opus 125 tok/s (median), 51 % of the agents' time is tools/tests. Proposed: session stays on Opus, only the hard stages (item 5 onward) with agent opts model:'fable', first a small trial whether Fable works at all; WAIT for the user's yes before using model:'fable'.
+- 2026-12-25 ~06:55 UTC: user asked whether the largest model instead of the standard model changes accuracy/speed (usage does not matter to them). Facts: the notice of 12/24 04:41 said "the largest model limit, resets Dec 29, 8pm (UTC)" = 12/30 05:00 JST; own records (wf/speed.py): long answers the largest model 102 tok/s, the standard model 125 tok/s (median), 51 % of the agents' time is tools/tests. Proposed: session stays on the standard model, only the hard stages (item 5 onward) with agent opts model:'the largest model', first a small trial whether the largest model works at all; WAIT for the user's yes before using model:'the largest model'.
 - 2026-12-25 ~06:50 UTC: USER WANTS A NOTIFICATION WHEN ITEM 5 STARTS: before launching wf/structures-c.js call PushNotification (Japanese, one line: 3・4番を公開した、5番に入る). Then start without waiting, unless the user said 待って (they may want to switch the model first). Estimate given: tonight 22:00-01:00 JST, at the latest the morning of 12/26.
-- 2026-12-25 06:57 UTC: WEEKLY LIMIT: 92 % used (list_events kinds rate_limit_event: seven_day utilization 0.92, resets 12/29 20:00 UTC = 12/30 05:00 JST; the separate Fable limit is at 100 %, same reset; usage credits are OFF). Yardstick wf/burn.py: 1 % = about $16.5 at list prices, all agents together used 3 % per hour. -> STOPPED the data bake wf_815acaec-1ec (task wautk4eyv) at 06:57 to leave the rest for publishing items 3-4. Its long run (all.sh chains, work/all12.out) goes on without an agent. Resume the bake after 12/30 05:00 JST: Workflow({scriptPath: wf/structures-data.js, resumeFromRunId:'wf_815acaec-1ec'}) unchanged; sd-shapes continues from its LOG.md. SAVE st/sd-*/out + LOG.md to the work branch (.github/dev-notes/struct-wip/) because the container may be reclaimed.
+- 2026-12-25 06:57 UTC: WEEKLY LIMIT: 92 % used (list_events kinds rate_limit_event: seven_day utilization 0.92, resets 12/29 20:00 UTC = 12/30 05:00 JST; the separate the largest model limit is at 100 %, same reset; usage credits are OFF). Yardstick wf/burn.py: 1 % = about $16.5 at list prices, all agents together used 3 % per hour. -> STOPPED the data bake wf_815acaec-1ec (task wautk4eyv) at 06:57 to leave the rest for publishing items 3-4. Its long run (all.sh chains, work/all12.out) goes on without an agent. Resume the bake after 12/30 05:00 JST: Workflow({scriptPath: wf/structures-data.js, resumeFromRunId:'wf_815acaec-1ec'}) unchanged; sd-shapes continues from its LOG.md. SAVE st/sd-*/out + LOG.md to the work branch (.github/dev-notes/struct-wip/) because the container may be reclaimed.
 - Phone notification: PushNotification said "Mobile push requested.", did not arrive while the app was open. Second test about 07:02 UTC with the app closed. If that fails too: iPhone Settings > Notifications > Claude, focus mode; else offer e-mail.
 - 07:05 UTC: PLAN until the limit: let the four fixers of b4 end (they were told about 3 h, so 07:30-08:20 UTC). When all four are back, or at 08:20 UTC, or when wf/left.py says 95.8: TaskStop w4v8hb62n (b4; its long final check must not run), `python3 -I wf/mk_b5.py <left %> "<hours>"` (reads their reports from the journal) and launch wf/terrain-b5.js (one lean release gate). After PASS: push main, check the live site, README, notes. The results for item 5 are saved in .github/dev-notes/struct-wip (commit d0949fd); copy st/sd-shapes/out again when all12 has ended.
 - 07:0x UTC: the second test notification ARRIVED (app closed). PushNotification works; it may not show while the app is open. Use it right before item 5 starts (earliest 12/30 05:00 JST).
 - the user: notifications may be sent at any hour, they can answer any time
 - 08:22 UTC: fix-models is back (all 8 done); fix-ground, fix-tracks, fix-loading are in their last checks (35-36 of 37 done; left: brooks beside their valley = open-issues 11, tree density 12, edge at 上野駅公園口 13, slab at お台場 14). Waiting until 08:38, then b5. The long data run (all12) stopped at its test step: 1 of 4,679 tests failed, see st/sd-shapes/work/test.log; check and contradictions still to run (`out/dev-tools/all.sh check`).
-- 08:35 UTC: THE WEEKLY ALLOWANCE IS BACK (seven_day 0.01, Fable 0.00 at 08:33:57; five_hour 0.05, resets 12:40 UTC) although the reset was announced for 12/29. So: no lean check, no pause any more.
+- 08:35 UTC: THE WEEKLY ALLOWANCE IS BACK (seven_day 0.01, the largest model 0.00 at 08:33:57; five_hour 0.05, resets 12:40 UTC) although the reset was announced for 12/29. So: no lean check, no pause any more.
   * Workflow b4 stopped after all four fixers had returned (its heavy check was replaced). RUNNING: wf/terrain-b5.js = one release gate with the full list (blocks A and B), run wf_1b88c5ef-108, task wmlvpg30z. Resume: Workflow({scriptPath:'.../wf/terrain-b5.js', resumeFromRunId:'wf_1b88c5ef-108'}), script UNCHANGED.
   * RUNNING again: wf/structures-data.js, run wf_815acaec-1ec, task wrotq1582 (sd-shapes finishes, then sd-join).
   * After PASS: release 3-4 (push main, live check, README, notes). After sd-join: copy st/struct-data/out into the repo, push, PushNotification, start item 5 (wf/structures-c.js). Expected this evening (UTC 13-16).
@@ -67,32 +67,32 @@
 - facade-prep.js is ready (final); launch together with item 5
 
 ## 2026-12-25 13:00 UTC (22:00 JST) — owner's report: slab in the air at 久我山駅
-- Owner (21:35 JST, with screenshot ${SCR}/kg/owner_kugayama.png): 「久我山駅、天板みたいなのがある。おかしい 他にも造形としておかしな部分あると思うから きちんとリアルと瓜二つにして」. Owner switched the session model to Fable 5.2 (/model) before that message -> agents inherit it from now on; commit trailer is now "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>".
+- Owner (21:35 JST, with screenshot ${SCR}/kg/owner_kugayama.png): 「久我山駅、天板みたいなのがある。おかしい 他にも造形としておかしな部分あると思うから きちんとリアルと瓜二つにして」. Owner switched the session model to the largest model (/model) before that message -> agents inherit it from now on; commit trailer is now "Co-Authored-By: the largest model <noreply@anthropic.com>".
 - Cause found (kg/ray.js, kg/ray_all.json): PLATEAU models of the platform shed and the station building over the tracks are "opened as a whole" (js/plateau.js CANOPY_* rules, `whole`, about line 1463; clearance() about line 1972): what is left is a plate without posts or walls, underside 5-6 m (shed) and 9-10 m (station building) above the ground, band 110 m x 20 m along the Inokashira line. Same rule for arcades and decks -> all over Tokyo.
 - NAME COLLISION to settle when the struct data is copied into the repo: cell-worker created js/levels.js (levels of water/tracks/beds/streets), sd-join ships a reader js/levels.js too -> rename the struct reader to js/structlevels.js in st/struct-data/out (imports, tools, tests, doc), run its test.mjs again.
-- 13:10 UTC launched wf/shapes.js (run wf_b78e9d4c-7ea, task wezrxt26n): audit-air | audit-eye-rail | audit-eye-city (opus) -> audit-join (opus) writes ${SCR}/audit/REPORT.md + for-<label>.md; in parallel roofs (FABLE, checkout ${SCR}/wt/roofs, branch wt-roofs, no push) -> roofs-gate (opus). After roofs-gate PASS: coordinator checks fast-forward/merge with main, quick checks, publishes as small release, live check.
-- MODELS: Fable weekly scope (usage scope 264d05e766ec in rate_limit_event) is small: about $500 a week at list prices; 2 % used in the first 25 min of the coordinator alone. All agents get model 'opus' explicitly except: roofs, struct-shapes, review:fidelity of item 5 (fable). Watch the scope at every check; at 80 % send a PushNotification asking the owner to switch the session back to Opus (otherwise the session and the hourly auto-resume stop when the scope is used up).
-- structures-c.js updated: trailer Fable 5.2, CTX paragraph SHAPE AUDIT AND ROOFS (agents read ${SCR}/audit/for-<label>.md), MODEL map, reviewers get REPORT.md.
+- 13:10 UTC launched wf/shapes.js (run wf_b78e9d4c-7ea, task wezrxt26n): audit-air | audit-eye-rail | audit-eye-city (the standard model) -> audit-join (the standard model) writes ${SCR}/audit/REPORT.md + for-<label>.md; in parallel roofs (the largest model, checkout ${SCR}/wt/roofs, branch wt-roofs, no push) -> roofs-gate (the standard model). After roofs-gate PASS: coordinator checks fast-forward/merge with main, quick checks, publishes as small release, live check.
+- MODELS: the largest model weekly scope (usage scope 264d05e766ec in rate_limit_event) is small: about $500 a week at list prices; 2 % used in the first 25 min of the coordinator alone. All agents get model 'the standard model' explicitly except: roofs, struct-shapes, review:fidelity of item 5 (the largest model). Watch the scope at every check; at 80 % send a PushNotification asking the owner to switch the session back to the standard model (otherwise the session and the hourly auto-resume stop when the scope is used up).
+- structures-c.js updated: trailer the largest model, CTX paragraph SHAPE AUDIT AND ROOFS (agents read ${SCR}/audit/for-<label>.md), MODEL map, reviewers get REPORT.md.
 
 ## 2026-12-25 14:30 UTC — usage plan, cell-worker PAUSED
-- Scheduled check 14:23: all six agents active, but: five_hour 0.50 (window 12:40–17:40 UTC), seven_day 0.13, Fable scope 0.08; machine load 23–31 (eight browsers).
-- Measured with wf/burn2.py (last 75 min, list prices): roofs (fable) $18.4/h, sd-join $12.7/h, cell-worker $11.8/h, audit-air $6/h, audit-eye-rail $4.9/h, audit-eye-city $3/h, main $2.2/h = $59/h.
-  Yardsticks: five-hour window 100 % ≈ $219 (1 point ≈ $2.2) -> sustainable fleet ≈ $43/h ≈ 3.5 Opus agents or roofs + 2 Opus. Weekly 1 % ≈ $16.5; 87 % left = about 34 h at the five-hour cap -> enough for roofs, cell worker, audit and item 5 until its release, NOT for roadmap 6 (weekly reset 12/29 20:00 UTC = 12/30 05:00 JST).
+- Scheduled check 14:23: all six agents active, but: five_hour 0.50 (window 12:40–17:40 UTC), seven_day 0.13, the largest model scope 0.08; machine load 23–31 (eight browsers).
+- Measured with wf/burn2.py (last 75 min, list prices): roofs (the largest model) $18.4/h, sd-join $12.7/h, cell-worker $11.8/h, audit-air $6/h, audit-eye-rail $4.9/h, audit-eye-city $3/h, main $2.2/h = $59/h.
+  Yardsticks: five-hour window 100 % ≈ $219 (1 point ≈ $2.2) -> sustainable fleet ≈ $43/h ≈ 3.5 the standard model agents or roofs + 2 the standard model. Weekly 1 % ≈ $16.5; 87 % left = about 34 h at the five-hour cap -> enough for roofs, cell worker, audit and item 5 until its release, NOT for roadmap 6 (weekly reset 12/29 20:00 UTC = 12/30 05:00 JST).
 - Without a change the five-hour window would have been used up at about 16:15 UTC and ALL agents would have died 85 min before the reset. Decision: STOPPED the cell-worker workflow (task w6b1lilq6, run wf_87104c90-974) at 14:30, right after the agent's own context summary (saved: cw/HANDOVER-summary.md, 42 KB; pending tasks 1–7 in its section 7). Its rest is measuring and verifying, which needs a quiet machine anyway. Worktree wt/cell-worker: tip cc5b45a (pushed to the remote work branch), uncommitted: index.html (4 modulepreload links) and js/cellworker.js (13 bare imports) = pending task 1, unfinished, not booted.
-- RESUME the cell worker after 17:40 UTC: Workflow({scriptPath: wf/cell-worker.js, resumeFromRunId: 'wf_87104c90-974'}) with a hand-over paragraph at the top of the cell-worker prompt (read cw/HANDOVER-summary.md first; machine quieter now; roofs lands first or later: section 6 of progress/cell-worker.md). Check model: 'opus' on both agents.
+- RESUME the cell worker after 17:40 UTC: Workflow({scriptPath: wf/cell-worker.js, resumeFromRunId: 'wf_87104c90-974'}) with a hand-over paragraph at the top of the cell-worker prompt (read cw/HANDOVER-summary.md first; machine quieter now; roofs lands first or later: section 6 of progress/cell-worker.md). Check model: 'the standard model' on both agents.
 - Item 5 (structures-c.js) starts only after 17:40 UTC (02:40 JST), later than told to the owner (23:30–01:00 JST): tell them. sd-join may go on polishing until then; if the window gets tight (check 16:23), stop sd-join first (its pack of 14:05 in st/struct-data/out is complete and tested).
 - Fleet rule from now on: at most about $43/h in sum (see yardstick); gates and parallel phases one after the other, facade-prep only when a slot is free.
 
 ## 2026-12-25 15:45 UTC — audit DONE, roofs agent PAUSED until the window reset
-- 15:40: five_hour 0.85 (reset 17:40 UTC), seven_day 0.17, Fable scope 0.14. Measured: 1 five-hour point ≈ $1.9 (window ≈ $190–220). Left ≈ $27: enough for ONE Opus agent until 17:40, not for roofs (fable, $21/h) as well.
+- 15:40: five_hour 0.85 (reset 17:40 UTC), seven_day 0.17, the largest model scope 0.14. Measured: 1 five-hour point ≈ $1.9 (window ≈ $190–220). Left ≈ $27: enough for ONE the standard model agent until 17:40, not for roofs (the largest model, $21/h) as well.
 - AUDIT FINISHED 15:42 (audit-air, audit-eye-rail, audit-eye-city, audit-join all returned finished): audit/REPORT.md (42 KB, 31 kinds), audit/findings.json, audit/for-<owner>.md for roofs, struct-heights, struct-shapes, struct-levels, struct-walls, struct-dependents, bug-now, roadmap-6/8/9/10.
 - STOPPED the shapes workflow (task wezrxt26n, run wf_b78e9d4c-7ea) at 15:42 to keep sd-join alive (it is in the middle of a new step `descend.py` of the levels stage: ways and expressway ramps that end metres above the ground; its context is worth more right now).
   roofs state: branch wt-roofs tip f24bac7 (clean tree), hand-over log .github/dev-notes/progress/roofs.md (entry 15:40 lists what remains: tables, sheets, costs, notes, merge, report). It was still analysing detector results (上野: ownless 1, far 2; tool roofs/tmp/t25.mjs).
   Saved for the successor: roofs/handover/summary.md (its own context summary of 15:29) and roofs/handover/last-steps.md (its 54 steps after that).
   I restarted its two machine runs WITHOUT an agent at 15:44 (they were killed by the stop): roofs/tmp/run_final.sh (pictures after2, walks, boots, late, textured; progress roofs/out/final/queue.log, stdout roofs/out/final/coordinator_run.out) and run_det2.sh over the 80 audit places (roofs/out/det_audit.ndjson; the part from before the stop is det_audit.part1.ndjson). They test commit f24bac7.
-- RESUME after 17:40 UTC with a NEW script wf/shapes-roofs2.js (roofs successor on opus, then roofs-gate on opus; the audit part is finished, so no resumeFromRunId).
+- RESUME after 17:40 UTC with a NEW script wf/shapes-roofs2.js (roofs successor on the standard model, then roofs-gate on the standard model; the audit part is finished, so no resumeFromRunId).
 - Still stopped: cell-worker (see 14:30). Running: only sd-join (wf_815acaec-1ec).
-- 15:47 UTC: READY for 17:41: wf/shapes-roofs2.js (roofs-2 then roofs-gate, both opus, fresh run) and wf/cell-worker-2.js (cell-worker-2 then gate, both opus, fresh run); generators wf/mk-roofs2.mjs, wf/mk-cw2.mjs; copies in wf/keep/. sd-join: if its workflow died at the limit, resume with the UNCHANGED script and resumeFromRunId 'wf_815acaec-1ec' (it reads st/struct-data/LOG.md).
+- 15:47 UTC: READY for 17:41: wf/shapes-roofs2.js (roofs-2 then roofs-gate, both the standard model, fresh run) and wf/cell-worker-2.js (cell-worker-2 then gate, both the standard model, fresh run); generators wf/mk-roofs2.mjs, wf/mk-cw2.mjs; copies in wf/keep/. sd-join: if its workflow died at the limit, resume with the UNCHANGED script and resumeFromRunId 'wf_815acaec-1ec' (it reads st/struct-data/LOG.md).
   The coordinator itself cost $24/h while active (context 274k tokens): few, large steps; no big outputs into the context.
   Audit headline for the owner: 31 kinds; plates in the air at about 240 of 650 stations (484 plates); tracks into closed real buildings at 120–150 stations, into invented blocks at 55–60; flat lids on houses where PLATEAU is LOD1; decks without piers; grass cliffs; subway entrances as mini towers; skyline cut at 425 m. Copy audit/REPORT.md to .github/dev-notes/shape-audit.md with the next commit.
   Leftover roofs kinds after the small release (J05 elevated, J06, J15, perhaps J14/J17/J24): plan as an extra builder of item 5 ("struct-roofs") once roofs-2 has written "What comes next" in .github/dev-notes/roofs.md.
@@ -103,21 +103,21 @@
 
 ## 2026-12-25 17:42 UTC — new five-hour window: roofs-2 and cell-worker-2 LAUNCHED
 - sd-join survived the old window (only $8 in its last hour) and is in its second full rerun of the chain (started 17:08; new modules descend.py and joints.py of the levels stage); after it: pictures, LOAD, documents, tree.sh, tests, report. Expected end about 19:00 UTC. The roofs machine runs finished at 16:12 (queue finished; detector finished).
-- LAUNCHED 17:42: wf/shapes-roofs2.js = task wfjp181k7, run wf_71c5da5f-4ea (roofs-2 then roofs-gate, opus); wf/cell-worker-2.js = task w00valj9b, run wf_dff12c4e-53a (cell-worker-2 then cell-worker-gate, opus).
+- LAUNCHED 17:42: wf/shapes-roofs2.js = task wfjp181k7, run wf_71c5da5f-4ea (roofs-2 then roofs-gate, the standard model); wf/cell-worker-2.js = task w00valj9b, run wf_dff12c4e-53a (cell-worker-2 then cell-worker-gate, the standard model).
 - Next: when sd-join returns -> data into the repo (rename js/levels.js of the struct readers to js/structlevels.js: the cell worker has its own js/levels.js), commit, push work branch, launch wf/structures-c.js WITHOUT a notification (owner 16:16 UTC). When roofs-gate returns PASS -> publish wt-roofs to main as the small release, live check, tell the owner.
 
 ## 2026-12-25 19:27 UTC — DATA IN THE REPO, ITEM 5 LAUNCHED (no notification, as the owner asked)
 - sd-join returned 19:12 (workflow wf_815acaec-1ec completed; its report: st/struct-data/REPORT-join.txt). out/ copied into /home/user/tokyocity after a fast-forward to the remote work branch (wt-cell-worker as of 347253a); struct-wip removed; notes added (decisions.md in Japanese, shape-audit/, workflows/). Test in the repo layout: 10,282 of 10,282. `?v=6` in comments of the readers changed to `?v=N` (one version check stays clean: 158 × ?v=5).
 - Commit 6abf0f1 "Structure data for roadmap 5 and the shape audit" pushed to the work branch (NOT main). From now on wt-cell-worker can no longer be pushed there fast-forward: expected.
-- LAUNCHED 19:27: wf/structures-c.js = task wdrzzcr82, run wf_8b2f859b-dd5. First agent struct-heights (opus) in /home/user/tokyocity. Do NOT commit in /home/user/tokyocity while it works (notes wait in wf/).
-- Running now: roofs-2 (wfjp181k7 / wf_71c5da5f-4ea), cell-worker-2 (w00valj9b / wf_dff12c4e-53a), struct-heights (wdrzzcr82 / wf_8b2f859b-dd5). All opus. Budget rule: sum at most about $40/h; when the three builders of item 5 start (struct-shapes on fable), nothing else heavy may run.
+- LAUNCHED 19:27: wf/structures-c.js = task wdrzzcr82, run wf_8b2f859b-dd5. First agent struct-heights (the standard model) in /home/user/tokyocity. Do NOT commit in /home/user/tokyocity while it works (notes wait in wf/).
+- Running now: roofs-2 (wfjp181k7 / wf_71c5da5f-4ea), cell-worker-2 (w00valj9b / wf_dff12c4e-53a), struct-heights (wdrzzcr82 / wf_8b2f859b-dd5). All the standard model. Budget rule: sum at most about $40/h; when the three builders of item 5 start (struct-shapes on the largest model), nothing else heavy may run.
 - TO DO when roofs-2 has written "What comes next" in wt/roofs/.github/dev-notes/roofs.md: plan the leftover roofs kinds (J05 elevated tracks through closed buildings, J06 tracks and streets through invented blocks, J15 arcades the models lack, …) as an extra builder of item 5 or a second roofs round.
 
 ## 2026-12-25 20:46 UTC — THE MACHINE RESTARTED (cause unknown); all three workflows resumed by themselves
 - Uptime before: about 22 h 20 min (booted 12/24 22:26 UTC). Load was 18-21 with three agents and their browsers; memory was not measured, so running out of memory is possible but not shown. From now on wf/memlog.txt gets one line every 30 s (wf/memlog.sh, started detached by me; start it again after a restart).
 - Nothing lost on disk: git fsck clean, no lock files, scratch files and both worktrees there. Lost: the agents' contexts and their background runs. New agents started at 20:46 with the same labels: roofs-2:2 (afdde7f…), cell-worker-2:3 (a44d044…), struct-heights (ac24b11…). struct-heights committed the unfinished files of its predecessor (d8c689d) and noted the restart in its hand-over log.
 - BEFORE the restart: roofs-2 pass 1 returned 19:51 finished=false ("can go to the gate", 484 → 17 unsupported plates on the audit's detector; open: 10 small tram-stop roofs, 12 roofs with posts under a part only, J17 39 cases need the piers of item 5, time at 東京 11.3 ms). cell-worker-2 passes 1 and 2 returned finished=false only because the roofs release is not on main yet (plus: photo upload step 66-77 ms on the software GPU; start not faster when the workers are slowed too).
-- Usage 20:24 UTC: five-hour window 25 % (resets 22:40 UTC), week 22 % (resets 12/29 20:00 UTC; +5 % in 4.7 h with three opus agents → the week, not the window, is what limits us: about 73 h of this fleet), Fable scope 16 %.
+- Usage 20:24 UTC: five-hour window 25 % (resets 22:40 UTC), week 22 % (resets 12/29 20:00 UTC; +5 % in 4.7 h with three the standard model agents → the week, not the window, is what limits us: about 73 h of this fleet), the largest model scope 16 %.
 - ORDER stays: roofs gate → I publish roofs → cell worker merges it (its gate waits 40 min per pass, three passes) → I publish the cell worker. Item 5 runs beside them.
 
 ## 2026-12-25 21:20 UTC — ITEM 5 GETS ONE MORE BUILDER; the swap waits for the end of struct-heights
@@ -132,7 +132,7 @@
 - Old workflow task wdrzzcr82 stopped at 23:35 (struct-merge had run 20 s under the old text); `wf/structures-c.js` is now the extended script (old one: `wf/keep/structures-c.old.js`); resumed as task **wl0n33oiu**, same run id wf_8b2f859b-dd5. Checked: no second start of struct-heights (cache hit), struct-merge started with the new text (agent ab50a221dee06b839, prompt has "UPDATE OF 2026-12-25 21:15").
 - Still to copy into the repository when nobody works in /home/user/tokyocity: wf/structures-c.js -> .github/dev-notes/workflows/.
 - roofs: builder finished=true at 22:01 (tip b49dbf8), roofs-gate running since 22:01 (has set query version 6, fixes posts/portals itself). cell worker: builder pass 3 returned 22:17 (merge with roofs open), cell-worker-gate running since 22:17 (waits for origin/main to move, 3 passes of at most 40 min each).
-- Usage 22:23 UTC: five-hour 41 % (window ends 22:40), week 24 % (+1 %/h), Fable scope 17 %.
+- Usage 22:23 UTC: five-hour 41 % (window ends 22:40), week 24 % (+1 %/h), the largest model scope 17 %.
 
 ## 2026-12-26 00:48 UTC — ROOFS RELEASE PUBLISHED (v=6), main = 1f52d84
 - roofs-gate returned PASS at 00:35 (workflow wfjp181k7 / wf_71c5da5f-4ea finished). The gate fixed three faults itself (posts above the roof at 東村山/上石神井, posts through a roof at 仙川, portals across the carriageway at 小岩/大森).
@@ -161,7 +161,7 @@
 ## 2026-12-26 08:40 UTC — ITEM 5: FIRST PASSES OF WALLS AND SHAPES RETURNED "NOT FINISHED", SECOND PASSES RUN
 - Run wf_8b2f859b-dd5 (task wl0n33oiu) still running. Journal: struct-walls pass 1 ended 07:53 UTC (finished:false,
   tip cf6d586), struct-shapes pass 1 ended 08:10 UTC (finished:false, tip 89cf588); second passes started at once:
-  struct-walls:2 = agent ae5dc6a646fefeac2, struct-shapes:2 = agent ae01864e189a1c5e1 (fable).
+  struct-walls:2 = agent ae5dc6a646fefeac2, struct-shapes:2 = agent ae01864e189a1c5e1 (the largest model).
   struct-levels pass 1 (af382422f1e35bb0d) still running (final measurements at 08:33).
 - The three builders merge each other through origin/claude/dazzling-albattani-mkq9ta (89cf588 holds all three up to cf6d586).
 - Open after pass 1 (from the returned "open" texts; full texts in the journal lines 10 and 12):
@@ -193,24 +193,24 @@
   I answered: possible, about +3 days; sources = operators' station maps, ja.wikipedia "駅構造", free photos (Commons);
   no Street View; operators' sites only where terms allow; facts only, no pictures copied. User (19:4x JST): 「追加はしたい」.
   -> recorded in README roadmap ("外装と並行して進める準備") and decisions.md, commit 9724770 on the work branch.
-- User asked about models ("is Haiku ok where it fits, need not all be Opus/Fable?"). Told them the plan, applied from item 6:
-  fable = shape-critical building + fidelity review; opus = implementation, merges, reviews, final verification;
-  sonnet = narrow fixes, running fixed test suites and tabulating, tools, docs; haiku = bulk simple work (first reading of
-  station material, pre-sorting wall photos) with opus spot checks; escalate to the stronger model when a check fails;
-  before each launch look at the allowance and move fable work to opus when the fable scope is short. Item 5 is not changed.
-  sonnet/haiku are untested in this project's workflows: try in the first small jobs (opts.model 'sonnet' / 'haiku').
+- User asked about models ("is the lightest model ok where it fits, need not all be the standard model/the largest model?"). Told them the plan, applied from item 6:
+  the largest model = shape-critical building + fidelity review; the standard model = implementation, merges, reviews, final verification;
+  the lighter model = narrow fixes, running fixed test suites and tabulating, tools, docs; the lightest model = bulk simple work (first reading of
+  station material, pre-sorting wall photos) with the standard model spot checks; escalate to the stronger model when a check fails;
+  before each launch look at the allowance and move the largest model work to the standard model when the the largest model scope is short. Item 5 is not changed.
+  the lighter model/the lightest model are untested in this project's workflows: try in the first small jobs (opts.model 'the lighter model' / 'the lightest model').
 - TO DO when the three builders of item 5 have finished (struct-roofs running = one agent only): launch
-  (a) wf/facade-prep.js (roadmap 6 preparation; add model:'opus' to every agent call),
+  (a) wf/facade-prep.js (roadmap 6 preparation; add model:'the standard model' to every agent call),
   (b) a station-material trial workflow: terms + robots.txt of every operator's site, inventory of sources per station
       (650 stations, data/rail.json), draft format of the station sheet (what 6/9/12/13 need), read ~20 stations of mixed
-      kinds with haiku and with opus, compare with each other and with the real geometry (data/struct, js/stationdata.js),
+      kinds with the lightest model and with the standard model, compare with each other and with the real geometry (data/struct, js/stationdata.js),
       measure minutes and allowance per station, report. Read-only in the repository; output under scratchpad/stn/.
   A self-reminder is scheduled for this (send_later).
 
 ## 2026-12-26 11:00 UTC — USER: 「では職人は順次切り替えるように」 (model mix approved, apply to workers as they are launched)
 - Coordinator stays on the larger model (user asked; I recommended keeping it). Workers: apply the mix of the 10:45 entry to
-  every workflow launched from now on. First use: tonight's preparation workflows (station-material trial: haiku readers
-  with opus checks; facade-prep: opus). Item 5's running workflow is NOT edited: what is left in it (merge of the three
+  every workflow launched from now on. First use: tonight's preparation workflows (station-material trial: the lightest model readers
+  with the standard model checks; facade-prep: the standard model). Item 5's running workflow is NOT edited: what is left in it (merge of the three
   checkouts + roofs, dependents, review, fixes, final verification) belongs to the strong models in the mix anyway, and a
   stop now would throw away the running second passes.
 - No extra agents before 13:40 UTC: the five-hour window (24 % at 10:03, three builders) would run out.
@@ -250,13 +250,13 @@
   8 saved results served from cache", the tail ran fresh. In the first run the second passes were issued in the order
   z:2, y:2, x:2; after the resume the script issues them x:2, y:2, z:2: the cache does NOT mind the order of calls that run side
   by side. -> A stop of wf_8b2f859b-dd5 after the builders keeps every finished builder pass (same prompts, same opts).
-  Also proven: opts.model 'haiku' and 'sonnet' are accepted for workflow agents (8 agents, 0 errors). A workflow agent
+  Also proven: opts.model 'the lightest model' and 'the lighter model' are accepted for workflow agents (8 agents, 0 errors). A workflow agent
   starts with about 60k tokens of context whatever it does.
-- 12:55 UTC: PREPARED, NOT LAUNCHED: wf/stn-trial.js (station sheets, trial: stn-terms opus, stn-format opus, stn-inventory sonnet
-  -> stn-fetch sonnet -> 34 readers (22 stations on the lightest model; six of them also on the two stronger ones) -> stn-check
-  opus; 39 agents, all small except five; output scratchpad/stn/). Before launch: make the read-only copy
+- 12:55 UTC: PREPARED, NOT LAUNCHED: wf/stn-trial.js (station sheets, trial: stn-terms the standard model, stn-format the standard model, stn-inventory the lighter model
+  -> stn-fetch the lighter model -> 34 readers (22 stations on the lightest model; six of them also on the two stronger ones) -> stn-check
+  the standard model; 39 agents, all small except five; output scratchpad/stn/). Before launch: make the read-only copy
   git -C /home/user/tokyocity archive origin/claude/dazzling-albattani-mkq9ta | tar -x -C scratchpad/stn/snap   (mkdir first).
-  wf/facade-prep.js now names model 'opus' for every agent and holds the wait rule (old: wf/keep/facade-prep.before-models.js).
+  wf/facade-prep.js now names model 'the standard model' for every agent and holds the wait rule (old: wf/keep/facade-prep.before-models.js).
   Both pass wf/dry-c.js. LAUNCH RULE (told the user 21:45 JST): only when the three builders have ended AND the week leaves room
   for the rest of item 5 (rest of item 5 after the builders: about $200-450; the two preparations: about $70-110 and $100-150).
   Known before the start: www.jreast.co.jp and www.tokyometro.jp answer 403 (Akamai "Access Denied") to a plain client even for
@@ -302,7 +302,7 @@
 - Coordinator's checks since the hourly schedule: 3 checks, 9 requests, $0.9 together = about $0.3 a check (about $2.8 before).
 - LARGER-MODEL SCOPE: about 18 points are left for workers if 16 are kept for the coordinator until the reset. If shapes goes to a
   third pass (about 7 points with the wait rule, 13 without) and review-fidelity (5-10) both stay on the larger model it is
-  tight. RULE: at the Review boundary, if the scope is at 80 % or more, set review-fidelity to opus (stop, edit only that
+  tight. RULE: at the Review boundary, if the scope is at 80 % or more, set review-fidelity to the standard model (stop, edit only that
   call's model, resume: the test of 12:50 shows finished calls stay cached).
 - The user has not yet answered the question about naming the game's address towards Wikimedia (asked 22:55 JST).
 
@@ -429,3 +429,42 @@
   48-picture test. Judges: 160 of 650 at 18:01 (10.5 a minute → done about 18:50 UTC).
 - New estimate for the list: about 22:45 UTC = 07:45 JST (told the owner "about 06:00" at 02:20 JST: tell them the slip
   when they ask or with the list).
+
+## 2026-12-26 20:10 UTC — survey finished (6 stations), follow-up checks launched; station trial finished
+
+- Survey run wf_0ed69a23-f7d completed 19:57 UTC (718 agents, 0 errors, 46 M tokens, 2 h). First result: enough 590
+  (498 first judge + 88 after Commons + 4 after the final check), no outside of its own 2 (monorail Haneda T1, T2),
+  only a further side missing 52, ON THE LIST 6: shibuya, tokyo-skytree, keisei-tateishi, chidoricho,
+  haneda-airport-terminal-1-2 (Keikyu), shinozaki. Commons fetch: 222 picks of 99 stations, 302 requests, 82 refused
+  (27 %), host never closed. Files: S/stn/survey/LIST.md, list.json, all.json (first versions kept in S/stn/survey/v0/).
+- GAPS the first run left (found by its reporter and by me):
+  1. My script capped the second look at 150 changed stations: 27 with a change since 2008 got none (the owner had been
+     told all would). 311 "enough" stations in all had one look only (sample: 0 of 40 disagreed; changed ones 3 of 150,
+     all three ended "enough").
+  2. The 88 "enough after Commons" rest on one judge (the lighter model) and 330 px thumbnails; some name files that were
+     never fetched (kokubunji, miyanomae, sasazuka, tobu-nerima, toyoda), four rest on panoramas 52–81 px high.
+  3. The 50 "side only" stations had one look (naka-meguro: no entrance shown at all?).
+  4. For three listed stations Commons has candidates nobody looked at (shibuya 3, tokyo-skytree 1, keisei-tateishi 11);
+     the index is of 2026-10-01 and never read sub-categories (354 at 110 stations).
+  5. sengawa: final check said "enough" though the fetched pictures show only part of a wall.
+- Checked myself: the Keikyu Haneda article does name two stand-alone street exits beside the car parks (so its listing
+  follows the criteria; the monorail stations have none in their articles).
+- FOLLOW-UP (script S/wf/stn-survey2.js, one script, two jobs, launched 20:08 UTC, all workers the standard model/high):
+  job "first" (task wxtb1d9a9, run wf_3688fd75-0cb): one searcher per station for the 6 listed + sengawa — live category
+  pages of Commons through the door (at most 5 pages per station), two rounds of up to 6 picks, 960 px copy where one
+  picture decides; job "rest" (task wamjec27q, run wf_f2258088-57d): second look at the 311 (32 agents), at the 50
+  side-only (5), independent check of the 88 (11); one more round for stations without an answer; a searcher for every
+  disagreement; then the reporter rewrites LIST.md, list.json, all.json (it waits for the files of job "first").
+  Dry runs (S/wf/dry-survey2.js): 49 / 69 / 85 calls, no leftovers. Expected: 40–60 minutes, about 3 points of the week.
+- STATION TRIAL finished 20:01 UTC (run wf_99343738-991, 43 agents, 3 h 11 min; report S/stn/stn-check/REPORT.md).
+  Measured per station sheet: light reader $0.1 and 5 min, middle $0.4–1.0 (mean 0.63) and 2.6 min, strongest $0.8–1.9
+  (mean 1.1) and 2.7 min. Quality on 291 + 349 checked facts: light reader 2 % wrong from text but 25 % wrong (and 27 %
+  missing) from pictures; middle 94 % right, 1 % wrong (3 % for pictures); strongest no error found (upper limit).
+  Automatic check catches 2 of 75 errors (39 with the checker's extra rules). A building drawn from the best sheet would
+  be recognisable for 17 of 22 stations, partly for 5. Recommendation: text by the light reader, every picture and map
+  by the middle one, the strongest for stations with 3+ operators, disputes and audits; the pictures of the offline
+  package are enough as the base for all 650 (5,025 pictures are on disk already from the survey).
+  Forecast for all 650 (mine, from these numbers): about $560–630 = roughly 40 points of a week, 4–5 hours of reading with
+  8 workers plus preparation and repairs. Operator maps: 6 operators usable (187 stations, about 580 requests, 40 min);
+  7 unclear, 3 refuse. NOT launched: the week stands at 67 % (19:23 UTC) and item 5 comes first.
+- Usage 19:23 UTC: five-hour 12 % (resets 23:40 UTC), week 67 %, largest-model scope 75 %. Last 4 h: $45/h.
