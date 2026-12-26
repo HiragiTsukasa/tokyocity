@@ -1247,9 +1247,10 @@ class TileWater {
     const D = this.w.deck, o = d * DECK, a = D[o], n = D[o + 1], C = this.C, c = this.cum[d], L = c[n - 1], W = this._wet(d), KN = this.known(d), S = [];
     for (let i = 0, k = Math.max(2, Math.ceil(L / DS)); i <= k; i++) S.push(L * i / k);
     if (KN) { for (const v of KN.s) if (v > 0.1 && v < L - 0.1) S.push(v); S.sort((p, q) => p - q); for (let i = S.length - 2; i > 0; i--) if (S[i + 1] - S[i] < 0.08) S.splice(i, 1); }
-    const m = S.length - 1;
+    const m = S.length - 1, walls = this.tile.walls, ordinary = (p) => walls.mark[p] !== 1 && walls.mark[p] !== 2;
     const s = new Float64Array(m + 1), g = new Float64Array(m + 1), h = new Float64Array(m + 1), wet = new Uint8Array(m + 1), fin = new Uint8Array(m + 1), tie = new Uint8Array(m + 1), fix = new Uint8Array(m + 1);
     const T = this.h.w.tracks, rail = !!T && D[o + 8] >= 8, had = T && T.open, B = KN ? null : this._beside(d);
+    const near = [2, 3].map((e) => (this.w.node[D[o + e] * NODE + 2] === 0 ? 6 : -1));      // (where the next bridge begins there is no bank)
     let k = 0, final = this.wets[d].final;
     for (let i = 0; i <= m; i++) {
       const at = S[i];
@@ -1259,7 +1260,7 @@ class TileWater {
       let ok = this._final(x, z);
       { const l = this._lowAt(x, z, (D[o + 4] + D[o + 5]) * 0.7); if (g[i] - l > 1.5) h[i] = g[i] = l; }
       // (a viaduct on ground as high as itself: the data holds the deck. The ground is what lies beside it)
-      if (KN && KN.kind === 1 && !KN.rel && (D[o + 8] === 0 || D[o + 8] >= 8) && profileY(KN, at) - g[i] < 3 && at > 6 && at < L - 6) {
+      if (KN && KN.kind === 1 && !KN.rel && (D[o + 8] === 0 || D[o + 8] >= 8) && profileY(KN, at) - g[i] < 3 && at > near[0] && at < L - near[1]) {
         const l = c[k + 1] - c[k] || 1, nx = -(C[a + k * 2 + 3] - C[a + k * 2 + 1]) / l, nz = (C[a + k * 2 + 2] - C[a + k * 2]) / l;
         let v = Infinity;
         for (const e of [8, 12, 16]) for (const q of [-e, e]) { v = Math.min(v, this.h.groundAt(x + nx * q, z + nz * q)); ok = ok && this._final(x + nx * q, z + nz * q); }
@@ -1277,7 +1278,11 @@ class TileWater {
         if (T.open) ok = false;
       }
       for (let q = 0; q < W.length; q += 2) if (at > W[q] - 0.3 && at < W[q + 1] + 0.3) wet[i] = 1;
-      if (KN) { h[i] = this._knownAt(KN, at, x, z); fix[i] = tie[i] = 1; }
+      if (KN) {
+        h[i] = this._knownAt(KN, at, x, z); fix[i] = tie[i] = 1;
+        // (the elevation data holds the bridge as ground, but it stands before its abutment or a quay wall: the ground ends at that wall)
+        if (!rail && !KN.rel && walls && h[i] - g[i] < 1.5) { const v = walls.nearest(x, z, 8, ordinary); if (v && v.side < 0 && v.foot < h[i] - 1 && Math.abs(v.head - h[i]) < 1.6) g[i] = v.foot; }
+      }
       if (B && B.e[i] >= 0) {                              // (a footway of a street bridge: at the height of that)
         const e = B.e[i], u = this._under(e), S = u.s, l = S.length, own = this.w.node[D[e * DECK + 2] * NODE + 4] === this.w.node[D[o + 2] * NODE + 4], P = own ? this.prof[e] : this.deck(e);
         let q = 0;

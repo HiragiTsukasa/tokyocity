@@ -2672,6 +2672,7 @@ function processTile(buf, tx, ty, known) {
   // retaining walls that would stand in one of these streets (js/wallfit.js)
   if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.yards(known.walls, roads.filter(function (R) { return !R.tunnel && (R.cls === 'rail' || R.cls === 'transit') && R.sub !== 'platform'; })); self.TWWallFit.join(known.walls); self.TWWallFit.fronts(known.walls, fronts); self.TWWallFit.heads(known.walls, bridgeHeads());
     self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; }));
+    self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: 0, swSide: 0, skip: R.bridge || R.tunnel || R.sub !== 'steps' }; }));      // (a wall beside a flight of stairs stands at its edge)
     self.TWWallFit.gaps(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.sub === 'platform' }; })); } catch (e) { /* (they stay where they are) */ } }
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 

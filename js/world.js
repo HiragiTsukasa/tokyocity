@@ -1041,10 +1041,10 @@ export class World {
   // ------------------------------------------------------------------ track-side fences
   // pushes a circle off the nearest fence line it overlaps; returns the corrected point or null
   // The edge of an opening in the ground, at (x, z): is it below a bridge that leads across at the height y?
-  _carried(x, z, y) {
+  _carried(x, z, y, steps) {      // (steps: a flight of stairs counts too)
     if (!this._nDecks) return false;
     const D = this._decksAt(x, z, y, 0);
-    return D.top > y - DROP && D.deck !== null && !D.deck.low && !D.deck.stair;
+    return D.top > y - DROP && D.deck !== null && (!D.deck.low && !D.deck.stair || (steps === true && D.deck.stair === 1));
   }
   _fencePush(x, z, r, y) {
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, rr = r + FENCE_R;
@@ -1072,10 +1072,12 @@ export class World {
             if (low === undefined) { const D = this._nDecks > 0 ? this._decksAt(x, z, f, 0) : null; low = !!D && (D.low > f - DROP || (D.deck !== null && D.top > f - DROP && (D.deck.stair === 1 || D.top - this.terrainY(x, z) > 1.6))); }
             if (low) continue;
             if (f < Y[k] + (Y[k + 1] - Y[k]) * t - 1.5 || f > T[k] + (T[k + 1] - T[k]) * t + 1.2) continue;
-          } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; if (fs[i].low && this._carried(cx, cz, y === undefined ? this.floorY(px, pz) : y)) continue; }
+            if (this._nDecks > 0 && f > T[k] + (T[k + 1] - T[k]) * t - 1 && this._carried(cx, cz, f, true)) continue;      // (a bridge begins at the head of the wall)
+          } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; if (fs[i].low && this._carried(cx, cz, y === undefined ? this.floorY(px, pz) : y, true)) continue; }
           else if (y !== undefined && this._nDecks) {
             const t = fs[i].di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : -Infinity;
-            if (Math.abs((t > -Infinity ? t : this.terrainY(cx, cz)) - y) > 2) continue;
+            const up = (t > -Infinity ? t : this.terrainY(cx, cz)) - y;
+            if (up > 2 || up < -2 || (up > 0.9 && this._decksAt(x, z, y, 0).low > y - DROP)) continue;      // (… nor one beside an open cutting who walks in it)
           }
           if (d < 1e-5) { const l = Math.sqrt(l2) || 1; ox = ez / l; oz = -ex / l; d = 1; }
           const R = rr + (T ? fs[i].run : 0) + 0.002;

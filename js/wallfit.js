@@ -42,7 +42,7 @@
       }
     }
     var P = T.P, first = T.first, count = T.count, n = T.vertices, VX = new Float32Array(n), VZ = new Float32Array(n), gone = null, need = function (k, x, z, d) { if (d * d > VX[k] * VX[k] + VZ[k] * VZ[k]) { VX[k] = x * d; VZ[k] = z * d; } };
-    var counts = function (p) { return T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 6; };
+    var counts = function (p) { return T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6; };
     var walk = function (f) { for (var p = 0; p < T.parts; p++) { if (!counts(p)) continue; for (var k = first[p]; k < first[p] + count[p] - 1; k++) { var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez); if (L > 1e-3) f(p, k, ax, az, ex, ez, L, Math.max(1, Math.ceil(L / STEP))); } } };
     walk(function (p, k, ax, az, ex, ez, L, m) {
       var q, r = Math.min(0.6, T.run[p] / 2) + FREE;
@@ -89,7 +89,7 @@
   function gaps(T, ways) {
     var G = new Map(), B = [], p, k, i, j, u, v, l, P = T.P, at = [], num = 0;
     var span = function (ax, az, bx, bz, f) { for (var u = Math.floor(Math.min(ax, bx) / CELL); u <= Math.floor(Math.max(ax, bx) / CELL); u++) for (var v = Math.floor(Math.min(az, bz) / CELL); v <= Math.floor(Math.max(az, bz) / CELL); v++) f(u * 65537 + v); };
-    for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) { i = B.length; B.push([p, k]); span(P[k * 2], P[k * 2 + 1], P[k * 2 + 2], P[k * 2 + 3], function (c) { l = G.get(c); if (l) l.push(i); else G.set(c, [i]); }); }
+    for (p = 0; p < T.parts; p++) if (T.mark[p] === 0 || T.mark[p] === 3 || T.mark[p] === 4 || T.mark[p] === 6) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) { i = B.length; B.push([p, k]); span(P[k * 2], P[k * 2 + 1], P[k * 2 + 2], P[k * 2 + 3], function (c) { l = G.get(c); if (l) l.push(i); else G.set(c, [i]); }); }
     for (i = 0; i < ways.length; i++) {
       var W = ways[i], q = W.pts, h = Math.max(0.9, W.width / 2) + 0.4; if (W.skip) continue;
       for (k = 0; k + 1 < W.n; k++) {

@@ -151,6 +151,7 @@ export function* stairSteps(B, cell, tile) {
       if (e) path.push(w); else { path.unshift(w); path[1].steps = c; w.steps = 0; }
     }
     if (inner || (under && !clearOf(lanes, path, half, ground))) continue;
+    if (!under) path = fromEdge(ways, path);
     const L = lineOf(path, half);
     if (!L || L.c[L.n - 1] < 0.3) continue;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
@@ -237,6 +238,33 @@ function clearOf(lanes, path, half, ground) {
     if (Math.hypot(mx, mz) > 6) return false;
   }
   return false;
+}
+// A flight that is measured from the middle of a deck goes down below its floor: the first steps would lie under it, and at its edge they would be
+// a drop. It begins at the edge then, a little steeper for that.
+function fromEdge(ways, path) {
+  const n = path.length, e = path[0].y > path[n - 1].y ? 0 : 1, P = e ? path.slice().reverse() : path, top = P[0];
+  if (Math.abs(P[n - 1].y - top.y) < 1.2) return path;
+  const on = (x, z) => ways.some((r) => {
+    if (x < r.x0 - 9 || x > r.x1 + 9 || z < r.z0 - 9 || z > r.z1 + 9) return false;
+    const q = r.pts, half = r.width / 2 + (r.cls === 'path' ? 0 : r.sidewalk || 0);
+    for (let i = 0, c = r.s0; i + 3 < q.length; i += 2) {
+      const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l = Math.hypot(ex, ez) || 1e-6, t = ((x - q[i]) * ex + (z - q[i + 1]) * ez) / (l * l);
+      if (t >= 0 && t <= 1 && Math.hypot(q[i] + ex * t - x, q[i + 1] + ez * t - z) < half && Math.abs(profileY(r.pr, c + l * t) - top.y) < 0.75) return true;
+      c += l;
+    }
+    return false;
+  });
+  // the first leg down, and how far along it the deck reaches
+  let a = 0; while (a + 2 < n && top.y - P[a + 1].y < 0.25) a++;
+  const A = P[a], B = P[a + 1], l = Math.hypot(B.x - A.x, B.z - A.z), at = (s) => [A.x + (B.x - A.x) * s / l, A.z + (B.z - A.z) * s / l];
+  if (l < 1 || A.y - B.y < 1) return path;
+  let d = 0; while (d < 3.2 && on(...at(d + 0.05))) d += 0.05;
+  if (d < 0.2 || d >= 3.2 || d > l * 0.45 || (A.y - B.y) * d / l < 0.4) return path;
+  const [x, z] = at(d - 0.15), steps = e ? A.steps : B.steps;
+  const Q = [...P.slice(0, a + 1), { x, z, y: A.y, steps: 0 }, ...P.slice(a + 1)].map((q) => ({ ...q }));
+  // (the number of steps stands with the later one of two points)
+  if (!e) { Q[a + 2].steps = steps; return Q; }
+  Q[a + 1].steps = steps; Q[a].steps = 0; return Q.reverse();
 }
 // The raised way at, or near, the end p of a stair that leads on in the direction (ux, uz): null, or { far: 0 when one stands on it already, x, z, y a place on it }
 function toWay(ways, p, ux, uz) {
