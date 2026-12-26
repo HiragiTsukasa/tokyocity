@@ -38,6 +38,7 @@ const FIND = async (t) => {
       await H.page.waitForTimeout(2000); rec.settleS = await H.settle(job.settle || 200000, job.quiet || 5);
       const st = await H.stat(); Object.assign(rec, { calls: st.calls, tris: st.tris, cells: st.cells });
       let views = (pl.extra || []).slice();
+      if (pl.rel) views = await H.page.evaluate((V) => { const w = window.__tw.world; return V.map((v) => [v[0], v[1] + w.terrainY(v[0], v[2]), v[2], v[3], v[4] + w.terrainY(v[3], v[5]), v[5]]); }, views);      // (heights over the ground)
       if (pl.t) { const f = await H.page.evaluate(FIND, pl.t); rec.notes = f.notes; views = f.views.concat(views); }
       if (pl.eval) rec.eval = await H.page.evaluate(pl.eval);
       await H.page.evaluate(() => { const G = window.__tw, c = G.camera, f = G.renderer.render.bind(G.renderer), set = () => { const v = window.__V; if (v) { c.position.set(v[0], v[1], v[2]); c.lookAt(v[3], v[4], v[5]); c.updateMatrixWorld(true); } return v; };

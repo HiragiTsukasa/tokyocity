@@ -228,7 +228,10 @@ export function* planSpans(builder, cell) {
     const d = deckOf[i], j = d >= 0 ? T.next(i) : -1;
     if (j < 0 || T.deck(d).cls === 'foot') continue;
     const r = shutOf(S, cell, i, S.bent(i), S.bent(j), lookOf(S, d));
-    if (r) for (const l of r.lines) cell.barriers.push({ pts: l });
+    if (r && r.lines.length) {      // (bay: whose line it is; shut: the room it closes, js/world.js lets out who is inside and keeps the camera out)
+      const shut = Float64Array.from([].concat(...r.ring));
+      for (const l of r.lines) cell.barriers.push({ pts: Float64Array.from(l), bay: r.kind === 'arch' ? 1 : 2, shut });
+    }
   }
   planPlatforms(cell, S);
 }
@@ -380,7 +383,12 @@ function shutOf(S, cell, i, a, b, L) {
     for (const c of a.cols) { foot = Math.max(foot, c.foot); wet = wet || !!(c.flags & FL.water); lo0 = Math.min(lo0, c.o); hi0 = Math.max(hi0, c.o); }
     for (const c of b.cols) { foot = Math.max(foot, c.foot); wet = wet || !!(c.flags & FL.water); lo1 = Math.min(lo1, c.o); hi1 = Math.max(hi1, c.o); }
     if (a.kind === 'arch' && b.kind === 'arch') {
-      if (!wayBelow(cell, a, b, foot)) { r = { kind: 'arch', front: 'blind', lines: [] }; for (const s of [-1, 1]) if ((s < 0 ? a.openLeft : a.openRight) !== 255) r.lines.push(archEnds(a, b, s)); }
+      if (!wayBelow(cell, a, b, foot)) {
+        const e0 = archEnds(a, b, -1), e1 = archEnds(a, b, 1);
+        r = { kind: 'arch', front: 'blind', lines: [], ring: [[e0[0], e0[1]], [e0[2], e0[3]], [e1[2], e1[3]], [e1[0], e1[1]]] };
+        if (a.openLeft !== 255) r.lines.push(e0);
+        if (a.openRight !== 255) r.lines.push(e1);
+      }
     } else if (a.kind === 'frame' && b.kind === 'frame' && L.rail && !L.agt && !wet && hi0 - lo0 > 2.2 && hi1 - lo1 > 2.2) {
       const top = Math.min(a.y, b.y) - a.depth - Math.max(a.capRoot, b.capRoot) * 0.92;
       if (top - foot > 2.4 && !wayBelow(cell, a, b, foot) && !railBelow(cell, a, b, foot + 3)) {
@@ -389,6 +397,9 @@ function shutOf(S, cell, i, a, b, L) {
       }
     }
   }
+  // a room is closed only where all of it lies in this cell: its lines stop walkers by the list of the cell they are in, and what passes
+  // below it is known from the ways of this cell alone (a bay across the edge of a cell stays open: one in some 250 m of viaduct)
+  if (r) for (const p of r.ring) if (!(p[0] > cell.x0 + 0.6 && p[0] < cell.x1 - 0.6 && p[1] > cell.z0 + 0.6 && p[1] < cell.z1 - 0.6)) { r = null; break; }
   S.shut.set(i, r);
   return r;
 }
