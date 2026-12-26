@@ -25,7 +25,14 @@ const waterTime = { value: 0 };
 // they would flicker through each other. So every vertex of a draped layer carries the rank of its layer (attribute lr,
 // from its height above the surface: drape() in js/drape.js), and the vertex shader moves it towards the camera by two
 // depth-buffer steps per rank — a constant amount in the depth buffer, whatever the distance; on the screen nothing moves.
-const LAYER_BIAS = '#include <project_vertex>\n        gl_Position.z -= lr * 2.4e-7 * gl_Position.w;';
+// The corners of a triangle are rounded to a fraction of a pixel on the screen; under a flat angle that moves its depth by centimetres, and two
+// layers whose triangles have different corners came through each other in streaks (lawn in the woods). So a layer is lifted, too, by an amount
+// that grows with the distance: about 1/25 of a pixel per rank. It is linear in the position: no gaps where triangles of a layer meet.
+/** Shader text that keeps a layer in front of those below it. rank: 4 mm of height each, a number or an attribute */
+export const layerBias = (rank) => `#include <project_vertex>
+        gl_Position += projectionMatrix * vec4(viewMatrix[1].xyz * (${rank} * 6.0e-5 * -mvPosition.z), 0.0);
+        gl_Position.z -= ${rank} * 2.4e-7 * gl_Position.w;`;
+const LAYER_BIAS = layerBias('lr');
 function patchLayers(mat, key) {
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float lr;').replace('#include <project_vertex>', LAYER_BIAS);

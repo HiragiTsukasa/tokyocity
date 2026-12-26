@@ -19,6 +19,7 @@ import { footLine } from './drape.js?v=7';
 import { deckAt } from './levels.js?v=7';
 import { FONT, SLOT_W, SLOT_H, fitText, setName, setDown, paintBoards } from './signs.js?v=7';
 import { ask } from './helper.js?v=7';
+import { layerBias } from './meshers.js?v=7';
 import { begin, due, run } from './step.js?v=7';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
@@ -637,7 +638,7 @@ export class Props {
     const atlas = vendingAtlas();
     // paint keeps in front of the road it lies on at any distance, as the layers of the ground do among themselves (js/meshers.js)
     const paint = new THREE.MeshLambertMaterial({ vertexColors: true });
-    paint.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position.z -= 26.0 * 2.4e-7 * gl_Position.w;'); };
+    paint.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', layerBias('26.0')); };
     paint.customProgramCacheKey = () => 'tw-paint';
     this.mats = {
       solid: new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas }),
