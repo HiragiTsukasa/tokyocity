@@ -50,6 +50,31 @@ const HEAD = 1.9;           // room somebody needs below a deck (m)
 const EDGE = 0.3;           // nobody comes nearer than this to the edge of a bank or of a deck (m)
 const now = () => performance.now();
 
+// What a cell is asked most often, how it is looked through fastest: the boxes [x0, z0, x1, z1] of its decks, after one around all of them, …
+function deckBoxes(cell) {
+  const D = cell.decks, B = cell._dbx = new Float64Array(D.length * 4 + 4);
+  B[0] = B[1] = Infinity; B[2] = B[3] = -Infinity;
+  for (let i = 0, o = 4; i < D.length; i++, o += 4) {
+    const d = D[i];
+    B[o] = d.x0; B[o + 1] = d.z0; B[o + 2] = d.x1; B[o + 3] = d.z1;
+    if (d.x0 < B[0]) B[0] = d.x0; if (d.z0 < B[1]) B[1] = d.z0; if (d.x1 > B[2]) B[2] = d.x1; if (d.z1 > B[3]) B[3] = d.z1;
+  }
+  return B;
+}
+// … and of its kerb corners (outlines of six points; pt: cell.patches or cell.patchesUp)
+function patchBoxes(cell, pt) {
+  const k = pt === cell.patches ? '_pbx' : '_pbu';
+  if (cell[k]) return cell[k];
+  const B = cell[k] = new Float64Array(pt.length / 3);
+  for (let o = 0; o + 11 < pt.length; o += 12) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = o; i < o + 12; i += 2) { const x = pt[i], z = pt[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const q = o / 3;
+    B[q] = x0; B[q + 1] = z0; B[q + 2] = x1; B[q + 3] = z1;
+  }
+  return B;
+}
+
 export class World {
   /** link: the line to the builder of the cells, if it is at work already (js/early.js). */
   constructor(G, link) {
@@ -567,7 +592,9 @@ export class World {
       lvl = d.top > -Infinity ? 1 : d.roof < Infinity ? 2 : 0;
       if (lvl === 1 && d.street < d.top) h = Math.max(0, d.street + Y_SIDEWALK - d.top);   // (on a footway of its own beside the street, or a plate: the pavement below it shows as far as it is higher)
     }
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    // (a neighbour matters within 16 m of its border)
+    const xa = x - own.x0 > 16.1 ? 0 : -1, xb = own.x1 - x > 16.1 ? 0 : 1, za = z - own.z0 > 16.1 ? 0 : -1, zb = own.z1 - z > 16.1 ? 0 : 1;
+    for (let dy = za; dy <= zb; dy++) for (let dx = xa; dx <= xb; dx++) {
       const cell = (dx || dy) ? this.cells.get((gx + dx) * KEYM + gy + dy) : own;
       if (!cell || (cell !== own && rectDist(cell, x, z) > 16)) continue;
       if (this._onSidewalk(cell, x, z, lvl)) return h;
@@ -664,7 +691,9 @@ export class World {
         if (d >= lo && d <= hi) return true;
       }
     }
-    for (const pt of lvl === 1 ? [cell.patchesUp] : lvl === 2 || !cell.patchesUp.length ? [cell.patches] : [cell.patches, cell.patchesUp]) for (let o = 0; o + 11 < pt.length; o += 12) {
+    for (const pt of lvl === 1 ? [cell.patchesUp] : lvl === 2 || !cell.patchesUp.length ? [cell.patches] : [cell.patches, cell.patchesUp]) for (let o = 0, B = patchBoxes(cell, pt); o + 11 < pt.length; o += 12) {
+      const q = o / 3;
+      if (x < B[q] || x > B[q + 2] || z < B[q + 1] || z > B[q + 3]) continue;
       let inside = false;
       for (let i = 0, j = 5; i < 6; j = i++) {
         const zi = pt[o + i * 2 + 1], zj = pt[o + j * 2 + 1];
@@ -1028,10 +1057,11 @@ export class World {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
       if (!cell) continue;
-      const D = cell.decks;
-      for (let i = 0; i < D.length; i++) {
+      const D = cell.decks, B = D.length ? cell._dbx || deckBoxes(cell) : null;      // (B: their boxes in one row, first the one around all)
+      if (!B || x < B[0] || x > B[2] || z < B[1] || z > B[3]) continue;
+      for (let i = 0, o = 4; i < D.length; i++, o += 4) {
+        if (x < B[o] || x > B[o + 2] || z < B[o + 1] || z > B[o + 3]) continue;
         const d = D[i];
-        if (x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
         let h;
         if (d.ring) { if (!pointInRing(d.ring, x, z)) continue; h = plateY(d, x, z); }
         else {

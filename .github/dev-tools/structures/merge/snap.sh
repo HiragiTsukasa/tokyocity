@@ -1,0 +1,1 @@
+S=/tmp/claude-0/s/543019230490/scratchpad; rm -rf $S/sm/snap/$1; mkdir -p $S/sm/snap/$1; cd /home/user/tokyocity; cp -r index.html js css data lib $S/sm/snap/$1/; cp *.png *.svg *.ico *.webmanifest $S/sm/snap/$1/ 2>/dev/null; echo ok

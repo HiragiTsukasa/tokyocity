@@ -1,0 +1,2 @@
+# mean and best of the marks "play": seconds, thread ms, script ms
+grep -h '"play"' "$@" | sed -E 's/^([a-z0-9]+_[a-z]+) .*"play":\[([0-9.]+),([0-9]+),([0-9]+),.*/\1 \2 \3 \4/' | awk '{n[$1]++; a[$1]+=$2; b[$1]+=$3; c[$1]+=$4; if (!m[$1]||$3<m[$1]) m[$1]=$3; l[$1]=l[$1]" "$3} END {for (k in n) printf "%s n %d  playable after %.1f s  thread %.0f (best %d) script %.0f |%s\n", k, n[k], a[k]/n[k], b[k]/n[k], m[k], c[k]/n[k], l[k]}' | sort

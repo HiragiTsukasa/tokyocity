@@ -21,7 +21,7 @@ import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=5';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=5';
 import { clip, split } from './cutout.js?v=5';
 import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, MODEL, survey, surveyJob, cutsOf } from './openings.js?v=5';
-import { bandsOf, cutBands, liningOf } from './deckcut.js?v=5';
+import { bandsOf, near, cutBands, liningOf } from './deckcut.js?v=5';
 import { ask as askHelper } from './helper.js?v=5';
 
 const VER = '?v=5';
@@ -1728,7 +1728,7 @@ export class Plateau {
             if (hit) parts = parts ? parts.concat(left) : left;
           }
         }
-        if (C.bands) {
+        if (C.bands && near(C.bands, Math.min(ax, bx, cx), y1, Math.min(az, bz, cz), Math.max(ax, bx, cx), y2, Math.max(az, bz, cz))) {
           let some = false;
           const all = [];
           for (const p of parts || [[{ x: ax, y: ay, z: az, a: 1, b: 0 }, { x: bx, y: by, z: bz, a: 0, b: 1 }, { x: cx, y: cy, z: cz, a: 0, b: 0 }]]) if (p.length > 2) { if (cutBands(C.bands, p, all, mix)) some = true; else all.push(p); }

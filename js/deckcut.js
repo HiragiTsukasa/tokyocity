@@ -4,11 +4,12 @@
 // as a flat lid at its highest point. Calculation only: no three.js, no DOM.
 //
 //   bandsOf(cells, box, y0, y1, ox, oz) → the pieces of deck that pass a model with that outline between those heights (below)
+//   near(B, x0, y0, z0, x1, y1, z1)     → does a box (that of a triangle, places relative to (ox, oz)) come near one of them? If not there is nothing to cut
 //   cutBands(B, poly, out, mix)         → takes the bands out of a convex polygon: out gets what is left; true if anything was taken
 //   liningOf(B, at, side, lid)          → what closes the hollow model again along them: side(ax, az, bx, bz, bottom, top), lid(ring, height)
 //
 // A band: { x, z (its start), ux, uz (direction), l (length), a, b (how far it reaches to the left (−) and to the right), y0, k (height
-// of the underside at the start, its slope), h (height of the opening) }; heights are world heights, places relative to (ox, oz).
+// of the underside at the start, its slope), h (height of the opening), box (what it covers: [x0, y0, z0, x1, y1, z1]) }; heights are world heights, places relative to (ox, oz).
 import { clip } from './cutout.js?v=5';
 
 const UNDER = 0.25;                    // m left free below the underside of a deck
@@ -38,10 +39,25 @@ export function bandsOf(cells, box, y0, y1, ox, oz, at) {
       for (let q = 0, n = Math.ceil(l / 1.5); q <= n && !there; q++) { const s = l * q / n, y = ya + (yb - ya) * q / n - d.th - UNDER, x = ax + ux * s, z = az + uz * s; for (const e of [d.l - EDGE, d.l / 2, -d.r / 2, EDGE - d.r]) if (at(x + uz * e, z - ux * e) > y) { there = true; break; } }
       if (!there) continue;
       const cut = (e) => deep ? e : Math.max(0.4, d.rail ? Math.min(e, RAIL_HALF) : e - EDGE);
-      out.push({ x: ax - ox, z: az - oz, ux, uz, l, a: -cut(d.r), b: cut(d.l), y0: ya - d.th - UNDER, k: (yb - ya) / l, h: d.th + UNDER + room });
+      const B = { x: ax - ox, z: az - oz, ux, uz, l, a: -cut(d.r), b: cut(d.l), y0: ya - d.th - UNDER, k: (yb - ya) / l, h: d.th + UNDER + room, box: null };
+      B.box = boxOf(B);
+      out.push(B);
     }
   }
   return out;
+}
+
+function boxOf(B) {
+  const o = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], put = (k, v) => { if (v - 1e-6 < o[k]) o[k] = v - 1e-6; if (v + 1e-6 > o[k + 3]) o[k + 3] = v + 1e-6; };
+  for (const s of [-JOINT, B.l + JOINT]) {
+    for (const e of [B.a, B.b]) { put(0, B.x + B.ux * s + B.uz * e); put(2, B.z + B.uz * s - B.ux * e); }
+    put(1, B.y0 + B.k * s); put(1, B.y0 + B.k * s + B.h);
+  }
+  return o;
+}
+export function near(bands, x0, y0, z0, x1, y1, z1) {
+  for (let i = 0; i < bands.length; i++) { const b = bands[i].box; if (x0 <= b[3] && x1 >= b[0] && z0 <= b[5] && z1 >= b[2] && y0 <= b[4] && y1 >= b[1]) return true; }
+  return false;
 }
 
 // the last of the points of a deck that lie on one straight piece with point k (places and heights to 0.12 m)
@@ -69,14 +85,22 @@ const SIDES = [
   (B, p) => p.y - B.y0 - B.k * along(B, p.x, p.z), (B, p) => B.y0 + B.h + B.k * along(B, p.x, p.z) - p.y,
 ];
 
+// does a polygon lie wholly on the far side of one side of the band (or reach over it by no more than 1 cm)? As SIDES has them
+function misses(B, P) {
+  let s0 = Infinity, s1 = -Infinity, e0 = Infinity, e1 = -Infinity, u0 = Infinity, u1 = -Infinity;
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i], s = along(B, p.x, p.z), e = beside(B, p.x, p.z), u = p.y - B.y0 - B.k * s;
+    if (s < s0) s0 = s; if (s > s1) s1 = s; if (e < e0) e0 = e; if (e > e1) e1 = e; if (u < u0) u0 = u; if (u > u1) u1 = u;
+  }
+  return s1 + JOINT <= 0.01 || B.l + JOINT - s0 <= 0.01 || e1 - B.a <= 0.01 || B.b - e0 <= 0.01 || u1 <= 0.01 || B.h - u0 <= 0.01;
+}
+
 export function cutBands(bands, poly, out, mix) {
   let left = [poly], any = false;
   for (const B of bands) {
     const next = [];
     for (const P of left) {
-      let miss = false;
-      for (const f of SIDES) { let m = -Infinity; for (const p of P) { const v = f(B, p); if (v > m) m = v; } if (m <= 0.01) { miss = true; break; } }
-      if (miss) { next.push(P); continue; }
+      if (misses(B, P)) { next.push(P); continue; }
       const parts = [];
       let rest = P;
       for (const f of SIDES) {
@@ -98,20 +122,19 @@ export function cutBands(bands, poly, out, mix) {
 
 // at(x, z): height of the model's roof there (−Infinity: it is not there)
 export function liningOf(bands, at, side, lid) {
-  const within = (x, z, y, not) => { for (const B of bands) { if (B === not) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
+  const within = (x, z, y, not) => { for (const B of bands) { if (B === not || x < B.box[0] || x > B.box[3] || z < B.box[2] || z > B.box[5]) continue; const s = along(B, x, z), e = beside(B, x, z); if (s > -JOINT && s < B.l + JOINT && e > B.a && e < B.b && y > B.y0 + B.k * s - 1 && y < B.y0 + B.k * s + B.h) return true; } return false; };
   for (const B of bands) {
     const n = Math.max(1, Math.round(B.l / STEP)), d = B.l / n;
     for (let i = 0; i < n; i++) {
       const s = i * d, m = s + d / 2, lo = B.y0 + B.k * m, hi = lo + B.h, P = (u, e) => [B.x + B.ux * u + B.uz * e, B.z + B.uz * u - B.ux * e];
-      for (const e of [B.a, B.b]) {
-        const o = e < 0 ? -0.6 : 0.6, q = P(m, e + o), t = at(q[0], q[1]);
-        if (!(t > lo + 0.4) || within(q[0], q[1], lo + 1, B)) continue;
+      for (let k = 0; k < 2; k++) {
+        const e = k ? B.b : B.a, o = e + (e < 0 ? -0.6 : 0.6), x = B.x + B.ux * m + B.uz * o, z = B.z + B.uz * m - B.ux * o, t = at(x, z);
+        if (!(t > lo + 0.4) || within(x, z, lo + 1, B)) continue;
         const a = P(s, e), b = P(s + d, e);
         // (seen from the way: the outside of the wall is towards it)
         if (e < 0) side(a[0], a[1], b[0], b[1], lo, Math.min(hi, t)); else side(b[0], b[1], a[0], a[1], lo, Math.min(hi, t));
       }
-      const q = P(m, 0);
-      if (at(q[0], q[1]) > hi + 0.2) lid([P(s, B.a), P(s + d, B.a), P(s + d, B.b), P(s, B.b)], hi);
+      if (at(B.x + B.ux * m, B.z + B.uz * m) > hi + 0.2) lid([P(s, B.a), P(s + d, B.a), P(s + d, B.b), P(s, B.b)], hi);
     }
   }
 }

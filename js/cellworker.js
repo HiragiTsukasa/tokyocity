@@ -18,6 +18,11 @@ import './surfaces.js?v=5';
 import './levels.js?v=5';
 import './lattice.js?v=5';
 import './grid.js?v=5';
+import './structdata.js?v=5';
+import './structlevels.js?v=5';
+import './structshapes.js?v=5';
+import './walldata.js?v=5';
+import './stationdata.js?v=5';
 
 const SLICE = 12;        // ms of work between two looks at the messages
 const LATER = 100;       // ms until it looks again whether something is due while something is on its way

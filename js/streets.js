@@ -127,13 +127,20 @@ export class Streets {
   // ground on its other side.
   _beneath(x, z, tx, tz, y) {
     let w = 0, ox = 0, oz = 0, top = Infinity;
-    for (const v of this.over) {
-      const h = v.width / 2 + 9;
-      if (!v.bridge || !v.pr || (v.pr.kind !== 1 && v.pr.kind !== 3) || x < v.x0 - h || x > v.x1 + h || z < v.z0 - h || z > v.z1 + h) continue;
+    // (the viaducts with a known height, and how long each is up to the end of its pieces; asked for thousands of times per cell)
+    const V = this.via || (this.via = this.over.filter((v) => v.bridge && v.pr && (v.pr.kind === 1 || v.pr.kind === 3)).map((v) => {
+      const p = v.pts, S = new Float64Array(p.length >> 1);
+      for (let i = 0, at = v.s0; i + 3 < p.length; i += 2) S[(i >> 1) + 1] = at += Math.sqrt((p[i + 2] - p[i]) * (p[i + 2] - p[i]) + (p[i + 3] - p[i + 1]) * (p[i + 3] - p[i + 1]));
+      return { v, S, h: v.width / 2 + 9 };
+    }));
+    for (let q = 0; q < V.length; q++) {
+      const v = V[q].v, S = V[q].S, h = V[q].h;
+      if (x < v.x0 - h || x > v.x1 + h || z < v.z0 - h || z > v.z1 + h) continue;
       const p = v.pts;
-      for (let i = 0, at = v.s0; i + 3 < p.length; i += 2) {
-        const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), t = l > 0.01 ? ((x - p[i]) * ex + (z - p[i + 1]) * ez) / (l * l) : -1;
-        at += l;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i] - x, az = p[i + 1] - z, bx = p[i + 2] - x, bz = p[i + 3] - z;
+        if ((ax > h && bx > h) || (ax < -h && bx < -h) || (az > h && bz > h) || (az < -h && bz < -h)) continue;      // (too far away to count)
+        const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), t = l > 0.01 ? ((x - p[i]) * ex + (z - p[i + 1]) * ez) / (l * l) : -1, at = S[(i >> 1) + 1];
         if (t < 0 || t > 1 || Math.abs(ex * tz - ez * tx) > 0.35 * l) continue;
         const dx = p[i] + ex * t - x, dz = p[i + 1] + ez * t - z, d = Math.sqrt(dx * dx + dz * dz), Y = profileY(v.pr, at - l * (1 - t));
         const f = (1 - smooth((d - h + 6) / 6)) * (1 - smooth((Y - y - LOWEST + 0.5) / 1.5)) * smooth((Y - y + 0.8) / 0.6);

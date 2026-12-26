@@ -155,7 +155,7 @@
   function space(n) { if (B.n >= n) return; n *= 2; var m = n * (BEST + 1); B.n = n; B.q = new Float64Array(n * 6); B.off = new Int32Array(n + 1); B.i = new Int32Array(m); B.s = new Float64Array(m); B.w = new Float64Array(m); B.d = new Int8Array(m); B.sum = new Float64Array(m); B.from = new Int8Array(m); }
   /** path of the line p (x z …) through the lines of the tile: list of { i line, dir, q0 q1 along p, a b: chainage of the line = a + b * q } */
   Tile.prototype.trace = function (p, at, sigma, taken) {
-    var X = this.xz, Sg = this.s, n = p.length >> 1, g = groupOf(at.code), i, j, k, reach = sigma * 2.5, G = this.grid || this.index(), hit = false, len = 0, count = 0;
+    var X = this.xz, Sg = this.s, n = p.length >> 1, g = groupOf(at.code), i, j, k, reach = sigma * 2.5, far = reach + 1e-6, G = this.grid || this.index(), hit = false, len = 0, count = 0;
     for (i = 0; i + 1 < n; i++) { // most lines run where nothing is known: out at once
       var ex = p[i * 2 + 2] - p[i * 2], ez = p[i * 2 + 3] - p[i * 2 + 1], l = Math.sqrt(ex * ex + ez * ez), c = Math.ceil(l / CELL) || 1; if (l >= 1e-6) count += Math.ceil(l / STEP);
       for (k = 0; k <= c && !hit; k++) { var a = Math.floor((p[i * 2] + ex * k / c - G.x) / CELL), b = Math.floor((p[i * 2 + 1] + ez * k / c - G.z) / CELL); if (a >= 0 && b >= 0 && a < G.w && b < G.h && G.bit[b * G.w + a] >> g & 1) hit = true; }
@@ -169,7 +169,9 @@
         var qa = Math.max(0, Math.floor((px - reach - G.x) / CELL)), qb = Math.min(G.w - 1, Math.floor((px + reach - G.x) / CELL)), ra0 = Math.max(0, Math.floor((pz - reach - G.z) / CELL)), ra1 = Math.min(G.h - 1, Math.floor((pz + reach - G.z) / CELL)), now = ++G.now;
         for (var r = ra0; r <= ra1; r++) for (var q = qa; q <= qb; q++) for (k = G.head[r * G.w + q]; k >= 0; k = G.next[k]) {
           j = G.seg[k]; if (grp[j] !== g || mark[j] === now) continue; mark[j] = now;
-          var ax = X[j * 2], az = X[j * 2 + 1]; ex = X[j * 2 + 2] - ax; ez = X[j * 2 + 3] - az; var L = Math.sqrt(ex * ex + ez * ez); if (!L) continue;
+          var ax = X[j * 2], az = X[j * 2 + 1], bx = X[j * 2 + 2], bz = X[j * 2 + 3];
+          if (ax > px + far && bx > px + far || ax < px - far && bx < px - far || az > pz + far && bz > pz + far || az < pz - far && bz < pz - far) continue; // most of a square is too far away
+          ex = bx - ax; ez = bz - az; var L = Math.sqrt(ex * ex + ez * ez); if (!L) continue;
           var co = (ex * ox + ez * oz) / L; if ((co < 0 ? -co : co) < ((L < ol ? L : ol) > 4 ? 0.9 : 0.6)) continue;
           var u = ((px - ax) * ex + (pz - az) * ez) / L, v = u < 0 ? 0 : u > L ? L : u, dx = px - ax - ex / L * v, dz = pz - az - ez / L * v, d = Math.sqrt(dx * dx + dz * dz); if (d > reach) continue;
           var li = lin[j]; if (u < -0.6 && j === this.p0[li] || u > L + 0.6 && j + 2 === this.p0[li + 1]) continue; // beyond the end of the line

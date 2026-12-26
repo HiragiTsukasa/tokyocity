@@ -78,11 +78,17 @@
     out[0].a = 0; out[out.length - 1].b = len;
     return out;
   }
+  // the boxes of a list of ways in one row: they are compared with thousands of others
+  function boxes(list, box) {
+    var F = new Float64Array(list.length * 4);
+    for (var i = 0; i < list.length; i++) F.set(box(list[i]), i * 4);
+    return F;
+  }
   // Two ways on the ground, and the data says that one of them lies APART or more below the other: a street under a railway that the map
   // takes for a level crossing. The upper one is a bridge there, as long as the lower one is wide.
   var APART = 2.2;
   function passOver(all, R, T) {
-    var low = [], cuts = new Map(), i, k, a, b;
+    var low = [], cuts = new Map(), i, k, a, b, flat = null;
     function box(q) { if (q.bb) return q.bb; var B = [1e9, 1e9, -1e9, -1e9]; for (var i = 0; i < q.pts.length; i += 2) { B[0] = Math.min(B[0], q.pts[i]); B[2] = Math.max(B[2], q.pts[i]); B[1] = Math.min(B[1], q.pts[i + 1]); B[3] = Math.max(B[3], q.pts[i + 1]); } return q.bb = B; }
     for (i = 0; i < all.length; i++) if (all[i].prof && !all[i].bridge && !all[i].tunnel && all[i].kind >= 5) low.push(all[i]);
     // (a railway on a bank that the map has on a bridge there: streets nothing is known about pass below it, too)
@@ -91,10 +97,11 @@
     for (i = 0; i < all.length; i++) {
       var U = all[i], r = R[U.line], marked = (U.ci >= 8 || (U.ci === 0 && U.bridge)) && U.onMap && U.prof;
       if ((U.bridge && !marked) || U.tunnel || U.sub === 'platform' || !r || (U.prof && U.kind >= 6)) continue;
-      var bu = box(U), cu = null;
+      var bu = box(U), cu = null, F = flat || (flat = boxes(low, box));
       for (k = U.bridge ? nLow : 0; k < (marked ? low.length : nLow); k++) {
-        var W = low[k], bw = box(W);
-        if (W === U || (k >= nLow && W.layer >= U.onMap) || bw[0] > bu[2] || bw[2] < bu[0] || bw[1] > bu[3] || bw[3] < bu[1]) continue;
+        if (F[k * 4] > bu[2] || F[k * 4 + 2] < bu[0] || F[k * 4 + 1] > bu[3] || F[k * 4 + 3] < bu[1]) continue;
+        var W = low[k];
+        if (W === U || (k >= nLow && W.layer >= U.onMap)) continue;
         var cw = T.cumLen(W.pts, W.n); cu = cu || T.cumLen(U.pts, U.n);
         for (a = 0; a + 1 < U.n; a++) for (b = 0; b + 1 < W.n; b++) {
           var ax = U.pts[a * 2], az = U.pts[a * 2 + 1], ex = U.pts[a * 2 + 2] - ax, ez = U.pts[a * 2 + 3] - az, bx = W.pts[b * 2], bz = W.pts[b * 2 + 1], fx = W.pts[b * 2 + 2] - bx, fz = W.pts[b * 2 + 3] - bz, den = ex * fz - ez * fx;
@@ -179,16 +186,17 @@
   // where that street ends (its next piece on the ground becomes a bridge for as many metres).
   var MOST = 14;
   function overStreets(all, T) {
-    var want = new Map(), low = [], out = [], i, k, a, b;
+    var want = new Map(), low = [], out = [], i, k, a, b, flat = null;
     function key(x, z) { return Math.round(x * 4) * 1e8 + Math.round(z * 4); }
     function box(q) { if (q.bb) return q.bb; var B = [1e9, 1e9, -1e9, -1e9]; for (var i = 0; i < q.pts.length; i += 2) { B[0] = Math.min(B[0], q.pts[i]); B[2] = Math.max(B[2], q.pts[i]); B[1] = Math.min(B[1], q.pts[i + 1]); B[3] = Math.max(B[3], q.pts[i + 1]); } return q.bb = B; }
     all.forEach(function (q) { if (!q.bridge && !q.tunnel && q.ci !== 7 && q.sub !== 'platform') low.push(q); });
     all.forEach(function (U) {
       if (!U.bridge || !U.prof || U.ci === 7 || U.ci === 0) return;
-      var bu = box(U), cu = null;
+      var bu = box(U), cu = null, F = flat || (flat = boxes(low, box));
       for (k = 0; k < low.length; k++) {
-        var W = low[k], bw = box(W);
-        if (bw[0] > bu[2] || bw[2] < bu[0] || bw[1] > bu[3] || bw[3] < bu[1] || (!W.prof && !(U.onMap > W.layer))) continue;
+        if (F[k * 4] > bu[2] || F[k * 4 + 2] < bu[0] || F[k * 4 + 1] > bu[3] || F[k * 4 + 3] < bu[1]) continue;
+        var W = low[k];
+        if (!W.prof && !(U.onMap > W.layer)) continue;
         cu = cu || T.cumLen(U.pts, U.n);
         var cw = W.prof ? T.cumLen(W.pts, W.n) : null;
         for (a = 0; a + 1 < U.n; a++) for (b = 0; b + 1 < W.n; b++) {
