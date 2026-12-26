@@ -61,3 +61,6 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels`, branch wt-
 - Dips and humps over 1.2 m on main streets, the same 14 tiles: 40 before the change of js/wallground.js, 28 after it.
 - 10d (奥多摩駅): the ground round the station is level across now (below 3 %), nothing to do.
 - Build time of a cell: unchanged (user time of the same 2 places 24.0 / 22.8 s before, 22.1 s after).
+- 12:12 FINAL real player, all 79 places, code of commit "the foot of a flight counts as raised" (snap8, `slv/out/r8all.jsonl`): 4,646 walks, 4,453 arrive (95.8 %), 107 end at a lift shaft or a column, 86 fail (1.85 %, 46 spots; before run 2: 183 = 4.0 %), 0 page errors. Causes: `why.js`, tables in the report below.
+- Crossing test before run 2 with the repaired harness (snap0): 33,326 walks, 140 blocked, 105 steps over 0.7 m, 1,046 detours; now 107 / 81 / 826.
+- `gaps.mjs` at 12 places: 69 of 1.29 million samples of open ground have nothing below, at (-6090,4092), (834,-3504), (-606,1662). `ends.mjs`: 26 of 209 raised ends meet a closed railing (nearly all lead into a building).
