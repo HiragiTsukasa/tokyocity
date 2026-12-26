@@ -420,6 +420,8 @@ function roadTable(cell) {
     for (let i = 0; i < r.pts.length; i += 2) { const x = r.pts[i], z = r.pts[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
     (raised(r) ? elv : rd).push({ r, kind, hw, x0, z0, x1, z1 });
   }
+  // (kind 3: stairs, and ramps in a cutting: nothing is put up in the opening or on the steps)
+  for (const d of cell.decks || []) if (d.pts && (d.stair || d.low === 1)) rd.push({ r: d, kind: 3, hw: Math.max(d.l, d.r) + 0.45, x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1 });
   return { rd, elv };
 }
 function segHit(list, x, z, m, mask) {
@@ -444,7 +446,7 @@ function makeQueries(RD, ELV, blds, waters, world) {
   for (const r of waters) { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < r.length; i += 2) { if (r[i] < x0) x0 = r[i]; if (r[i] > x1) x1 = r[i]; if (r[i + 1] < z0) z0 = r[i + 1]; if (r[i + 1] > z1) z1 = r[i + 1]; } wet.push({ r, x0, z0, x1, z1 }); }
   const inWater = (x, z) => { for (let k = 0; k < wet.length; k++) { const w = wet[k]; if (x >= w.x0 && x <= w.x1 && z >= w.z0 && z <= w.z1 && pointInRing(w.r, x, z)) return true; } return false; };
   // not on / within m of a ground-level way, nor out over the water (unless it is a bridge that carries what is placed)
-  const clear = (x, z, m, vehOnly) => !segHit(RD, x, z, m, vehOnly ? 1 : 7) && (BASE === BASE || !inWater(x, z));
+  const clear = (x, z, m, vehOnly) => !segHit(RD, x, z, m, vehOnly ? 9 : 15) && (BASE === BASE || !inWater(x, z));
   const railNear = (x, z, d) => segHit(RD, x, z, d - 2.2, 4) || segHit(ELV, x, z, d - 2.2, 4);
   const deck = (x, z, m) => segHit(ELV, x, z, m, 7) || !!(world && world.bridgeOver && world.bridgeOver(x, z, m));   // under (or within m of) an elevated road or a bridge
   const NR = { x: 0, z: 0, d: 0, hw: 0, tx: 1, tz: 0 };
@@ -452,7 +454,7 @@ function makeQueries(RD, ELV, blds, waters, world) {
     let best = maxD * maxD, found = false;
     for (let k = 0; k < RD.length; k++) {
       const e = RD[k];
-      if (e.kind === 2 || (vehOnly && e.kind !== 0)) continue;
+      if (e.kind >= 2 || (vehOnly && e.kind !== 0)) continue;
       if (x < e.x0 - maxD || x > e.x1 + maxD || z < e.z0 - maxD || z > e.z1 + maxD) continue;
       const p = e.r.pts;
       for (let i = 0; i + 3 < p.length; i += 2) {
