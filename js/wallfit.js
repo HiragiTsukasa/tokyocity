@@ -183,7 +183,7 @@
     }
     list = list.slice().sort(function (a, b) { return b.w - a.w || a.x - b.x || a.z - b.z; });
     for (i = 0; i < list.length; i++) {
-      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + W + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
+      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], on = [0, 0], a0, a1, reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + W + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
       for (a = c0; a <= c1; a++) for (b = r0; b <= r1; b++) { var L = G.get(key(a, b)); if (L) for (k = 0; k < L.length; k++) {
         p = L[k][0]; var q = L[k][1]; if (seen.has(q)) continue; seen.add(q);
         var ax = P[q * 2] - h.x, az = P[q * 2 + 1] - h.z, bx = P[q * 2 + 2] - h.x, bz = P[q * 2 + 3] - h.z, s0 = ax * h.ux + az * h.uz, s1 = bx * h.ux + bz * h.uz, t0 = ax * dx + az * dz, t1 = bx * dx + bz * dz, e = Math.sqrt((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)); if (e < 0.02) continue;
@@ -193,6 +193,8 @@
         if (f1 > f0) { var g0 = s0 + (s1 - s0) * f0, g1 = s0 + (s1 - s0) * f1, r = T.run[p] / 2; if (Math.max(g0, g1) + r > -back && Math.min(g0, g1) < AHEAD && (t1 - t0) > 0.3 * e) { across.push([p, q, f0, f1]); lo = Math.min(lo, t0 + (t1 - t0) * f0); hi = Math.max(hi, t0 + (t1 - t0) * f1); continue; }
           if (Math.max(g0, g1) + r <= -back && Math.min(g0, g1) > -UNDER && (t1 - t0) > 0.3 * e) { under += (t1 - t0) * (f1 - f0); continue; } }
         var w = -(ax * (bx - ax) + az * (bz - az)) / (e * e); w = Math.max(0, Math.min(1, w)); var d = Math.sqrt(Math.pow(ax + (bx - ax) * w, 2) + Math.pow(az + (bz - az) * w, 2)); if (d < best) { best = d; side = [low, p]; }
+        // (how much of the walls beside the street goes on beside the deck)
+        if (Math.abs(t1 - t0) < 0.5 * e && Math.abs(t0) < SIDEWAYS + W) { a0 = Math.max(-UNDER, -h.long, Math.min(s0, s1)); a1 = Math.min(-back, Math.max(s0, s1)); if (a1 > a0) on[t0 < 0 ? 0 : 1] += a1 - a0; }
         // … and how far it is along the end of the deck to a wall beside the street
         if ((s0 + back) * (s1 + back) <= 0 && s0 !== s1) { w = (-back - s0) / (s1 - s0); d = t0 + (t1 - t0) * w; j = d < 0 ? 0 : 1; if (Math.abs(d) >= W - 0.4 && Math.abs(d) < Math.max(W, h.w + 3)) reach[j] = Math.abs(d); }
       } }
@@ -200,6 +202,8 @@
       if (under > 1.2 * h.w) continue;
       // (nothing is measured there, but the carriageway or the footway beside it has got its abutment: one more, as deep as that one)
       if (!across.length && !side) for (k = 0; k < done.length && !side; k++) { a = done[k][0]; b = Math.abs((a.x - h.x) * dx + (a.z - h.z) * dz); if (Math.abs(a.y - h.y) < 1.5 && Math.abs((a.x - h.x) * h.ux + (a.z - h.z) * h.uz) < 5 && b < W + a.w + 3) side = [done[k][2], done[k][3]]; }
+      // (a wall that runs along beside the street and beside the deck: the bank does not end here, the deck lies on it or next to it)
+      if (!across.length && side && Math.max(on[0], on[1]) > Math.min(4, h.long * 0.4)) continue;
       if (!across.length && !side) { if (!h.again) { h.again = true; list.push(h); } continue; }
       // (beside another bridge: up to that one; on it, as a footway is: nothing)
       for (k = 0, a = false; k < done.length; k++) {
