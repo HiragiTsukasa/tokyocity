@@ -17,13 +17,16 @@ const LOADS = 2;                               // landmark files on their way at
 const FAR_ROLES = { superstructure: 1, pier: 1, deck: 1, cable: 1, roof: 1 }, FULL_NEAR = 150;        // from farther away only these parts
 const SEEN_FAR = 3500, FAR_MAX = 2;            // beyond the fog: up to this distance (m), in a haze that is full there; so many at a time, those that stand highest in the view
 const SHADOW_NEAR = 150;                       // the nearest bridge casts a shadow within this distance
+const UNSEEN_MS = 60000;                       // a far bridge that the houses have hidden for so long is given back
 const ROLE_ORDER = ['superstructure', 'pier', 'deck', 'roof', 'cable', 'top', 'railing'];
+const BUILD_MS = 5, SLICE = 4096;              // a bridge that has come is made in slices: so much of a frame (ms), so many corners between two looks at the clock
 
 export class Structures {
   constructor(G) {
     this.G = G;
     this.items = new Map();                    // key -> { item, state: 0 asked | 1 here | 2 none, mesh, far, boxes }
-    this.pending = 0; this._t = 0; this._d = 0; this._n = 0; this._far = [];
+    this.pending = 0; this._t = 0; this._d = 0; this._far = [];
+    this._jobs = []; this._hi = 0; this._nf = 1; this._ci = 0; this._rbb = new WeakMap();
     this.stats = { shown: 0, tris: 0, details: 0, loaded: 0 };
     this.group = new THREE.Group(); this.group.name = 'landmarks';
     G.scene.add(this.group);
@@ -59,41 +62,53 @@ export class Structures {
     m.customProgramCacheKey = () => 'tw-landmark2';
     return m;
   }
-  _mesh(it, item) {
+  *_mesh(it, item) {
     const parts = it.parts.slice().sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
     let nv = 0, ni = 0, far = 0;
     for (const p of parts) { nv += p.position.length / 3; ni += p.index.length; }
     const pos = new Float32Array(nv * 3), col = new Uint8Array(nv * 3), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni), c = new THREE.Color();
-    let v = 0, i = 0;
+    let v = 0, i = 0, x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     for (const p of parts) {
-      pos.set(p.position, v * 3);
+      const P = p.position, I = p.index, n = P.length / 3;
+      pos.set(P, v * 3);
       c.set(p.color || '#9aa0a0');                         // (sRGB text -> linear, as the vertex colours are read)
       const r = Math.round(c.r * 255), g = Math.round(c.g * 255), b = Math.round(c.b * 255);
-      for (let k = 0, n = p.position.length / 3; k < n; k++) { col[(v + k) * 3] = r; col[(v + k) * 3 + 1] = g; col[(v + k) * 3 + 2] = b; }
-      for (let k = 0; k < p.index.length; k++) idx[i + k] = p.index[k] + v;
-      v += p.position.length / 3; i += p.index.length;
+      for (let k = 0; k < n; k++) {
+        const o = (v + k) * 3, x = P[k * 3], y = P[k * 3 + 1], z = P[k * 3 + 2];
+        col[o] = r; col[o + 1] = g; col[o + 2] = b;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        if (k % SLICE === SLICE - 1) yield;
+      }
+      for (let k = 0; k < I.length; k++) { idx[i + k] = I[k] + v; if (k % SLICE === SLICE - 1) yield; }
+      v += n; i += I.length;
       if (FAR_ROLES[p.role]) far = i;
+      yield;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    geo.computeBoundingSphere();
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);      // (around its box: found on the way)
     const mesh = new THREE.Mesh(geo, this._material());
     mesh.name = 'landmark ' + item.key; mesh.matrixAutoUpdate = false; mesh.castShadow = false; mesh.receiveShadow = true;
     mesh.userData = { x: it.x, z: it.z, far, all: ni };
     return mesh;
   }
   // the piers of a landmark as boxes: each connected piece of a part 'pier' that stands on land
-  _boxes(it) {
+  *_boxes(it) {
     const out = [];
     for (const p of it.parts) {
       if (p.role !== 'pier') continue;
       const V = p.position, I = p.index, n = V.length / 3, par = new Int32Array(n), find = (a) => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
       for (let k = 0; k < n; k++) par[k] = k;
       const seen = new Map();                              // corners at the same place are one corner
-      for (let k = 0; k < n; k++) { const key = Math.round(V[k * 3] * 20) + '_' + Math.round(V[k * 3 + 1] * 20) + '_' + Math.round(V[k * 3 + 2] * 20), o = seen.get(key); if (o === undefined) seen.set(key, k); else par[find(k)] = find(o); }
-      for (let k = 0; k + 2 < I.length; k += 3) { const a = find(I[k]), b = find(I[k + 1]), c = find(I[k + 2]); par[b] = a; par[find(c)] = a; }
+      for (let k = 0; k < n; k++) {                         // (x, z and y in steps of 5 cm as one whole number: 18 + 18 + 14 bits)
+        const key = ((Math.round(V[k * 3] * 20) + 131072) * 262144 + Math.round(V[k * 3 + 2] * 20) + 131072) * 16384 + Math.round(V[k * 3 + 1] * 20) + 2000, o = seen.get(key);
+        if (o === undefined) seen.set(key, k); else par[find(k)] = find(o);
+        if (k % SLICE === SLICE - 1) yield;
+      }
+      for (let k = 0, t = 0; k + 2 < I.length; k += 3) { const a = find(I[k]), b = find(I[k + 1]), c = find(I[k + 2]); par[b] = a; par[find(c)] = a; if (++t % SLICE === 0) yield; }
+      yield;
       const B = new Map();
       for (let k = 0; k < n; k++) { const r = find(k); let b = B.get(r); if (!b) B.set(r, b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]); const x = V[k * 3], y = V[k * 3 + 1], z = V[k * 3 + 2]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z; }
       for (const b of B.values()) if (b[3] - b[0] > 0.3 && b[5] - b[2] > 0.3 && b[4] - b[1] > 1.2 && b[3] - b[0] < 40 && b[5] - b[2] < 40) out.push({ x: it.x + (b[0] + b[3]) / 2, z: it.z + (b[2] + b[5]) / 2, ux: 1, uz: 0, a: (b[3] - b[0]) / 2, w: (b[5] - b[2]) / 2, y1: b[4], y0: b[1], lm: 1 });
@@ -108,17 +123,32 @@ export class Structures {
     const cb = cell._cbb || (cell._cbb = [Infinity, Infinity, -Infinity, -Infinity]);
     for (const c of cell.columns) { const e = c.a + c.w; cb[0] = Math.min(cb[0], c.x - e); cb[1] = Math.min(cb[1], c.z - e); cb[2] = Math.max(cb[2], c.x + e); cb[3] = Math.max(cb[3], c.z + e); }
   }
-  // does a way of the map lead through the box (a passage through an abutment)? Then it must not stop anybody
+  // does a way of the map lead through the box at a height where the box would stop whoever walks on it (a passage through an abutment,
+  // a street under the bridge)? Then it stops nobody. The ways the bridge carries above the head of the pier do not count
   _wayThrough(cell, b) {
-    const x0 = b.x - b.a - 0.4, x1 = b.x + b.a + 0.4, z0 = b.z - b.w - 0.4, z1 = b.z + b.w + 0.4;
-    for (const rd of cell.roads) {
-      if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit') continue;
+    const x0 = b.x - b.a - 0.4, x1 = b.x + b.a + 0.4, z0 = b.z - b.w - 0.4, z1 = b.z + b.w + 0.4, roads = cell.roads;
+    let R = this._rbb.get(cell);
+    if (!R) {                                              // (the box around each way of the cell, found once)
+      R = new Float32Array(roads.length * 4);
+      for (let k = 0; k < roads.length; k++) { const p = roads[k].pts; let a0 = Infinity, c0 = Infinity, a1 = -Infinity, c1 = -Infinity; for (let i = 0; i + 1 < p.length; i += 2) { if (p[i] < a0) a0 = p[i]; if (p[i] > a1) a1 = p[i]; if (p[i + 1] < c0) c0 = p[i + 1]; if (p[i + 1] > c1) c1 = p[i + 1]; } R[k * 4] = a0 - 0.02; R[k * 4 + 1] = c0 - 0.02; R[k * 4 + 2] = a1 + 0.02; R[k * 4 + 3] = c1 + 0.02; }
+      this._rbb.set(cell, R);
+    }
+    for (let k = 0; k < roads.length; k++) {
+      if (R[k * 4] > x1 || R[k * 4 + 2] < x0 || R[k * 4 + 1] > z1 || R[k * 4 + 3] < z0) continue;
+      const rd = roads[k];
+      if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || (rd.bridge && rd.cls === 'motorway')) continue;
       const p = rd.pts;
       for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i], az = p[i + 1], bx = p[i + 2], bz = p[i + 3];
+        if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (az < z0 && bz < z0) || (az > z1 && bz > z1)) continue;
+        const dx = bx - ax, dz = bz - az;
         let t0 = 0, t1 = 1;
-        const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1];
-        for (const [d, lo, hi, o] of [[dx, x0, x1, p[i]], [dz, z0, z1, p[i + 1]]]) { if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) t0 = 2; continue; } const a = (lo - o) / d, c = (hi - o) / d; t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c)); }
-        if (t0 <= t1) return true;
+        if (Math.abs(dx) > 1e-9) { const u = (x0 - ax) / dx, v = (x1 - ax) / dx; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); }
+        if (Math.abs(dz) > 1e-9) { const u = (z0 - az) / dz, v = (z1 - az) / dz; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); }
+        if (t0 > t1) continue;
+        if (!rd.bridge) return true;
+        const t = (t0 + t1) / 2;
+        if (this.G.world.floorY(ax + dx * t, az + dz * t) < b.y1 - 0.3) return true;
       }
     }
     return false;
@@ -130,10 +160,17 @@ export class Structures {
       this.pending--;
       if (!this.items.has(item.key)) return;
       if (!it || !it.parts || !it.parts.length) { e.state = 2; e.t = performance.now(); return; }
-      e.mesh = this._mesh(it, item); e.state = 1; e.boxes = this._boxes(it);
-      this.group.add(e.mesh); this.stats.loaded++;
-      for (const c of this.G.world.cells.values()) this._collide(c, e.boxes);
+      this._jobs.push(this._build(e, it, item));
     }).catch(() => { this.pending--; e.state = 2; e.t = performance.now(); });
+  }
+  // a bridge that has come: its mesh, the boxes of its piers and whom they stop, in slices of a frame (update() runs them); shown when whole
+  *_build(e, it, item) {
+    let mesh, boxes;
+    try { mesh = yield* this._mesh(it, item); boxes = yield* this._boxes(it); } catch (err) { e.state = 2; e.t = performance.now(); return; }
+    if (this.items.get(item.key) !== e) { mesh.geometry.dispose(); mesh.material.dispose(); return; }
+    e.mesh = mesh; e.state = 1; e.boxes = boxes; e.shownAt = performance.now();
+    this.group.add(mesh); this.stats.loaded++;
+    for (const c of Array.from(this.G.world.cells.values())) { this._collide(c, boxes); yield; }
   }
   _drop(key, e) {
     if (e.mesh) { this.group.remove(e.mesh); e.mesh.geometry.dispose(); e.mesh.material.dispose(); }
@@ -146,18 +183,38 @@ export class Structures {
     this._d += dt;
     if (this._d > 0.25) { this._d = 0; this._details(cam); }
     if (!this.L) return;
+    if (this._jobs.length) {
+      const t0 = performance.now();
+      do { let done = true; try { done = this._jobs[0].next().done; } catch (err) { console.error('[structures]', err); } if (done) this._jobs.shift(); } while (this._jobs.length && performance.now() - t0 < BUILD_MS);
+    }
     this._t += dt;
     const tick = this._t > 0.5;
     if (tick) {
       this._t = 0;
-      const near = this.L.near(x, z), want = new Set();
-      for (const { item } of near) { want.add(item.key); if (!this.items.has(item.key) && this.pending < LOADS) this._load(item); }
-      for (const [key, e] of this.items) if (!want.has(key) && (e.state !== 0) && Math.hypot(e.item.x - x, e.item.z - z) - e.item.r > e.item.show * 1.1) this._drop(key, e);
-      for (const [key, e] of this.items) if (e.state === 2 && performance.now() - e.t > 30000 && want.has(key)) this.items.delete(key);      // (asked for once more)
+      // which ones are asked for: those around the walker, and of those farther away only what can be seen from here (no house in the
+      // way): at 東京駅 some forty bridges lie within the distances they are seen from, and none of them is in sight from the street
+      const near = this.L.near(x, z), want = new Set(), fog = G.config.q.fogFar, t = performance.now(), far = [], busy = !!(G.world.status && G.world.status.loading), c = cam.position;
+      for (const { item, dist } of near) {
+        want.add(item.key);
+        if (this.items.has(item.key)) continue;
+        if (dist <= fog * 1.2) { if (this.pending < LOADS) this._load(item); }
+        else if (!busy && dist < Math.max(fog * 1.6, Math.min(item.show, SEEN_FAR))) far.push(item);
+      }
+      for (let j = 0, n = far.length; j < n && j < 3 && this.pending < LOADS; j++) {      // (three of them are looked at each time, in turn)
+        const item = far[(this._ci + j) % n];
+        if (!this._hidden(item, Math.hypot(item.x - c.x, item.z - c.z) || 1, c.x, c.y, c.z)) this._load(item);
+      }
+      this._ci += 3;
+      for (const [key, e] of this.items) {
+        if (e.state === 0) continue;
+        const out = Math.hypot(e.item.x - x, e.item.z - z) - e.item.r;
+        if ((!want.has(key) && out > e.item.show * 1.1) || (e.state === 1 && out > fog * 1.2 && t - e.shownAt > UNSEEN_MS)) this._drop(key, e);
+      }
+      for (const [key, e] of this.items) if (e.state === 2 && t - e.t > 30000 && want.has(key)) this.items.delete(key);      // (asked for once more)
     }
     // where each one is drawn: at its place, or nearer and smaller along the line of sight when it stands beyond what the camera draws
     const q = G.config.q, far = cam.far * 0.86, cx = cam.position.x, cy = cam.position.y, cz = cam.position.z, now = performance.now();
-    let shown = 0, tris = 0, nearest = null, nd = SHADOW_NEAR;
+    let shown = 0, tris = 0, nearest = null, nd = SHADOW_NEAR, nf = 0;
     const F = this._far; F.length = 0;
     for (const e of this.items.values()) {
       const m = e.mesh;
@@ -172,14 +229,17 @@ export class Structures {
       if (!m.visible) continue;
       if (edge < nd) { nd = edge; nearest = m; }
       if (edge > q.fogFar) {                                 // one of those seen from afar: not behind the houses, and only the few that stand out
-        if (tick) e.seen = this._hidden(it, d, cx, cy, cz) ? (now - (e.seenAt || 0) < 3000) : (e.seenAt = now, true);
+        if (e.seen === undefined || (tick && nf === this._hi % this._nf)) e.seen = this._hidden(it, d, cx, cy, cz) ? (now - (e.seenAt || 0) < 3000) : (e.seenAt = now, true);      // (one of them at a time: the look goes through the houses of every cell)
+        nf++;
         if (!e.seen) { m.visible = false; continue; }
-        e.rank = (it.h - cy) / Math.max(1, d); F.push(e);
-      } else { shown++; tris += count / 3; }
+        e.shownAt = now; e.rank = (it.h - cy) / Math.max(1, d); F.push(e);
+      } else { e.shownAt = now; shown++; tris += count / 3; }
     }
     if (F.length > FAR_MAX) F.sort((a, b) => b.rank - a.rank);
     for (let i = 0; i < F.length; i++) { if (i < FAR_MAX) { shown++; tris += F[i].count / 3; } else F[i].mesh.visible = false; }
     if (nearest) nearest.castShadow = true;
+    if (tick) this._hi++;
+    this._nf = Math.max(1, nf);
     this.stats.shown = shown; this.stats.tris = tris;
   }
   // does a house around the camera stand in the three lines of sight to a far bridge (to its middle and towards its ends)?
@@ -216,20 +276,20 @@ export class Structures {
   // what of the mesh 'elevated' of each cell is drawn: without the roofs over platforms that a real model holds, and with what is
   // seen from near by only for the cells around the camera
   _details(cam) {
-    const x = cam.position.x, z = cam.position.z, ask = ++this._n % 4 === 0;
+    const x = cam.position.x, z = cam.position.z;
     let n = 0;
     for (const cell of this.G.world.cells.values()) {
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       if (!m) continue;
       const u = m.userData, dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), on = !u.near || dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR;
-      if (u.roofEnd && (ask || u.start === undefined)) this._roofs(m);
+      if (u.roofEnd) this._roofs(m);
       const start = u.start || 0, count = (on ? m.geometry.index.count : u.near) - start, r = m.geometry.drawRange;
       if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
       if (on && u.near) n++;
     }
     this.stats.details = n;
   }
-  // the roofs over platforms at the head of a mesh: is each still held by a real model (modelRoof)? Looked at once a second
+  // the roofs over platforms at the head of a mesh: is each still held by a real model (modelRoof)? Looked at four times a second
   _roofs(m) {
     // the pieces a model holds are moved to the head of the roof block and the drawing starts behind them: what is not drawn costs nothing
     const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array, n = R.length / 4;
