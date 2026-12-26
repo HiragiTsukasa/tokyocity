@@ -85,13 +85,16 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    池袋 (−5211.5,−5133.4), 有明 (1586.8,6085.6), 多摩センター (−30935,6541) …): most lead into a building, which opens with item 11 (interiors). `node .github/dev-tools/structures/levels/game/ends.mjs x,z`
 18. (coordinator, 2026-12-25) **Humpy ground in the gaps between buildings**: behind 道玄坂 at (−6327.7, 2585.2) the paving between two houses is a dune of 1 to 2 m, where in reality there is level paving
    with a wall or steps. Item 5 (retaining walls, level lots). Picture: scratchpad `rel/shots/02_dogenzaka_down.png`.
-19. (struct-shapes, 2026-12-26) **Pavement roofs and raised walkways of the real models are still solid** (audit J16: 浅草 雷門通り (35.71073, 139.79669), 品川セントラルガーデン (35.62741, 139.74144),
-   都庁 都民広場 (35.69010, 139.69267)). Not built. Why it is not a small hook: `survey()` of js/openings.js looks at a model only when a way of the map passes its box (`near`, band = carriageway + the pavement the game assumes),
-   and opens it as an arcade when 55 % of it lies on that band and it is long, narrow and not on a house of the map. A roof over a pavement that is wider than the assumed one has no way under it, so it stays a building.
-   Widening the band for low narrow models would also open single-storey shop rows that the map does not have as houses; telling the two apart needs the building line behind the roof (taller models on the far side).
-   Raised walkways: the model is the deck itself pulled to the ground; where the data has a deck of class `foot` over 55 % of the model, the model should be hidden (js/plateau.js `_decide`) and the deck of struct-levels stand alone.
+19. (struct-shapes, 2026-12-26) **Raised walkways of the real models that still stand as walls** (audit J16). PARTLY FIXED. The pavement roofs (浅草 雷門通り) are open on frames since the work
+   of struct-roofs. Raised walkways: `walkwayPiece()` of js/deckcut.js takes the model out, from the ground to above its roof, along a raised footway of the map where the model is the walkway itself (it reaches the deck or
+   is a roof up to 4.6 m above it, and ends beside the way or goes on as a tower more than 5 m higher or a hut more than 2.5 m lower); the ground below is free (`Plateau._underWalk`). 品川セントラルガーデン: both bridges
+   across the garden; 立川 8 runs, 八王子 4, 台場 3, 町田 2, 汐留 2, 多摩センター 2, 豊洲 1, 二子玉川 1 (16 places looked at, `struct-shapes.md` 10:00). LEFT: (a) the walk along the towers of 品川インターシティ: the
+   line of the map lies 4 m beside the ledge of the model, so the game's deck stands in front of the wall of the ledge; (b) 都庁 都民広場 (35.69010, 139.69267): the curved block is the colonnade of the assembly hall,
+   no way of the map; (c) 天王洲 and every walkway the map does not have as a bridge; (d) a covered walkway loses its roof with the block (八王子 south exit, the two bridges of 品川); (e) where two decks of the map meet,
+   a piece of the model can stay between their runs (八王子: one upright slab of about 3 × 8 m).
 20. (struct-shapes, 2026-12-26) **Measured piers in a carriageway of the map**: about 400 piers that were read from the real models or the survey (0.5 % of all columns) stand where the game draws a carriageway, because the map
-   has no median there (首都高速1号上野線 over 昭和通り at 秋葉原: 41 of 66). They stay at their real place; the cars of the street pass through them. Columns that the data only assumes are moved under their deck or left out.
+   has no median there (首都高速1号上野線 over 昭和通り at 秋葉原: 41 of 66). They stay at their real place and get an island with a kerb, as the 825 columns that the data marks as standing in a median do
+   (`island()` in js/spans.js); the cars of the street still pass through piers and islands (the traffic knows no piers). Columns that the data only assumes are moved under their deck or left out.
    One case is taken away: a column on the centre line of a street with traffic one way, or of a street too narrow to pass it on either side (the line the street bot walks), moves along its bent by 0.5 to 2.5 m, under the
    same cap, or is left out (`offLine` in js/spans.js; 道玄坂上: 5 measured columns of 首都高速3号渋谷線 on the lines of 玉川通り moved by 0.5 to 1.5 m, 秋葉原: 1). In the middle of a wide street with traffic both ways it
    stays: that is the median. Two more cases of the same kind: a measured wall pier that reaches beyond its deck into the street beside it ends 0.6 m before the line (新宿大ガード: 1.65 × 50.5 m under a deck of 42 m);
@@ -99,10 +102,10 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
    329.3 m; the step between the street and the bridge there is a matter of the levels, not of the shapes).
 21. (struct-shapes, 2026-12-26) **Raised platforms cannot be reached, platforms on the ground are still the flat area of the map**: roadmap 12–13 (stairs, gates). From inside a station that a real model encloses the model is not
    seen (its faces are single-sided): the platform of js/platforms.js stands under the open sky there.
-22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways, railway signals, walkways beside the tracks, night lights (the game has no night); the shops in the arches and under the viaducts are
-   fronts only, and the room under a rigid frame or a girder is always open: no shops, no fences, no parked cars (roadmap 7; interface `roomsBelow(cell)` of js/spans.js). The automatic picture views of
-   `ss/tools/mk.mjs` often end inside or behind a house: about a third of the eye-level pictures show a wall.
-23. (struct-shapes, 2026-12-26) **Platforms of raised stations have no columns of their own**: js/platforms.js lays the floor from the station data beside the deck of the viaduct. Where the deck of the data is as wide
-   as the station (measured supports) the floor lies on it; where the supports are only assumed (the width of the tracks) the floor hangs beside the viaduct with nothing below it (台場, 渋谷, 上野 in the sweep of
-   the audit: 61 small plates at 18 of 60 places, 2,857 m² in all, with the beams of the monorail inside its station boxes and stair flights of the footways). Columns there would have to keep out of the
-   streets and tracks below, as the assumed ones of js/spans.js do.
+22. (struct-shapes, 2026-12-26) **Not built in roadmap 5**: sign gantries of the expressways and railway signals (no data says where they stand), night lights (the game has no night). The rooms under the viaducts
+   are closed since run 2 of struct-shapes (arches and old rigid frames: a blind wall in a paint tone of its own per bay; newer frames: a panel fence of 1.9 m; open where a street, a track, a path or water passes),
+   but they are fronts only: no shutters, no signs, no parked bicycles or cars, nothing inside (roadmap 7; interface `roomsBelow(cell)` of js/spans.js with `state` and `ring`). A bay that
+   reaches across the edge of a cell, and every room under a girder on single piers, stays open. Beside the tracks on a viaduct the cable troughs are drawn (their lids are the inspection walk); a walkway of its own is not.
+23. (struct-shapes, 2026-12-26) **Platforms of raised stations beside a viaduct of assumed width**: FIXED in run 2 as far as the ground allows. js/platforms.js `planPlatforms()` lays a crossbeam under the floor every
+   9 m and stands columns under it where the ground is free (no carriageway with its pavements, no track within 2.4 m, no path, no water, no house of the map); where no column finds a place the beam reaches out
+   from the viaduct alone. The places of these columns are assumed. Numbers of the sweep: `struct-shapes.md`, run 2.

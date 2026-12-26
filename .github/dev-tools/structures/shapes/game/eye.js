@@ -41,6 +41,10 @@ const FIND = async (t) => {
       if (pl.rel) views = await H.page.evaluate((V) => { const w = window.__tw.world; return V.map((v) => [v[0], v[1] + w.terrainY(v[0], v[2]), v[2], v[3], v[4] + w.terrainY(v[3], v[5]), v[5]]); }, views);      // (heights over the ground)
       if (pl.t) { const f = await H.page.evaluate(FIND, pl.t); rec.notes = f.notes; views = f.views.concat(views); }
       if (pl.eval) rec.eval = await H.page.evaluate(pl.eval);
+      if (pl.auto) {      // (auto: an expression that lists things { x, z, g, ux, uz } in the running game; each of the first autoN is seen from above beside it and from the ground)
+        const L = await H.page.evaluate(pl.auto); rec.auto = L;
+        for (const b of L.slice(0, pl.autoN || 4)) views.push([b.x - b.uz * 24, b.g + 20, b.z + b.ux * 24, b.x, b.g + 3, b.z], [b.x + b.uz * 13 + b.ux * 6, b.g + 1.6, b.z - b.ux * 13 + b.uz * 6, b.x, b.g + 4, b.z]);
+      }
       await H.page.evaluate(() => { const G = window.__tw, c = G.camera, f = G.renderer.render.bind(G.renderer), set = () => { const v = window.__V; if (v) { c.position.set(v[0], v[1], v[2]); c.lookAt(v[3], v[4], v[5]); c.updateMatrixWorld(true); } return v; };
         G.renderer.render = (s, cam) => { if (cam === c) set(); f(s, cam); };
         if (G.player && G.player.group) G.player.group.visible = false; else if (G.player && G.player.mesh) G.player.mesh.visible = false;
