@@ -201,7 +201,23 @@ function level(path, ground) {
 }
 // The map has a lift as a point, a stair beside it as a line: a shaft of the usual size on that point may reach into the flight. It stands beside it then, as
 // far as 2.6 m from its point; where that leads into another flight, a lane or a house it stays (a wrong place is no better than a tight one).
+// So it does beside a raised footway that leads on past its point (up to 4 m; where there is no room for that, it leaves PASS free on one side of the way). A
+// short way that only ends at the shaft leads to its door.
+const PASS = 1.7;
 function aside(cell, l, lanes) {
+  // the raised footways that lead past the shaft: not where it stands at the end of the only one there
+  const near = cell.decks.filter((d) => d.path && d.pts && !d.ring && !d.rail && !d.motor && !d.lid && !d.stair && !d.low && l.x > d.x0 - 2 && l.x < d.x1 + 2 && l.z > d.z0 - 2 && l.z < d.z1 + 2);
+  let arms = 0;
+  for (const d of near) {
+    const h = deckAt(d.pts, d.ey, l.x, l.z, D0); if (D0.e > (D0.d >= 0 ? d.l : d.r) + 0.5 || h > Math.max(l.y0, l.y1) + 2 || h < Math.min(l.y0, l.y1) - 0.5) continue;
+    const p = d.pts, n = p.length; arms += Math.hypot(p[0] - l.x, p[1] - l.z) < 1.6 || Math.hypot(p[n - 2] - l.x, p[n - 1] - l.z) < 1.6 ? 1 : 2;
+  }
+  const by = arms > 1 ? near : [];
+  if (standAside(cell, l, lanes, by, 0, by.length ? 4 : 2.6) || !by.length) return;
+  if (!standAside(cell, l, lanes, by, PASS, 4)) standAside(cell, l, lanes, [], 0, 2.6);
+}
+// true: it stands free (moved or not). ways: decks to keep clear of, pass: all of their width (0) or this much of it; most: how far it may be moved
+function standAside(cell, l, lanes, ways, pass, most) {
   const ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y0 = Math.min(l.y0, l.y1) - 0.3, y1 = Math.max(l.y0, l.y1) + 2.4, q = [0, 0, 0];
   const worst = (x, z) => {
     let far = 0.02, nx = 0, nz = 0, both = 0;
@@ -219,6 +235,18 @@ function aside(cell, l, lanes) {
         if (need > far) { far = need; nx = cx; nz = cz; both = 2 * (need + Math.abs(o)); }
       }
     }
+    for (const d of ways) {
+      const p = d.pts;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], h = Math.hypot(ex, ez); if (h < 0.05) continue;
+        const tx = ex / h, tz = ez / h, dx = x - p[i], dz = z - p[i + 1], s = dx * tx + dz * tz, reach = Math.abs(ux * tx + uz * tz) * a + Math.abs(uz * tx - ux * tz) * w;
+        if (s < -reach || s > h + reach) continue;
+        const y = d.ey[i / 2] + (d.ey[i / 2 + 1] - d.ey[i / 2]) * Math.max(0, Math.min(1, s / h)); if (y > y1 || y < y0 - 0.5) continue;
+        const o = dx * tz - dz * tx, g = o < 0 ? -1 : 1, cx = tz * g, cz = -tx * g, half = o < 0 ? d.r : d.l, back = o < 0 ? d.l : d.r, wide = Math.abs(cx * ux + cz * uz) * a + Math.abs(cx * uz - cz * ux) * w;
+        const edge = pass ? Math.min(half, pass - back) : half, need = edge + 0.03 + wide - Math.abs(o);
+        if (need > far) { far = need; nx = cx; nz = cz; both = 2 * Math.abs(o) + need + (pass ? Math.min(back, pass - half) : back) + 0.03 + wide - Math.abs(o); }
+      }
+    }
     return far > 0.02 ? [far, nx, nz, both] : null;
   };
   // how far it reaches into a lane
@@ -231,14 +259,15 @@ function aside(cell, l, lanes) {
     }
     return far;
   };
-  const first = worst(l.x, l.z); if (!first) return;
+  const first = worst(l.x, l.z); if (!first) return true;
   const was = inLane(l.x, l.z) + 0.02, home = inHouse(cell, l.x, l.z);
   for (const side of [1, -1]) {      // (to the nearer side of the flight, else to the other)
     let x = l.x, z = l.z, m = side > 0 ? first : [first[3] - first[0], -first[1], -first[2]];
-    for (let k = 0; k < 5 && m; k++) { x += m[1] * m[0]; z += m[2] * m[0]; if (Math.hypot(x - l.x, z - l.z) > 2.6) break; m = worst(x, z); }
-    if (m || Math.hypot(x - l.x, z - l.z) > 2.6 || inLane(x, z) > was || (!home && inHouse(cell, x, z))) continue;
-    l.x0 = l.x; l.z0 = l.z; l.x = x; l.z = z; return;
+    for (let k = 0; k < 5 && m; k++) { x += m[1] * m[0]; z += m[2] * m[0]; if (Math.hypot(x - l.x, z - l.z) > most) break; m = worst(x, z); }
+    if (m || Math.hypot(x - l.x, z - l.z) > most || inLane(x, z) > was || (!home && inHouse(cell, x, z))) continue;
+    l.x0 = l.x; l.z0 = l.z; l.x = x; l.z = z; return true;
   }
+  return false;
 }
 // The way down to a station stands on the pavement. Where the lanes of the map reach under it, it is moved aside; false: there is no room for it.
 const isLane = (r) => !r.tunnel && r.cls !== 'path' && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'motorway' && r.cls !== 'service' && !(r.pr && r.pr.kind > 0 && r.pr.kind < 4);

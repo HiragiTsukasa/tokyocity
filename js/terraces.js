@@ -10,7 +10,7 @@
 // Runs in the cell worker: no three.js, no DOM.
 import { TERRACES } from './terracedata.js?v=7';
 import { clipRing, pointInRing, bounds } from './grid.js?v=7';
-import { gridY } from './levels.js?v=7';
+import { gridY, deckAt } from './levels.js?v=7';
 import { floorAt } from './footways.js?v=7';
 import { due } from './step.js?v=7';
 
@@ -20,6 +20,7 @@ const DROP = 0.6;             // a railing stands where it goes down further tha
 const PIECE = 2;              // m of the edge that are looked at together
 const BELOW = 1.3;            // a way that comes this near to the edge passes below it (m from its side)
 
+const O = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 let ALL = null;
 // data: [gx, gz (the corner of the grid of heights), nx, nz, [heights in cm, each as the difference from the one before], [outline in dm from that corner, likewise]]
 function all() {
@@ -58,6 +59,11 @@ function passes(cell, x, z, y) {
       const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = ex * ex + ez * ez, t = l > 0 ? Math.max(0, Math.min(1, ((x - p[i]) * ex + (z - p[i + 1]) * ez) / l)) : 0;
       if (Math.hypot(p[i] + ex * t - x, p[i + 1] + ez * t - z) < m) return true;
     }
+  }
+  for (const d of cell.decks) {      // (stairs, footways and passages)
+    if (!d.pts || d.lid || x < d.x0 - 1 || x > d.x1 + 1 || z < d.z0 - 1 || z > d.z1 + 1) continue;
+    const h = deckAt(d.pts, d.ey, x, z, O);
+    if (O.e < (O.d >= 0 ? d.l : d.r) + 0.4 && h < y - 2 && O.over < 1) return true;
   }
   return false;
 }

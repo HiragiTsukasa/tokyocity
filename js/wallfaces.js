@@ -5,6 +5,7 @@
 // a few: look() of walldata.js gives what is usual for the place, the use, the height and the lean. Each wall has a tone, an age and a
 // size of block of its own, from a number that belongs to its place, so the same wall looks the same whichever cell draws it.
 // Walls of rivers and tracks are not drawn here (others do), nor banks (those are slopes of the ground).
+import { openFor } from './wallways.js?v=7';
 import { C, GROUND, GROUND_PERIOD } from './surfaces.js?v=7';
 import { stands } from './cellwalls.js?v=7';
 import { hash2 as mix } from './meshwriter.js?v=7';
@@ -71,7 +72,7 @@ export function* buildWalls(g, fine, cell, walls) {
     const L = walls.look(p), k = walls.first[p], e = walls.end1[p] > 2 && walls.end1[p] < 7 ? k + walls.count[p] - 1 : k, sx = walls.P[e * 2], sz = walls.P[e * 2 + 1];
     // (a chain of parts is one wall: it keeps the look of its place)
     const r = hash2(sx * 7.31, sz * 3.17), r2 = hash2(sz * 5.77, sx * 2.39), S = skin(walls.mark[p] === 5 || walls.mark[p] === 3 ? 0 : L.material, r);
-    walls.strip(p, x0, z0, x1, z1, (s) => { const q = plain(s); face(g, fine, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5 && !abutted(cell, walls, p)) stop(cell, walls, p, q); });
+    walls.strip(p, x0, z0, x1, z1, (s) => { for (const q of openFor(cell, plain(s))) { face(g, fine, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5 && !abutted(cell, walls, p)) stop(cell, walls, p, q); } });
   }
   return (g.ni - n0) / 3;
 }

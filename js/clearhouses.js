@@ -3,18 +3,20 @@
 //  - a small one with the end of a deck or a flight of stairs inside is the roof over those stairs: a roof on posts;
 //  - one that decks cross from side to side ends below them where there is room for a storey, or else it begins above them.
 // Houses of known height, and the real models that take the place of a house, stay as they are. But the box that stands in for a station until its real
-// model is there does not stop who walks on a raised floor through it (thru, js/world.js collide): the floor is measured, the box is not the building.
+// model is there does not stop who walks on a raised floor or a stair through it (thru, js/world.js collide): the floor is measured, the box is not the building.
+//    So a low small one of known height is the roof over the stairs that end in it, too, and so is one over stairs that lead down into the ground.
 import { pointInRing } from './grid.js?v=7';
 
 const SMALL = 130, LARGE = 2500, ROOM = 2.7, STOREY = 2.8;     // m², m²; m of head room under a roof; m, the lowest house
 
 export function clearHouses(cell) {
   const D = cell.decks.filter((d) => !d.ring && !d.rail && !d.motor && !d.lid && d.low !== 2 && !d.under && (d.path || d.stair) && d.ey && d.pts.length >= 4);
-  if (!D.length) return;
+  const G = cell.decks.filter((d) => d.pts && d.under && d.stair && d.ey);      // (stairs into the ground)
+  if (!D.length && !G.length) return;
   for (const b of cell.buildings) {
-    if (b.minH > 2.4 || b.h < 3 || (!b.estimated && b.area < SMALL)) continue;
+    if (b.minH > 2.4 || b.h < 3 || (!b.estimated && b.area < SMALL && b.h > 6)) continue;
     const x0 = b.cx - b.rad, x1 = b.cx + b.rad, z0 = b.cz - b.rad, z1 = b.cz + b.rad, base = cell.lat.heightAt(b.cx, b.cz);
-    let low = Infinity, high = -Infinity, len = 0, outs = 0, ends = false, up = 0;
+    let low = Infinity, high = -Infinity, len = 0, outs = 0, ends = false;
     for (const d of D) {
       if (d.x1 < x0 || d.x0 > x1 || d.z1 < z0 || d.z0 > z1) continue;
       const p = d.pts, n = p.length >> 1;
@@ -24,7 +26,7 @@ export function clearHouses(cell) {
         for (let k = i ? 1 : 0; k <= m; k++) {
           const t = k / m, y = d.ey[i] + (d.ey[i + 1] - d.ey[i]) * t;
           if (y > base + b.h + 0.5 || !pointInRing(b.ring, p[i * 2] + ex * t, p[i * 2 + 1] + ez * t)) continue;
-          into += L / m; if (y > base + 3) up += L / m; if (y < l) l = y; if (y > h) h = y;
+          into += L / m; if (y < l) l = y; if (y > h) h = y;
           if (i === 0 && k === 0) first = true;
           if (i === n - 2 && k === m) last = true;
         }
@@ -33,9 +35,10 @@ export function clearHouses(cell) {
       len += into; low = Math.min(low, l - (d.th || 0.4)); high = Math.max(high, h);
       outs += (first ? 0 : 1) + (last ? 0 : 1); if (first || last) ends = true;
     }
+    if (b.area < SMALL && b.h <= 6 && G.some((d) => [0, d.pts.length - 2].some((e) => Math.abs(d.ey[e >> 1] - base) < 1.2 && pointInRing(b.ring, d.pts[e], d.pts[e + 1])))) { b.minH = Math.max(b.minH, ROOM); b.h = Math.max(b.h, b.minH + 0.3); continue; }
     if (!len) continue;
-    if (up > 6 && b.area >= SMALL) b.thru = true;
-    if (!b.estimated) continue;
+    b.thru = true;
+    if (!b.estimated && !(b.area < SMALL && ends)) continue;
     if (b.area < SMALL) { b.minH = Math.max(ROOM, high - base + ROOM); b.h = b.minH + 0.3; }
     else if (outs > 1 && b.area < LARGE) {      // (a station is entered from many sides: that is its concourse)
       if (low - base >= STOREY + 0.3) b.h = Math.min(b.h, low - base - 0.2);

@@ -12,6 +12,7 @@
 // A band: { x, z (its start), ux, uz (direction), l (length), a, b (how far it reaches to the left (−) and to the right), y0, k (height
 // of the underside at the start, its slope), h (height of the opening), box (what it covers: [x0, y0, z0, x1, y1, z1]) }; heights are world heights, places relative to (ox, oz).
 import { clip } from './cutout.js?v=7';
+import { LEAD_ROOM } from './stairfeet.js?v=7';
 import { due, run } from './step.js?v=7';
 
 const UNDER = 0.25;                    // m left free below the underside of a deck
@@ -120,12 +121,17 @@ function* lowBands(out, low, y0, ox, oz, at) {
   for (let k = 0; k < low.length; k += 9) {
     const ax = low[k], az = low[k + 1], dx = low[k + 2] - ax, dz = low[k + 3] - az, ya = low[k + 4], l = Math.sqrt(dx * dx + dz * dz), rise = (low[k + 5] - ya) / l, half = low[k + 6], room = low[k + 7], reach = low[k + 8];
     if (l < 0.05 || y0 > Math.max(ya, low[k + 5]) + room - 0.2) continue;      // (the floor of the model lies over it)
+    if (room === LEAD_ROOM) {      // (from the foot of a stair: only as far as the open ground, if there is any)
+      let q = Math.ceil(l / 0.5);
+      while (q >= 0 && !(at(ax + dx * q * 0.5 / l, az + dz * q * 0.5 / l) > ya + (low[k + 5] - ya) * q * 0.5 / l + 0.45)) q--;
+      if (q * 0.5 > l - 0.6) continue;
+    }
     const ux = dx / l, uz = dz / l, n = Math.max(1, Math.ceil(l / 0.7)), pad = Math.max(0.8, half - 1.2);
     let s0 = -1, s1 = -1, top = 0;
     const put = () => {
       if (s0 < 0) return;
       const a = Math.max(0, s0 - pad), b = Math.min(l, s1 + pad), h = top < room + 0.9 ? top + 0.3 : room;      // (what would be left over it as a thin slab goes, too)
-      const B = { x: ax + ux * a - ox, z: az + uz * a - oz, ux, uz, l: b - a, a: -half, b: half, y0: ya + rise * a - LOW_DEEP, k: rise, h: LOW_DEEP + Math.max(room, h), box: null, low: true, half, street: room > LOW_ROOM, bed: LOW_DEEP };
+      const B = { x: ax + ux * a - ox, z: az + uz * a - oz, ux, uz, l: b - a, a: -half, b: half, y0: ya + rise * a - LOW_DEEP, k: rise, h: LOW_DEEP + Math.max(room, h), box: null, low: true, half, street: room > LOW_ROOM || room === LEAD_ROOM, bed: LOW_DEEP };
       B.box = boxOf(B); out.push(B); s0 = -1; top = 0;
     };
     for (let q = 0; q <= n; q++) {

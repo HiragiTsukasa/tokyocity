@@ -1508,14 +1508,14 @@ function buildColumns(g, p, cell) {
     acc -= L;
   }
 }
-// the decks of a cell that pass below the deck part p, as ways (waysUnder)
+// the decks of a cell that pass below the deck part p, as ways (waysUnder): roads, and stairs and passages below the ground
 function lowerDecks(cell, p) {
   const out = [];
   for (const d of cell.decks) {
-    if (d.ring || d.rd === p || d.path || d.x1 < p.x0 - 20 || d.x0 > p.x1 + 20 || d.z1 < p.z0 - 20 || d.z0 > p.z1 + 20) continue;
+    if (d.ring || !d.pts || d.rail || d.lid || d.rd === p || (d.path && !d.under && !d.low) || d.x1 < p.x0 - 20 || d.x0 > p.x1 + 20 || d.z1 < p.z0 - 20 || d.z0 > p.z1 + 20) continue;
     const m = d.ey.length >> 1, x = d.pts[m * 2], z = d.pts[m * 2 + 1];
     const y = deckAt(p.pts, p.ey, x, z, null);
-    if (d.ey[m] < y - 3) out.push({ pts: d.pts, width: d.rd.width, sidewalk: d.rd.sidewalk, swSide: d.rd.swSide, cls: d.rd.cls, x0: d.x0, x1: d.x1, z0: d.z0, z1: d.z1 });
+    if (d.ey[m] < y - 3) out.push(d.path || d.stair || !d.rd ? { pts: d.pts, width: d.l + d.r, sidewalk: 0, swSide: 0, cls: 'path', x0: d.x0, x1: d.x1, z0: d.z0, z1: d.z1 } : { pts: d.pts, width: d.rd.width, sidewalk: d.rd.sidewalk, swSide: d.rd.swSide, cls: d.rd.cls, x0: d.x0, x1: d.x1, z0: d.z0, z1: d.z1 });
   }
   return out;
 }

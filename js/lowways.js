@@ -258,7 +258,10 @@ export function* lowWays(B, cell, tile) {
           const O = at(x, z, r);
           for (const o of streetsAt(x, z)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
           for (const o of O) if (isOpen(o)) W.wide[e] = Math.max(W.wide[e], o.width / 2 + (o.cls === 'path' ? 0.05 : FOOT));
-          if (W.tun) W.mouth[e] = O.some((o) => isTun(o) && isOpen(o)) ? 0 : 1;
+          // (a tunnel that goes on into one that nothing is known of is dark there: it has no mouth, nothing lies behind)
+          const on2 = W.tun && O.some((o) => isTun(o) && isOpen(o)), end2 = W.tun && !on2 && O.some((o) => o.tunnel && !isOpen(o));
+          if (end2) W.dark[e] = 1;
+          else if (W.tun) W.mouth[e] = on2 ? 0 : 1;
           else if (!tun && O.some((o) => o.tunnel && !isOpen(o))) { W.dark[e] = 1; rd.dark = (rd.dark || 0) | (e ? 1 : 2); }
         }
         cell.low.ways.push(W);

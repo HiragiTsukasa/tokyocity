@@ -16,6 +16,7 @@
 // Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
 // wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
+import { feet } from './stairfeet.js?v=7';
 import { CONFIG } from './config.js?v=7';
 import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=7';
 import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=7';
@@ -1700,6 +1701,7 @@ export class Plateau {
     }
     const halls = this._halls(B[o], B[o + 1], B[o + 2], B[o + 3]);
     const low = this._lowRails(ways, B[o], B[o + 1], B[o + 2], B[o + 3]);
+    if (cells.length) { const w = this.G.world; feet(cells, B[o], B[o + 1], B[o + 2], B[o + 3], (x, z) => w.terrainY(x, z), low); }      // (stairs that come down behind its wall)
     if (!cells.length && !halls.length && !low.length) return { was: cells };
     // (the same decks and platforms as the last time, at the same height: the same bands. A tile is looked at again with every map cell that comes in)
     const from = [y0, ground]; for (const c of cells) from.push(c.decks, c.decks.length); for (const p of halls) from.push(p); for (const v of low) from.push(v);

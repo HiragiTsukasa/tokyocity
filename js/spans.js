@@ -703,6 +703,8 @@ function centreLines(cell) {
     const add = (p) => { for (let i = 0; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], rd.oneway ? 0 : rd.width / 2); };
     if (rd.parts) { for (const q of rd.parts) if (!q.ey) add(q.pts); } else if (!rd.ey) add(rd.pts);
   }
+  // (and stairs and passages into the ground: a column in the middle of one closes it)
+  for (const d of cell.decks) if (d.pts && !d.ring && !d.rail && !d.motor && !d.lid && (d.under || d.low)) for (let i = 0, p = d.pts; i + 3 < p.length; i += 2) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], 0);
   return out;
 }
 function groundWays(cell) {

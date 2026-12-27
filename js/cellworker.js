@@ -19,6 +19,7 @@ import './lowways.js?v=7';
 import './plates.js?v=7';
 import './terraces.js?v=7';
 import './skirts.js?v=7';
+import './wallways.js?v=7';
 import './terracedata.js?v=7';
 import './water.js?v=7';
 import './tracks.js?v=7';
