@@ -534,16 +534,24 @@ function body(g, cell, st, fine) {
       continue;
     }
     const r = (y1 - y0) / k, t = l / k, up = r > 0;
+    // (from farther away a ramp stands for the steps: it touches their inner corners from below)
+    if (gs !== fine) for (let i = i0; i < i1; i++) {
+      const u0 = L.c[i], u1 = L.c[i + 1];
+      if (!mine((u0 + u1) / 2)) continue;
+      loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
+      a[1] = d[1] = y0 + r * k * (u0 - s0) / l - 0.03; b[1] = c[1] = y0 + r * k * (u1 - s0) / l - 0.03;
+      face(g, tint(tc, 0.86 * deep((u0 + u1) / 2)), a, b, c, d, 0, 1, 0);
+    }
     for (let e = 0; e < k; e++) {
       const u0 = s0 + t * e, u1 = u0 + t, sm = (u0 + u1) / 2;
       if (!mine(sm)) continue;
       const y = up ? y0 + r * (e + 1) : y0 + r * e, low = up ? y - r : y + r, v = up ? u0 : u1, f = deep(sm);
       loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
       a[1] = b[1] = c[1] = d[1] = y;
-      face(gs, tint(tc, f), a, b, c, d, 0, 1, 0);
+      face(fine, tint(tc, f), a, b, c, d, 0, 1, 0);
       loc(at(L, v, w, a)); loc(at(L, v, -w, b));
       const dx = b[2] - a[2], dz = a[0] - b[0], o = up ? -1 : 1;                 // (the riser looks down the flight)
-      face(gs, tint(rc, f), [a[0], low, a[2]], [b[0], low, b[2]], [b[0], y, b[2]], [a[0], y, a[2]], dx * o, 0, dz * o);
+      face(fine, tint(rc, f), [a[0], low, a[2]], [b[0], low, b[2]], [b[0], y, b[2]], [a[0], y, a[2]], dx * o, 0, dz * o);
     }
     if (!solid) for (let i = i0; i < i1; i++) {                                 // the plate below the steps
       const u0 = L.c[i], u1 = L.c[i + 1];

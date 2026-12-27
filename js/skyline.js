@@ -10,7 +10,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { CLEAR_SKY, SKYLINE } from './sky.js?v=7';
 
-const REACH = 9000, STEP = 120, LOW = 0.011;      // m; m; a body that rises less than this over the horizon (its height by its distance) is left out
+const REACH = 9000, STEP = 120;      // m (a body that rises less than config.q.skyline over the horizon, its height by its distance, is left out)
 const FOLD = 1300, DEEP = 150;                     // beyond FOLD metres everything is drawn nearer and smaller, so that it stays before the far plane, and behind the bridges seen from afar (js/structures.js)
 const MAX_V = 40000;
 
@@ -70,11 +70,11 @@ export class Skyline {
   }
 
   _make(x, z) {
-    const P = this.pos.array, S = this.shade.array, B = this.bodies, list = []; let v = 0, near = 0;
+    const P = this.pos.array, S = this.shade.array, B = this.bodies, low = this.G.config.q.skyline || 0.011, list = []; let v = 0, near = 0;
     for (const b of B) {
       const d = Math.hypot(b.x - x, b.z - z);
       if (d < 4000) near += b.lo ? 0 : 1 - d / 4000;
-      if (d < REACH && (d < 700 || b.h > d * LOW)) list.push(b, d);
+      if (d < REACH && (d < 700 || b.h > d * low)) list.push(b, d);
     }
     for (let i = 0; i < list.length; i += 2) {
       const b = list[i], n = b.n, q = b.q; if (v + n * 4 > MAX_V) break;

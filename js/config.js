@@ -1,10 +1,11 @@
 // Global tuning constants and quality presets.
 // The world is at true scale: one in-game metre is one real metre, so every distance below is a real distance.
+// detail: how near (m) railings, steps and fittings are drawn. skyline: how high over the horizon a far tower must rise to be drawn (its height by its distance).
 // Cells (≈ 248 m, see CELLS) are meshed up to viewRadius + 48 m, so fogFar stays inside that ring and nothing pops in.
 export const QUALITY = {
-  low:  { viewRadius: 280, fogNear: 165, fogFar: 325, shadow: false, shadowSize: 1024, pixelRatioMax: 1.5, cars: 10, peds: 12, propDensity: 0.5 },
-  mid:  { viewRadius: 380, fogNear: 225, fogFar: 425, shadow: true,  shadowSize: 1024, pixelRatioMax: 2.0, cars: 18, peds: 22, propDensity: 0.8 },
-  high: { viewRadius: 520, fogNear: 310, fogFar: 565, shadow: true,  shadowSize: 2048, pixelRatioMax: 2.5, cars: 28, peds: 36, propDensity: 1.0 },
+  low:  { viewRadius: 280, fogNear: 165, fogFar: 325, shadow: false, shadowSize: 1024, pixelRatioMax: 1.5, cars: 10, peds: 12, propDensity: 0.5, detail: 40, skyline: 0.02 },
+  mid:  { viewRadius: 380, fogNear: 225, fogFar: 425, shadow: true,  shadowSize: 1024, pixelRatioMax: 2.0, cars: 18, peds: 22, propDensity: 0.8, detail: 55, skyline: 0.013 },
+  high: { viewRadius: 520, fogNear: 310, fogFar: 565, shadow: true,  shadowSize: 2048, pixelRatioMax: 2.5, cars: 28, peds: 36, propDensity: 1.0, detail: 70, skyline: 0.011 },
 };
 // WORLD_SCALE is the horizontal scale of the whole map (in-game metres per real metre). The shipped value is 1: real
 // distances, real road widths, real building heights. The single-constant mechanism is kept for experiments: a value

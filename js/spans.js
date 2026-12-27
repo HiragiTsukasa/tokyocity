@@ -318,7 +318,7 @@ function support(pen, det, S, b, L) {
   };
   S.n.bents++;
   if (b.kind === 'abutment') { let f = 1e9; for (const c of Cs) f = Math.min(f, low(c)); body({ o: 0, a: Cs[0].a, b: b.width, shape: 'rect', foot: f + 0.6, flags: 0 }, head, false); return; }
-  if (b.kind === 'wall' || b.kind === 'arch') { for (const c of Cs) body(c, head, false); return; }
+  if (b.kind === 'wall' || b.kind === 'arch') { for (const c of Cs) body(c, b.kind === 'arch' ? Math.max(head, b.y - (L.dk.slab || 0.4) + 0.02) : head, false); return; }      // (between two arches the pier goes up to the slab, as their faces do)
   const bot = b.capRoot ? head - b.capRoot : head;
   if (!(b.flags & FL.beam)) for (const c of Cs) if (c.foot < bot - 0.1) {
     body(c, bot + 0.02, false);
