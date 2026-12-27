@@ -10,3 +10,7 @@ struct-fix-levels is still at work (run 3) and will push once more: merge it bef
 - 15:15 Trip Tokyo -> Shinjuku at 400 kbit/s (fo/out/slow1.log): data/struct/14_14549_6451.bin (124,723 bytes) arrives whole, no request cut off, the tile is built with its data at the first try (before: cut off after 22 s in 2 of 2 runs).
 - 15:20 People (js/traffic.js): `_void` (the way is said to be in the air, but no deck carries it: stairs of the map that were not built), `_sunk` with `wades()` of js/plateau.js (the lid of a real model 0.35 to 1.8 m above a deck), the opening of a stair
   under a way on the ground, 0.35 m from the edge of a deck (railing). Nobody starts there, whoever comes there turns.
+- 16:20 Merged levels and the removal of the station name signs. All files at ?v=8 (300), tools too; `vercheck.js` passes (EXPECT=v=8). **Whoever merges after this: new lines must say ?v=8.**
+- People, 60 s at each place, looks at a walker with 0.3 m or more between feet and what is drawn / all looks: 上野 31/1,584 (review 206; this evening before the fix 104 to 236), 新宿 3/1,581 (83 before), 立川 3/1,584, 代田橋 2/1,583, お台場 0/1,584, 秋葉原 19/1,583, 渋谷 and 多摩センター 0.
+  What is left are mostly shoulders at a railing (1.1 m), and the roof at 上野 (open-issues). Tool: fo/tools/rw/traf2.js.
+- Skyline: first request made to fail -> asked again after 31 s, there at once (fo/out/sky.log). Memory, 2 rounds over 新宿, 渋谷, 世田谷, 東京 (long.js), page + workers in round 2: published 252, 1dd8440 301, now 272 MB.
