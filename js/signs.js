@@ -1,12 +1,12 @@
 // The sign boards of the shops and bus stops of a cell: how a name is set on a board, and how all boards of a cell are painted
 // into one picture of SLOT_W × SLOT_H slots. g is the 2D context of a canvas or of an OffscreenCanvas: js/helperworker.js does both
 // away from the main thread, js/props.js itself where no worker can.
-export const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";
+const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";
 export const SLOT_W = 256, SLOT_H = 64;
 const ROT_CH = new Set(['ー', '-', '－', '−', '―', '〜', '～', '(', ')', '（', '）', '「', '」', '…', '=', '＝']);
 const NO_HEAD = new Set(Array.from('ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ・、。，．）)」』】〉》ゝゞ々-'));
 
-export function fitText(g, text, maxW, minScale) {
+function fitText(g, text, maxW, minScale) {
   let w = g.measureText(text).width, sx = 1;
   if (w > maxW) {
     sx = Math.max(minScale, maxW / w);

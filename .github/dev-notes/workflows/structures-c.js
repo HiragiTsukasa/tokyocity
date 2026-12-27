@@ -230,22 +230,25 @@ const LENSES = [
   ['robust', `Correctness and robustness. Read the new and changed code closely (git diff origin/main -- js data index.html css) and hunt for bugs. Then test: every new data file missing, truncated, slow, arriving late, from an older version; elevation, map and PLATEAU hosts down, slow, recovering; quality change at runtime; data saver; travel back and forth between far places; old saves; tile and cell borders through viaducts, bridges, decks, tunnels, walls; places without any structure data; the 2D map picker; cache-busting query consistent everywhere; licences and attribution of every new source with the wording it asks for; no TODO/placeholder text; README true; number and size of the deployed files.`],
 ]
 phase('Review')
-const findings1 = (await parallel(LENSES.map(([k, p]) => () => agent(`${CTX}
+const reviews1 = await parallel(LENSES.map(([k, p]) => () => agent(`${CTX}
 ${LATE}
 Roadmap item 5 (structures) was just built. Reports of the implementing agents:
 ${BUILT}
 
 YOUR LABEL: review-${k}.  You are an INDEPENDENT REVIEWER. Do NOT edit repo files and do not commit (keep your hand-over log at ${SCR}/progress/c-review-${k}.md instead of the repo, and check there first whether an earlier run of you was interrupted). Do not trust the reports: reproduce. Your lens — ${p}
-If ${SCR}/audit/REPORT.md exists (the audit of errors of shape, see SHAPE AUDIT AND ROOFS), every kind of error in it that touches your lens and is still there counts as a finding of yours (say which are gone). Report only real, reproduced problems with evidence (numbers, coordinates, screenshot paths, file:line), ranked critical / major / minor, each with a concrete suggestion and its area: shapes (heights and looks of viaducts, expressways, bridges, stations), levels (footbridges, decks, stairs, underpasses, tunnels, walking and camera), walls (retaining walls, ground), stations (roofs on posts, station buildings and other real or generated buildings over or beside tracks and streets, what is opened in real models), other (loading, cost, data files, trains, cars, people, texts). Also list briefly what you checked and found fine (checked_ok).`, { label: 'review:' + k, phase: 'Review', schema: FIND, model: k === 'fidelity' ? 'fable' : 'opus' })))).filter(Boolean).flatMap(r => r.findings)
+If ${SCR}/audit/REPORT.md exists (the audit of errors of shape, see SHAPE AUDIT AND ROOFS), every kind of error in it that touches your lens and is still there counts as a finding of yours (say which are gone). Report only real, reproduced problems with evidence (numbers, coordinates, screenshot paths, file:line), ranked critical / major / minor, each with a concrete suggestion and its area: shapes (heights and looks of viaducts, expressways, bridges, stations), levels (footbridges, decks, stairs, underpasses, tunnels, walking and camera), walls (retaining walls, ground), stations (roofs on posts, station buildings and other real or generated buildings over or beside tracks and streets, what is opened in real models), other (loading, cost, data files, trains, cars, people, texts). Also list briefly what you checked and found fine (checked_ok).`, { label: 'review:' + k, phase: 'Review', schema: FIND, model: 'opus' })))
+// a reviewer that died must not be dropped silently: stop here, the finished ones stay cached for the resume
+if (reviews1.some(r => !r)) throw new Error('a reviewer did not finish — resume this workflow')
+const findings1 = reviews1.flatMap(r => r.findings)
 log(findings1.length + ' review findings')
 
 phase('Fix')
 const AREAS = [['shapes', 'heights and looks of viaducts, expressways, bridges, platforms'], ['levels', 'footbridges, decks, stairs, underpasses, tunnels, walking, camera'], ['walls', 'retaining walls and the ground'], ['stations', 'roofs on posts, station buildings and other real or generated buildings over or beside tracks and streets, what is opened in real models'], ['other', 'loading, cost, data files, trains, cars, people, map, texts']]
 const known = f => ['shapes', 'levels', 'walls', 'stations'].includes(f.area) ? f.area : 'other'
 const work = AREAS.map(([k, d]) => [k, d, findings1.filter(f => known(f) === k)]).filter(([, , f]) => f.length)
-// at most three fixers at a time: the machine has four cores
-const fixes = []
-for (let i = 0; i < work.length; i += 3) fixes.push(...await parallel(work.slice(i, i + 3).map(([k, d, list]) => () => build(`${CTX}
+// at most three fixers at a time: the machine has four cores. The first three start together; the others start as
+// soon as two of the first three are done, so they do not wait for the slowest one
+const fixer = ([k, d, list]) => build(`${CTX}
 ${LATE}
 Roadmap item 5 (structures) was built; reports:
 ${BUILT}
@@ -254,7 +257,18 @@ Independent reviewers found ${findings1.length} problems. ${work.length} fixers 
 YOURS (${d}):
 ${JSON.stringify(list, null, 1)}
 
-YOUR LABEL: struct-fix-${k}.  YOUR TASK: fix every critical and major finding of yours and every minor one that takes less than about 20 minutes, at the root cause (no hiding, no special-casing a test location); aim to be done within about three hours. Re-test each fix with evidence and make sure the fixes do not undo each other. If a finding is wrong, show why. You may touch any game file, with small edits where it belongs to another area. Return in the report: finding → fixed (how, evidence) / not a bug (why) / deferred (why; entry in progress/open-issues.md), files changed, anything new you noticed.`, 'struct-fix-' + k, 'Fix'))))
+YOUR LABEL: struct-fix-${k}.  YOUR TASK: fix every critical and major finding of yours and every minor one that takes less than about 20 minutes, at the root cause (no hiding, no special-casing a test location); aim to be done within about three hours. Re-test each fix with evidence and make sure the fixes do not undo each other. If a finding is wrong, show why. You may touch any game file, with small edits where it belongs to another area. Return in the report: finding → fixed (how, evidence) / not a bug (why) / deferred (why; entry in progress/open-issues.md), files changed, anything new you noticed.`, 'struct-fix-' + k, 'Fix')
+let done1 = 0, open2 = () => {}
+const gate = new Promise(res => { open2 = res })
+const tick = () => { if (++done1 >= 2) open2() }
+const first = parallel(work.slice(0, 3).map(w => () => fixer(w).then(r => { tick(); return r }, e => { tick(); throw e })))
+let rest = []
+if (work.length > 3) {
+  await gate
+  for (let i = 0; i < 50; i++) await null
+  rest = await parallel(work.slice(3).map(w => () => fixer(w)))
+}
+const fixes = [...await first, ...rest]
 if (fixes.some(r => !r)) throw new Error('a fixer did not finish — resume this workflow')
 const fix1 = work.map(([k], i) => '=== FIX ' + k + ' ===\n' + fixes[i]).join('\n\n')
 

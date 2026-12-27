@@ -107,7 +107,6 @@ window.__measure = async function (opt) {
       if (n) props.push({ kind: KN[it[q]], x, z, foot: it[q + 3], base: it[q + 4], lo, hi, mx: sx / n, mz: sz / n, w: Math.max(x1 - x0, z1 - z0), solid: it[q + 6] > it[q + 5] });
     }
   });
-  G.props.pylons.forEach((p) => { if (p.group && p.x > X0 && p.x < X0 + 2 * R && p.z > Z0 && p.z < Z0 + 2 * R) props.push({ kind: p.wall ? 'station-board' : 'pylon', x: p.x, z: p.z, foot: p.y, base: NaN, lo: p.y - 0.1, hi: p.y + 3, mx: p.x, mz: p.z, w: 1, solid: true }); });
 
   // ---- ground
   const ter = new Float32Array(N * N), at = (r, c) => r * N + c;
@@ -238,11 +237,10 @@ window.__measure = async function (opt) {
   const bad = {}; const rep = (what, p, v) => { (bad[what] || (bad[what] = [])).push([p.kind, r1(p.x), r1(p.z), r2(v)]); };
   for (const p of props) {
     const lin = p.kind === 'rail' || p.kind === 'hedge' || p.kind === 'wall', onB = p.base === p.base, g = W.groundY(p.x, p.z, onB ? p.base : W.terrainY(p.x, p.z));
-    if (p.kind !== 'station-board' && p.lo > g + 0.4) { if (!(wallNear(p.mx, p.mz, p.lo, p.hi, 2)) && !(p.kind === 'signal' && props.some((o) => o !== p && o.lo < g + 0.4 && Math.abs(o.x - p.x) + Math.abs(o.z - p.z) < 0.5))) rep('float', p, p.lo - g); }
+    if (p.lo > g + 0.4) { if (!(wallNear(p.mx, p.mz, p.lo, p.hi, 2)) && !(p.kind === 'signal' && props.some((o) => o !== p && o.lo < g + 0.4 && Math.abs(o.x - p.x) + Math.abs(o.z - p.z) < 0.5))) rep('float', p, p.lo - g); }
     if (p.hi < g) rep('buried', p, p.hi - g);
     if (p.kind === 'sign' && p.lo > g + 1.2 && !wallNear(p.mx, p.mz, p.lo, p.hi, 2)) rep('sign-no-wall', p, p.lo - g);
-    if (p.kind === 'station-board' && !wallNear(p.x, p.z, p.foot + 1, p.foot + 6, 3)) rep('sign-no-wall', p, 0);
-    if (lin || p.kind === 'sign' || p.kind === 'station-board') continue;
+    if (lin || p.kind === 'sign') continue;
     const e = inside(p.x, g + 1.2, p.z); if (e && e.in && [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].every(([a, b]) => { const f = inside(p.x + a, g + 1.2, p.z + b); return f && f.in; })) rep('in-building', p, e.h + 1.2);
     if (p.kind === 'tree' && e && !e.in && g + 1.2 + e.h < p.hi - 0.8) rep('through-roof', p, e.h + 1.2);
     const [dr] = near(p.x, p.z, g, false), [dt] = near(p.x, p.z, g, true);
