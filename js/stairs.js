@@ -170,7 +170,7 @@ export function* stairSteps(B, cell, tile) {
       at(L, S[i], half + 0.35, q); G[i * 3] = ground(q[0], q[2]); at(L, S[i], -half - 0.35, q); G[i * 3 + 1] = ground(q[0], q[2]);
     }
     st.S = S; st.G = G; st.Y = Y; st.m = m;
-    if (!st.indoors) cuts(cell, st);
+    if (!st.indoors) cuts(cell, st, ground);
     if (st.shut !== null && !st.indoors) shutEnd(cell, st);
     if (st.under && !st.indoors) st.roof = roofOver(cell, st);
     st.box = [x0 - half - 0.7, z0 - half - 0.7, x1 + half + 0.7, z1 + half + 0.7];
@@ -323,7 +323,7 @@ function inHouse(cell, x, z) {
 }
 
 // Where the ground lies higher than the steps it opens; along such stretches there are walls, and nobody steps over them where they are high.
-function cuts(cell, st) {
+function cuts(cell, st, ground) {
   const { L, S, G, Y, m, half } = st, cut = cell.low.cut, a = [0, 0, 0], b = [0, 0, 0], lap = half + HALF * 0.5;
   st.cut = new Uint8Array(m);
   for (let i = 0; i < m; i++) {
@@ -331,7 +331,8 @@ function cuts(cell, st) {
     if (g > y - 0.12 && !(st.under && deep > LID)) st.cut[i] = 1;
   }
   let any = false;
-  for (let i = 0; i < m; i++) if (st.cut[i]) {
+  if (!st.under) any = dug(cell, st, ground);
+  else for (let i = 0; i < m; i++) if (st.cut[i]) {
     any = true;
     const p = [];
     at(L, S[i], lap, a); at(L, S[i + 1], lap, b); p.push(a[0], a[2], b[0], b[2]);
@@ -355,6 +356,34 @@ function cuts(cell, st) {
     }
     end();
   }
+}
+// A stair out of doors: the ground opens only where it really lies above the steps, half a metre by half a metre along it and in five strips across.
+// (Beside a bank the one side of a flight may lie in the ground and the other hang above it: under steps of steel one would look into the hole.)
+const ACROSS = [-1, -0.6, -0.2, 0.2, 0.6, 1];
+function dug(cell, st, ground) {
+  const { L, half } = st, cut = cell.low.cut, all = L.c[L.n - 1], n = Math.max(1, Math.ceil(all / 0.5)), lap = half + HALF * 0.5, a = [0, 0, 0], b = [0, 0, 0], q = [0, 0, 0];
+  const high = (s, u) => { at(L, s, u, q); return ground(q[0], q[2]) > q[1] - 0.12; };
+  const edge = (s, t, u, v) => { at(L, s, u, a); at(L, t, v, b); cut.edges.push({ p: [a[0], a[2], b[0], b[2]], n: 2 }); };
+  let was = null, any = false;
+  for (let i = 0; i <= n; i++) {
+    let r = null;
+    if (i < n && st.cut[Math.min(st.m - 1, Math.floor((i + 0.5) / n * st.m))]) for (let k = 0; k < 5; k++) {
+      const u = ACROSS[k] * half, v = ACROSS[k + 1] * half, s0 = all * i / n, s1 = all * (i + 1) / n;
+      if (high(s0, u) || high(s0, v) || high(s1, u) || high(s1, v)) r = [r ? r[0] : ACROSS[k] * lap, ACROSS[k + 1] * lap];
+    }
+    const s = all * i / n;
+    // (the line across between this piece and the last: an edge where only one of them is open)
+    if (was && r) { for (const k of [0, 1]) if (was[k] !== r[k]) edge(s, s, was[k], r[k]); } else if (was || r) { const w = was || r; edge(s, s, w[0], w[1]); }
+    if (r) {
+      const t = all * (i + 1) / n, p = [];
+      any = true;
+      edge(s, t, r[1], r[1]); p.push(a[0], a[2], b[0], b[2]);
+      edge(t, s, r[0], r[0]); p.push(a[0], a[2], b[0], b[2]);
+      cut.quads.push({ p });
+    }
+    was = r;
+  }
+  return any;
 }
 // Is there a roof over the top of a stair that goes down to a station? { s0, s1: from where to where along it, e: its upper end, y: the ground there }
 function roofOver(cell, st) {
