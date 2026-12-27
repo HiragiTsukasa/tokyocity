@@ -47,6 +47,8 @@ import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=7';
 const GATE_SLACK = 40;     // the walk gate only waits for neighbours this far inside the view radius (cells are built beyond it: js/grid.js: PREFETCH)
 const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS
 const WALL_R = 0.1;        // half thickness of an extra wall line (m)
+const PARAPET = 1.3, PARA_OUT = 0.5, PARA_IN = 0.1;   // m that the side of a viaduct or a stair stands over its floor, and how far beside its edge it lies, for the camera
+const WA = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
 const Y_SIDEWALK = 0.15, Y_PLATFORM = 0.156;
 const DROP = 0.7;           // from a deck nobody steps down further than this …
@@ -1106,6 +1108,35 @@ export class World {
     const D = this._decksAt(x, z, y, 0);
     return D.top > y - DROP && D.deck !== null && (!D.deck.low && !D.deck.stair || (steps === true && D.deck.stair === 1));
   }
+  /** Does a retaining wall, the parapet of a viaduct or the side of a stair stand within r of (x, z), at the height y itself? For the camera: a
+   *  walker's wall depends on where his feet are; the lens may be higher than its foot, or beside a bridge that he does not reach. */
+  wallAt(x, z, r, y) {
+    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, O = WA;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = this.cells.get((gx + dx) * KEYM + gy + dy);
+      if (!cell || ((dx || dy) && rectDist(cell, x, z) > r + 2)) continue;
+      const fs = cell.barriers, fb = cell._fbb;
+      if (fb) for (let i = 0; i < fs.length; i++) {
+        const F = fs[i], T = F.top, Y = F.y;
+        if (!T || x + r < fb[i * 4] || x - r > fb[i * 4 + 2] || z + r < fb[i * 4 + 1] || z - r > fb[i * 4 + 3]) continue;
+        const p = F.pts, R = r + F.run;
+        for (let k = 0; k + 3 < p.length; k += 2) {
+          const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], l2 = ex * ex + ez * ez, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - p[k]) * ex + (z - p[k + 1]) * ez) / l2)) : 0, cx = p[k] + ex * t, cz = p[k + 1] + ez * t, j = k >> 1;
+          if ((x - cx) * (x - cx) + (z - cz) * (z - cz) < R * R && y > Y[j] + (Y[j + 1] - Y[j]) * t - 0.3 && y < T[j] + (T[j + 1] - T[j]) * t + 0.2) return true;
+        }
+      }
+      for (const d of cell.decks) {
+        if (!d.pts || d.ring || d.lid || !(d.stair === 1 || d.rail || d.motor)) continue;
+        const m = PARA_OUT + r;
+        if (x < d.x0 - m || x > d.x1 + m || z < d.z0 - m || z > d.z1 + m) continue;
+        const h = deckAt(d.pts, d.ey, x, z, O), w = O.d >= 0 ? d.l : d.r;
+        if (O.e > w + m || (O.end && O.over > r)) continue;
+        // (its sides stand up over the floor; below a stair there is its body, below a viaduct its beam)
+        if (y < h + (O.e > w - PARA_IN - r ? PARAPET : 0.15) && y > (d.under ? -Infinity : d.stair === 1 ? h - 3 : h - (d.th || 1) - 0.2)) return true;
+      }
+    }
+    return false;
+  }
   _fencePush(x, z, r, y) {
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, rr = r + FENCE_R;
     let hit = false, px = x, pz = z, low, shut;      // (low: he is on a stair, on a bridge or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth and ends at the height of the bridge; shut: he is inside a closed room under a viaduct)
@@ -1131,6 +1162,7 @@ export class World {
             const f = y === undefined ? this.floorY(px, pz) : y;
             if (low === undefined) { const D = this._nDecks > 0 ? this._decksAt(x, z, f, 0) : null; low = !!D && (D.low > f - DROP || (D.deck !== null && D.top > f - DROP && (D.deck.stair === 1 || D.top - this.terrainY(x, z) > 1.6))); }
             if (low) continue;
+            if (this._nDecks > 0 && this._decksAt(cx, cz, f, 0).low > f - DROP) continue;      // (it stands in a way below the ground, or at its mouth: that one has its own edges)
             if (f < Y[k] + (Y[k + 1] - Y[k]) * t - 1.5 || f > T[k] + (T[k + 1] - T[k]) * t + 1.2) continue;
             if (this._nDecks > 0 && f > T[k] + (T[k + 1] - T[k]) * t - 1 && this._carried(cx, cz, f, true)) continue;      // (a bridge begins at the head of the wall)
           } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; if (fs[i].low && this._carried(cx, cz, y === undefined ? this.floorY(px, pz) : y, true)) continue; }
