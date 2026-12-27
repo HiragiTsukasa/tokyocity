@@ -906,7 +906,21 @@ function processTile(buf, tx, ty, known) {
     var S = known && known.shapes, doors = [], NONE = { lifts: [], stairs: [] };
     for (a = 0; a < P.length; a++) if (P[a].type === 1 && P[a].geom.length && P[a].props.subclass === 'subway_entrance') doors.push(X(P[a].geom[0][0]), Z(P[a].geom[0][1]));
     if (!S || !S.inBox) S = null;
-    var gone = 0;
+    var gone = 0, squares = null;
+    // the buildings whose circle comes within 1.5 m of that of b (and a few more): those listed in the square of 50 m that holds its middle.
+    // Every building is listed in the squares that its circle reaches with the largest that is asked for here (below 45 m2) around it
+    var beside = function (b) {
+      var i, x, z, o, r, l;
+      if (!squares) {
+        squares = new Map(); var most = 0;
+        for (i = 0; i < blds.length; i++) if (blds[i].guess && blds[i].area * AREAL < 45) most = Math.max(most, blds[i].rad);
+        for (i = 0; i < blds.length; i++) {
+          o = blds[i]; r = o.rad + most + 1.5;
+          for (z = Math.floor((o.cz - r) / 50); z <= Math.floor((o.cz + r) / 50); z++) for (x = Math.floor((o.cx - r) / 50); x <= Math.floor((o.cx + r) / 50); x++) { l = squares.get(x + z * 65536); if (l) l.push(o); else squares.set(x + z * 65536, [o]); }
+        }
+      }
+      return squares.get(Math.floor(b.cx / 50) + Math.floor(b.cz / 50) * 65536);
+    };
     for (a = 0; a < blds.length; a++) {
       b = blds[a];
       if (!b.guess || b.area * AREAL >= 45) continue;
@@ -927,9 +941,9 @@ function processTile(buf, tx, ty, known) {
       }
       if (what) { b.h = what === 2 ? -2 : -1; gone++; continue; }
       var door = false, alone = true;
-      for (u = 0, D0 = 1; u < doors.length && !door; u += 2) door = Math.hypot(doors[u] - b.cx, doors[u + 1] - b.cz) < R && by(doors[u], doors[u + 1]);
+      for (u = 0, D0 = 1; u < doors.length && !door; u += 2) door = Math.abs(doors[u] - b.cx) < R && Math.abs(doors[u + 1] - b.cz) < R && Math.hypot(doors[u] - b.cx, doors[u + 1] - b.cz) < R && by(doors[u], doors[u + 1]);
       if (b.h <= 5.9 * HF && !door) continue;
-      for (u = 0; u < blds.length && alone; u++) { var o = blds[u]; if (o !== b && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad + 1.5) alone = gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5); }
+      for (u = 0, v = beside(b); u < v.length && alone; u++) { var o = v[u]; if (o !== b && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad + 1.5) alone = gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5); }
       if (alone && door) { b.h = -2; gone++; continue; }     // (the entrance of an underground station on the pavement: js/entrances.js)
       if (alone && b.h > 5.9 * HF) b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
     }
@@ -1497,23 +1511,23 @@ function processTile(buf, tx, ty, known) {
       if (l) for (var i = 0; i < l.length; i++) { var r = fronts[l[i]]; if (pointInRing(r, r.length >> 1, x, z)) return true; }
       return false;
     }
-    // distance from (px,pz) along the unit vector (dx,dz) to the first wall in grid g, at most `max`
-    function reach(g, px, pz, dx, dz, max) {
-      var best = max, ex = px + dx * max, ez = pz + dz * max;
-      var gx0 = Math.floor(Math.min(px, ex) / G), gx1 = Math.floor(Math.max(px, ex) / G), gz0 = Math.floor(Math.min(pz, ez) / G), gz1 = Math.floor(Math.max(pz, ez) / G);
-      for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
+    // distance from (px,pz) to the first wall in grid g, at most `max`: along the unit vector (dx,dz) into RL, against it into RR
+    var RL = 0, RR = 0;
+    function reach2(g, px, pz, dx, dz, max) {
+      var l1 = max, l2 = max, hx = Math.abs(dx) * max, hz = Math.abs(dz) * max, gx1 = Math.floor((px + hx) / G), gz1 = Math.floor((pz + hz) / G);
+      for (var gx = Math.floor((px - hx) / G); gx <= gx1; gx++) for (var gz = Math.floor((pz - hz) / G); gz <= gz1; gz++) {
         var l = g.get(gx * 100003 + gz);
         if (!l) continue;
         for (var i = 0; i < l.length; i++) {
           var o = l[i], wx = W[o + 2] - W[o], wz = W[o + 3] - W[o + 1], den = dx * wz - dz * wx;
           if (den > -1e-9 && den < 1e-9) continue;
           var rx = W[o] - px, rz = W[o + 1] - pz, t = (rx * wz - rz * wx) / den;
-          if (t < 0 || t >= best) continue;
+          if (t >= 0 ? t >= l1 && t !== 0 : -t >= l2) continue;
           var u = (rx * dz - rz * dx) / den;
-          if (u >= 0 && u <= 1) best = t;
+          if (u >= 0 && u <= 1) { if (t >= 0) { if (t < l1) l1 = t; if (t === 0) l2 = 0; } else l2 = -t; }
         }
       }
-      return best;
+      RL = l1; RR = l2;
     }
     // the same for the water's edge
     function shoreAt(px, pz, dx, dz, max) {
@@ -1542,12 +1556,13 @@ function processTile(buf, tx, ty, known) {
         for (var k = 0; k < m; k++) {
           var px = sx + dx2 * (k + 0.5) / m, pz = sz + dz2 * (k + 0.5) / m;
           if (indoors(px, pz)) continue;       // a passage through or under a building mapped without a height says nothing
-          var dl = reach(grid, px, pz, uz, -ux, max), dr = reach(grid, px, pz, -uz, ux, max), sm = R.cum[q] + len * (k + 0.5) / m;
+          reach2(grid, px, pz, uz, -ux, max);
+          var dl = RL, dr = RR, sm = R.cum[q] + len * (k + 0.5) / m;
           if (wet && !(R.deckAt0 && sm < NEAR) && !(R.deckAt1 && sm > R.cum[R.n - 1] - NEAR)) {
             dl = Math.min(dl, shoreAt(px, pz, uz, -ux, dl)); dr = Math.min(dr, shoreAt(px, pz, -uz, ux, dr));
           }
           cl.push(dl); cr.push(dr); both.push(dl < dr ? dl : dr);
-          if (nfree) { dl = reach(fgrid, px, pz, uz, -ux, hF); if (dl < hF) hF = dl; dr = reach(fgrid, px, pz, -uz, ux, hF); if (dr < hF) hF = dr; }
+          if (nfree) { reach2(fgrid, px, pz, uz, -ux, hF); hF = Math.min(RL, RR); }
         }
       }
       var ns = both.length;
@@ -2830,7 +2845,7 @@ function owe(m, buf) {
   owed[m.id] = 1;
   (function ask() {
     known.retry(m.tx, m.ty).then(function (t) {
-      if (!owed[m.id]) { known.drop(m.tx, m.ty); return; }
+      if (!owed[m.id]) return;                                          // (cancelled; the tile may be wanted again by now)
       if (t === undefined) { owed[m.id] = setTimeout(ask, n++ ? LATE_AGAIN : 500); return; }
       delete owed[m.id];
       if (!t) return;                                                   // (there is nothing about this tile)
@@ -2846,11 +2861,14 @@ self.onmessage = function (e) {
   if (m.type === 'init') {
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
-    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=7' });
+    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=7', news: news });
     return;
   }
-  if (m.type === 'cancel') { if (owed[m.id]) { clearTimeout(owed[m.id]); delete owed[m.id]; }
-    if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); } return; }
+  if (m.type === 'cancel') {
+    if (owed[m.id]) { clearTimeout(owed[m.id]); delete owed[m.id]; if (known) known.drop(m.tx, m.ty); }
+    if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); }
+    return;
+  }
   if (m.type === 'load') {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     if (ctl) jobs[m.id] = ctl;

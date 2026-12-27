@@ -53,7 +53,7 @@ export class Skyline {
   }
 
   /** Fetches the outlines (done once the world stands; js/trainride.js asks for them too). */
-  load() { if (!this._load) { this._load = 1; this._fetch(); } }
+  load() { if (!this._load || (this._load < 0 && Date.now() - this._failed > 30000)) { this._load = 1; this._fetch(); } }      // (after a failure once more, 30 s later)
 
   async _fetch() {
     try {
@@ -66,7 +66,7 @@ export class Skyline {
         o += 14 + q.length * 2;
       }
       this.bodies = out;
-    } catch (e) { this._load = -1; console.warn('skyline', e.message || e); }      // (an extra: the haze ends in the sky without it)
+    } catch (e) { this._load = -1; this._failed = Date.now(); console.warn('skyline', e.message || e); }      // (an extra: the haze ends in the sky without it)
   }
 
   _make(x, z) {
