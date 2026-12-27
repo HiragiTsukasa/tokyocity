@@ -1,0 +1,8 @@
+// seam.mjs place …: vertices of the wall ground of a cell on its border that the neighbour's ground has not at the same place and height
+const H=await import(process.env.ROOT+'/.github/dev-tools/structures/levels/game/h.mjs');
+let T=[0,0];const CAP=[],TW=globalThis.TWWallGround,old=TW.steps;TW.steps=function*(...a){const r=yield* old.apply(TW,a);CAP.push(r);return r;};
+for(const n of process.argv.slice(2)){const r=await H.place(n,250);const V=CAP.splice(0).map(S=>({S}));if(process.env.DBG)console.log(V.length);
+const pts=V.map(({S})=>{const m=[new Map(),new Map(),new Map(),new Map()];for(let i=0;i<S.tri.length;i+=3){const x=S.tri[i]+S.x0,y=S.tri[i+1],z=S.tri[i+2]+S.z0;const put=(k,t)=>m[k].set(Math.round(t*100)+'|'+Math.round(y*100),[x,y,z]);if(Math.abs(x-S.x0)<2e-3)put(0,z);if(Math.abs(x-S.x1)<2e-3)put(1,z);if(Math.abs(z-S.z0)<2e-3)put(2,x);if(Math.abs(z-S.z1)<2e-3)put(3,x);}return m;});
+let tot=0,bad=0,ex=[];for(let i=0;i<V.length;i++)for(let j=0;j<V.length;j++){if(i===j)continue;const A=V[i].S,B=V[j].S;const k=Math.abs(A.x1-B.x0)<.01&&Math.abs(A.z0-B.z0)<.01?[1,0]:Math.abs(A.z1-B.z0)<.01&&Math.abs(A.x0-B.x0)<.01?[3,2]:null;if(!k)continue;for(const [m,o] of [[pts[i][k[0]],pts[j][k[1]]],[pts[j][k[1]],pts[i][k[0]]]]){const O=[...o.values()];for(const p of m.values()){tot++;if(!O.some(q=>Math.abs(q[0]-p[0])+Math.abs(q[2]-p[2])<.03&&Math.abs(q[1]-p[1])<.03)){bad++;if(ex.length<4)ex.push(p.map(v=>+v.toFixed(2)).join(','));}}}}
+console.log(n,'cells with walls',V.length,'border points',tot,'without partner',bad,ex.join('  '));T[0]+=tot;T[1]+=bad;}
+console.log('all',T.join(' / '));process.exit(0);

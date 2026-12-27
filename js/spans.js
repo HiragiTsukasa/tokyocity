@@ -120,6 +120,9 @@ function offLine(b, S) {
       onLine(R, p[0], p[1], b.dx, b.dz, c.a / 2 + 0.6, h + 0.6, Infinity, X);
       let lo = -h, hi = h;
       for (let i = 0; i < X.length; i += 2) { if (X[i] > h - 6 && X[i] > 0) hi = Math.min(hi, X[i] - 0.6); else if (X[i + 1] < 6 - h && X[i + 1] < 0) lo = Math.max(lo, X[i + 1] + 0.6); }
+      let still = false;
+      for (let i = 0; i < X.length; i += 2) if (X[i] < hi - 0.5 && X[i + 1] > lo + 0.5) still = true;
+      if (still && alongStreet(R, b, c)) continue;
       if (hi - lo < c.b - 0.01) { cut = true; c.o += (lo + hi) / 2; c.b = Math.max(0, hi - lo); }
     }
     if (cut) { b.cols = b.cols.filter((c) => c.b >= 1); if (!b.cols.length) b.capRoot = 0; }
@@ -144,6 +147,26 @@ function offLine(b, S) {
   }
   if (keep && keep.length !== b.cols.length) { b.cols = keep; if (!keep.length) b.capRoot = 0; }
   return b;
+}
+// A wall pier between two carriageways stands along them, however askew they pass below the deck; the data has every support square to
+// its deck. Where a street would run through the wall at a narrow angle (less than about 35 degrees) the wall is turned about its middle
+// into the direction of that street, if it is clear of all lines then: c.f = its own frame (place and direction), used with offset 0.
+function alongStreet(R, b, c) {
+  const p = plan(b, 0, c.o), ax = -b.dz, az = b.dx, h = c.b / 2;
+  let best = null, bd = Infinity;
+  for (let i = 0; i < R.length; i += 5) {
+    const ex = R[i + 2] - R[i], ez = R[i + 3] - R[i + 1], l = Math.hypot(ex, ez);
+    if (l < 3) continue;
+    const e = (ex * ax + ez * az) / l;
+    if (Math.abs(e) < 0.82) continue;
+    const t = Math.max(0, Math.min(1, ((p[0] - R[i]) * ex + (p[1] - R[i + 1]) * ez) / (l * l))), d = Math.hypot(p[0] - R[i] - ex * t, p[1] - R[i + 1] - ez * t);
+    if (d >= bd || d > h) continue;
+    const s = e < 0 ? -1 / l : 1 / l, f = { x: p[0], z: p[1], dx: ez * s, dz: -ex * s };
+    if (onLine(R, f.x, f.z, f.dx, f.dz, c.a / 2 + 0.6, h + 0.6, Infinity)) continue;
+    best = f; bd = d;
+  }
+  if (best) c.f = best;
+  return !!best;
 }
 // does one of the lines R ([x0, z0, x1, z1, room] …) pass through the box at (cx, cz), half sizes ha along (ux, uz) and hb across?
 // (a line with at least `need` of room on either side is that of a wide street with traffic both ways: not asked;
@@ -217,9 +240,9 @@ export function* planSpans(builder, cell) {
   for (const i of it.bents) {
     const b = S.bent(i), d = deckOf[i];
     if (d < 0 || b.flags & FL.end || b.flags & FL.beam || !b.cols.length || T.deck(d).cls === 'foot') continue;
-    const head = b.y - b.depth, put = (o, a, w, y1) => { const p = plan(b, 0, o); cell.columns.push({ x: p[0], z: p[1], ux: b.dx, uz: b.dz, a: a / 2, w: w / 2, y1, pier: 1 }); S.n.columns++; };
+    const head = b.y - b.depth, put = (o, a, w, y1, f) => { const p = f ? [f.x, f.z] : plan(b, 0, o); cell.columns.push({ x: p[0], z: p[1], ux: (f || b).dx, uz: (f || b).dz, a: a / 2, w: w / 2, y1, pier: 1 }); S.n.columns++; };
     if (b.kind === 'abutment') { if (!buried(cell, b, head)) put(0, b.cols[0].a, b.width, head); }
-    else if (b.kind === 'wall' || b.kind === 'arch') for (const c of b.cols) put(c.o, c.a, c.b, head);
+    else if (b.kind === 'wall' || b.kind === 'arch') for (const c of b.cols) put(c.o, c.a, c.b, head, c.f);
     else for (const c of b.cols) if (c.foot < head - b.capRoot - 0.1) put(c.o, c.a, c.b, head - b.capRoot);
   }
   yield;
@@ -312,7 +335,7 @@ function support(pen, det, S, b, L) {
   const head = b.y - b.depth + 0.02, sh = 0.96 + (hashN(b.x, b.z) % 9) * 0.01, k = L.k * sh, steel = b.material === 'steel';
   const low = (c) => c.foot - (c.flags & FL.water ? 4 : 0.6);
   const body = (c, y1, top) => {
-    const Q = colPlan(b, c);
+    const Q = c.f ? colPlan(c.f, { ...c, o: 0 }) : colPlan(b, c);
     if (steel) { pen.ink(L.steel, sh); const n = Q.length; let u = 0; for (let i = 0; i < n; i++) { const p = Q[i], q = Q[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]), y0 = low(c); pen.face([[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]], (p[0] + q[0]) / 2 - b.x + b.dz * c.o, 0, (p[1] + q[1]) / 2 - b.z - b.dx * c.o, [u / 4, 0.98, (u + l) / 4, 0.98, (u + l) / 4, 0.52, u / 4, 0.52]); u += l; } return; }
     pen.ink(stuff(b), k).prism(Q, low(c), y1, top);
   };

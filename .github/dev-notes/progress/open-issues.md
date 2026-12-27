@@ -149,6 +149,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 
 ## From struct-dependents, run 3 (2026-12-27)
 - Street bot 西新宿 3 and 歌舞伎町 2 (published release 0 and 0): ramps on the mapped middle line of a street; one can walk past at 2 to 5 m. Needs real street widths, or a decision of the release gate. Details and the rest of what is left: struct-dependents.md, the last entries.
+- (struct-fix-walls, 2026-12-27) **Done.** Street bot 西新宿 and 歌舞伎町 are at 0 again. Not real street widths: four faults of the build (dunes at wall corners, a tunnel and stairs without a measured height built above the street, a bridge pier across a street). Details: struct-fix-walls.md.
 
 ## From struct-fix-shapes (2026-12-27)
 - Cars jump at three joints where a way leaves a deck and goes on along the ground. お台場 (567.0,6171.8): the motorway deck ends at 4.71, the next piece lies on ground that is −0.70 there and
@@ -160,3 +161,10 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
   For the exterior stage.
 - Triangles at 新宿 on "low": the platforms on the ground (27,000), the bodies of the footbridges (16,000) and the stairs (25,000) are the largest shares left. Simpler bodies of bridges far away would need a second mesh
   per cell, thus more memory; not done.
+
+## From struct-fix-walls (2026-12-27)
+- **Stairs without any height in the data that still hang in the air** (about 20 of 4,616 stairs at 7 places): js/stairs.js builds the rise upwards from the lower end when the data give no level. Those with a station entrance of the map within 3 m now go down (`wayDown`). The others need their direction from the data (level of the ways they join). Finder: `.github/dev-tools/structures/walls/fix/nh.mjs`.
+- **Bridge piers that stand across a street**: two at 新宿 (-6623.2, -854.9; -5835.2, -928.5) and about 9 of 60 bridges at 品川 and 大橋, mostly abutments on wide roads; people get past. js/spans.js `offLine`/`alongStreet` turns only walls that no trimming clears. Finder: `fix/piers.mjs`.
+- **Walls that cross with different measured levels** leave 338 of 17,521 graph points at 4 places where the ground on the two sides of a corner differs by more than 1.5 m (366 before). Data, not the build: needs one level per crossing in the wall files. Finder: `fix/dis.mjs`.
+- **Hole in the pavement over an underpass** (西新宿 中央通り × 東通り, 35.69086, 139.69466, two triangles of sky some 4 m wide beside the lid; there before this round as well): js/lowways.js opens the ground (`cut.quads`, out to `E`, up to 6 m beside the way) wider than the lid (`half + WALL`) covers, and `shoulder()` does not close the difference at the end of a lid of only 2.4 m that falls from 39.2 to 37.5 m. Look at `lid`, `shoulder` and the end faces there; then search all lids for sky from above.
+- **Retaining walls are still about a quarter of the cell building in 奥多摩** (js/wallground.js `square`, `steps`, `graphSteps`): squares without walls are skipped already, faster sorting inside `square` brought nothing measurable (tried). Less work needs fewer wall pieces in the files (simpler lines on hillsides) or a kept graph per map tile instead of one per cell.

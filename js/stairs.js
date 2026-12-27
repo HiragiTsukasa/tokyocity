@@ -42,7 +42,9 @@ function gather(B, cell) {
     if (!T) continue;
     const b = T.inBox(cell.x0 - REACH, cell.z0 - REACH, cell.x1 + REACH, cell.z1 + REACH);
     for (const i of b.stairs) {
-      const s = T.stair(i), p = s && s.path;
+      let s = T.stair(i);
+      if (s && s.path && s.path.length > 1) s = wayDown(B, tl, s);
+      const p = s && s.path;
       if (!p || p.length < 2) continue;
       const k = Math.round(p[0].x * 4) + ',' + Math.round(p[0].z * 4) + ',' + Math.round(p[p.length - 1].x * 4) + ',' + Math.round(p[p.length - 1].z * 4) + ',' + Math.round(p[0].y * 2);
       if (seen.has(k)) continue;
@@ -52,6 +54,20 @@ function gather(B, cell) {
     for (const i of b.lifts) { const l = T.lift(i); if (inside(cell, l.x, l.z)) cell.lifts.push(l); }
   }
   return out;
+}
+
+// A stair whose heights nobody has measured is taken to climb from the ground. One that has the map's entrance of an underground station at its
+// one end goes down from there: the same steps, with that end on the ground and the other as far below it.
+function wayDown(B, tile, s) {
+  if (!(s.problem & 32) || s.build === 'under') return s;
+  const d = tile.data, p = s.path, e = p.length - 1;
+  const doors = d.doors || (d.doors = [].concat(...(d.cells || []).map((c) => (c.pois || []).filter((q) => q.sub === 'subway_entrance'))));
+  let at = -1, bd = 3;
+  for (const k of [0, e]) for (const q of doors) { const l = Math.hypot(q.x - p[k].x, q.z - p[k].z); if (l < bd) { bd = l; at = k; } }
+  const rise = Math.abs(p[e].y - p[0].y);
+  if (at < 0 || rise < 2 || !(rise === rise)) return s;
+  const o = at ? 0 : e, g = B.hydro.groundAt(p[at].x, p[at].z), up = p[at].y > p[o].y;
+  return { ...s, build: 'under', covered: true, path: p.map((q) => ({ ...q, y: up ? g + q.y - p[at].y : g - (q.y - p[at].y) })) };
 }
 
 // The path of a stair as arc lengths: { x, z, y, c (arc), mx, mz (to the left, longer at a bend), n, run: [[from point, to point, steps]…] }
