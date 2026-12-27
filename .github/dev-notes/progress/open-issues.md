@@ -187,7 +187,7 @@ measured stair (秋葉原, 四ツ谷). The hole of 西新宿 中央通り × 東
 - **The foot of the ramp at 箱崎 (1933.8,-105.6)**: one can stand under the first metres of the ramp of the expressway, not on it.
 
 ## From struct-fix-other (2026-12-27)
-- **People and real roofs at 上野 (860.0,-3548.6), (863.7,-3552.7)**: about 10 of 1,580 looks at walkers there still show one up to 1.1 m deep in the roof of the station model. Read from the numbers, not proven: the stair of the map goes through a roof that belongs to a second copy of the same
+- **Roof of the real station model across a stair at 上野 (860.0,-3548.6), (863.7,-3552.7)**: it is drawn up to 1.1 m above the steps. People of the game keep away since 2026-12-27; the player can still walk into it. Read from the numbers, not proven: the stair of the map goes through a roof that belongs to a second copy of the same
   station model in the neighbouring map tile of the city model (seat 2.97 and 2.82, 0.60 m and 0.675 m cells); the height map of the copy has nothing there, so neither js/deckcut.js nor `Plateau.wades` knows of it. Needs one owner for a model that two tiles hold (js/plateau.js).
 - **First start loads 0.4 to 0.7 MB and 28 scripts more than before roadmap 5** (finding of the structure review, minor). It is the code and the measured heights of the first map tiles, needed before anybody can walk; without a build step scripts cannot be joined. They are
   asked for in parallel (js/early.js, one `importScripts` in each worker).
