@@ -1,0 +1,4 @@
+import * as H from './h.mjs';const {deckAt}=H.levels;
+for(const nm of process.argv.slice(2)){const P=await H.place(nm,15);const all=[];for(const c of P.cells)for(const l of c.lifts){const x=l.x0??l.x,z=l.z0??l.z;if(Math.hypot(x-P.w.x,z-P.w.z)>15)continue;console.log(nm,'LIFT',x.toFixed(1),z.toFixed(1),'y',l.y0.toFixed(1),l.y1.toFixed(1),l.x0?'moved '+Math.hypot(l.x-x,l.z-z).toFixed(2):'stays','mapped',l.mapped);
+for(const d of c.decks){if(!d.pts||d.ring||d.rail||d.motor)continue;const O={};if(x<d.x0-2||x>d.x1+2||z<d.z0-2||z>d.z1+2)continue;const h=deckAt(d.pts,d.ey,x,z,O);const p=d.pts,n=p.length;if(O.e>5)continue;console.log('   ',d.stair?'stair':d.low?'low':d.path?'path':'road','h',h.toFixed(1),'e',O.e.toFixed(1),'w',(d.l+d.r).toFixed(1),'ends',Math.hypot(p[0]-x,p[1]-z).toFixed(1),Math.hypot(p[n-2]-x,p[n-1]-z).toFixed(1),'from',p[0].toFixed(1),p[1].toFixed(1),'to',p[n-2].toFixed(1),p[n-1].toFixed(1));}}}
+process.exit(0)

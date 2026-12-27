@@ -1,0 +1,3 @@
+#!/bin/bash
+# snap.sh <name>: copy of the scripts of the checkout, data linked
+D=/tmp/claude-0/s/543019230490/scratchpad/sfl/snap/$1; mkdir -p $D; cp -r /tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels/js /tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels/css /tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels/index.html $D/; for x in lib data assets; do [ -e /tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels/$x ] && ln -sfn /tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels/$x $D/$x; done; ls /tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels | tr '\n' ' '

@@ -10,6 +10,9 @@ import { pointInRing } from './grid.js?v=7';
 
 const SMALL = 130, LARGE = 2500, ROOM = 2.7, STOREY = 2.8;     // m², m²; m of head room under a roof; m, the lowest house
 
+// a thin roof on posts (js/cellmesh.js buildShelter draws what is thin and has no known body)
+function shelter(b, y) { b.minH = y; b.h = y + 0.3; b.estimated = true; }
+
 export function clearHouses(cell) {
   const D = cell.decks.filter((d) => !d.ring && !d.rail && !d.motor && !d.lid && d.low !== 2 && !d.under && (d.path || d.stair) && d.ey && d.pts.length >= 4);
   const G = cell.decks.filter((d) => d.pts && d.under && d.stair && d.ey);      // (stairs into the ground)
@@ -37,11 +40,11 @@ export function clearHouses(cell) {
       len += into; low = Math.min(low, l - (d.th || 0.4)); high = Math.max(high, h);
       outs += (first ? 0 : 1) + (last ? 0 : 1); if (first || last) ends = true;
     }
-    if (b.area < SMALL && b.h <= 6 && G.some((d) => [0, d.pts.length - 2].some((e) => Math.abs(d.ey[e >> 1] - base) < 1.2 && pointInRing(b.ring, d.pts[e], d.pts[e + 1])))) { b.minH = Math.max(b.minH, ROOM); b.h = Math.max(b.h, b.minH + 0.3); continue; }
+    if (b.area < SMALL && b.h <= 6 && G.some((d) => [0, d.pts.length - 2].some((e) => Math.abs(d.ey[e >> 1] - base) < 1.2 && pointInRing(b.ring, d.pts[e], d.pts[e + 1])))) { shelter(b, ROOM); continue; }
     if (!len) continue;
     b.thru = true;
     if (!b.estimated && !(b.area < SMALL && ends)) continue;
-    if (b.area < SMALL) { b.minH = Math.max(ROOM, high - base + ROOM); b.h = b.minH + 0.3; }
+    if (b.area < SMALL) shelter(b, Math.max(ROOM, high - base + ROOM));
     else if (outs > 1 && b.area < LARGE) {      // (a station is entered from many sides: that is its concourse)
       if (low - base >= STOREY + 0.3) b.h = Math.min(b.h, low - base - 0.2);
       else if (!ends) { const y = high - base + ROOM; if (b.top !== undefined && b.top - base > y + STOREY) b.minH = y; else gone.push(b); }

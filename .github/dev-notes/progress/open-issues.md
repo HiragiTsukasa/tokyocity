@@ -156,3 +156,16 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 - **Walls that cross with different measured levels** leave 338 of 17,521 graph points at 4 places where the ground on the two sides of a corner differs by more than 1.5 m (366 before). Data, not the build: needs one level per crossing in the wall files. Finder: `fix/dis.mjs`.
 - **Hole in the pavement over an underpass** (西新宿 中央通り × 東通り, 35.69086, 139.69466, two triangles of sky some 4 m wide beside the lid; there before this round as well): js/lowways.js opens the ground (`cut.quads`, out to `E`, up to 6 m beside the way) wider than the lid (`half + WALL`) covers, and `shoulder()` does not close the difference at the end of a lid of only 2.4 m that falls from 39.2 to 37.5 m. Look at `lid`, `shoulder` and the end faces there; then search all lids for sky from above.
 - **Retaining walls are still about a quarter of the cell building in 奥多摩** (js/wallground.js `square`, `steps`, `graphSteps`): squares without walls are skipped already, faster sorting inside `square` brought nothing measurable (tried). Less work needs fewer wall pieces in the files (simpler lines on hillsides) or a kept graph per map tile instead of one per cell.
+
+## From struct-fix-levels (2026-12-27)
+Solved in this round: terraces (新宿サザンテラス and 117 more, js/terraces.js), steps inside carriageways at Shibuya, stairs without a body, most holes at stairs and portals (js/skirts.js), ways out of stairs behind walls
+(js/wallways.js, js/stairfeet.js), walking onto expressways and main lines (js/shutways.js), feet in the road at 飯田橋, `stairUp`. The hole of 西新宿 中央通り × 東通り above (struct-fix-walls) is closed: 379 of 382 rays meet something.
+- **The camera of a raised deck can stand in the wall of a real model** (audit F8): 69 of about 8,700 camera samples of the walks. Tried and taken back: a boom that ends where the model's roof lies above it (js/camera.js, height map of
+  js/plateau.js): the count stayed (3 to 4, 3 to 3, 5 to 5) and the view was short seven times as often at 秋葉原. What stands before the lens is mostly not the model. Next: name the mesh in front of the near plane at the places of the log.
+- **Platforms of the game have no opening for their stairs** (吉祥寺 (-16985.3,-2423.1): the last 1.2 m of the climb go through the slab): js/platforms.js `planPlatforms`. Belongs to the station interiors (roadmap 11 to 16).
+- **Flat platform roofs that count as canopies are not cut over a stair** (亀戸 (5339.6,-1786.3): roof 10.2, stair 9.2): rules CANOPY_*, js/openings.js.
+- **Walks that still end early**: a pier in a deck of 3 m (秋葉原), the edge between two flights (新宿西口 (-6229.8,-1150)), real walls across the way at 府中 (-26007.7,954.7), 豊洲 (2676.2,2884.6), 蒲田 (-4568.9,13123.2), a step of 1 m between
+  two decks measured apart at 昭島 (-36767.7,-3609.7). At a lift shaft at the end of a spur (お台場, 西日暮里, 五反田) the walk is meant to end.
+- **Slopes and steps of 1 to 1.8 m** beside decks: 赤坂見附 (-2702,307), 六本木 (-3143,2055). The foot of the stair at 赤坂見附 (-2736.3,457.6) lies 1 m in the ground.
+- **飯田橋: 20 of 3,910 floor samples have nothing drawn within 0.3 m**, and hairlines of sky are left at the edges of openings (31 of 5,081 rays at 新宿, 飯田橋 and 五反田).
+

@@ -1,0 +1,1 @@
+export ROOT=${ROOT:-/tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels} NODE_USE_ENV_PROXY=1 NODE_PATH=$(npm root -g) NODE_NO_WARNINGS=1; cd /tmp/claude-0/s/543019230490/scratchpad/sfl/tools

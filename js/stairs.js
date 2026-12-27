@@ -115,7 +115,8 @@ export function* stairSteps(B, cell, tile) {
   }
   for (const m of mappedEntrances(cell, found, { lanes, ground, clearOf, inHouse, lifts: cell.lifts })) found.push(m);
   const ends = [];            // of all stairs: one that begins where another ends hangs from it
-  for (const f of found) { const p = f.s.path, e = p[p.length - 1]; ends.push([p[0].x, p[0].z, p[0].y, f], [e.x, e.z, e.y, f]); }
+  const outward = (p, o) => { const l = Math.hypot(p.x - o.x, p.z - o.z) || 1; return [(p.x - o.x) / l, (p.z - o.z) / l]; };
+  for (const f of found) { const p = f.s.path, n = p.length, e = p[n - 1]; ends.push([p[0].x, p[0].z, p[0].y, f, ...outward(p[0], p[Math.min(1, n - 1)])], [e.x, e.z, e.y, f, ...outward(e, p[Math.max(0, n - 2)])]); }
   let n = 0;
   for (const f of found) {
     if ((++n & 7) === 0 && due()) yield;
@@ -129,10 +130,12 @@ export function* stairSteps(B, cell, tile) {
     // ---- its two ends: on a deck, on another stair, or on the ground
     for (let e = 0; e < 2; e++) {
       const k = e ? path.length - 1 : 0, j = e ? k - 1 : 1, p = path[k], o = path[j], l = Math.hypot(p.x - o.x, p.z - o.z) || 1, ux = (p.x - o.x) / l, uz = (p.z - o.z) / l;
-      if (ends.some((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 0.5)) continue;
+      // (a flight right beside this one, an escalator say, arrives here in the same direction: it does not lead on)
+      const leadsOn = (v) => v[3] !== f && v[4] * ux + v[5] * uz < 0.8;
+      if (ends.some((v) => leadsOn(v) && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 0.5)) continue;
       // (two flights that meet, measured one by one, may differ by some steps there: the upper one is led to the lower)
       const free = !under && p.y > ground(p.x, p.z) - TIP;
-      const m = free && ends.find((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 1.8);
+      const m = free && ends.find((v) => leadsOn(v) && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 1.8);
       if (m) { if (p.y > m[2]) p.y = m[2]; continue; }
       // the map's bridge begins some metres further than the stair of the data ends: a landing between the two
       const on = toWay(ways, p, ux, uz);

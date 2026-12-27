@@ -8,5 +8,5 @@ exports.load = (root = process.env.ROOT || '/home/user/tokyocity') => {
   const self = { postMessage() {}, onmessage: null, TWWays: globalThis.TWWays, TWWallFit: globalThis.TWWallFit };
   new Function('self', 'fetch', 'AbortController', 'TextDecoder', 'performance', process.env.DBG ? src.replace('kinds: KINDS.length, nums: packed.nums', 'dbg: { decks: decks, dnodes: dnodes, roads: roads }, kinds: KINDS.length, nums: packed.nums') : src)(self, () => Promise.reject(new Error('no net')), AbortController, TextDecoder, performance);
   self.onmessage({ data: { type: 'init', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, WORLD_SCALE: 1 } });
-  return { store: S, self, async tile(tx, ty) { const b = tiles.get(tx, ty), k = S ? await S.load(tx, ty) : null, t0 = performance.now(), d = self.__processTile(b ? new Uint8Array(b) : null, tx, ty, k || null); d.ms = performance.now() - t0; d.struct = k; return d; } };
+  return { store: S, self, async tile(tx, ty) { const b = tiles.get(tx, ty), k = S ? await S.load(tx, ty) : null, t0 = performance.now(), d = self.__processTile(b ? new Uint8Array(b) : null, tx, ty, k || null); d.ms = performance.now() - t0; return d; } };
 };

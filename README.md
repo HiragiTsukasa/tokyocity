@@ -246,6 +246,7 @@ URL パラメータ: `?lat=..&lon=..`（開始位置）、`?q=low|mid|high`（�
 - 鉄道の信号機の位置と向き（`js/signals.js` の表）: OpenStreetMap のデータにもとづく（© OpenStreetMap contributors, ODbL。[Postpass](https://postpass.geofabrik.de/) 経由で取得）
 - 遠くの高い建物（`data/skyline.bin`）と車窓（`data/ride.bin`）: OpenStreetMap のデータ（OpenFreeMap のタイル経由）の建物の外形と高さ、水域、道路、緑地にもとづく（© OpenStreetMap contributors, ODbL）。車窓の線路の高さは、立体構造のデータから取りました。東京スカイツリーと東京タワーの輪郭は、公表されている高さと幅に合わせて手で作った簡単な形です
 - 建物の 3D 都市モデル: 出典：国土交通省 [Project PLATEAU](https://www.mlit.go.jp/plateau/)「3D都市モデル（建築物モデル）」東京都各区市町村（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)、実行時に取得）。表示にあたり、平面座標への変換、高さの基準の変更、テクスチャの縮小、一部壁面の置き換え・切り抜きなどの加工を行っています（縮尺は実寸のままです）
+- 高架・橋・歩道橋・階段・擁壁の高さと形（`data/struct`）、高台の広場（`js/terracedata.js`）、高架わきの家の高さ（`js/housedata.js`）: 「東京都デジタルツイン実現プロジェクト 区部点群データ（[2024年度](https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024)）／多摩地域点群データ（[2023年度](https://www.geospatial.jp/ckan/dataset/tokyopc-tama-2023)）」（東京都、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)）を加工して作成
 - 標高データ: 出典：国土地理院「[地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)」（標高タイル：基盤地図情報数値標高モデル。国土地理院コンテンツ利用規約にもとづき、実行時に取得）。地理院タイルを加工して作成しています（複数の標高モデルの合成、水面などデータのない画素の補完、地表面の三角形への近似、道路まわりの高さのならし、水位と岸の高さの推定、線路の高さの平滑化）
 - 3D 描画: [three.js](https://threejs.org/) r160（MIT License, © three.js authors。ライセンス全文は `lib/three.LICENSE.txt`。配布物を無改変で同梱）
 - 3D 形状データの展開: [Draco](https://github.com/google/draco) デコーダー（Apache License 2.0, © Google。ライセンス全文は `lib/draco/LICENSE`）

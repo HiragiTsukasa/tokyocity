@@ -63,6 +63,25 @@ function walkwayPiece(d, ax, az, ux, uz, l, ya, yb, base, at) {
   return { s0: Math.max(0, first * l / n - 0.6), s1: Math.min(l, last * l / n + 0.6), top: over + 0.5, l: ext[0], r: ext[1], over: over + 0.3 };
 }
 
+// The survey closes a pedestrian deck with a flat lid at the height of its parapet, up to 1.3 m over the floor that the laser measured: whoever
+// walked there stood in it up to the hips (府中, 田町, 聖蹟桜ヶ丘). What lies lower over the way than a head is no ceiling: that is taken out, and
+// the sides that stay are the parapet. Longer runs with room to stand below are corridors.
+const LID = 1.6;
+function lidRuns(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at) {
+  const n = Math.max(1, Math.ceil(l)), k = (yb - ya) / l, low = -d.th - UNDER;
+  for (let q = 0, from = -1, last = -1, lid = false; q <= n + 1; q++) {
+    const s = l * q / n, v = q > n ? Infinity : at(ax + ux * s, az + uz * s) - ya - k * s;
+    if (v > low && v <= LID) { if (from < 0) from = q; last = q; lid = lid || v > 0.15; continue; }
+    if (v <= low && q <= n) continue;
+    if (lid) {
+      const a = l * Math.max(0, from - 0.5) / n, b = l * Math.min(n, last + 0.5) / n;
+      const B = { x: ax + ux * a - ox, z: az + uz * a - oz, ux, uz, l: b - a, a: -d.r, b: d.l, y0: ya + k * a + low, k, h: LID + 0.3 - low, box: null, rail: false, deep: true, bed: -low };
+      B.box = boxOf(B); out.push(B);
+    }
+    from = last = -1; lid = false;
+  }
+}
+
 // ground: the model is nothing else there (js/plateau.js _decide): pieces of raised footways that are the model itself are taken out
 // from the ground (B.ground; B.over: the cells of the model up to this height are free below)
 export function bandsOf(...a) { return run(bandsStep(...a)); }
@@ -85,7 +104,8 @@ export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls, low) {
       for (let q = 0, n = Math.ceil(l / 2); q <= n && (d.path || !deep); q++) { const s = l * q / n, v = at(ax + ux * s, az + uz * s) - ya - (yb - ya) * q / n; deep = deep || v > -d.th - UNDER; inside = inside || v > 0.8; }
       const walk = ground && d.path && deep ? walkwayPiece(d, ax, az, ux, uz, l, ya, yb, y0, at) : null;
       if (walk) { const B = { x: ax + ux * walk.s0 - ox, z: az + uz * walk.s0 - oz, ux, uz, l: walk.s1 - walk.s0, a: -d.r - walk.r, b: d.l + walk.l, y0: y0 - 1, k: 0, h: walk.top - y0 + 1, box: null, ground: true, over: walk.over }; B.box = boxOf(B); out.push(B); runs.push({ B, k, e, s0: walk.s0, s1: walk.s1, l }); continue; }
-      if (d.path && (!deep || inside)) continue;      // (only a roof that reaches a little into a footbridge; a corridor or stairs inside a station: the model stays closed)
+      if (d.path && !deep) continue;
+      if (inside && d.path) { lidRuns(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at); continue; }      // (a corridor or stairs inside a station: the model stays closed where one can stand under it)
       let there = deep;      // (or stands at its edges at least)
       for (let q = 0, n = Math.ceil(l / 1.5); q <= n && !there; q++) { const s = l * q / n, y = ya + (yb - ya) * q / n - d.th - UNDER, x = ax + ux * s, z = az + uz * s; for (const e of [d.l - EDGE, d.l / 2, -d.r / 2, EDGE - d.r]) if (at(x + uz * e, z - ux * e) > y) { there = true; break; } }
       if (!there) continue;
