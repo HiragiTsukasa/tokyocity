@@ -9,6 +9,8 @@
 //   planPlatforms(cell, S)          what carries a floor where no deck of the data lies below it (the viaduct of the data is often only
 //                                   as wide as its tracks): crossbeams at the level of the deck, with a column under the free edge where
 //                                   the ground is free; S.carry, and the columns as boxes in cell.columns (they stop walkers)
+//   platformBridges(cell)           where a platform on the ground crosses a street that runs below it (錦糸町): its floor goes on over the street, as a deck to
+//                                   walk on; the pieces come from hallsOf
 //   buildPlatforms(pen, det, cell, S)   the bodies; det: what is seen from near by only (tactile strips, the panels of the doors)
 // A platform on the ground keeps the flat area of the map (js/cellmesh.js): to be more it needs a way up (roadmap 12–13). The way up
 // to a raised platform is not built either: its floor is closed (no open holes), walls stand at every edge without a track.
@@ -129,34 +131,79 @@ function freeGround(cell, S, x, z) {
  * their room out of the real models, js/plateau.js stands posts on them. [{ ax, az, bx, bz (the middle of the floor), ya, yb (the bed of the
  * tracks there), hw (half the width), H (the floor over the bed), roof (the scan has seen one over that platform), back (0: trains stop on both
  * sides; else the side of its back, 1: on (dz, −dx) of the direction from a to b), x0, z0, x1, z1 }]. A platform gives each cell the pieces whose middle lies in it.
+ * Of a platform on the ground only the pieces over a street below it are there (over: 1): their floor lies at the level of the bed, as that of the rest of
+ * such a platform does (H = 0). ground(x, z): height of the ground, also outside the cell; without it every platform is taken for a raised one.
  */
 const HALL_STEP = 5, HALL_HIGH = 1.2;      // m
-export function hallsOf(cell, struct) {
+const DIP_STEP = 2.5, DIP = 0.5, DIP_LEAST = 2;      // m: the ground under a platform falls away (from, to be a gap at all)
+export function hallsOf(cell, struct, ground) {
   const out = [], st = struct && struct.tile(cell.tx, cell.ty), t = st && st.stations, ST = globalThis.TWStations, seen = new Set();
   if (!t || !ST) return out;
   t.each(cell.x0, cell.z0, cell.x1, cell.z1, (p) => {
     if (seen.has(p.id) || !p.rings.length || !(p.length > 4)) return;
     seen.add(p.id);
-    const H = ST.HEIGHT[p.kind] || 1.2, n = Math.max(1, Math.round(p.length / HALL_STEP)), Q = [];
-    for (let i = 0; i <= n; i++) { const q = p.at(p.length * i / n), u = (q.a + q.b) / 2; Q.push({ x: q.x + q.nx * u, z: q.z + q.nz * u, y: q.y - H, w: Math.abs(q.b - q.a) / 2, nx: q.nx, nz: q.nz }); }
+    const floor = ST.HEIGHT[p.kind] || 1.2, dips = ground ? gapsUnder(p, floor, struct, ground) : null, H = dips ? 0 : floor, n = dips ? dips.length : Math.max(1, Math.round(p.length / HALL_STEP)), Q = [];
+    if (dips && !dips.includes(1)) return;
+    for (let i = 0; i <= n; i++) { const q = p.at(p.length * i / n), u = (q.a + q.b) / 2; Q.push({ x: q.x + q.nx * u, z: q.z + q.nz * u, y: q.y - floor, w: Math.abs(q.b - q.a) / 2, nx: q.nx, nz: q.nz }); }
     for (let i = 0; i < n;) {
       let e = i + 1;
       for (let k = e + 1; k <= n; k++) {      // (as long as they lie on one line and are equally wide)
         const A = Q[i], B = Q[k], dx = B.x - A.x, dz = B.z - A.z, l = Math.hypot(dx, dz) || 1;
-        let ok = Math.abs(B.w - A.w) < 0.3;
+        let ok = Math.abs(B.w - A.w) < 0.3 && !(dips && dips[k - 1] !== dips[i]);
         for (let j = i + 1; j < k && ok; j++) { const C = Q[j], f = (j - i) / (k - i); ok = Math.abs((C.x - A.x) * dz - (C.z - A.z) * dx) / l < 0.12 && Math.abs(C.y - A.y - (B.y - A.y) * f) < 0.12 && Math.abs(C.w - A.w) < 0.3; }
         if (!ok) break;
         e = k;
       }
-      const A = Q[i], B = Q[e], mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2, bed = (A.y + B.y) / 2, hw = Math.max(A.w, B.w);
+      const A = Q[i], B = Q[e], mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2, bed = (A.y + B.y) / 2, hw = Math.max(A.w, B.w), gap = dips ? dips[i] : 0;
       i = e;
+      if (dips && !gap) continue;
       if (mx < cell.x0 || mx >= cell.x1 || mz < cell.z0 || mz >= cell.z1 || !(hw > 0.5)) continue;
-      const high = cell.lat ? bed - cell.lat.heightAt(mx, mz) : 9;
+      const high = dips ? 9 : cell.lat ? bed - cell.lat.heightAt(mx, mz) : 9;
       if (high < HALL_HIGH || (high < 3 && !struct.deckAt(mx, mz, bed, 2.5))) continue;      // (on the ground, or where a viaduct comes down to it: js/openings.js opens the model there)
-      out.push({ ax: A.x, az: A.z, bx: B.x, bz: B.z, ya: A.y, yb: B.y, hw, H, roof: p.roofs.length > 0, back: p.tracks.length > 1 ? 0 : (B.z - A.z) * A.nx - (B.x - A.x) * A.nz > 0 ? 1 : -1, x0: Math.min(A.x, B.x) - hw, z0: Math.min(A.z, B.z) - hw, x1: Math.max(A.x, B.x) + hw, z1: Math.max(A.z, B.z) + hw });
+      out.push({ ax: A.x, az: A.z, bx: B.x, bz: B.z, ya: A.y, yb: B.y, hw, H, over: gap, roof: p.roofs.length > 0, back: p.tracks.length > 1 ? 0 : (B.z - A.z) * A.nx - (B.x - A.x) * A.nz > 0 ? 1 : -1, x0: Math.min(A.x, B.x) - hw, z0: Math.min(A.z, B.z) - hw, x1: Math.max(A.x, B.x) + hw, z1: Math.max(A.z, B.z) + hw });
     }
   });
   return out;
+}
+// A platform on the ground (null: it is a raised one): in pieces of about DIP_STEP, 1 where the ground falls away under it for a street
+function gapsUnder(p, floor, struct, ground) {
+  const m = p.at(p.length / 2), u = (m.a + m.b) / 2, mx = m.x + m.nx * u, mz = m.z + m.nz * u, bed = m.y - floor;
+  if (struct.deckAt(mx, mz, bed, 2.5) || bed - ground(mx, mz) > 3) return null;
+  const n = Math.max(1, Math.round(p.length / DIP_STEP)), D = [], out = new Array(n).fill(0);
+  for (let i = 0; i <= n * 2; i++) { const q = p.at(p.length * i / n / 2), c = (q.a + q.b) / 2, d = q.y - floor - ground(q.x + q.nx * c, q.z + q.nz * c); D.push(d === d ? d : 0); }
+  const dip = (i) => Math.max(D[i * 2], D[i * 2 + 1], D[i * 2 + 2]);
+  for (let i = 0; i < n; i++) {
+    if (!(dip(i) > DIP)) continue;
+    let e = i, most = 0;
+    while (e < n && dip(e) > DIP) most = Math.max(most, dip(e++));
+    if (most > DIP_LEAST && e - i < n * 0.6) out.fill(1, i, e);      // (most of it: the level of the platform is not that of the ground there, and no street)
+    i = e;
+  }
+  return out;
+}
+// a piece over a street with BRIDGE_ON more at both ends: the ground dips before the wall of the street does (錦糸町: 0.8 m, one step before the slab, and nobody got out again)
+function reached(h) {
+  const l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, f = BRIDGE_ON / l, dx = (h.bx - h.ax) * f, dz = (h.bz - h.az) * f, dy = Math.max(-0.05, Math.min(0.05, (h.yb - h.ya) * f));
+  return { ax: h.ax - dx, az: h.az - dz, bx: h.bx + dx, bz: h.bz + dz, ya: h.ya - dy, yb: h.yb + dy, hw: h.hw };
+}
+const BRIDGE_ON = 1.2, BRIDGE_T = 0.9, PLATE = 0.146;      // m: the slab over a street; how far the floor of a platform on the ground lies over its bed (js/cellmesh.js)
+/** The pieces of platforms on the ground that cross a street below them, as decks: one walks on over the street. */
+export function platformBridges(cell) {
+  for (const o of cell.halls) if (o.over) {
+    const h = reached(o), l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, n = Math.max(1, Math.ceil(Math.abs(h.yb - h.ya) / 0.08)), ox = -(h.bz - h.az) / l * h.hw, oz = (h.bx - h.ax) / l * h.hw, P = (f, s) => [h.ax + (h.bx - h.ax) * f + ox * s, h.az + (h.bz - h.az) * f + oz * s];
+    for (let i = 0; i < n; i++) {
+      const r = Float64Array.from([...P(i / n, 1), ...P((i + 1) / n, 1), ...P((i + 1) / n, -1), ...P(i / n, -1)]);
+      cell.decks.push({ ring: r, y: h.ya + (h.yb - h.ya) * (i + 0.5) / n + PLATE, th: BRIDGE_T, rail: false, x0: Math.min(r[0], r[2], r[4], r[6]), z0: Math.min(r[1], r[3], r[5], r[7]), x1: Math.max(r[0], r[2], r[4], r[6]), z1: Math.max(r[1], r[3], r[5], r[7]) });
+    }
+  }
+}
+function bridges(pen, cell) {
+  for (const o of cell.halls || []) if (o.over) {
+    const h = reached(o), l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, nx = -(h.bz - h.az) / l, nz = (h.bx - h.ax) / l, P = (f, s, y) => [h.ax + (h.bx - h.ax) * f + nx * h.hw * s, h.ya + (h.yb - h.ya) * f + PLATE + y, h.az + (h.bz - h.az) * f + nz * h.hw * s];
+    pen.ink(C.platform, 1); pen.face([P(0, -1, 0), P(1, -1, 0), P(1, 1, 0), P(0, 1, 0)], 0, 1, 0);
+    pen.ink(C.spSoffit, 1); pen.face([P(0, -1, -BRIDGE_T), P(1, -1, -BRIDGE_T), P(1, 1, -BRIDGE_T), P(0, 1, -BRIDGE_T)], 0, -1, 0);
+    pen.ink(C.spConc, 1); for (const s of [-1, 1]) pen.face([P(0, s, -BRIDGE_T), P(1, s, -BRIDGE_T), P(1, s, 0), P(0, s, 0)], nx * s, 0, nz * s);
+  }
 }
 /**
  * What carries the floors of the raised platforms of the cell where they hang beside the viaduct of the data: a step of planSpans.
@@ -198,6 +245,7 @@ export function planPlatforms(cell, S) {
 /** The bodies of the raised platforms of the cell. */
 export function buildPlatforms(pen, det, cell, S) {
   carriers(pen, S);
+  bridges(pen, cell);
   for (const { p, H, h, k } of raised(cell, S)) {
     const g = det(), wallC = tint(GROUND.PAINT, [0xd9d8d0, 0xcfd2d1, 0xc9c4b4][(h >>> 13) % 3]);
     for (const r of p.rings) {

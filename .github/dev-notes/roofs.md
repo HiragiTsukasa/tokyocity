@@ -194,6 +194,23 @@ storey. `_railsAt(t, bed)` (with `_railY`, its highest value) is the matching fu
 under a model: today the ground with the track bed of the game, or the deck of a bridge; a viaduct or a cutting from
 item 5 has to answer there, and stations on viaducts will then become sheds on raised platforms by the same rule.
 
+### On viaducts and in halls (struct-fix-stations, 2026-12-27)
+
+- A post stands on the platform or railway deck that lies more than 2 m over the ground at its place (js/plateau.js `_frame`, `POST_UP`), a column of
+  a storey as well. One that would stand on the street beside a viaduct and rise over it is moved up to 4 m on to the edge of the deck, if the roof
+  reaches there, at least 1.9 m from the middle of every track (`_besideDeck`). Else it stays on the ground.
+- A platform on the ground that comes to a street below it goes on over the street as a slab (js/platforms.js `gapsUnder`, `platformBridges`, `bridges`).
+- A storey over tracks begins below the walkways measured in it (`_underFloor`), not over the highest ground under the building: one corner on a
+  hillside does not count (`BANK`). At 日暮里 that had left only the roof, 9 m over the rails.
+- A storey with walkways in it is a hall (`W.hall`, `C.flat`): floor 0.3 m over its underside, ceiling 4 m over the highest walkway or under the
+  roof, the inside of its walls, a door of 2.5 m where a walkway meets its outer wall (js/deckcut.js `doorsAt`), an opening where stairs come up
+  (`stepsOut`). The height of the ceiling is an assumption. Interiors proper are roadmap items 11 to 16.
+- js/deckcut.js `bandsStep`: where only a part of a piece of a way is a walkway of its own (`walkwayPiece`), the rest of the piece is looked at like
+  any other. It was left out before (新宿大ガード: 72 m of lid at the height of the hips; 両国).
+- A roof on posts (kind 2) through which a walkway or a stair runs lower than 1.6 m over its floor is cut there, too (js/plateau.js `_lidsOut`, js/deckcut.js
+  `lidsOf`): after it has been raised, with the same steps as a model that ways are cut through. Its posts end under the walkway.
+- Checks: `.github/dev-tools/structures/stations/`.
+
 ## Fit with the rest
 
 - Trains: nothing of a roof on posts stays lower than 4.6 m over the highest rail under it (`_raise`: what is lower is

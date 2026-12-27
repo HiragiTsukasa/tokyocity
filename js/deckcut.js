@@ -82,18 +82,56 @@ function lidRuns(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at) {
   }
 }
 
+// The same for a roof on posts that a walkway or a stair runs through (上野, 両国: the deck over the tracks is a sheet of the survey half a metre
+// over the measured floor): only the lids over it → bands like those of bandsStep
+export function lidsOf(cells, box, ox, oz, at) {
+  const out = [];
+  for (const c of cells) for (const d of c.decks) {
+    if (!d.path || d.ring || !d.pts || d.under || d.low || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
+    const p = d.pts, w = Math.max(d.l, d.r);
+    for (let k = 0, e; k + 3 < p.length; k = e) {
+      e = reach(p, d.ey, k);
+      const ax = p[k], az = p[k + 1], bx = p[e], bz = p[e + 1], l = Math.hypot(bx - ax, bz - az);
+      if (l < 0.05 || Math.max(ax, bx) + w < box[0] || Math.min(ax, bx) - w > box[2] || Math.max(az, bz) + w < box[1] || Math.min(az, bz) - w > box[3]) continue;
+      lidRuns(out, d, ax, az, (bx - ax) / l, (bz - az) / l, l, d.ey[k >> 1], d.ey[e >> 1], ox, oz, at);
+    }
+  }
+  const all = out.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const { box } of out) for (let k = 0; k < 3; k++) { if (box[k] < all[k]) all[k] = box[k]; if (box[k + 3] > all[k + 3]) all[k + 3] = box[k + 3]; }
+  return out;
+}
+
+// Where a footway meets the outer wall of a storey over the tracks: a door as wide as the way (what lies behind it is a hall: js/plateau.js)
+const DOOR = 0.8, DOOR_H = 2.5;      // m: to both sides of the wall; its height
+function doorsAt(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at, open) {
+  const n = Math.max(1, Math.ceil(l / 0.5)), k = (yb - ya) / l, inside = (s) => { const x = ax + ux * s, z = az + uz * s; return at(x, z) - ya - k * s > DOOR_H && open(x, z); };
+  for (let q = -1, was; q <= n + 1; q++) {
+    const s = l * q / n, on = inside(s);
+    if (q >= 0 && on !== was) {
+      const a = l * (q - 0.5) / n - DOOR, B = { x: ax + ux * a - ox, z: az + uz * a - oz, ux, uz, l: 2 * DOOR, a: 0.15 - d.r, b: d.l - 0.15, y0: ya + k * a - d.th - 0.02, k, h: d.th + 0.02 + DOOR_H, box: null, rail: false, deep: true, bed: d.th + 0.02, door: true };
+      B.box = boxOf(B); out.push(B);
+    }
+    was = on;
+  }
+}
+
 // ground: the model is nothing else there (js/plateau.js _decide): pieces of raised footways that are the model itself are taken out
 // from the ground (B.ground; B.over: the cells of the model up to this height are free below)
 export function bandsOf(...a) { return run(bandsStep(...a)); }
-export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls, low) {
-  const out = [];
+// open(x, z): a storey over the tracks lies there (null: the model has none): a footway that leads into it goes through a door
+export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls, low, open) {
+  const out = [], rest = [];
+  out.steps = [];
   for (const c of cells) for (const d of c.decks) {
     if (d.ring || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
     const p = d.pts, room = d.rail ? ROOM_RAIL : d.motor ? ROOM_MOTOR : d.path ? ROOM_PATH : ROOM_ROAD, w = Math.max(d.l, d.r), runs = [];
-    for (let k = 0, e = 0; k + 3 < p.length; k = e) {
+    for (let k = 0, e = 0; k + 3 < p.length || rest.length;) {
       if (due()) yield;
-      e = reach(p, d.ey, k);
-      const ax = p[k], az = p[k + 1], bx = p[e], bz = p[e + 1], ya = d.ey[k >> 1], yb = d.ey[e >> 1];
+      // (what a walkway taken out from the ground leaves of its piece at both ends is looked at like any other)
+      const R = rest.pop();
+      if (!R) e = reach(p, d.ey, k);
+      const from = k, [ax, az, bx, bz, ya, yb] = R || [p[k], p[k + 1], p[e], p[e + 1], d.ey[k >> 1], d.ey[e >> 1]];
+      if (!R) k = e;
       if (Math.max(ax, bx) + w < box[0] || Math.min(ax, bx) - w > box[2] || Math.max(az, bz) + w < box[1] || Math.min(az, bz) - w > box[3]) continue;
       if (!(Math.max(ya, yb) + room > y0 && Math.min(ya, yb) - d.th - UNDER < y1)) continue;
       const l = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
@@ -102,10 +140,13 @@ export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls, low) {
       // does the model stand in the middle of the way, or does it only touch its side?
       let deep = false, inside = false;
       for (let q = 0, n = Math.ceil(l / 2); q <= n && (d.path || !deep); q++) { const s = l * q / n, v = at(ax + ux * s, az + uz * s) - ya - (yb - ya) * q / n; deep = deep || v > -d.th - UNDER; inside = inside || v > 0.8; }
-      const walk = ground && d.path && deep ? walkwayPiece(d, ax, az, ux, uz, l, ya, yb, y0, at) : null;
-      if (walk) { const B = { x: ax + ux * walk.s0 - ox, z: az + uz * walk.s0 - oz, ux, uz, l: walk.s1 - walk.s0, a: -d.r - walk.r, b: d.l + walk.l, y0: y0 - 1, k: 0, h: walk.top - y0 + 1, box: null, ground: true, over: walk.over }; B.box = boxOf(B); out.push(B); runs.push({ B, k, e, s0: walk.s0, s1: walk.s1, l }); continue; }
+      if (open && d.path) out.steps.push({ x: ax - ox, z: az - oz, ux, uz, l, a: -d.r, b: d.l, y: ya, k: (yb - ya) / l });
+      const walk = !R && ground && d.path && deep ? walkwayPiece(d, ax, az, ux, uz, l, ya, yb, y0, at) : null;
+      if (walk) { const B = { x: ax + ux * walk.s0 - ox, z: az + uz * walk.s0 - oz, ux, uz, l: walk.s1 - walk.s0, a: -d.r - walk.r, b: d.l + walk.l, y0: y0 - 1, k: 0, h: walk.top - y0 + 1, box: null, ground: true, over: walk.over }; B.box = boxOf(B); out.push(B); runs.push({ B, k: from, e, s0: walk.s0, s1: walk.s1, l });
+        for (const [a, b] of [[0, walk.s0], [walk.s1, l]]) if (b - a > 0.5) rest.push([ax + ux * a, az + uz * a, ax + ux * b, az + uz * b, ya + (yb - ya) * a / l, ya + (yb - ya) * b / l]);
+        continue; }
       if (d.path && !deep) continue;
-      if (inside && d.path) { lidRuns(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at); continue; }      // (a corridor or stairs inside a station: the model stays closed where one can stand under it)
+      if (inside && d.path) { lidRuns(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at); if (open && !d.stair) doorsAt(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at, open); continue; }      // (a corridor or stairs inside a station: the model stays closed where one can stand under it)
       let there = deep;      // (or stands at its edges at least)
       for (let q = 0, n = Math.ceil(l / 1.5); q <= n && !there; q++) { const s = l * q / n, y = ya + (yb - ya) * q / n - d.th - UNDER, x = ax + ux * s, z = az + uz * s; for (const e of [d.l - EDGE, d.l / 2, -d.r / 2, EDGE - d.r]) if (at(x + uz * e, z - ux * e) > y) { there = true; break; } }
       if (!there) continue;

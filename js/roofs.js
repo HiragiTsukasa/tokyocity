@@ -21,7 +21,7 @@ import { stamp, fill, rasterize } from './cutout.js?v=8';
 
 export const RAIL_CLEAR = 5.8;     // m above the rail: the floor of a storey over tracks (contact wire 5.0–5.4 m + its suspension)
 export const STOREY_MIN = 2.6;     // m: what a closed storey needs between its floor and the top of its roof
-const TRAIN_CLEAR = 4.6;            // m over the rails: nothing lower over a track (the trains of the game are 3.98 m high; CANOPY_CLEAR in js/plateau.js)
+export const TRAIN_CLEAR = 4.6;            // m over the rails: nothing lower over a track (the trains of the game are 3.98 m high; CANOPY_CLEAR in js/plateau.js)
 export const STOREY_H = 8.3;       // m: a model over tracks at least this high holds a storey (RAIL_CLEAR + STOREY_MIN − rounding); lower: a roof on posts
 export const SHED_MAX = 11.6;      // m: no platform shed is higher than this over its rails
 const HUT_H = 4.0, HUT_LEN = 11;   // m: lower than a train (3.98 m with what it carries on its roof) and shorter than this: not a roof over tracks but a hut beside them
