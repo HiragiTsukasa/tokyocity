@@ -46,7 +46,7 @@ export function openFor(cell, S) {
         if (s < s0 || s > s1 || t < 0 || t > 1) continue;
         const h = d.ey[i] + (d.ey[i + 1] - d.ey[i]) * Math.max(0, Math.min(1, s / l)), foot = S[o + 1] + (S[o + 10] - S[o + 1]) * t, top = S[o + 4] + (S[o + 13] - S[o + 4]) * t;
         if (h < foot - 1 || h > top - 0.35) continue;      // (it passes below the wall, or over it)
-        if (portal(cell, S[o] + wx * t, S[o + 2] + wz * t)) continue;
+        if (!d.low && portal(cell, S[o] + wx * t, S[o + 2] + wz * t)) continue;
         const c = S[o + 8] + (S[o + 17] - S[o + 8]) * t, left = (d.l - 0.05) / Math.abs(sin), right = (d.r - 0.05) / Math.abs(sin), over = h + (d.path || d.stair ? ROOM.foot : ROOM.road);
         // (the left side of the way, seen along it: towards the start or the end of the wall)
         const cut = sin > 0 ? [c - left, c + right] : [c - right, c + left];

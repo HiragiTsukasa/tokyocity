@@ -1131,6 +1131,7 @@ export class World {
             const f = y === undefined ? this.floorY(px, pz) : y;
             if (low === undefined) { const D = this._nDecks > 0 ? this._decksAt(x, z, f, 0) : null; low = !!D && (D.low > f - DROP || (D.deck !== null && D.top > f - DROP && (D.deck.stair === 1 || D.top - this.terrainY(x, z) > 1.6))); }
             if (low) continue;
+            if (this._nDecks > 0 && this._decksAt(cx, cz, f, 0).low > f - DROP) continue;      // (it stands in a way below the ground, or at its mouth: that one has its own edges)
             if (f < Y[k] + (Y[k + 1] - Y[k]) * t - 1.5 || f > T[k] + (T[k + 1] - T[k]) * t + 1.2) continue;
             if (this._nDecks > 0 && f > T[k] + (T[k + 1] - T[k]) * t - 1 && this._carried(cx, cz, f, true)) continue;      // (a bridge begins at the head of the wall)
           } else if (Y) { const h = Y[k] + (Y[k + 1] - Y[k]) * t - (y === undefined ? this.floorY(px, pz) : y); if (h > 1 || h < -1.5) continue; if (fs[i].low && this._carried(cx, cz, y === undefined ? this.floorY(px, pz) : y, true)) continue; }

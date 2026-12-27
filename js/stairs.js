@@ -43,7 +43,7 @@ function gather(B, cell) {
     const b = T.inBox(cell.x0 - REACH, cell.z0 - REACH, cell.x1 + REACH, cell.z1 + REACH);
     for (const i of b.stairs) {
       let s = T.stair(i);
-      if (s && s.path && s.path.length > 1) s = wayDown(B, tl, s);
+      if (s && s.path && s.path.length > 1) s = toTunnel(B, wayDown(B, tl, s));
       const p = s && s.path;
       if (!p || p.length < 2) continue;
       const k = Math.round(p[0].x * 4) + ',' + Math.round(p[0].z * 4) + ',' + Math.round(p[p.length - 1].x * 4) + ',' + Math.round(p[p.length - 1].z * 4) + ',' + Math.round(p[0].y * 2);
@@ -68,6 +68,23 @@ function wayDown(B, tile, s) {
   if (at < 0 || rise < 2 || !(rise === rise)) return s;
   const o = at ? 0 : e, g = B.hydro.groundAt(p[at].x, p[at].z), up = p[at].y > p[o].y;
   return { ...s, build: 'under', covered: true, path: p.map((q) => ({ ...q, y: up ? g + q.y - p[at].y : g - (q.y - p[at].y) })) };
+}
+
+// A stair that the survey saw from above ends where the roof over it begins. When a passage of the map (a tunnel for walkers) begins at its lower end, well
+// below the ground, it is the way down to that passage; it is not led up again on the other side.
+function toTunnel(B, s) {
+  const p = s.path, k = p[0].y < p[p.length - 1].y ? 0 : p.length - 1, q = p[k];
+  if (s.build === 'under' || !(q.y === q.y) || !(B.hydro.groundAt(q.x, q.z) - q.y > 1)) return s;
+  const c = B._cellCoord(q.x, q.z), cx = c.gx, cy = c.gy;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const gx = cx + dx, gy = cy + dy, t = B._tiles.get(Math.floor(gx / K) * KEYM + Math.floor(gy / K));
+    if (t && t.state === 'ready') for (const r of B._records(t, gx, gy).roads) {
+      if (r.cls !== 'path' || !r.tunnel || r.sub === 'steps') continue;
+      const v = r.pts, n = v.length - 2;
+      if (Math.min(Math.hypot(v[0] - q.x, v[1] - q.z), Math.hypot(v[n] - q.x, v[n + 1] - q.z)) < 1.6) return { ...s, build: 'under', mouth: true };
+    }
+  }
+  return s;
 }
 
 // The path of a stair as arc lengths: { x, z, y, c (arc), mx, mz (to the left, longer at a bend), n, run: [[from point, to point, steps]…] }
@@ -157,6 +174,7 @@ export function* stairSteps(B, cell, tile) {
       const g = ground(p.x, p.z), lowEnd = p.y < path[e ? 0 : path.length - 1].y;
       if (under && lowEnd) { if (!deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) st.shut = e; continue; }                       // (its foot is below the ground: js/lowways.js knows what is there)
       if (Math.abs(p.y - g) <= TIP) continue;
+      if (!under && lowEnd && g - p.y > 0.8 && cell.decks.some((D) => D.low && !D.stair && !D.lid && D.pts && [0, D.pts.length - 2].some((i) => Math.hypot(D.pts[i] - p.x, D.pts[i + 1] - p.z) < 1.6 && Math.abs(D.ey[i >> 1] - p.y) < 0.8))) continue;      // (a way below the ground begins at its foot)
       if (under && g - p.y > 3.2 && !deep.some((v) => Math.hypot(v[0] - p.x, v[1] - p.z) < 1.6 && Math.abs(v[2] - p.y) < 0.8)) { inner = true; break; }      // (begins well below the street: a stair inside the station)
       // the data has the way down to a station only up to the hall below the street: its last flight is led to the pavement, straight on or round a corner
       if (under && g - p.y > 1.6) {
@@ -394,7 +412,10 @@ function toWay(ways, p, ux, uz) {
 const D0 = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 // is a piece of a way one of these stairs, all along?
 // (what the map's line knows of its height is its two ends only: it may lie some metres off in between, if it rises the same way along the same line)
+// (or it lies over one of them in plan from end to end: where that leads down below a roof the survey has the roof for the way, up and down again; and where it
+// turns, the map's line has the height of its ends only)
 function isStair(list, p) {
+  if (p.ey && overStair(list, p)) return true;
   const q = p.pts, n = q.length >> 1, up = p.ey ? p.ey[n - 1] - p.ey[0] : 0;
   let ok = 0, all = 0;
   for (let i = 0; i + 1 < n; i++) for (const t of [0.15, 0.5, 0.85]) {
@@ -408,6 +429,26 @@ function isStair(list, p) {
     }
   }
   return ok >= all * (p.ey ? 0.45 : 0.8);          // (the map draws a stair up to the middle of its bridge)
+}
+function overStair(list, p) {
+  const q = p.pts, n = q.length >> 1;
+  let lo = Infinity, hi = -Infinity;
+  for (const y of p.ey) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+  const hump = hi - Math.max(p.ey[0], p.ey[n - 1]), begins = (s) => [0, n - 1].some((i) => { const h = deckAt(s.flat || (s.flat = flatOf(s.L)), s.L.y, q[i * 2], q[i * 2 + 1], D0); return D0.e < 0.9 && Math.abs(h - p.ey[i]) < 0.5; });
+  for (const s of list) {
+    if (s.box[0] > p.x1 || s.box[2] < p.x0 || s.box[1] > p.z1 || s.box[3] < p.z0) continue;
+    let a = Infinity, b = -Infinity, ok = 0, all = 0;
+    for (const y of s.L.y) { a = Math.min(a, y); b = Math.max(b, y); }
+    if (!(s.under && (s.problem & 32) ? hump > 1.5 : (lo > a - 0.8 && hi < b + 0.8) || begins(s))) continue;
+    for (let i = 0; i + 1 < n; i++) for (const t of [0.15, 0.5, 0.85]) {
+      const w = Math.hypot(q[i * 2 + 2] - q[i * 2], q[i * 2 + 3] - q[i * 2 + 1]);
+      all += w;
+      deckAt(s.flat || (s.flat = flatOf(s.L)), s.L.y, q[i * 2] + (q[i * 2 + 2] - q[i * 2]) * t, q[i * 2 + 1] + (q[i * 2 + 3] - q[i * 2 + 1]) * t, D0);
+      if (D0.e < 0.9) ok += w;
+    }
+    if (all > 0 && ok >= all * 0.9) return true;
+  }
+  return false;
 }
 function sameWay(s, q, n, up) {
   const L = s.L, k = L.n - 1, dx = L.x[k] - L.x[0], dz = L.z[k] - L.z[0], ex = q[n * 2 - 2] - q[0], ez = q[n * 2 - 1] - q[1], c = (dx * ex + dz * ez) / ((Math.hypot(dx, dz) * Math.hypot(ex, ez)) || 1);

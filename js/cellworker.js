@@ -10,6 +10,7 @@ import './spans.js?v=7';
 import './platforms.js?v=7';
 import './railhouses.js?v=7';
 import './clearhouses.js?v=7';
+import './leads.js?v=7';
 import './housedata.js?v=7';
 import './housetops.js?v=7';
 import './signals.js?v=7';

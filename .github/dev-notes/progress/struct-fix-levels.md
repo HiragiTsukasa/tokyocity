@@ -26,3 +26,14 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels`, branch
 - 11:55 Street bots: 丸の内, 銀座, 世田谷, 八王子 0; 渋谷 1 (allowed 3), 奥多摩 1 (allowed 1), 西新宿 and 歌舞伎町 1 each: 中央通り, the underpass that bot A asks for without a height. The B runs as on the tree of the wall fixes. Cell building 13 to 25 % more CPU than that tree (with the shapes merge).
 - 12:05 "no surface" in wk.js at 新宿西口, 新宿南口 and 四ツ谷 is a false alarm of its probe: what.js finds the tread within 0.03 m of the feet. DONE.
 
+
+## Run 2 (2026-12-27, from 12:02 UTC)
+- New tool `nwalk.mjs` (scratch `sfl/tools`, `nw.sh <name> [root]`): the real Player on the real World in Node, no browser, along EVERY stair, deck and low way of the 40 places in 75 s, both directions, with the
+  cause of every stop. Without real models. Baseline (1dd8440): 1,740 walks, 94 end early (30 of them at a guessed house that a real model replaces in the browser, about 25 at the door of a lift). `near.mjs x,z,R` lists all that is built near a point.
+- In work: js/leads.js (slope from the end of a raised footway to the ground), js/stairs.js `toTunnel` (a stair down to a passage is not led up again: 蒲田, 新宿西口) and `overStair` (map way over a measured stair is that stair:
+  秋葉原, 四ツ谷), js/wallways.js and js/world.js `_fencePush` (walls across the mouth of a way below the ground).
+- 12:55 Complete browser run (wk.js, 40 places, real models) on the new code: 724 walks along lines, 703 arrive, 21 end early (run 1: 794 walks, 36). 9 of the 21 end at the shaft of a lift, as meant. No console errors. Boots 5 of 5 clean.
+- F4: rays into nothing 8 in about 109,000 (6 places with mouths of tunnels), the same before and after the change of js/wallways.js.
+- F6: 箱崎: lanes with the name of an expressway but of class service or minor opened its strip to walkers; 国分寺: a piece of a station path along the track did. Both FIXED in js/shutways.js (flood of 国分寺: rail 200 samples -> 0).
+- js/stairfeet.js `follow`: from the foot of a stair the walkway of the map is followed 16 m through the wall of a real model (豊洲, 府中).
+- 赤坂見附 (-2736.3,457.6): not a fault: the stair leads one metre down to the door of the station.
