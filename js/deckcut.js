@@ -121,7 +121,7 @@ export function* bandsStep(cells, box, y0, y1, ox, oz, at, ground, halls, low, o
       // does the model stand in the middle of the way, or does it only touch its side?
       let deep = false, inside = false;
       for (let q = 0, n = Math.ceil(l / 2); q <= n && (d.path || !deep); q++) { const s = l * q / n, v = at(ax + ux * s, az + uz * s) - ya - (yb - ya) * q / n; deep = deep || v > -d.th - UNDER; inside = inside || v > 0.8; }
-      if (open && d.stair) out.steps.push({ x: ax - ox, z: az - oz, ux, uz, l, a: -d.r, b: d.l, y: ya, k: (yb - ya) / l });
+      if (open && d.path) out.steps.push({ x: ax - ox, z: az - oz, ux, uz, l, a: -d.r, b: d.l, y: ya, k: (yb - ya) / l });
       const walk = !R && ground && d.path && deep ? walkwayPiece(d, ax, az, ux, uz, l, ya, yb, y0, at) : null;
       if (walk) { const B = { x: ax + ux * walk.s0 - ox, z: az + uz * walk.s0 - oz, ux, uz, l: walk.s1 - walk.s0, a: -d.r - walk.r, b: d.l + walk.l, y0: y0 - 1, k: 0, h: walk.top - y0 + 1, box: null, ground: true, over: walk.over }; B.box = boxOf(B); out.push(B); runs.push({ B, k: from, e, s0: walk.s0, s1: walk.s1, l });
         for (const [a, b] of [[0, walk.s0], [walk.s1, l]]) if (b - a > 0.5) rest.push([ax + ux * a, az + uz * a, ax + ux * b, az + uz * b, ya + (yb - ya) * a / l, ya + (yb - ya) * b / l]);

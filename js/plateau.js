@@ -85,13 +85,13 @@ const SOLID_IN = 1.1;                  // m: a point this far inside a footprint
 const WALL_MIN_H = 2.2;                // real models lower than this (kerbs, planters) are no obstacle
 const BANK = 2.5, BANK_SHARE = 0.25;   // m over the rails, share of the ground under an opening: the hillside beside the tracks
 const STOREY_LEAST = 2.4;              // m: a floor lower than this under the roof is the roof
-// The openings in the floor of a hall where stairs come up through it: what of a piece of the floor (its underside at y0) lies beside them, with
+// The openings in the floor of a hall where stairs come up through it, or a walkway lies lower than it: what of a piece of the floor (its underside at y0) lies beside them, with
 // room for the head of whoever climbs there. steps: js/deckcut.js bandsStep
 function stepsOut(steps, piece, y0, mix) {
   let left = [piece];
   for (const S of steps || []) {
     let a = 0, b = S.l;
-    const lo = (y0 - HALL_LEAST - S.y) / (S.k || 1e-9), hi = (y0 + HALL_FLOOR + 0.1 - S.y) / (S.k || 1e-9);      // (where along it the steps are at these heights)
+    const lo = (y0 - HALL_LEAST - S.y) / (S.k || 1e-9), hi = (y0 + HALL_FLOOR + 0.02 - S.y) / (S.k || 1e-9);      // (where along it the steps are at these heights)
     a = Math.max(a, Math.min(lo, hi)); b = Math.min(b, Math.max(lo, hi));
     if (!(b - a > 0.3)) continue;
     const s = (p) => (p.x - S.x) * S.ux + (p.z - S.z) * S.uz, e = (p) => (p.x - S.x) * S.uz - (p.z - S.z) * S.ux, next = [];
