@@ -2157,7 +2157,18 @@ export class Plateau {
     const own = t.own && t.own.get(i) || run(this._ownStep(t, i)), low = C.floor > -Infinity ? C.floor : -Infinity, at = (x, z) => { const y = own(x, z); return y > -Infinity && y < low ? low + CANOPY_SLAB : y; };
     const bands = lidsOf(cells, box, t.ox, t.oz, at);
     if (!bands.length) return;
-    bands.own = at; bands.ground = [];
+    bands.own = at;
+    // (the tracks beside them, on the ground or on a deck: no side of the opening stands in the way of their trains)
+    const G = bands.ground = [], q = bands.box, w = this.G.world;
+    for (const c of cells) for (const rd of c.roads) {
+      if (rd.tunnel || rd.sub === 'platform' || (rd.cls !== 'rail' && rd.cls !== 'transit')) continue;
+      for (let k = 0, p = rd.pts; k + 3 < p.length; k += 2) {
+        const ax = p[k] - t.ox, az = p[k + 1] - t.oz, bx = p[k + 2] - t.ox, bz = p[k + 3] - t.oz, l = Math.hypot(bx - ax, bz - az), up = rd.on && rd.on[k >> 1];
+        if (l < 0.05 || Math.max(ax, bx) < q[0] - 2 || Math.min(ax, bx) > q[3] + 2 || Math.max(az, bz) < q[2] - 2 || Math.min(az, bz) > q[5] + 2) continue;
+        const ya = up ? rd.ey[k >> 1] : w.terrainY(p[k], p[k + 1]), yb = up ? rd.ey[(k >> 1) + 1] : w.terrainY(p[k + 2], p[k + 3]);
+        if (ya === ya && yb === yb) G.push({ x: ax, z: az, ux: (bx - ax) / l, uz: (bz - az) / l, l, y0: ya, k: (yb - ya) / l, bed: 0 });
+      }
+    }
     const D = run(this._cutStep(t, i, { plan: { ways: [] }, bands, shut: [], walls: null, lim: C.lim }));
     if (!D.res.size) return;
     for (const k of D.res.keys()) st.add(k);
@@ -2217,6 +2228,12 @@ export class Plateau {
   // one (a pavement, a platform), else the drawn ground. Whatever is stood under a roof asks here and nowhere else, so
   // that it follows what it stands on (a platform that is raised later answers here).
   _foot(x, z) { const w = this.G.world, y = w.groundY ? w.groundY(x, z) : NaN; return y === y ? y : this._ground(x, z); }
+  // no raised track at height y has its middle nearer than TRACK_FREE to (x, z)
+  _trackFree(x, z, y) {
+    for (const c of this.G.world.cells.values()) if (c.decks.length && x > c.x0 - 30 && x < c.x1 + 30 && z > c.z0 - 30 && z < c.z1 + 30)
+      for (const q of c.decks) if (q.rail && q.pts && x > q.x0 - 3 && x < q.x1 + 3 && z > q.z0 - 3 && z < q.z1 + 3) { const O = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 }; if (Math.abs(deckAt(q.pts, q.ey, x, z, O) - y) < 3 && O.e < TRACK_FREE) return false; }
+    return true;
+  }
   // the nearest place no more than DECK_REACH beside (x, z) where a post can stand on the deck of a railway between two heights, clear of its trains → [x, z, height], or null
   _besideDeck(x, z, lo, hi, on) {
     const w = this.G.world, O = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
@@ -2225,11 +2242,8 @@ export class Plateau {
       const X = x + r * Math.cos(a * Math.PI / 4), Z = z + r * Math.sin(a * Math.PI / 4), D = w._decksAt(X, Z, hi, 0, true), d = D.deck, y = D.top;
       if (!d || !d.rail || !d.pts || !(y > lo) || !on(X, Z)) continue;
       deckAt(d.pts, d.ey, X, Z, O);
-      if (O.e < TRACK_FREE || O.e > (O.d >= 0 ? d.l : d.r) - 0.15) continue;
-      // (nor nearer to the middle of another track)
-      let free = true;
-      for (const c of w.cells.values()) if (free && c.decks.length && X > c.x0 - 30 && X < c.x1 + 30 && Z > c.z0 - 30 && Z < c.z1 + 30) for (const q of c.decks) if (q !== d && q.rail && q.pts && X > q.x0 - 3 && X < q.x1 + 3 && Z > q.z0 - 3 && Z < q.z1 + 3 && Math.abs(deckAt(q.pts, q.ey, X, Z, O) - y) < 3 && O.e < TRACK_FREE) { free = false; break; }
-      if (free) return [X, Z, y];
+      if (O.e > (O.d >= 0 ? d.l : d.r) - 0.15) continue;
+      if (this._trackFree(X, Z, y)) return [X, Z, y];
     }
     return null;
   }
@@ -2255,7 +2269,7 @@ export class Plateau {
       let on = NaN;
       if (mid) {      // (a roof over a viaduct: on its deck where there is one, and then in nobody's way below)
         const D = this.G.world._decksAt(lx + t.ox, lz + t.oz, seat + t.bld[i * BST + 4], 0, true), p = this._platformY(lx + t.ox, lz + t.oz, seat + t.bld[i * BST + 4]);
-        if (p > foot[k]) on = p; else if (D.deck && (C.up || D.deck.rail) && D.top > foot[k] + (C.up ? 0 : POST_UP)) on = D.top;
+        if (p > foot[k]) on = p; else if (D.deck && (C.up || (D.deck.rail && this._trackFree(lx + t.ox, lz + t.oz, D.top))) && D.top > foot[k] + (C.up ? 0 : POST_UP)) on = D.top;
       }
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
       else { const v = roofAt(x, z); const e = v && v <= C.lim ? seat + (v - 1) / 10 : NaN; top[k] = Math.max(e === e ? Math.min(C.y0, e - CANOPY_THIN, Math.max(C.hi + CANOPY_LEAST, e - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
@@ -2264,7 +2278,7 @@ export class Plateau {
         if (s > -0.3 && s < b.l + 0.3 && e > b.a - 0.3 && e < b.b + 0.3) top[k] = Math.min(top[k], Math.max(foot[k], b.y0 + b.k * s));
       }
       if (C.plan && top[k] > foot[k] + POST_UP) {      // (a column of a storey: on the platform or the deck of a railway that lies there, not through it down to the street)
-        const p = this._platformY(lx + t.ox, lz + t.oz, top[k] - POST_UP), D = p === p ? null : this.G.world._decksAt(lx + t.ox, lz + t.oz, top[k] - POST_UP, 0, true), y = D ? D.deck && D.deck.rail ? D.top : NaN : p;
+        const p = this._platformY(lx + t.ox, lz + t.oz, top[k] - POST_UP), D = p === p ? null : this.G.world._decksAt(lx + t.ox, lz + t.oz, top[k] - POST_UP, 0, true), y = D ? D.deck && D.deck.rail && this._trackFree(lx + t.ox, lz + t.oz, D.top) ? D.top : NaN : p;
         if (y > foot[k] + POST_UP) on = y;
       }
       if (on === on) { foot[k] = on; R.posts[k * 2] = lx; R.posts[k * 2 + 1] = lz; }      // (up there it stands under the roof itself, not where the street below would leave room)
