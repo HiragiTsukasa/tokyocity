@@ -1,7 +1,7 @@
 // Street furniture generated from the real map data of each cell (time-sliced, a few ms per frame):
 // crosswalks, stop lines, traffic signals, street trees, park trees, utility poles + wires,
 // street lamps, vending machines, shop signs (real POI names), guard rails / hedges,
-// bus stops, post boxes and station name signs (real station names + line colours).
+// bus stops and post boxes.
 //
 // On the terrain:
 //  - what stands is a rigid, upright body on ONE height, that of the walking surface at its foot (world.groundY: ground or
@@ -13,14 +13,12 @@
 //  - every prop is listed in rec.items with its foot. When the ground there changes afterwards (a neighbouring cell arrives,
 //    a cell is built again on better elevation data) it is moved up or down by the difference
 import * as THREE from '../lib/three.module.min.js';
-import { lonLatToWorld } from './geo.js?v=7';
 import { CONFIG } from './config.js?v=7';
 import { footLine } from './drape.js?v=7';
 import { deckAt } from './levels.js?v=7';
-import { FONT, SLOT_W, SLOT_H, fitText, setName, setDown, paintBoards } from './signs.js?v=7';
+import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=7';
 import { ask } from './helper.js?v=7';
 import { layerBias } from './meshers.js?v=7';
-import { begin, due, run } from './step.js?v=7';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -69,13 +67,12 @@ const KERB_REACH = 16;                // a pavement of the next cell counts this
 const EPS_Y = 0.004;                  // a prop is moved when the ground at its foot has changed by more than this (m)
 const PAINT_Y = 0.075;                // crosswalks and stop lines above the ground
 const WAIT = 1;                       // the generator yields this while it waits for js/helper.js
-const SIGN_CLEAR = 110;                // m around a station within which no props may be missing any more when its sign is put up early
 const NEAR = 130;                     // m around the place of an arrival within which the props stand before anything is shown (see work)
 const ITEM = 11;                      // numbers per prop in rec.items: kind, x, z, height of its foot, the same again when that is on
                                       // a bridge (else NaN), and its vertices [from, to) in the solid, the lamp and the board mesh
 const RING = 9;                       // numbers per piece of paint: x, z of its corners, height of the bridge it lies on (NaN: the ground)
 // kinds of props (rec.occ, rec.items)
-const P_SIGNAL = 1, P_LAMP = 2, P_POLE = 3, P_VENDING = 4, P_SIGN = 5, P_TREE = 6, P_PYLON = 7, P_RAIL = 8, P_HEDGE = 9, P_WALL = 10;
+const P_SIGNAL = 1, P_LAMP = 2, P_POLE = 3, P_VENDING = 4, P_SIGN = 5, P_TREE = 6, P_RAIL = 8, P_HEDGE = 9, P_WALL = 10;
 
 // ---------------------------------------------------------------- mesh builder
 // Heights are given above the base of what is being built: at(y) sets its height in the world (0: they are absolute).
@@ -447,8 +444,7 @@ function makeQueries(RD, ELV, blds, waters, world) {
   for (const r of waters) { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < r.length; i += 2) { if (r[i] < x0) x0 = r[i]; if (r[i] > x1) x1 = r[i]; if (r[i + 1] < z0) z0 = r[i + 1]; if (r[i + 1] > z1) z1 = r[i + 1]; } wet.push({ r, x0, z0, x1, z1 }); }
   const inWater = (x, z) => { for (let k = 0; k < wet.length; k++) { const w = wet[k]; if (x >= w.x0 && x <= w.x1 && z >= w.z0 && z <= w.z1 && pointInRing(w.r, x, z)) return true; } return false; };
   // not on / within m of a ground-level way, nor out over the water (unless it is a bridge that carries what is placed)
-  const clear = (x, z, m, vehOnly) => !segHit(RD, x, z, m, vehOnly ? 9 : 15) && (BASE === BASE || !inWater(x, z));
-  const railNear = (x, z, d) => segHit(RD, x, z, d - 2.2, 4) || segHit(ELV, x, z, d - 2.2, 4);
+  const clear = (x, z, m) => !segHit(RD, x, z, m, 15) && (BASE === BASE || !inWater(x, z));
   const deck = (x, z, m) => segHit(ELV, x, z, m, 7) || !!(world && world.bridgeOver && world.bridgeOver(x, z, m));   // under (or within m of) an elevated road or a bridge
   const NR = { x: 0, z: 0, d: 0, hw: 0, tx: 1, tz: 0 };
   const nearestRoad = (x, z, maxD, vehOnly) => {
@@ -540,40 +536,9 @@ function makeQueries(RD, ELV, blds, waters, world) {
     let nx = -out.ez, nz = out.ex; if (nx * sx + nz * sz < 0) { nx = -nx; nz = -nz; }
     out.nx = nx; out.nz = nz; return out;
   };
-  return { clear, railNear, deck, nearestRoad, buildingAt, bldNear, inWater, wallOnRing, orient, nearestWall, exitWall };
+  return { clear, deck, nearestRoad, buildingAt, bldNear, inWater, wallOnRing, orient, nearestWall, exitWall };
 }
 
-// The pavement spot of the nearest real street to (x,z) — where arrivals by train / fast travel stand.
-// Used only when neither world.stationFront() nor the UI's own street-spot routine is available.
-function frontSpot(world, x, z) {
-  const R = 280, STREET = { trunk: 1, primary: 1, secondary: 1, tertiary: 1, minor: 1 }, cand = [];
-  world.cells.forEach((c) => {
-    if (c.x1 < x - R || c.x0 > x + R || c.z1 < z - R || c.z0 > z + R || !c.roads) return;
-    for (const r of c.roads) {
-      if (!STREET[r.cls] || r.tunnel || r.bridge) continue;
-      const pts = r.pts, off = r.sidewalk > 0 ? r.width / 2 + r.sidewalk / 2 : Math.max(0.8, r.width / 2 - 0.9);
-      for (let i = 0; i + 3 < pts.length; i += 2) {
-        const ax = pts[i], az = pts[i + 1], dx = pts[i + 2] - ax, dz = pts[i + 3] - az, len = Math.hypot(dx, dz);
-        if (len < 0.5) continue;
-        const nx = -dz / len, nz = dx / len, n = Math.max(1, Math.round(len / 7));
-        for (let k = 0; k <= n; k++) {
-          const t = (k + 0.5) / (n + 1), cx = ax + dx * t, cz = az + dz * t;
-          const side = (x - cx) * nx + (z - cz) * nz >= 0 ? 1 : -1;
-          const px = cx + nx * off * side, pz = cz + nz * off * side;
-          cand.push({ x: px, z: pz, d: (px - x) * (px - x) + (pz - z) * (pz - z) });
-        }
-      }
-    }
-  });
-  cand.sort((a, b) => a.d - b.d);
-  const lim = Math.min(cand.length, 500);
-  for (let i = 0; i < lim; i++) {
-    const c = cand[i];
-    if (c.d > R * R) break;
-    if (world.isReadyAt(c.x, c.z) && !world.isBlocked(c.x, c.z, 0.6, true)) return { x: c.x, z: c.z };
-  }
-  return null;
-}
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 // The surface under the line a → b within one cell: [t, height, t, height, …] where it bends, no more points than are needed
@@ -609,14 +574,10 @@ export class Props {
     this.recs = new Map();        // cell.key -> record
     this.queue = [];              // cells waiting for prop generation
     this.tabs = new Map();        // cell.key -> road clearance table
-    this.stationPending = new Set();   // cells built before the rail data was available
-    this._placing = null; this._placingOf = null;     // the sign being worked on (a generator) and its station
-    this.stDirty = new Map();     // station id -> station whose name sign must be (re)evaluated
-    this.pylons = new Map();      // 'stationId#n' -> station name sign record
     this.sigNodes = new Map();    // signalled intersections by rounded position
-    this._tick = 0; this._job = null; this._fresh = false; this._skips = 0; this._waited = false;
+    this._job = null; this._fresh = false; this._skips = 0; this._waited = false;
     this.S = new MB(); this.P = new MB(); this.L = new MB(); this.T = new MB(); this.W = new LineB();
-    this.SP = new MB(); this.TP = new MB(); this.RP = new MB();
+    this.RP = new MB();
     this._seats = [];             // [record, cell]…: props of the record beside a cell that has just arrived
     this._tri = []; this._ring = new Float64Array(8); this._cor = new Float64Array(12); this._do = {}; this._wr = { lo: 0, hi: 0, min: 0, g: 0, x: 0, z: 0 };
     this.stats = { cells: 0, redone: 0, seated: 0, lastMs: 0, maxMs: 0, maxStepMs: 0, seatMs: 0, lastTris: 0 };
@@ -642,7 +603,6 @@ export class Props {
     paint.customProgramCacheKey = () => 'tw-paint';
     this.mats = {
       solid: new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas }),
-      plain: new THREE.MeshLambertMaterial({ vertexColors: true }),
       paint,
       wire: new THREE.LineBasicMaterial({ color: 0x23262b }),
       lamp: new THREE.ShaderMaterial({
@@ -695,7 +655,6 @@ export class Props {
       set(rec.group);
       if (rec.dens !== dens && this.queue.indexOf(rec.cell) < 0 && !(this._job && this._job.cell === rec.cell)) this.queue.push(rec.cell);
     });
-    this.pylons.forEach(p => { if (p.group) set(p.group); });
     if (this._job && this._job.dens !== dens && this.queue.indexOf(this._job.cell) < 0) {   // restart the cell in progress at the new density
       const cell = this._job.cell; this._abortJob(); this.queue.push(cell);
     }
@@ -709,7 +668,6 @@ export class Props {
     const fresh = this._fresh; this._fresh = false;        // the world delivered (and uploads) a new cell this frame
     if (this._seats.length) this._seatSome(2);
     if (this._job) { this._step(fresh ? 2 : 4); return; }
-    if (this.queue.length && (this._placing || this._signFirst())) { this._signStep(); return; }
     if (this.queue.length) {
       if (fresh && this._skips < 2) { this._skips++; return; }   // never start generating in the frame of a world upload
       this._skips = 0;
@@ -726,40 +684,7 @@ export class Props {
       this.queue[bi] = this.queue[this.queue.length - 1]; this.queue.pop();
       this._start(cell);
       this._step(4);
-      return;
     }
-    if (!G.rail || !G.rail.stations) return;
-    if (this._placing) { this._signStep(); return; }
-    if (this.stationPending.size) {
-      for (const key of this.stationPending) { const rec = this.recs.get(key); if (rec) this._markStations(rec.cell); }
-      this.stationPending.clear();
-    }
-    if (this.stDirty.size && (++this._tick & 3) === 0) {
-      const it = this.stDirty.entries().next().value;
-      this.stDirty.delete(it[0]);
-      this._placing = this._placeSteps(this._placingOf = it[1]);
-    }
-  }
-
-  // a station's sign on its way, a few ms in a frame
-  _signStep() {
-    begin();
-    try { if (this._placing.next().done) this._placing = null; } catch (e) { this._placing = null; console.warn('props: station sign failed', e); }
-  }
-  // While the props of cells further off are still waiting: a station here that has no sign yet and whose surroundings are complete gets
-  // it before them (it is looked at once more, like all the others, when everything stands).
-  _signFirst() {
-    if (!this.stDirty.size || !this.G.player) return false;
-    const p = this.G.player.pos, off = (c, s) => Math.hypot(Math.max(c.x0 - s.x, 0, s.x - c.x1), Math.max(c.z0 - s.z, 0, s.z - c.z1));
-    let st = null, bd = 400;
-    for (const s of this.stDirty.values()) {
-      const d = Math.hypot(s.x - p.x, s.z - p.z);
-      if (d < bd && !this.pylons.has(s.id + '#0') && this._cellAt(s.x, s.z) && !this.queue.some((c) => off(c, s) < SIGN_CLEAR)) { bd = d; st = s; }
-    }
-    if (!st) return false;
-    this.stDirty.delete(st.id);
-    this._placing = this._placeSteps(this._placingOf = st);
-    return true;
   }
 
   _start(cell) {
@@ -874,13 +799,9 @@ export class Props {
     const qi = this.queue.indexOf(cell);
     if (qi >= 0) this.queue.splice(qi, 1);
     if (this._job && this._job.cell === cell) this._abortJob();
-    this.stationPending.delete(cell.key);
     this.tabs.delete(cell.key);
     if (cell.nodes) for (const nd of cell.nodes) if (nd.signal) { const k = Math.round(nd.x) * 200003 + Math.round(nd.z); if (this.sigNodes.get(k) === nd) this.sigNodes.delete(k); }
     const next = cell.next || null;       // (it is replaced in this very step by a cell with a better surface: _onBuilt goes on from here)
-    for (const [key, p] of this.pylons) if (p.cellKey === cell.key) {
-      if (next && p.group) { next.group.add(p.group); p.n = -1; } else { this._free(p); this.pylons.delete(key); }
-    }
     const rec = this.recs.get(cell.key);
     if (!rec) return;
     if (next) { next.group.add(rec.group); rec.cell = next; rec.moved = true; return; }
@@ -906,11 +827,6 @@ export class Props {
     if (this._job && this._job.cell !== cell) this._job.late.push(cell);
     this.recs.forEach((rec) => { if (this._beside(rec, cell)) this._seats.push([rec, cell]); });
     if (now) this._seatSome(Infinity);
-    for (const p of this.pylons.values()) {
-      if (!p.group || p.x < cell.x0 - KERB_REACH || p.x > cell.x1 + KERB_REACH || p.z < cell.z0 - KERB_REACH || p.z > cell.z1 + KERB_REACH) continue;
-      const y = this._foot(p.x, p.z, NaN);
-      if (Math.abs(y - p.y) > EPS_Y) { p.group.position.y += y - p.y; p.y = y; }
-    }
   }
   _seatSome(budget) {
     const t0 = nowMs(), Q = this._seats;
@@ -1055,7 +971,7 @@ export class Props {
       if (c.x1 < cell.x0 - 1 || c.x0 > cell.x1 + 1 || c.z1 < cell.z0 - 1 || c.z0 > cell.z1 + 1) return;
       for (let i = 0; i < o.length; i += 4) {
         const x = o[i], z = o[i + 1], kind = o[i + 3];
-        if (kind === 4 || kind === 7 || x < cell.x0 - M || x > cell.x1 + M || z < cell.z0 - M || z > cell.z1 + M) continue;
+        if (kind === 4 || x < cell.x0 - M || x > cell.x1 + M || z < cell.z0 - M || z > cell.z1 + M) continue;
         let bad = segHit(rd, x, z, 0.1, 7) || (cell.water || []).some((r) => pointInRing(r, x, z));
         for (let k = 0; k < blds.length && !bad; k++) {
           const b = blds[k], dx = x - b.cx, dz = z - b.cz;
@@ -1124,7 +1040,7 @@ export class Props {
     const ox = cell.ox, oz = cell.oz;
     const S = this.S.reset(ox, oz), P = this.P.reset(ox, oz), L = this.L.reset(ox, oz), T = this.T.reset(ox, oz), W = this.W;
     W.reset(ox, oz);
-    const rec = { cell, group: new THREE.Group(), geos: [], mats: [], texs: [], dens, occ: null, signs: null, seen: null, moved: false,
+    const rec = { cell, group: new THREE.Group(), geos: [], mats: [], texs: [], dens, occ: null, seen: null, moved: false,
       items: null, wires: null, paint: null, solid: null, lamps: null, boards: null, wire: null };       // (for _reseat and _repaint)
     rec.group.name = 'props';
     cell._propRev = cell.plateauRev | 0;   // which real buildings were on screen when the wall-mounted items were placed
@@ -1147,7 +1063,6 @@ export class Props {
       for (let i = 0; i < o.length; i += 4) if (o[i] > cell.x0 - 4 && o[i] < cell.x1 + 4 && o[i + 1] > cell.z0 - 4 && o[i + 1] < cell.z1 + 4) occ.push(o[i], o[i + 1], o[i + 2], o[i + 3]);
     });
     const occOwn = occ.length;
-    for (const sp of this.pylons.values()) if (sp.group && !sp.wall && sp.x > cell.x0 - 5 && sp.x < cell.x1 + 5 && sp.z > cell.z0 - 5 && sp.z < cell.z1 + 5) occ.push(sp.x, sp.z, 1.2, 7);   // station pylons already standing here
     const nodeR = nodes.map(nd => { let w = 0; if (nd.arms) for (const a of nd.arms) w = Math.max(w, (a.width || 0) + 2 * (a.sidewalk || 0)); return w / 2; });
     const nearNode = (x, z, extra) => {
       for (let k = 0; k < nodes.length; k++) { const nd = nodes[k], r = nodeR[k] + extra, dx = x - nd.x, dz = z - nd.z; if (dx * dx + dz * dz < r * r) return true; }
@@ -1802,219 +1717,11 @@ export class Props {
       rec.boards = this._addMesh(rec, T.geometry(true), mat, false);
     }
     this.stats.lastTris = (P.ni + S.ni + L.ni + T.ni) / 3;
-    rec.occ = occ.slice(occOwn); rec.signs = placed; rec.seen = Q.keys;
+    rec.occ = occ.slice(occOwn); rec.seen = Q.keys;
     const old = this.recs.get(cell.key);          // regeneration (quality change / new neighbour data): swap in one step
     if (old) this._free(old);
     job.fresh = !old;
     cell.group.add(rec.group);
     this.recs.set(cell.key, rec);
-
-    // station name signs near this cell (need rail data; retried from update() until it is available)
-    if (G.rail && G.rail.stations) this._markStations(cell);
-    else this.stationPending.add(cell.key);
-  }
-
-  // ------------------------------------------------------------ station name signs
-  // Every station gets a name pylon (real name + line colours) beside the spot where the player arrives by train or
-  // fast travel; where no pylon fits, a name board on the nearest building wall. Signs live in the cell they stand in.
-  _markStations(cell) {
-    const all = this.G.rail && this.G.rail.stations; if (!all) return;
-    const R = 330;
-    for (let i = 0; i < all.length; i++) {
-      const s = all[i];
-      if (s && s.x > cell.x0 - R && s.x < cell.x1 + R && s.z > cell.z0 - R && s.z < cell.z1 + R) this.stDirty.set(s.id, s);
-    }
-  }
-
-  // arrival points of a station: the shared 'station front' spot, plus the game's start position for the start station
-  * _anchors(st) {
-    const G = this.G, w = G.world, out = [];
-    let f = null;
-    try {
-      if (typeof w.stationFront === 'function') f = w.stationFront(st.x, st.z);
-      else if (G.ui && typeof G.ui.stationFront === 'function') f = G.ui.stationFront(st.x, st.z);
-      else if (G.ui && typeof G.ui._streetSpotSteps === 'function') f = yield* G.ui._streetSpotSteps(st.x, st.z);
-      else f = frontSpot(w, st.x, st.z);
-    } catch (e) { f = null; }
-    if (!f) { try { f = w.nearestWalkable(st.x, st.z); } catch (e) { f = null; } }
-    if (f && Math.hypot(f.x - st.x, f.z - st.z) > 300) f = null;
-    out.push(f);
-    const S = G.config && G.config.START;
-    let q = null;
-    if (S && S.stationId === st.id) {
-      const p = lonLatToWorld(S.lon, S.lat);
-      try { q = w.nearestWalkable(p.x, p.z); } catch (e) { q = null; }
-      if (q && (Math.hypot(q.x - p.x, q.z - p.z) > 120 || (f && Math.hypot(q.x - f.x, q.z - f.z) < 45))) q = null;
-    }
-    out.push(q);
-    return out;
-  }
-
-  // Position of the name sign standing at a station's arrival point ({x,z,wall}), or null while none is built.
-  stationSign(id) {
-    const p = this.pylons.get(id + '#0');
-    return p && p.group ? { x: p.x, z: p.z, wall: p.wall } : null;
-  }
-
-  // Same, but places the sign first when the cells around the station are loaded and it has not been built yet
-  // (the game calls this on arrival, before the first frame is drawn).
-  ensureStationSign(st) {
-    if (!st) return null;
-    if (!this.stationSign(st.id)) { try { this._ensureMats(); this._placeStation(st); this.stDirty.delete(st.id); } catch (e) { /* placed later by update() */ } }
-    return this.stationSign(st.id);
-  }
-
-  _placeStation(st) {
-    if (this._placing) { this._placing = null; if (this._placingOf !== st) this.stDirty.set(this._placingOf.id, this._placingOf); }   // (another one on its way starts again afterwards)
-    run(this._placeSteps(st));
-  }
-  * _placeSteps(st) {
-    if (!this._cellAt(st.x, st.z)) return;                 // the station's own surroundings are not loaded (yet)
-    const anchors = yield* this._anchors(st);
-    for (let i = 0; i < anchors.length; i++) {
-      const key = st.id + '#' + i, a = anchors[i], old = this.pylons.get(key);
-      const home = a && this._cellAt(a.x, a.z);
-      if (!home) { if (old) { this._free(old); this.pylons.delete(key); } continue; }
-      const Q = this._gather(a.x - 50, a.z - 50, a.x + 50, a.z + 50, null);
-      if (old && Math.hypot(old.ax - a.x, old.az - a.z) < 2 && old.n === Q.n) continue;     // nothing changed around it
-      if (old) { this._free(old); this.pylons.delete(key); }
-      if (due()) yield;
-      const spot = this._signSpot(st, a, Q, key);
-      if (due()) yield;
-      const cell = spot ? this._cellAt(spot.x, spot.z) : null;
-      if (!cell && !this._cellAt(a.x, a.z)) continue;          // (its surroundings have gone in the meantime)
-      const rec = { cellKey: (cell || home).key, ax: a.x, az: a.z, n: Q.n, x: 0, y: 0, z: 0, wall: false, group: null, geos: [], mats: [], texs: [] };
-      if (cell) this._makeSign(rec, cell, st, spot);
-      this.pylons.set(key, rec);
-    }
-  }
-
-  // Where the sign for arrival point a goes: a free-standing pylon within sight, else a board on the nearest wall.
-  _signSpot(st, a, Q, key) {
-    const world = this.G.world, q = makeQueries(Q.RD, Q.ELV, Q.blds, Q.waters, world);
-    const occs = [];
-    this.recs.forEach(r => { const c = r.cell; if (r.occ && c.x1 > a.x - 45 && c.x0 < a.x + 45 && c.z1 > a.z - 45 && c.z0 < a.z + 45) occs.push(r.occ); });
-    const crowded = (x, z, m) => {
-      for (const o of occs) for (let i = 0; i < o.length; i += 4) { const dx = o[i] - x, dz = o[i + 1] - z, rr = o[i + 2] + m + (o[i + 3] === 6 ? 1.2 : 0); if (dx * dx + dz * dz < rr * rr) return true; }
-      for (const [k, p] of this.pylons) if (k !== key && p.group && Math.hypot(p.x - x, p.z - z) < 10) return true;
-      return false;
-    };
-    const sight = (x, z) => {
-      const dx = x - a.x, dz = z - a.z, n = Math.ceil(Math.hypot(dx, dz) / 1.5);
-      for (let k = 1; k < n; k++) if (q.bldNear(a.x + dx * k / n, a.z + dz * k / n, 0.2)) return false;
-      return true;
-    };
-    // board (3.2 m wide, 3.4–5.0 m up) on a 1 m shaft: facing the arrival point if it fits, else turned by 90°;
-    // it may be cantilevered to one side, never into a building or over a carriageway
-    const boardFit = (x, z, fx, fz) => {
-      for (let o = 0; o < 2; o++) {
-        const nx = o ? fz : fx, nz = o ? -fx : fz, tx = nz, tz = -nx;
-        for (const off of [0, 1.1, -1.1]) {
-          let ok = true;
-          for (const u of [off - 1.65, off, off + 1.65]) {
-            const bx = x + tx * u, bz = z + tz * u;
-            if (q.bldNear(bx, bz, 0.3) || !q.clear(bx, bz, 0.1, true) || q.railNear(bx, bz, 3.5)) { ok = false; break; }
-          }
-          if (ok) return { nx, nz, off, turned: o };
-        }
-      }
-      return null;
-    };
-    let dx = a.x - st.x, dz = a.z - st.z;
-    const a0 = Math.hypot(dx, dz) > 1 ? Math.atan2(dz, dx) : hash(st.x, st.z, 81) * 6.283;
-    const RR = [7, 8, 9.5, 11, 13, 15, 18, 21, 25, 30, 35, 40, 6, 5, 4];   // far enough for the whole board to be in view on arrival
-    // the ground under the board: about level, no brink within reach of its foot
-    const level = (x, z) => {
-      const y = world.terrainY(x, z);
-      for (let k = 0; k < 8; k++) { const u = k * 0.7854, d = Math.abs(world.terrainY(x + Math.cos(u) * 0.8, z + Math.sin(u) * 0.8) - y); if (!(d < 0.16)) return false; }
-      return !(world.shoreDist(x, z, 1.2) < 1.2) && Math.abs(y - world.terrainY(a.x, a.z)) < 4;
-    };
-    let best = null, bs = Infinity;
-    for (let ri = 0; ri < RR.length; ri++) {
-      const R = RR[ri];
-      if (best && (R < 7 || (R > 15 && bs < R))) break;   // the close rings are only a fallback
-      for (let k = 0; k < 16; k++) {
-        const rel = k * 0.3927 + (ri & 1) * 0.19635, an = a0 + rel, x = a.x + Math.cos(an) * R, z = a.z + Math.sin(an) * R;
-        if (!q.clear(x, z, 0.9) || q.railNear(x, z, 6) || q.deck(x, z, 3) || q.bldNear(x, z, 0.8) || q.inWater(x, z)) continue;
-        if (!this._cellAt(x, z) || world.isBlocked(x, z, 0.8) || crowded(x, z, 1.0) || !level(x, z)) continue;
-        const fit = boardFit(x, z, (a.x - x) / R, (a.z - z) / R);
-        if (!fit) continue;
-        const score = R + 3 * (1 - Math.cos(rel)) + (sight(x, z) ? 0 : 14) + fit.turned * 2 + (fit.off ? 0.5 : 0);
-        if (score < bs) { bs = score; best = { x, z, nx: fit.nx, nz: fit.nz, off: fit.off, wall: false, y: 0, w: 3.2 }; }
-      }
-    }
-    if (best) return best;
-    // no room on the ground: a name board on the nearest solid wall
-    const wl = q.nearestWall(a.x, a.z, 32, true);
-    if (!wl || !wl.b || (wl.b.hidden && !this._realWall(wl))) return null;
-    const edge = wl.t0 + wl.t1, w = Math.min(3.2, edge - 0.3), h = w / 2, room = w < 1.8 ? null : this._wallRoom(wl, w);
-    if (!room || room.hi - room.lo < 4.6) return null;
-    let sh = 0;
-    if (wl.t0 < w / 2 + 0.15) sh = w / 2 + 0.15 - wl.t0; else if (wl.t1 < w / 2 + 0.15) sh = -(w / 2 + 0.15 - wl.t1);
-    const x = wl.x + wl.ex * sh, z = wl.z + wl.ez * sh, top = room.hi - 0.1;
-    let y = Math.min(Math.max(room.lo + 3.7, room.lo + room.min + h / 2 + 0.1), top - h / 2);
-    const signs = [];
-    this.recs.forEach(r => { if (r.signs && r.signs.length) signs.push(r.signs); });
-    const hit = (yy) => { for (const s of signs) for (let i = 0; i < s.length; i += 4) if (Math.hypot(s[i] - x, s[i + 2] - z) < w / 2 + s[i + 3] && Math.abs(s[i + 1] - yy) < h / 2 + 0.6) return true; return false; };
-    for (let t = 0; t < 4 && hit(y); t++) y += 1.1;
-    if (y + h / 2 > top + 0.01 || y - h / 2 < room.lo + 2.3 || y - h / 2 < room.lo + room.min || hit(y)) return null;
-    return { x, z, nx: wl.nx, nz: wl.nz, off: 0, wall: true, y, w };
-  }
-
-  // spot: { x, z, nx, nz (it faces there), w (width), off (board beside its shaft), wall, y (middle of a board on a wall) }
-  _makeSign(rec, cell, st, spot) {
-    const G = this.G, S = this.SP.reset(cell.ox, cell.oz), T = this.TP.reset(cell.ox, cell.oz);
-    // real line colours of this station
-    const cols = [], ids = st.lines || [], rail = G.rail;
-    for (let i = 0; i < ids.length && cols.length < 12; i++) {
-      let ln = null;
-      try { ln = typeof rail.lineById === 'function' ? rail.lineById(ids[i]) : (rail.lines || []).find(l => l.id === ids[i]); } catch (e) { ln = null; }
-      const c = ln && typeof ln.color === 'string' && /^#[0-9a-f]{6}$/i.test(ln.color) ? ln.color.toLowerCase() : null;
-      if (c && cols.indexOf(c) < 0) cols.push(c);
-    }
-    if (!cols.length) cols.push('#7a8799');
-    // texture: name, romaji, line-colour band
-    const PW = 256, PH = 128, cv = document.createElement('canvas'); cv.width = PW; cv.height = PH;
-    const g = cv.getContext('2d'); g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, PW, PH);
-    g.fillStyle = '#18233a'; g.fillRect(0, 0, PW, 8);
-    const sw = PW / cols.length; for (let i = 0; i < cols.length; i++) { g.fillStyle = cols[i]; g.fillRect(Math.floor(i * sw), PH - 20, Math.ceil(sw), 20); }
-    let nm = String(st.name || ''); if (nm && !/駅$/.test(nm)) nm += '駅';
-    g.fillStyle = '#141a26'; g.font = `bold 52px ${FONT}`;
-    let f = fitText(g, nm, 236, 0.5);
-    g.save(); g.translate(PW / 2, 46); g.scale(f.sx, 1); g.fillText(f.text, 0, 0); g.restore();
-    let en = String(st.en || ''); if (en && !/station/i.test(en)) en += ' Station';
-    g.fillStyle = '#3c4658'; g.font = `600 19px 'Helvetica Neue',Arial,sans-serif`;
-    f = fitText(g, en, 236, 0.6);
-    g.save(); g.translate(PW / 2, 91); g.scale(f.sx, 1); g.fillText(f.text, 0, 0); g.restore();
-    const uv = [0.002, 1 - 0.5 / PH, 0.998, 1 - 0.5 / PH, 0.002, 0.5 / PH, 0.998, 0.5 / PH];
-    const px = spot.x, pz = spot.z, nx = spot.nx, nz = spot.nz, tx = nz, tz = -nx, W = spot.w, H = W / 2;
-    if (spot.wall) {
-      S.c(0x18233a); S.box(px + nx * 0.07, spot.y, pz + nz * 0.07, tx * (W / 2 + 0.07), 0, tz * (W / 2 + 0.07), 0, H / 2 + 0.07, 0, nx * 0.07, 0, nz * 0.07);
-      T.panel(px + nx * 0.15, spot.y, pz + nz * 0.15, nx, nz, W, H, uv);
-    } else {
-      // dark shaft with one band per line, bright double-sided name board on top
-      const BH = 3.4, bx = px + tx * spot.off, bz = pz + tz * spot.off;
-      rec.y = this._foot(px, pz, NaN); S.at(rec.y); T.at(rec.y);
-      S.c(0x9aa0a8); S.hbox(px, -FOOT, pz, tx, tz, 0.72, 0.22 + FOOT, 0.4);
-      S.c(0x232a38); S.hbox(px, 0.22, pz, tx, tz, 0.5, BH + H - 0.22, 0.16);
-      const bandH = Math.min(0.24, 1.9 / cols.length - 0.06);
-      for (let i = 0; i < cols.length; i++) {
-        S.c(parseInt(cols[i].slice(1), 16));
-        S.hbox(px, BH - 0.4 - i * (bandH + 0.06), pz, tx, tz, 0.52, bandH, 0.175);
-      }
-      S.c(0x18233a); S.box(bx, BH + H / 2, bz, tx * (W / 2 + 0.06), 0, tz * (W / 2 + 0.06), 0, H / 2 + 0.06, 0, nx * 0.2, 0, nz * 0.2);
-      T.panel(bx + nx * 0.205, BH + H / 2, bz + nz * 0.205, nx, nz, W, H, uv);
-      T.panel(bx - nx * 0.205, BH + H / 2, bz - nz * 0.205, -nx, -nz, W, H, uv);
-    }
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const mat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.3 });
-    rec.group = new THREE.Group(); rec.group.name = 'station-sign';
-    rec.texs.push(tex); rec.mats.push(mat);
-    rec.x = px; rec.z = pz; rec.wall = !!spot.wall;
-    if (spot.wall) { rec.x = px + nx * 0.4; rec.z = pz + nz * 0.4; rec.y = this._foot(rec.x, rec.z, NaN); }     // (the ground in front of it)
-    this._addMesh(rec, S.geometry(false), this.mats.plain, true);
-    this._addMesh(rec, T.geometry(true), mat, false);
-    cell.group.add(rec.group);
   }
 }
