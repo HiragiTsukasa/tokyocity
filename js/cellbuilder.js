@@ -36,7 +36,7 @@ import { stairSteps } from './stairs.js?v=7';
 import { clearHouses } from './clearhouses.js?v=7';
 import { measureHouses, keepOff } from './housetops.js?v=7';
 import { railHouses, streetHouses } from './railhouses.js?v=7';
-import { hallsOf, stopsOf } from './platforms.js?v=7';
+import { hallsOf, stopsOf, platformBridges } from './platforms.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
 import { setupSurfaces } from './surfaces.js?v=7';
 import { buildCellMeshes } from './cellmesh.js?v=7';
@@ -348,7 +348,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); terraces(cell); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); measureHouses(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); cell.stops = stopsOf(cell, this.struct); yield; railHouses(this, cell); keepOff(this, cell); streetHouses(this, cell); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); terraces(cell); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); measureHouses(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct, this._groundOf(cell)); platformBridges(cell); cell.stops = stopsOf(cell, this.struct); yield; railHouses(this, cell); keepOff(this, cell); streetHouses(this, cell); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);
@@ -575,6 +575,8 @@ export class CellBuilder {
     return t.qualityAt(cell.ox, cell.oz) >= 1 && t.qualityAt(cell.x0 - m, cell.z0 - m) >= 1 && t.qualityAt(cell.x1 + m, cell.z0 - m) >= 1 &&
       t.qualityAt(cell.x0 - m, cell.z1 + m) >= 1 && t.qualityAt(cell.x1 + m, cell.z1 + m) >= 1;
   }
+  // height of the ground: the lattice of the cell, beside it the elevation data
+  _groundOf(cell) { const h = this.hydro; return (x, z) => (x >= cell.x0 && x < cell.x1 && z >= cell.z0 && z < cell.z1 ? cell.lat.heightAt(x, z) : h.groundAt(x, z)); }
   // The ground under streets and tracks. The elevation data is too coarse to show the shelf a road is built on: on a hillside
   // the surface would tilt the carriageway sideways with the slope. So the surface nodes near a road at ground level take the
   // height of the road itself, and the blocks at its edge are divided where that differs from the ground beside it
