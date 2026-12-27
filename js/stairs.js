@@ -189,17 +189,17 @@ export function* stairSteps(B, cell, tile) {
     }
     if (gone.size) cell.decks = cell.decks.filter((d) => !d.rd || !gone.has(d.rd));
   }
-  for (const l of cell.lifts) aside(cell, l);
+  for (const l of cell.lifts) aside(cell, l, lanes);
   for (const l of cell.lifts) cell.columns.push({ x: l.x, z: l.z, ux: Math.cos(l.ang), uz: Math.sin(l.ang), a: l.l / 2, w: l.w / 2, y1: Math.max(l.y0, l.y1) + 2.4 });
 }
 // The map has a lift as a point, a stair beside it as a line: a shaft of the usual size on that point may reach into the flight. It stands beside it then, as
-// far as 2.6 m from its point; where that leads into another flight or into a house it stays (a wrong place is no better than a tight one).
-function aside(cell, l) {
+// far as 2.6 m from its point; where that leads into another flight, a lane or a house it stays (a wrong place is no better than a tight one).
+function aside(cell, l, lanes) {
   const ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y0 = Math.min(l.y0, l.y1) - 0.3, y1 = Math.max(l.y0, l.y1) + 2.4, q = [0, 0, 0];
   const worst = (x, z) => {
-    let far = 0.02, nx = 0, nz = 0;
+    let far = 0.02, nx = 0, nz = 0, both = 0;
     for (const st of cell.stairs) {
-      if (st.indoors || x < st.box[0] - 2 || x > st.box[2] + 2 || z < st.box[1] - 2 || z > st.box[3] + 2) continue;
+      if (x < st.box[0] - 2 || x > st.box[2] + 2 || z < st.box[1] - 2 || z > st.box[3] + 2) continue;
       const L = st.L, len = L.c[L.n - 1];
       for (let s = 0; s <= len; s += 0.25) {
         at(L, s, 0, q); if (q[1] > y1 || q[1] < y0 - 0.5) continue;
@@ -209,17 +209,28 @@ function aside(cell, l) {
         const h = L.c[i + 1] - L.c[i] || 1, tx = (L.x[i + 1] - L.x[i]) / h, tz = (L.z[i + 1] - L.z[i]) / h, o = dx * tz - dz * tx, g = o < 0 ? -1 : 1, cx = tz * g, cz = -tx * g;
         if (Math.abs(dx * tx + dz * tz) > Math.abs(ux * tx + uz * tz) * a + Math.abs(uz * tx - ux * tz) * w) continue;
         const need = st.half + 0.05 + Math.abs(cx * ux + cz * uz) * a + Math.abs(cx * uz - cz * ux) * w - Math.abs(o);
-        if (need > far) { far = need; nx = cx; nz = cz; }
+        if (need > far) { far = need; nx = cx; nz = cz; both = 2 * (need + Math.abs(o)); }
       }
     }
-    return far > 0.02 ? [far, nx, nz] : null;
+    return far > 0.02 ? [far, nx, nz, both] : null;
   };
-  let x = l.x, z = l.z;
-  for (let k = 0; k < 5; k++) {
-    const m = worst(x, z);
-    if (!m) { if (k && !inHouse(cell, x, z)) { l.x = x; l.z = z; } return; }
-    x += m[1] * m[0]; z += m[2] * m[0];
-    if (Math.hypot(x - l.x, z - l.z) > 2.6) return;
+  // how far it reaches into a lane
+  const inLane = (x, z) => {
+    let far = 0;
+    for (const r of lanes) {
+      const R = r.width / 2 + Math.max(a, w); if (x < r.x0 - R || x > r.x1 + R || z < r.z0 - R || z > r.z1 + R) continue;
+      const p = r.pts;
+      for (let k = 0; k + 3 < p.length; k += 2) { const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], u = Math.max(0, Math.min(1, ((x - p[k]) * ex + (z - p[k + 1]) * ez) / (ex * ex + ez * ez || 1))); far = Math.max(far, R - Math.hypot(x - p[k] - ex * u, z - p[k + 1] - ez * u)); }
+    }
+    return far;
+  };
+  const first = worst(l.x, l.z); if (!first) return;
+  const was = inLane(l.x, l.z) + 0.02, home = inHouse(cell, l.x, l.z);
+  for (const side of [1, -1]) {      // (to the nearer side of the flight, else to the other)
+    let x = l.x, z = l.z, m = side > 0 ? first : [first[3] - first[0], -first[1], -first[2]];
+    for (let k = 0; k < 5 && m; k++) { x += m[1] * m[0]; z += m[2] * m[0]; if (Math.hypot(x - l.x, z - l.z) > 2.6) break; m = worst(x, z); }
+    if (m || Math.hypot(x - l.x, z - l.z) > 2.6 || inLane(x, z) > was || (!home && inHouse(cell, x, z))) continue;
+    l.x0 = l.x; l.z0 = l.z; l.x = x; l.z = z; return;
   }
 }
 // The way down to a station stands on the pavement. Where the lanes of the map reach under it, it is moved aside; false: there is no room for it.
@@ -249,8 +260,8 @@ function clearOf(lanes, path, half, ground) {
   let mx = 0, mz = 0;
   const worst = () => {
     let w = 0, ux = 0, uz = 0;
-    for (let i = 0; i < path.length; i++) for (const t of i + 1 < path.length ? [0, 0.34, 0.67] : [0]) {
-      const a = path[i], b = path[i + 1] || a, x = a.x + (b.x - a.x) * t + mx, z = a.z + (b.z - a.z) * t + mz, y = a.y + (b.y - a.y) * t;
+    for (let i = 0; i < path.length; i++) for (let k = 0, m = i + 1 < path.length ? Math.max(3, Math.ceil(Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z))) : 1; k < m; k++) {
+      const t = k / m, a = path[i], b = path[i + 1] || a, x = a.x + (b.x - a.x) * t + mx, z = a.z + (b.z - a.z) * t + mz, y = a.y + (b.y - a.y) * t;
       if (ground(x, z) - y > LID) continue;
       for (const r of lanes) {
         const R = r.width / 2 + half + 0.35;

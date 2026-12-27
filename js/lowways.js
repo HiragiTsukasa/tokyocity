@@ -167,6 +167,20 @@ export function* lowWays(B, cell, tile) {
     }
     const N = X.length;
     if (N < 2) continue;
+    // (a passage for people whose floor ends below the street it comes out at, with no stair there: its last metres rise to that street, else nobody gets in or out)
+    if (foot) for (const e of [0, 1]) {
+      const j = e ? N - 1 : 0, x = X[j], z = Z[j], deep = ground(x, z) - Y[j];
+      if (deep < 0.35 || deep > 3) continue;
+      // (as far as the first track or street above it: below that it needs its height)
+      let D = Math.min(S[N - 1] - S[0], deep / 0.16);
+      const over = near9.filter((o) => o !== r && o.cls !== 'path' && !isLow(o) && !(o.di >= 0 && o.bridge) && o.x1 > Math.min(...X) - 9 && o.x0 < Math.max(...X) + 9 && o.z1 > Math.min(...Z) - 9 && o.z0 < Math.max(...Z) + 9 && !streetsAt(x, z).includes(o));
+      for (let k = 0; k < N; k++) {
+        const d = Math.abs(S[k] - S[j]);
+        if (d < D && over.some((o) => { const p = o.pts, w = o.cls === 'rail' || o.cls === 'transit' ? 2 : o.width / 2; for (let i = 0; i + 3 < p.length; i += 2) { const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((X[k] - p[i]) * ex + (Z[k] - p[i + 1]) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(p[i] + ex * t - X[k], p[i + 1] + ez * t - Z[k]) < w) return true; } return false; })) D = d;
+      }
+      if (deep > D * 0.42 || at(x, z, r).some(isOpen) || !streetsAt(x, z).some((o) => o !== r && o.cls !== 'rail' && o.cls !== 'transit' && !isLow(o)) || stairUp(B, [x, z, Y[j]], h)) continue;
+      for (let k = 0; k < N; k++) Y[k] += deep * Math.max(0, 1 - Math.abs(S[k] - S[j]) / D);
+    }
     const NX = new Float64Array(N), NZ = new Float64Array(N), G = [new Float64Array(N), new Float64Array(N)], E = [new Float64Array(N), new Float64Array(N)], M = new Float64Array(N), A = new Float64Array(N);
     let bx0 = Math.min(...X) - half - 8, bx1 = Math.max(...X) + half + 8, bz0 = Math.min(...Z) - half - 8, bz1 = Math.max(...Z) + half + 8;
     // (the shoulder ends at the next street, or at the next way that is dug in)
