@@ -3,7 +3,8 @@
 // paint, the height of its railing, and the columns with their cross beams, each where the structure data has it (js/structshapes.js: bent).
 // Runs in the cell worker; no three.js, no DOM.
 import { paint } from './surfaces.js?v=7';
-import { deckAt } from './levels.js?v=7';
+import { deckAt, plateY } from './levels.js?v=7';
+import { pointInRing } from './grid.js?v=7';
 import { inside, face, box, tint } from './waysteps.js?v=7';
 
 const paints = new Map();
@@ -22,7 +23,7 @@ const O = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 export function floorAt(cell, x, z, y, stairs) {
   for (const d of cell.decks) {
     if ((stairs && !d.stair) || d.rail || d.motor || x < d.x0 - 0.3 || x > d.x1 + 0.3 || z < d.z0 - 0.3 || z > d.z1 + 0.3) continue;
-    if (d.ring) { if (Math.abs(d.y - y) < 0.7) return true; continue; }
+    if (d.ring) { if (Math.abs(plateY(d, x, z) - y) < 0.7 && pointInRing(d.ring, x, z)) return true; continue; }
     const h = deckAt(d.pts, d.ey, x, z, O);
     if (Math.abs(h - y) < 0.7 && !(O.end && O.over > 0.3) && O.e <= (O.d >= 0 ? d.l : d.r) + 0.05) return true;
   }

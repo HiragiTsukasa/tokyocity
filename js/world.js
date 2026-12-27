@@ -35,6 +35,7 @@
 //   onCellBuilt(fn) / onCellDisposed(fn): a cell whose surface changed (better elevation data, a neighbour's map tile)
 //                             is disposed and built again in the same frame; the new cell has cell.rebuilt = true
 //   cell.lat                  the surface itself (js/lattice.js: heightAt, normalAt, rangeUnder, ymin, ymax, quality)
+import { shutAt } from './shutways.js?v=7';
 import { CONFIG } from './config.js?v=7';
 import { K, KEYM, BUCKET, cellCoord, cellRect, rectDist, pointInRing, clipRing } from './grid.js?v=7';
 import { CellLink } from './celllink.js?v=7';
@@ -1236,8 +1237,9 @@ export class World {
   shoreDist(x, z, reach) { const s = this._shoreNear(x, z, reach); return s ? s.d : Infinity; }
   /** Open water at (x, z), with no bridge over it. */
   isWater(x, z) { return this._wetAt(x, z) && !(this._nDecks && this._decksAt(x, z, undefined, 0).top > -Infinity); }
-  // on a street, its pavement or a path that lies on the ground there?
-  _onWay(cell, x, z) {
+  // on a street, its pavement or a path that lies on the ground there? below: only one that goes on below the deck above that place (not the
+  // street that ends at the bridge, or runs beside it: from that nobody gets in under its slab)
+  _onWay(cell, x, z, below) {
     if (cell) for (const rd of cell.roads) {
       if (rd.tunnel || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit') continue;
       const p = rd.pts, r = rd.width / 2 + rd.sidewalk + 0.3;
@@ -1246,7 +1248,10 @@ export class World {
         const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l2 = ex * ex + ez * ez;
         let t = l2 > 0 ? ((x - ax) * ex + (z - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
         const dx = ax + ex * t - x, dz = az + ez * t - z;
-        if (dx * dx + dz * dz < r * r) return true;
+        if (dx * dx + dz * dz >= r * r) continue;
+        if (!below) return true;
+        const l = Math.sqrt(l2), a = i ? 0 : 0.5, b = i + 5 < p.length ? l : l - 0.5;
+        for (let s = -1; s <= 1; s++) { const at = t * l + s * r; if (at >= a && at <= b && this._decksAt(ax + ex * at / l, az + ez * at / l, this.terrainY(x, z), 0).roof < Infinity) return true; }
       }
     }
     return false;
@@ -1282,12 +1287,14 @@ export class World {
     let near = null, bad = wet, drop = false;
     if (!bad) {
       const g = this.terrainY(x, z), cell = this._cellAt(x, z);
+      if (cell && shutAt(cell, x, z, out)) return out;           // (the lanes of an expressway, the bed of a railway)
       near = this._shoreNear(x, z, EDGE);
       if (near && cell) for (const r of cell.covered) if (pointInRing(r, x, z)) { near = null; break; }
       bad = !!near && !(this._nDecks && this._deckNear(x, z, y, 0.6));          // (right before a bridge the way is open)
       if (!bad && this._nDecks && y !== undefined) {
         // too little room below a bridge, or the bed of a railway bridge in the way: only the ways that the map leads there pass
-        if (((D.roof - g < HEAD && D.roof > g - 0.5) || D.slab > g + 0.35) && !this._onWay(cell, x, z)) { out.x = x; out.z = z; out.stop = true; return out; }
+        const low = D.roof - g < HEAD && D.roof > g - 0.5;
+        if ((low || D.slab > g + 0.35) && !this._onWay(cell, x, z, low)) { out.x = x; out.z = z; out.stop = true; return out; }
         if (g < y - DROP && this._decksAt(x, z, y, 0).top === -Infinity) bad = drop = this._deckNear(x, z, y, 3) !== null;   // off the side of a deck
         else if (g < y - DROP) bad = drop = true;
       }

@@ -55,8 +55,13 @@ export function profileY(P, s) {
   const f = S[k + 1] > S[k] ? (s - S[k]) / (S[k + 1] - S[k]) : 0;
   return Y[k] + (Y[k + 1] - Y[k]) * (f > 1 ? 1 : f);
 }
-/** Height at (x, z) of a deck d that is given as an outline (d.ring): level, or along the line of the bridge that carries it (d.along: { p, c, s, y }). */
-export const plateY = (d, x, z) => (d.along ? profileY(d.along, arcAt(d.along.p, 0, d.along.c.length, d.along.c, x, z)) : d.y);
+/** Height at (x, z) in a grid of heights { gx, gz: its corner, s: side of a square, nx, nz, h }. */
+export function gridY(F, x, z) {
+  const u = Math.max(0, Math.min(F.nx - 1.001, (x - F.gx) / F.s)), v = Math.max(0, Math.min(F.nz - 1.001, (z - F.gz) / F.s)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = j * F.nx + i, h = F.h;
+  return (h[k] * (1 - a) + h[k + 1] * a) * (1 - b) + (h[k + F.nx] * (1 - a) + h[k + F.nx + 1] * a) * b;
+}
+/** Height at (x, z) of a deck d that is given as an outline (d.ring): level, along the line of the bridge that carries it (d.along: { p, c, s, y }), or by a grid of heights (d.hf). */
+export const plateY = (d, x, z) => (d.hf ? gridY(d.hf, x, z) : d.along ? profileY(d.along, arcAt(d.along.p, 0, d.along.c.length, d.along.c, x, z)) : d.y);
 
 // ---- open water
 /** The outline of open water (one of cell.water) a place of a cell lies in, or null. */

@@ -31,6 +31,7 @@ import { trackBeds, fenceOn } from './beds.js?v=7';
 import { Streets, REACH } from './streets.js?v=7';
 import { lowWays } from './lowways.js?v=7';
 import { plates } from './plates.js?v=7';
+import { terraces } from './terraces.js?v=7';
 import { stairSteps } from './stairs.js?v=7';
 import { clearHouses } from './clearhouses.js?v=7';
 import { railHouses, streetHouses } from './railhouses.js?v=7';
@@ -346,7 +347,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); cell.stops = stopsOf(cell, this.struct); yield; railHouses(this, cell); streetHouses(this, cell); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); terraces(cell); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); cell.stops = stopsOf(cell, this.struct); yield; railHouses(this, cell); streetHouses(this, cell); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);

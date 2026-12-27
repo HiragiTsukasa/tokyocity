@@ -29,6 +29,8 @@ import { SLAB } from './tracks.js?v=7';
 import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=7';
 import { buildStairs } from './stairs.js?v=7';
 import { buildLow } from './lowways.js?v=7';
+import { buildSkirts } from './skirts.js?v=7';
+import { terraceAt, buildTerraces } from './terraces.js?v=7';
 import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=7';
 import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=7';
 import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=7';
@@ -61,7 +63,8 @@ function* underDecks(cell, put) {
         const x = cell.x0 + k * hx, z = cell.z0 + j * hz, t = (x - ax) * ux + (z - az) * uz, o = (x - ax) * uz - (z - az) * ux;
         if (t < 0 || t > l || at + t < UNDER || at + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
         const y = y0 + (y1 - y0) * t / l, g = lat.heightAt(x, z);
-        if (g < y - 0.06 || g > y + 0.5) continue;
+        // (at its ends, where the junction with the streets on the ground is drawn on the ground, only where that would stand above it)
+        if (g < y - (at + t < 3 || at + t > tot - 3 ? -0.005 : 0.06) || g > y + 0.5) continue;
         if (!put) { yield true; return; }
         put(k, j);
       }
@@ -1272,7 +1275,7 @@ function strHash(t) { let h = 2166136261; for (let i = 0; i < t.length; i++) h =
 function dropBeside(cell, x, z, y) {
   if (inAnyRing(cell.water, x, z)) return true;
   if ((x < cell.x0 || x > cell.x1 || z < cell.z0 || z > cell.z1) && cell.tw.inWater(x, z)) return true;
-  return y - cell.lat.heightAt(x, z) > 0.6;
+  return y - cell.lat.heightAt(x, z) > 0.6 && !terraceAt(x, z, y);
 }
 // does deck part p lie on a bridge that is mapped as an area, over its full width? (That one has the slab and the railings.)
 function onPlate(cell, p, hw) {
@@ -1741,6 +1744,13 @@ export function* buildCellMeshes(cell) {
   yield* buildStairs(ge, cell, stairFine);
   buildFootBents(ge, cell);
   yield* buildLow(ge, cell);
+  yield* buildSkirts(ge, cell, C.deckSide);
+
+  yield* buildTerraces(ge, cell, {
+    top: C.pedestrian, side: C.deckSide, under: C.deckUnder, lift: Y_AREA,
+    fill: (g, ring, at, up, c) => { g.use(c); g.rk = up > 0 ? layerRank(Y_AREA) : 0; const i0 = g.ni; fillOutline(g, ring, null, ox, oz, (x, z) => g.v(x, at(x + ox, z + oz), z, 0, up, 0, c[0], c[1], c[2])); g.rk = 0; if (up < 0) for (let i = i0; i + 2 < g.ni; i += 3) { const v = g.i[i + 1]; g.i[i + 1] = g.i[i + 2]; g.i[i + 2] = v; } },
+    rail: (g, ax, ay, az, bx, by, bz, a, b, H, x, z) => railPiece(g, ax, ay, az, bx, by, bz, a, b, H, railColour(x, z)),
+  });
 
   // ---- paved areas, roads, rails: built as on a level plain …
   for (let i = 0; i < cell.areas.length; i++) {

@@ -62,6 +62,7 @@ const END = 0, ROAD = 1, LOW = 4, OPEN = 7;    // the end of a way at a bridge; 
 
 const TAIL = 12;              // a way whose height is known goes over into the elevation data on this length where the knowledge ends (m)
 const LOWEST = 4;             // no expressway or bridge leaves less room than this above a street that runs along below it (m)
+const LEAD = 110, LED = 2.5;  // a street whose height nobody knows runs up or down to the known height of the bridge it leads to, over no more than the first (m), where the data misses that by no more than the second
 const CLOSE_UP = 2;           // (ND: 1 = this point is needed, 2 = the small block that begins here is looked at closely)
 
 // scratch for one cell (cells are built one after the other): a raster of half pixels
@@ -89,6 +90,7 @@ export class Streets {
     this.all = o.around.map((rd) => this._way(rd));
     this.lows = this.all.filter((W) => !W.pr && W.rd.layer < 0 && W.rd.cls !== 'motorway');
     this._dives();
+    this._leads();
   }
   _way(rd) {
     let W = this.made.get(rd);
@@ -96,7 +98,7 @@ export class Streets {
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
     const len = cum[n - 1], hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, dug: false, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null };
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, dug: false, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null, to: null };
     this.made.set(rd, W);
     return W;
   }
@@ -313,13 +315,65 @@ export class Streets {
   // … as the elevation data has it, whatever may lie beside it
   _bare(W, s) {
     if (W.g === null) this._room(W);
-    const i = Math.min(W.m - 1, Math.round(s / DS)), c = W.c;
-    let y = W.g[i];
+    const i = Math.min(W.m - 1, Math.round(s / DS));
+    const y = W.g[i];
     if (y === y) return y;
     if (W.pr) return W.g[i] = this._known(W, Math.min(i * DS, W.len));
-    y = 0;
+    return W.g[i] = this._even(W, i) + (W.to ? this._led(W, Math.min(i * DS, W.len)) : 0);
+  }
+  _even(W, i) {
+    const c = W.c;
+    let y = 0;
     for (let q = i; q <= i + 8; q += 2) { let v = c[q]; if (v !== v) v = c[q] = this._open(W, (q - 4) * DS, true); y += v; }
-    return W.g[i] = y / 5;
+    return y / 5;
+  }
+  // How much the places of a street are lifted or lowered on the way to bridges of a known height. (Below a viaduct the laser sees little of
+  // the street, and the data fills the gap with what lies beside it: at the bridge there would be a step across the lanes.)
+  _led(W, s) {
+    let up = 0, sum = 0;
+    for (const t of W.to) {
+      const E = t.end, o = t.o + Math.abs(s - t.s);
+      if (E.d !== E.d) { const V = E.W; if (V.g === null) this._room(V); const d = E.y - this._even(V, E.k ? V.m - 1 : 0); E.d = Math.abs(d) > LED || Math.abs(d) < 0.03 ? 0 : d; }
+      const w = E.d ? 1 - o / Math.max(TAIL, Math.min(LEAD, Math.abs(E.d) / 0.06)) : 0;
+      if (w > 0) { up += E.d * w; sum += w; }
+    }
+    return sum > 1 ? up / sum : up;
+  }
+  // … which they are: W.to = [{ end, s, o: metres from it to the place s on the way where that is reached }, …]. A street that crosses or
+  // turns off on the way there goes along with it.
+  _leads() {
+    const top = new Map(), at = new Map(), key = (x, z) => Math.round(x * 2) * 1e7 + Math.round(z * 2);
+    const find = (M, x, z) => { let l = null; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const v = M.get(key(x + a * 0.5, z + b * 0.5)); if (v) l = l ? l.concat(v) : v; } return l; };
+    for (const v of this.over) {
+      if (!v.bridge || !v.pr || v.pr.rel || v.cls === 'motorway' || v.cls === 'rail' || v.cls === 'transit') continue;
+      const p = v.pts, S = v.pr.s, L = S[S.length - 1];
+      let l = v.s0;
+      for (let i = 2; i < p.length; i += 2) l += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+      if (v.s0 < 0.1) top.set(key(p[0], p[1]), [[p[0], p[1], v.pr.y[0]]]);
+      if (l > L - 0.1) top.set(key(p[p.length - 2], p[p.length - 1]), [[p[p.length - 2], p[p.length - 1], v.pr.y[S.length - 1]]]);
+    }
+    if (!top.size) return;
+    const free = this.all.filter((W) => !W.pr && !W.low);
+    for (const W of free) for (let k = 0; k < W.n; k++) { const h = key(W.p[k * 2], W.p[k * 2 + 1]), l = at.get(h); if (l) l.push([W, k]); else at.set(h, [[W, k]]); }
+    for (const V of free) for (let k = 0; k < 2; k++) {
+      if (!(V.cap & (k ? 2 : 1))) continue;
+      const e = k ? V.n * 2 - 2 : 0, q = (find(top, V.p[e], V.p[e + 1]) || []).find((t) => Math.abs(t[0] - V.p[e]) + Math.abs(t[1] - V.p[e + 1]) < 0.6);
+      if (!q) continue;
+      const end = { W: V, k, y: q[2], d: NaN }, seen = new Set(), Q = [[V, k ? V.n - 1 : 0, 0]];
+      while (Q.length) {
+        let m = 0;
+        for (let i = 1; i < Q.length; i++) if (Q[i][2] < Q[m][2]) m = i;
+        const [W, f, o] = Q[m];
+        Q[m] = Q[Q.length - 1]; Q.pop();
+        if (seen.has(W)) continue;
+        seen.add(W);
+        (W.to || (W.to = [])).push({ end, s: W.cum[f], o });
+        for (let i = 0; i < W.n; i++) {
+          const d = o + Math.abs(W.cum[i] - W.cum[f]), x = W.p[i * 2], z = W.p[i * 2 + 1];
+          if (d < LEAD) for (const [U, g] of find(at, x, z) || []) if (!seen.has(U) && Math.abs(U.p[g * 2] - x) + Math.abs(U.p[g * 2 + 1] - z) < 0.6) Q.push([U, g, d]);
+        }
+      }
+    }
   }
   /** Level of the street in whose footprint (its rim included) a place lies: of the one whose edge is furthest from it. NaN: of none. */
   levelAt(x, z) {
