@@ -12,3 +12,6 @@ Findings: (1) roof posts down to the street, platform missing over the road (錦
 - 15:45 (3) the lids of 府中 and 田町 were gone already (struct-fix-levels `lidRuns`); 新宿大ガード and 両国 were not: `bandsStep` left the rest of a piece out after `walkwayPiece`. Fixed: 新宿 90 -> 0.
 - 15:49 merged the shared branch (62253a1), halls get openings for stairs and a ceiling 4 m over the highest walkway; commit 3554be4. Running: sweep of snap2 (n2.ndjson) against base. Then: pictures, bot, air sweep, boots, push.
 - 16:10 roofs on posts are cut along walkways as well (`_lidsOut`): 両国 79 -> 0, 上野 83 -> 1. Then final runs on snap4: n4.ndjson (61 places), air sweep of 90 places base/new (fs2/air/res), boots, street bot. Left: push, open-issues, report.
+- 16:15 comparison on snap4: air sweep of 90 places equal to the base but for 渋谷 (door lining 3.7 m over a track), ride test: 11 posts too near a track at 大崎, lining touched by a train at 高輪ゲートウェイ, 代々木, 大崎, 渋谷. Fixed: `_doors` (door only at the height of the storey), `_trackFree`, tracks passed to
+  the lining in `_lidsOut`; all of them 0 again in runs few, few2, few3.
+- 16:27 merged the shared branch (station signs removed). Final runs on snap7: air/res/fin.ndjson, n7.ndjson, boots4.txt, bot/*.log. Then push and report.
