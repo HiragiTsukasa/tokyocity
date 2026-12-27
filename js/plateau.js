@@ -107,6 +107,7 @@ function stepsOut(steps, piece, y0, mix) {
   }
   return left;
 }
+const DOOR_LOW = 1;      // m: how far below the underside of a storey a way may run that still goes in through a door
 const HALL_H = 4, HALL_LEAST = 2.2, HALL_FLOOR = 0.3, HALL_CEIL = [226, 226, 222], HALL_PAVE = [128, 126, 121];      // m: the height of a hall over the tracks, its least height, its floor above the underside of the storey; colours
 const DECK_REACH = 4, TRACK_FREE = 1.9; // m: how far a post is moved on to a deck beside it; what it keeps from the middle of a track
 const POST_UP = 2;                     // m: a post or a column stands on a platform or a railway deck that lies this much over the ground
@@ -2369,13 +2370,20 @@ export class Plateau {
     for (const k of D.res.keys()) st.add(k);
     Object.assign(C, D); C.rev = (C.rev | 0) + 1; t.rev = (t.rev | 0) + 1;
   }
-  // the doors of a storey (js/deckcut.js doorsAt) only where the way is at its height: one that runs below it passes under its outer wall
+  // the doors of a storey (js/deckcut.js doorsAt) only where the way is about at its height: one that runs lower passes under its outer wall
   _doors(C) {
     const all = C.bands.all || C.bands, w = C.w;
     if (!w || !C.plan.lab || !all.some((b) => b.door)) return;
     const floor = (x, z) => { const c = Math.floor((x - w.x0) / w.res), r = Math.floor((z - w.z0) / w.res), q = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; return q > 0 ? C.plan.ways[q - 1].y0 : Infinity; };
-    const keep = all.filter((b) => !b.door || b.y0 + b.bed + b.k * b.l / 2 > Math.min(floor(b.x, b.z), floor(b.x + b.ux * b.l, b.z + b.uz * b.l)) - 0.3);
-    if (keep.length === C.bands.length && keep.every((b, k) => b === C.bands[k])) return;
+    const keep = [];
+    for (const b of all) {
+      if (!b.door) { keep.push(b); continue; }
+      const y = Math.min(floor(b.x, b.z), floor(b.x + b.ux * b.l, b.z + b.uz * b.l)), up = y - b.y0 - Math.min(0, b.k * b.l);
+      if (!(b.y0 + b.bed + b.k * b.l / 2 > y - DOOR_LOW)) continue;
+      if (up <= 0) { keep.push(b); continue; }
+      const q = b.box, d = { ...b, y0: b.y0 + up, h: b.h - up, bed: b.bed - up, box: [q[0], q[1] + up, q[2], q[3], q[4], q[5]] };      // (nothing of it hangs under the storey, into the way of the trains)
+      keep.push(d);
+    }
     for (const k of ['box', 'own', 'cells', 'steps', 'ground']) keep[k] = all[k];
     keep.all = all; C.bands = keep;
   }
