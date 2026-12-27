@@ -1747,7 +1747,7 @@ export function* buildCellMeshes(cell) {
   yield* buildSkirts(ge, cell, C.deckSide);
 
   yield* buildTerraces(ge, cell, {
-    top: C.pedestrian, side: C.deckSide, under: C.deckUnder, lift: Y_AREA,
+    green: (gr) => GREEN_COL[gr.tone] || C.grass, top: C.pedestrian, side: C.deckSide, under: C.deckUnder, lift: Y_AREA,
     fill: (g, ring, at, up, c) => { g.use(c); g.rk = up > 0 ? layerRank(Y_AREA) : 0; const i0 = g.ni; fillOutline(g, ring, null, ox, oz, (x, z) => g.v(x, at(x + ox, z + oz), z, 0, up, 0, c[0], c[1], c[2])); g.rk = 0; if (up < 0) for (let i = i0; i + 2 < g.ni; i += 3) { const v = g.i[i + 1]; g.i[i + 1] = g.i[i + 2]; g.i[i + 2] = v; } },
     rail: (g, ax, ay, az, bx, by, bz, a, b, H, x, z) => railPiece(g, ax, ay, az, bx, by, bz, a, b, H, railColour(x, z)),
   });

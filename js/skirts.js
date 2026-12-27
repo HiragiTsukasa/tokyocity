@@ -61,7 +61,7 @@ export function* buildSkirts(g, cell, c) {
         if (!(foot < y - 0.02)) continue;
         const q = [[x0, foot, z0], [x1, foot, z1], [x1, y1, z1], [x0, y0, z0]].map((p) => g.v(p[0] - cell.ox, p[1], p[2] - cell.oz, nx, 0, nz, c[0], c[1], c[2]));
         // (x0, z0) → (x1, z1) with the normal (nx, nz) to its left or right: the winding follows from it
-        if ((x1 - x0) * nz - (z1 - z0) * nx < 0) { g.tri(q[0], q[1], q[2]); g.tri(q[0], q[2], q[3]); } else { g.tri(q[1], q[0], q[3]); g.tri(q[1], q[3], q[2]); }
+        if ((x1 - x0) * nz - (z1 - z0) * nx > 0) { g.tri(q[0], q[1], q[2]); g.tri(q[0], q[2], q[3]); } else { g.tri(q[1], q[0], q[3]); g.tri(q[1], q[3], q[2]); }
       }
     }
   }

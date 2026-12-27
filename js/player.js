@@ -324,7 +324,11 @@ export class Player {
     if (!res || !isFinite(res.x) || !isFinite(res.z)) return null;
     // never let a push-out throw the player further than the step itself plus a small margin
     const jx = res.x - x, jz = res.z - z, jl = Math.hypot(jx, jz), lim = Math.hypot(sx, sz) * 1.5 + 0.02;
-    if (jl > lim && jl < 3) res = { x: x + jx / jl * lim, z: z + jz / jl * lim };
+    if (jl > lim && jl < 3) {
+      const to = res; res = { x: x + jx / jl * lim, z: z + jz / jl * lim };
+      // (pushed over a gap on to the deck beside, the shorter step would end in the gap)
+      if (w.floorY && Math.abs(w.floorY(res.x, res.z, y) - y) > 0.8 && Math.abs(w.floorY(to.x, to.z, y) - y) < 0.7) return null;
+    }
     // between walls that push him to and fro (a gap that gets narrower) he would get a little deeper with every step, until he
     // is through one of them: where he touches the wall of a real building no step brings him closer to one than he was
     if (w.wallDist && (res.x !== nx || res.z !== nz) && !(w._aloft && w._aloft(res.x, res.z, y))) {

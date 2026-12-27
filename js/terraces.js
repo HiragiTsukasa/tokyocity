@@ -68,7 +68,15 @@ function passes(cell, x, z, y) {
   return false;
 }
 
-/** o: { fill(ring, at, side) (a plane piece seen from above, or from below), rail(ax, ay, az, bx, by, bz, from, to, H), top, side, under: colours, lift: of the paving over the slab } */
+// what covers it: the lawns and woods of the map, else paving
+const FINE = 6;
+function colourAt(cell, x, z, o) {
+  x = Math.max(cell.x0 + 0.05, Math.min(cell.x1 - 0.05, x)); z = Math.max(cell.z0 + 0.05, Math.min(cell.z1 - 0.05, z));      // (the areas of a cell end with it)
+  for (const gr of cell.green) { if (gr._tb === undefined) gr._tb = bounds({}, gr.ring); const b = gr._tb; if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && pointInRing(gr.ring, x, z)) return o.green(gr); }
+  return o.top;
+}
+
+/** o: { green(area) (its colour), fill(ring, at, side) (a plane piece seen from above, or from below), rail(ax, ay, az, bx, by, bz, from, to, H), top, side, under: colours, lift: of the paving over the slab } */
 export function* buildTerraces(g, cell, o) {
   const ox = cell.ox, oz = cell.oz, E = 1e-3;
   for (const d of cell.decks) {
@@ -78,7 +86,14 @@ export function* buildTerraces(g, cell, o) {
     for (let j = Math.max(0, Math.floor((d.z0 - F.gz) / F.s)); F.gz + j * F.s < d.z1; j++) for (let i = Math.max(0, Math.floor((d.x0 - F.gx) / F.s)); F.gx + i * F.s < d.x1; i++) {
       const q = clipRing(d.ring, { x0: F.gx + i * F.s, x1: F.gx + (i + 1) * F.s, z0: F.gz + j * F.s, z1: F.gz + (j + 1) * F.s });
       if (q.length < 6) continue;
-      o.fill(g, q, (x, z) => at(x, z) + o.lift, 1, o.top);
+      const x0 = F.gx + i * F.s, z0 = F.gz + j * F.s, c = colourAt(cell, x0 + F.s / 2, z0 + F.s / 2, o);
+      let same = true;
+      for (let k = 0; k < 16 && same; k++) same = colourAt(cell, x0 + (k % 4 + 0.5) * F.s / 4, z0 + ((k >> 2) + 0.5) * F.s / 4, o) === c;
+      if (same) o.fill(g, q, (x, z) => at(x, z) + o.lift, 1, c);
+      else for (let v = 0; v < FINE; v++) for (let u = 0; u < FINE; u++) {      // (the edge of a lawn)
+        const s = F.s / FINE, w = clipRing(q, { x0: x0 + u * s, x1: x0 + (u + 1) * s, z0: z0 + v * s, z1: z0 + (v + 1) * s });
+        if (w.length >= 6) o.fill(g, w, (x, z) => at(x, z) + o.lift, 1, colourAt(cell, x0 + (u + 0.5) * s, z0 + (v + 0.5) * s, o));
+      }
       o.fill(g, q, (x, z) => at(x, z) - d.th, -1, o.under);
       if (due()) yield;
     }
