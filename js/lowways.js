@@ -33,7 +33,7 @@ const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += M
 // a stair whose foot is at the place a, and that comes up to the ground
 function stairUp(B, a, h) {
   for (const t of B._tiles.values()) {
-    const T = t.state === 'ready' && t.data.struct && t.data.struct.shapes;
+    const d = t.state === 'ready' && B.struct && B.struct.tile(t.tx, t.ty), T = d && d.shapes;
     if (!T) continue;
     for (const i of T.inBox(a[0] - 2, a[1] - 2, a[0] + 2, a[1] + 2).stairs) {
       const s = T.stair(i), p = s && s.path; if (!p || p.length < 2) continue;

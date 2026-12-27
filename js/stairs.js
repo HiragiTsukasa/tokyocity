@@ -106,6 +106,8 @@ export function* stairSteps(B, cell, tile) {
     const s = f.s, under = s.build === 'under', half = s.width / 2;
     let path = s.path.map((p) => ({ x: p.x, z: p.z, y: p.y, steps: p.steps }));
     if (path.some((p) => !(p.y === p.y))) continue;
+    // (measured without any rise, on the ground: nothing to climb there. Asked of the elevation data, so that every cell the stair passes says the same)
+    if (level(path, (x, z) => h.groundAt(x, z))) continue;
     const st = { kind: s.kind, build: s.build, under, half, left: s.left, right: s.right, center: s.center, ramp: s.ramp, covered: s.covered, name: s.name, problem: s.problem, mapped: s.mapped, shut: null, color: null };
     let inner = false;
     // ---- its two ends: on a deck, on another stair, or on the ground
@@ -152,16 +154,16 @@ export function* stairSteps(B, cell, tile) {
     }
     if (inner || (under && !clearOf(lanes, path, half, ground))) continue;
     if (!under) path = fromEdge(ways, path);
-    // (measured without any rise, on the ground: nothing to climb there, and nothing the ground would open for)
-    { let lo = Infinity, hi = -Infinity; for (const p of path) { lo = Math.min(lo, p.y); hi = Math.max(hi, p.y); } if (hi - lo < 0.3 && path.every((p) => Math.abs(p.y - ground(p.x, p.z)) < 0.4)) continue; }
+    if (level(path, ground)) continue;
     const L = lineOf(path, half);
     if (!L || L.c[L.n - 1] < 0.3) continue;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < L.n; i++) { x0 = Math.min(x0, L.x[i]); x1 = Math.max(x1, L.x[i]); z0 = Math.min(z0, L.z[i]); z1 = Math.max(z1, L.z[i]); }
     if (x1 + half < cell.x0 || x0 - half > cell.x1 || z1 + half < cell.z0 || z0 - half > cell.z1) continue;
     const mx = L.x[0], mz = L.z[0], own = inside(cell, mx, mz);
-    // a stair that lies in a house altogether is the affair of that house
-    if (L.x.every((x, i) => inHouse(cell, x, L.z[i]))) { st.indoors = true; }
+    // A stair to a station that lies in a house altogether is the affair of that house: neither drawn nor walked. Above the ground it is measured from the
+    // air, so nothing solid covers it, whatever outline the map draws around it: it is built like any other. (Never a floor for the feet without a body.)
+    if (under && L.x.every((x, i) => inHouse(cell, x, L.z[i]))) st.indoors = true;
     st.L = L; st.own = own;
     // ---- the ground on both sides, every metre or two: g[k * 2] left, g[k * 2 + 1] right; and the middle
     const m = Math.max(1, Math.ceil(L.c[L.n - 1] / 1.5)), S = new Float64Array(m + 1), G = new Float64Array((m + 1) * 3), Y = new Float64Array(m + 1);
@@ -191,6 +193,11 @@ export function* stairSteps(B, cell, tile) {
   }
   for (const l of cell.lifts) aside(cell, l, lanes);
   for (const l of cell.lifts) cell.columns.push({ x: l.x, z: l.z, ux: Math.cos(l.ang), uz: Math.sin(l.ang), a: l.l / 2, w: l.w / 2, y1: Math.max(l.y0, l.y1) + 2.4 });
+}
+function level(path, ground) {
+  let lo = Infinity, hi = -Infinity;
+  for (const p of path) { lo = Math.min(lo, p.y); hi = Math.max(hi, p.y); }
+  return hi - lo < 0.3 && path.every((p) => Math.abs(p.y - ground(p.x, p.z)) < 0.4);
 }
 // The map has a lift as a point, a stair beside it as a line: a shaft of the usual size on that point may reach into the flight. It stands beside it then, as
 // far as 2.6 m from its point; where that leads into another flight, a lane or a house it stays (a wrong place is no better than a tight one).
@@ -447,7 +454,7 @@ function shutEnd(cell, st) {
 }
 // What carries somebody: the line through the middle of the treads. A stair that turns above or below itself is several floors.
 function floors(cell, st) {
-  if (st.indoors && st.under) return;
+  if (st.indoors) return;
   const L = st.L, pts = [], ey = [], q = [0, 0, 0], put = (s, y) => { at(L, s, 0, q); const n = pts.length; if (n && Math.hypot(q[0] - pts[n - 2], q[2] - pts[n - 1]) < 0.02) { ey[ey.length - 1] = y; return; } pts.push(q[0], q[2]); ey.push(y); };
   put(0, L.y[0]);
   for (const [a, b, c] of L.run) {
@@ -524,8 +531,8 @@ function body(g, cell, st, fine) {
     const s0 = L.c[i0], s1 = L.c[i1], y0 = L.y[i0], y1 = L.y[i1], l = s1 - s0;
     if (l < 0.02) continue;
     if (!k) {
-      for (let i = i0; i < i1; i++) {
-        const u0 = L.c[i], u1 = L.c[i + 1];
+      for (let i = i0; i < i1; i++) for (let v = 0, n = Math.max(1, Math.ceil((L.c[i + 1] - L.c[i]) / 4)); v < n; v++) {      // (in pieces: each cell draws what lies in it)
+        const u0 = L.c[i] + (L.c[i + 1] - L.c[i]) * v / n, u1 = L.c[i] + (L.c[i + 1] - L.c[i]) * (v + 1) / n;
         if (!mine((u0 + u1) / 2)) continue;
         loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
         face(g, tint(tc, deep(u0)), a, b, c, d, 0, 1, 0);
