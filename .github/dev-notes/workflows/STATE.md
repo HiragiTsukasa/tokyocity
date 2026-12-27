@@ -468,3 +468,202 @@
   8 workers plus preparation and repairs. Operator maps: 6 operators usable (187 stations, about 580 requests, 40 min);
   7 unclear, 3 refuse. NOT launched: the week stands at 67 % (19:23 UTC) and item 5 comes first.
 - Usage 19:23 UTC: five-hour 12 % (resets 23:40 UTC), week 67 %, largest-model scope 75 %. Last 4 h: $45/h.
+
+## 2026-12-26 20:40 UTC — final photo list: 6 stations; notes pushed (d1ba840)
+
+- Follow-up finished: job "first" 20:30 UTC (7 searchers, 22 min), job "rest" 20:32 UTC (56 agents, 24 min). 311 second
+  looks: 2 disagreements (futako-tamagawa, rokugodote → both "enough" after a search); 50 side-only: main side shown at
+  all, 21 are in fact complete; 88 Commons verdicts: 5 disagreements (nishi-nippori, myogadani, tsurukawa, oyama →
+  enough; daitabashi → side only). Searches of the listed stations: shibuya OFF the list (clear picture of the temporary
+  Hachiko entrance of 2026-03; I looked at it), sengawa ON (no full front after the renewal of 2018-08).
+- FINAL: enough 609, side only 33, no outside of its own 2, list 6 = tokyo-skytree, haneda-airport-terminal-1-2,
+  shinozaki, chidoricho (△ only if the fronts changed), sengawa (△ fallback exists), keisei-tateishi (temporary state).
+  Recounted by me from all.json (650 rows, every station at least two verdicts). Door traffic of the follow-up: 59
+  category pages (14 refused), 156 thumbnails (28 refused), never closed.
+- Repo notes d1ba840 on the work branch: stations/photo-survey-list.md, -list.json, -all.json, stations/trial-report.md
+  (reader names made neutral), workflows/stn-survey2.js, dry-survey2.js, STATE.md (model names replaced by neutral words
+  in the repo copy; this scratch copy keeps them), decisions.md (results of survey and trial).
+- Usage 20:33 UTC: five-hour 44 % (resets 23:40 UTC), week 71 %, largest-model scope 76 %.
+- Told the owner at 05:40 JST: the list, how to hand photos over, trial result and forecast, plan (reading of all 650
+  after the weekly reset; item 5 first).
+
+## 2026-12-26 20:50 UTC — the owner handed over six Wikimedia addresses (collected by a helper); judged: none fills a gap
+
+- One 500 px thumbnail per listed station, fetched through the door (6 requests, no refusal), looked at by me
+  (S/stn/user-photos/20261227/sheet.jpg). All six are pictures the survey already had or knew:
+  1 tokyo-skytree west entrance 2022-12-03 = temporary hoarding passage, before the change of 2025-12 (was on our sheet);
+  2 shinozaki station building 2008-01 = the article's own picture, entrance hidden by trees and a bus (on our sheet);
+  3 haneda-airport-terminal-1-2 gates (2021) = inside, good for the interior stage only (a newer one of 2026-06 is in
+  the index); 4 chidoricho exit (uploaded about 2019, Kamata side) = before the renewal (on our sheet);
+  5 sengawa (uploaded about 2014) = before the renewal of 2018-08 (on our sheet); 6 keisei-tateishi entrance 2017-01-04
+  = the old building closed in 2023 (the article's picture).
+- Told the owner: these stations are on the list BECAUSE Wikimedia has nothing newer (category pages read on 12/27);
+  what helps are photos from elsewhere (their own, taken on site); without them each station is built from the fallback
+  named in the list. Credit lines are not needed as long as no photo itself goes into the game (we only read facts).
+
+## 2026-12-27 00:30 UTC — item 5: roofs finished (53bb0ee), dependents running; fidelity review will move to the standard model
+
+- struct-roofs: run 1 ended 21:42 UTC unfinished, run 2 finished 00:11 UTC (53bb0ee on the work branch, v=7 everywhere).
+  Sweep of 438 places, 0 errors: elevated track into closed real building 73 -> 4 cases, into generated 37 -> 0; track on
+  the ground into buildings 28 -> 1; public street into buildings 39 -> 5; train touches 1,800 -> 10 of 237,539 points;
+  floating real 60 -> 20, generated 33 -> 22; service road into real 135 -> 127 (unchanged in substance).
+  Its own doubts: single main-thread steps up to 18.3 ms (23.1 before), total time while a station loads HIGHER than
+  before (open-issues 31: move bands/cut/lining into the helper worker); 40 pictures were taken before the last fix;
+  roofs flat below where the real ones are vaults (経堂, 豪徳寺, 祖師ヶ谷大蔵); glazed walls dark or open (武蔵境, 立川南);
+  西武新宿 open instead of a hall; 台場 narrow stepped roof; platforms of stations on the ground level with the ground
+  (real: about 1.1 m).
+- struct-dependents started 00:12 UTC (agent aec7aa040e9b02b73, standard model).
+- Usage 00:24 UTC: five-hour 3 % (new window, resets 04:40 UTC), week 73 %, largest-model scope 77 %. Last 240 min:
+  $44.1 ($11/h); the coordinator itself $7.6 (about 1.4 scope points in 4 h with real work; idle checks about 0.06/h).
+- DECISION: review:fidelity goes to the standard model although the scope is below 80 %: 23 points must carry the
+  coordinator until the reset (12/29 20:00 UTC, 67 h); a review on the largest model would take 4–7 of them. Also:
+  the reviewers' results pass through .filter(Boolean), so a reviewer that dies would be dropped silently -> at the
+  swap add a throw for a missing reviewer.
+- HOW: background watcher b9ztvwndo (bash, 2 h) ends when journal.jsonl of wf_8b2f859b-dd5 shows "label":"review:".
+  Then: 1. ToolSearch select:TaskStop; TaskStop wl0n33oiu. 2. cp structures-c.js keep/structures-c.before-review.js;
+  edit ONLY the reviewers' call (the standard model for all; null reviewer -> throw). 3. dry check (node --check).
+  4. Workflow({scriptPath: wf/structures-c.js, resumeFromRunId: 'wf_8b2f859b-dd5'}) (no args). 5. check the journal:
+  no second start of struct-dependents, four review:* started, fidelity's meta.json names the standard model.
+- Told the owner at 09:30 JST (進捗報告): roofs done with numbers, remaining differences, forecast for item 5
+  = late night 12/27 to noon 12/28 JST (before: noon to night 12/28), week 73 %, scope 77 %, fidelity review moved.
+
+## 2026-12-27 00:40 UTC — owner asked about Mapillary (「Mapillaryっていうのがあるらしいんだが、それは検討した？」)
+
+- Status before the question: named as a candidate in wf/facade-prep.js line 44 (item 6 preparation, NOT launched:
+  "openly licensed street-level photos, that is KartaView and Mapillary"), never examined; not part of the station
+  trial or the photo survey.
+- Read today (pages saved in S/mly/: terms.txt, api.txt; no key, generic client name):
+  terms effective 2024-02-15: other users' pictures are under CC BY-SA unless stated otherwise; scraping and any access
+  other than through the published interfaces is forbidden; developers MUST register an application to get a
+  client_id (= an account); an application must supplement, not redistribute or replicate; attribution: Mapillary logo
+  + link when serving downloaded images or when integrating data Mapillary extracted (map features, signs);
+  commercial use only for development of products/applications/datasets etc.; no re-identification or unblurring.
+  API: every request to graph.mapillary.com and tiles.mapillary.com needs a token (query ?access_token= for tiles,
+  header "Authorization: OAuth <token>" for the entity API — "OAuth" is NOT among the prefixes the credential form can
+  save, so a key would have to be added in the environment's settings). Limits: entity 60,000/min, search 10,000/min,
+  tiles 50,000/day. Tiles: coverage mly1_public (z0–5 overview, 6–13 sequences, 14 images), map features
+  mly_map_feature_point and _traffic_sign (z14). Hosts www/graph/tiles answer from here; the image hosts are untested.
+- I do not register (owner's rule on personal information). If the owner registers and supplies a key: first a small
+  measurement (the 6 listed stations + the 22 trial stations: is there a picture, how new, what can be read), then
+  decide on folding it into the station reading and items 6–8. Nothing started.
+
+## 2026-12-27 00:45 UTC — owner's decision on Mapillary: 「それならいったん現行のまま進めて」
+
+- Mapillary is not used for now; no account, no key, no requests. The plan stays as it is (item 5 -> review -> fix ->
+  verify -> publish; station reading after the weekly reset; items 6–10, 11–16).
+- wf/facade-prep.js line 44 changed accordingly (not launched yet): KartaView terms only, Mapillary not to be touched.
+- TO DO at the next notes commit: add this decision to .github/dev-notes/decisions.md (owner's words, what was read
+  in the terms, why I do not register) and copy facade-prep.js to .github/dev-notes/workflows/.
+
+## 2026-12-27 03:56 UTC — machine restarted at 03:52; item 5 resumed as task wk6bys2m2 with the reviewers' swap done
+
+- 03:10 UTC struct-dependents run 1 ended unfinished (f22d23a), run 2 started. 03:52 UTC the machine restarted
+  (disk kept: scratchpad, checkout with run 2's uncommitted changes in js/footways.js, props.js, stairs.js, traffic.js,
+  world.js and its log). The harness resumed the workflow by itself (task wl0n33oiu, struct-dependents:2 as agent
+  a2f0adf7525718c5d). The watcher btazv9za3 died with the restart; it is not needed any more.
+- Used the moment for the swap (the fresh agent was only reading): TaskStop wl0n33oiu at 03:54; old script kept as
+  wf/keep/structures-c.before-review.js; wf/structures-c.js now = reviewers all on the standard model, a reviewer
+  without a result stops the run ("a reviewer did not finish — resume this workflow") instead of being dropped.
+  Dry run (wf/dry-c.js old new): 17 calls each, the only difference is review:fidelity (model and hash); syntax ok.
+- Resumed: Workflow({scriptPath: wf/structures-c.js, resumeFromRunId: 'wf_8b2f859b-dd5'}) -> task **wk6bys2m2**.
+  Checked 03:54:39: no second start of any finished step; struct-dependents:2 goes on as the same agent
+  a2f0adf7525718c5d (its transcript keeps growing).
+- Usage 02:44 UTC: five-hour 11 %, week 74 %, largest-model scope 77 %.
+- TO DO at the next notes commit: decisions.md (Mapillary decision; fidelity review moved at 77 %), copy
+  structures-c.js and facade-prep.js to .github/dev-notes/workflows/.
+
+## 2026-12-27 07:25 UTC — item 5: dependents finished (1286ce8), the four reviewers started at 07:12 UTC
+
+- struct-dependents: run 1 unfinished at 03:10, run 2 finished about 07:12 UTC (commits 47a7a24, 7c23606, 1286ce8).
+  Open points it names: (1) the street bot FAILS in two areas: 西新宿 3 and 歌舞伎町 2 stalled streets (0 and 0 in the
+  published release); cause: a ramp or passage mouth on the mapped middle line of a street; needs true street widths
+  (open-issues 24) -> DECISION FOR THE RELEASE GATE. (2) 首都高3号 ramp over 玉川通り (-6165, 2700): cars up to 0.75 m
+  below the ramp deck. (3) frame time on a real phone cannot be measured here. (4) on the 110 test tiles: 208 of about
+  20,900 stair walks stop; 83 posts or piers stand through a stair or floor; more in its report (journal line 33).
+- Reviewers (all on the standard model, checked in their meta.json): review:fidelity a0525ca802cb65487, review:walk
+  a4d8c6b697da919bd, review:perf a25336fe85ac65148, review:robust abdaf1cae343d9b64. Task wk6bys2m2.
+- Usage 06:49 UTC: week 76 %, largest-model scope 78 %.
+
+## 2026-12-27 10:25 UTC — item 5: review done (40 findings), first three fixers at work since 09:28 UTC
+
+- Reviews: robust 6 (2 critical, 2 major, 2 minor) at 08:16; fidelity 13 (2, 9, 2) at about 08:50; perf 9 (0, 4, 5) at
+  09:17; walk 12 (1, 7, 4) at 09:28. Sum 40 = 5 critical, 22 major, 13 minor. Titles: journal lines 38-43.
+  Fidelity criticals: 新宿サザンテラス about 10 m too low; 万世橋 a guessed office block on posts over the 中央線 viaduct.
+  Robust criticals: ?v=7 unchanged (bump at release); the Tokyo point cloud (CC BY 4.0) and the PLATEAU bridge model
+  are not credited.
+- Fixers (standard model, at most three at a time): struct-fix-shapes a9736b83f86ba1c11, struct-fix-levels
+  a82f6f67278492809, struct-fix-walls a5c6bbe543f7015a9; then stations and other. First fix commit 697d965 (10:20).
+- Told the owner at 17:55 JST: review started, 19 findings so far with the main ones, the street bot's 3 + 2 stalled
+  streets in 西新宿 and 歌舞伎町 as a concern for the release gate, week 78 %, scope 78 %, forecast unchanged
+  (dawn to afternoon of 12/28 JST).
+
+## 2026-12-27 14:45 UTC — fix step re-ordered: the waiting fixers start at once; resumed as task wabwkp2lx
+
+- State before: struct-fix-walls done 11:13 UTC, struct-fix-shapes done about 11:30, struct-fix-levels run 1 ended
+  unfinished 12:02, run 2 (a5443d5254fd4b634) at work since. MY FAULT IN THE SCRIPT: fixers ran in fixed groups of
+  three, so stations and other waited for the slowest of the first group (three hours idle).
+- Change (wf/structures-c.js; old one: wf/keep/structures-c.before-fixpool.js): `fixer`, a gate that opens when two of
+  the first three fixers are done, then the rest starts; prompts byte-identical (dry run wf/dry-c.js: 17 calls, same
+  hashes; wf/dry-c2.js with UNFINISHED=struct-fix-levels: same order of calls in the stub).
+- 14:40 UTC TaskStop wk6bys2m2, swap, resume -> task **wabwkp2lx**. Result: shapes, walls, levels run 1 from cache;
+  struct-fix-stations (a0b17616b0c2e0854) and struct-fix-other (ac111d286dc2f9584) started; struct-fix-levels:2 was
+  NOT re-attached (the engine issued stations and other before it, other than in my stub): a fresh agent
+  ab70d61382957faa6 goes on from the hand-over log (commits up to d05fe38 of 13:47 UTC are kept; the old agent's
+  untracked tools lie in wt/struct-fix-levels). LESSON: a stopped agent is re-attached only when the order of calls
+  is the same; cached results do not come back in the order of the calls.
+- Usage 14:35 UTC: five-hour 20 %, week 81 %, largest-model scope 79 %.
+- Open after the fixers so far: levels: 36 of 794 walks end early (秋葉原 pier in a deck, 新宿西口, 府中/豊洲/蒲田 model
+  walls, 昭島 1 m step, 町田), hairlines of sky 31 of 5,081 rays, steps of 1–1.8 m at 赤坂見附 and 六本木; shapes: cars
+  jump at three joints (お台場, 湾岸, 四面道), 渋谷 井の頭線 platforms too near the track, 大橋 ventilation building keeps a
+  guessed front (exterior stage); walls: hole in the pavement at 西新宿 (35.69086,139.69466) not fixed, about 20 stairs
+  without height data hang in the air, piers across a street (2 at 新宿, 9 of 60 at 品川/大橋).
+
+## 2026-12-27 15:24 UTC — owner: pictures of item 5 (4 sent, then "no more pictures"); owner's instruction: remove the station name signs
+
+- 14:45 UTC owner asked for screenshots of item 5 -> workflow item5-pictures (wt4e47n7c, run wf_b20be2b9-bb5). 15:15 sent four
+  labelled pictures of the work branch (shots5sup/01..04: 有楽町, 渋谷 footbridge from below and on it, 日本橋). Owner asked
+  whether the blurred walls (aerial photo textures) get fixed -> yes: item 6 (walls), 7 (signs), 9 (major buildings).
+- 15:17 UTC OWNER'S INSTRUCTION, verbatim: 「そういえばや駅の看板はなくして 実際にはそんなのないでしょ？」 -> the invented station
+  name signs (pole with line colours and name board, or board on a wall; js/props.js pylons/_makeSign, js/ui.js arrival view)
+  are removed on the work branch and published together with item 5. Workflow no-station-signs: task wax76fknx, run
+  wf_4abf3879-2d0, one implementer (standard model) in wt/no-station-signs, scratch nss/. Task #28. AFTER IT RETURNS: I check
+  grep for leftovers, zero errors, sign gone at 渋谷; real station signage comes per station in the exterior stage.
+- 15:19 UTC owner: 「スクショはもう撮らなくていいよ。なんとなくわかったから。引き続き作業をよろしく」 -> picture workflow stopped
+  (TaskStop wt4e47n7c), its driver and browser killed, its two worktrees removed (shots5/new, shots5/old); raw pictures stay
+  in shots5/raw. No more pictures for the owner unless asked.
+- DISK: 6.5 GB free at 15:21 UTC (63.9 GB used; was about 12 GB free earlier today). Largest: st/ 21.5 GB (data builders'
+  work, READ by the fixers in the last 24 h — do not delete), gate/cache 7.8 GB (test cache, in use). Nothing safe to delete
+  found; shots/, tw/, audit/ are referenced by the item-5 script and tools. WATCH at every hourly check; below 3 GB free:
+  look again (candidates only after item 5 is published: st/*/work, st-levels/cache, survey/, osm/).
+- Machine load 20–29 on 4 cores: the three fixers run several browsers each (stations 3 sweeps, other 3 traffic runs).
+  Performance numbers measured by the fixers under this load are not reliable; the final verification runs alone.
+
+## 2026-12-27 15:31 UTC — roadmap: boarding at the platform (owner's go-ahead 「追加して」)
+
+- Owner asked 「内装を進めたら駅という括りじゃなく電車での乗り降りになるんじゃないの？」; I answered yes (the station-wide
+  「乗る」 button is a stand-in until station interiors exist) and asked whether to write it into items 12/13; owner: 「追加して」.
+- README.md roadmap: items 12 and 13 extended, new block 「電車の乗り降り」 under the interior items (flow, button removed
+  station by station, fast travel stays, two points to decide before item 12: scenery while riding, length of the ride).
+  Commit c8b43e9 on the work branch (pushed; reaches main with the item-5 release).
+- TO DO at the next notes commit (after the sign agent has pushed, to avoid a clash at the end of decisions.md): add to
+  .github/dev-notes/decisions.md: (1) this roadmap decision with the owner's words, (2) Mapillary decision, (3) fidelity
+  review moved at 77 %; copy wf/structures-c.js and wf/facade-prep.js to .github/dev-notes/workflows/; STATE.md copy with
+  neutral model words.
+
+## 2026-12-27 16:06 UTC — station name signs removed on the work branch (a741876), checked; notes commit
+
+- Workflow no-station-signs finished 16:04 UTC (44 min): removal a741876, merge 3996f43, note 498932b, pushed. 39 lines
+  added, 348 removed (js/props.js about 300 fewer); helpers used only by the sign went too. Tests by the worker: sign
+  groups 渋谷 1 -> 0, 東京 2 -> 0, 久我山 1 -> 0, 赤坂見附 3 -> 0; other props within 150 m identical (97, 113, 142, 195);
+  0 errors in three runs; arrival by map and by train works, boarding button shows; unload and reload identical.
+- My checks: no leftover of the sign code in js/, index.html, css, README.md; pictures at 渋谷 and 久我山 before/after
+  looked at (sign gone, place name and boarding button still shown). Task #28 completed. Published with item 5.
+- KEPT (my decision, to tell the owner at the next report): js/plates.js of item 5 — the name plate over the stairs down
+  into a station (kind 'exit') and the name plate on a footbridge girder (kind 'bridge'). Both exist in reality; their
+  look (lettering, colours, exit numbers) is not the real style yet -> exterior stage / item 13.
+- Side effect noticed by the worker: before the removal, at 東京 and at an arrival in 吉祥寺 the props did not come to
+  rest within 400 s on the loaded machine; after the removal within seconds (the sign placing kept them busy).
+- Version strings are still ?v=7 everywhere (300) — the bump belongs to struct-fix-other / the release.
+- Notes commit: decisions.md (Mapillary, fidelity review moved at 77 %, pictures, boarding at the platform, kept
+  plates; time of the sign instruction corrected to 0:17), workflows/structures-c.js, facade-prep.js,
+  no-station-signs.js, STATE.md.
