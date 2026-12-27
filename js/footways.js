@@ -72,6 +72,16 @@ export function girders(g, cell, p, f, l, r) {
     face(g, k, at(ax, az, y0 - h, w), at(bx, bz, y1 - h, w), at(bx, bz, y1 - h, -w), at(ax, az, y0 - h, -w), 0, -1, 0);
   }
 }
+/** Would a post at a place, up to the height top, stand in the way on a lower floor (a stair, a path, a way below the ground)? inner: only near its middle, where nobody gets round it. */
+export function inWay(cell, x, z, r, top, inner) {
+  for (const d of cell.decks) {
+    if (!d.pts || d.rail || d.lid || x < d.x0 || x > d.x1 || z < d.z0 || z > d.z1) continue;
+    const h = deckAt(d.pts, d.ey, x, z, O), w = O.d >= 0 ? d.l : d.r;
+    if (h > top - 1 || (O.end && O.over > 0.05)) continue;
+    if (O.e < (inner ? Math.min(w, r + 0.35) : w + r)) return true;
+  }
+  return false;
+}
 /** The columns and cross beams of the footbridges of a cell. */
 export function buildFootBents(g, cell) {
   const T = cell.shapes;
@@ -88,7 +98,7 @@ export function buildFootBents(g, cell) {
     }
     for (const q of b.cols) {
       const px = b.x + rx * q.o, pz = b.z + rz * q.o, y = Math.min(q.foot, inside(cell, px, pz) ? cell.lat.heightAt(px, pz) : q.foot) - 0.4;
-      if (hi - y < 0.6) continue;
+      if (hi - y < 0.6 || inWay(cell, px, pz, q.a / 2, hi, true)) continue;
       const a = q.a / 2, w = q.b / 2;
       if (q.shape === 'rect') box(g, c, px - cell.ox, pz - cell.oz, a, w, b.dx, b.dz, y, hi);
       else { box(g, c, px - cell.ox, pz - cell.oz, a * 0.93, w * 0.93, b.dx, b.dz, y, hi); if (Math.abs(a - w) < 0.1) box(g, c, px - cell.ox, pz - cell.oz, a * 0.93, w * 0.93, (b.dx - b.dz) * 0.7071, (b.dz + b.dx) * 0.7071, y, hi); }

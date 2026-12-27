@@ -12,7 +12,7 @@
 import { mappedEntrances } from './entrances.js?v=7';
 import { deckAt, profileY } from './levels.js?v=7';
 import { lowKind } from './lowways.js?v=7';
-import { railRun } from './footways.js?v=7';
+import { railRun, inWay } from './footways.js?v=7';
 import { due } from './step.js?v=7';
 import { RAIL_COL, paint } from './surfaces.js?v=7';
 import { inside, face, box, tint, strip, railing, KEYM, K } from './waysteps.js?v=7';
@@ -562,7 +562,7 @@ function body(g, cell, st, fine) {
     if ((k && L.c[i1] - L.c[i0] < 9) || i0 === 0 || i1 === L.n - 1 || !mine(s)) continue;
     at(L, s, 0, q);
     const y = cell.lat.heightAt(q[0], q[2]);
-    if (q[1] - y < 1.4 || !free(cell, q[0], q[2], 0.4)) continue;
+    if (q[1] - y < 1.4 || !free(cell, q[0], q[2], 0.4) || inWay(cell, q[0], q[2], 0.15, q[1] - 0.25)) continue;
     box(g, side, q[0] - ox, q[2] - oz, 0.13, 0.13, -L.mz[i0], L.mx[i0], y - 0.3, q[1] - 0.25);
     cell.columns.push({ x: q[0], z: q[2], ux: 1, uz: 0, a: 0.13, w: 0.13, y1: q[1] - 0.25 });
   }

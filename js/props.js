@@ -1301,14 +1301,18 @@ export class Props {
         if (hasPole) {
           occ.push(px, pz, 0.35, P_SIGNAL);
           stand(P_SIGNAL, px, pz);
-          const armL = Math.min(Math.max(sgn > 0 ? side - w * 0.25 : side + w * 0.25, 1.4), 7.5);
+          let armL = Math.min(Math.max(sgn > 0 ? side - w * 0.25 : side + w * 0.25, 1.4), 7.5);
           // below a viaduct the lamps hang as high as the deck leaves room, not lower than a truck needs
-          const gy = sy === sy ? sy : w0.terrainY(px, pz); let roof = Infinity; for (let k = 0; k <= 4; k++) { const q = armL * k / 4; roof = Math.min(roof, w0.roofY(px - ux * q, pz - uz * q, gy)); }
-          const HY = Math.max(4.75, Math.min(6.1, roof - gy - 0.6));
+          const gy = sy === sy ? sy : w0.terrainY(px, pz), over = (from, to) => { let y = Infinity; for (let k = 0; k <= 4; k++) { const q = from + (to - from) * k / 4; y = Math.min(y, w0.roofY(px - ux * q, pz - uz * q, gy)); } return y; };
+          let roof = over(0, armL), least = 4.75;
+          if (roof - gy < least + 0.6) { armL = 0; roof = over(-0.7, 0.7); least = 3; }      // (no room for an arm over the lanes: the lamps sit on the post itself, beside them)
+          const HY = Math.max(least, Math.min(6.1, roof - gy - 0.6));
           S.c(0x8d9096); S.cyl(px, -FOOT, pz, 0.12, 0.09, HY + 0.5 + FOOT, 6);
-          S.beam(px, HY + 0.25, pz, px - ux * (armL - 0.5), HY + 0.25, pz - uz * (armL - 0.5), 0.05);
-          S.beam(px, HY - 0.9, pz, px - ux * Math.min(1.4, armL * 0.5), HY + 0.2, pz - uz * Math.min(1.4, armL * 0.5), 0.03);
-          const hx = px - ux * armL, hz = pz - uz * armL;
+          if (armL > 0) {
+            S.beam(px, HY + 0.25, pz, px - ux * (armL - 0.5), HY + 0.25, pz - uz * (armL - 0.5), 0.05);
+            S.beam(px, HY - 0.9, pz, px - ux * Math.min(1.4, armL * 0.5), HY + 0.2, pz - uz * Math.min(1.4, armL * 0.5), 0.03);
+          }
+          const hx = px - ux * armL + (armL > 0 ? 0 : a.dx * 0.24), hz = pz - uz * armL + (armL > 0 ? 0 : a.dz * 0.24);
           S.c(0x3a3d42); S.box(hx, HY, hz, lx * 0.66, 0, lz * 0.66, 0, 0.23, 0, a.dx * 0.1, 0, a.dz * 0.1);
           S.c(0x2c2f33); S.box(hx + a.dx * 0.2, HY + 0.245, hz + a.dz * 0.2, lx * 0.68, 0, lz * 0.68, 0, 0.015, 0, a.dx * 0.12, 0, a.dz * 0.12);
           const LC = [0x18e6a2, 0xffc21a, 0xff2d1c];
@@ -1471,13 +1475,15 @@ export class Props {
             stood();
             // wires: from pole to pole at the height they have on each (list: first vertex, the props at both ends or -1)
             // … but none through a viaduct or a footbridge, nor over one
-            const passes = (x0, y0, z0, x1, y1, z1, sag) => {
+            const passes = (x0, y0, z0, x1, y1, z1, sag, drop) => {
               if (!w0._nDecks) return true;
               const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2.5));
-              for (let k = 1; k < n; k++) { const t = k / n, X = x0 + (x1 - x0) * t, Z = z0 + (z1 - z0) * t; const y = y0 + (y1 - y0) * t; if (w0.roofY(X, Z, Math.max(w0.terrainY(X, Z), y - 7.6)) < y - sag * 4 * t * (1 - t) + 0.5) return false; }
+              for (let k = 1; k < n + (drop ? 1 : 0); k++) { const t = k / n, X = x0 + (x1 - x0) * t, Z = z0 + (z1 - z0) * t; const y = y0 + (y1 - y0) * t; if (w0.roofY(X, Z, Math.max(w0.terrainY(X, Z), y - 7.6)) < y - sag * 4 * t * (1 - t) + 0.5) return false;
+                // (… a railway or an expressway close above the ground, too, which counts as the floor for who asks from the height of the poles)
+                const D = w0._decksAt(X, Z, w0.terrainY(X, Z) + 1.2, 0); if (D.over !== null && (D.over.rail || D.over.motor) && D.roof < y + 0.5) return false; }
               return true;
             };
-            const line = (to, x0, y0, z0, x1, y1, z1, sag) => { if (!passes(x0, y0, z0, x1, y1, z1, sag)) return; wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
+            const line = (to, x0, y0, z0, x1, y1, z1, sag) => { if (!passes(x0, y0, z0, x1, y1, z1, sag, to < 0)) return; wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
             if (prev) {
               const d = Math.hypot(px - prev.x, pz - prev.z), qy = prev.y;
               if (d < 48) {

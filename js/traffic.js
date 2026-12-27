@@ -606,6 +606,7 @@ export class Traffic {
     else if (cls === 'service') { kind = K_WALK; pedW = 0.12; }
     else if (cls === 'path') { if (sub === 'platform') return null; kind = K_WALK; pedW = sub === 'cycleway' ? 0.3 : 0.9; }
     else return null;
+    if (road.low && (kind & K_WALK) && (kind & K_VEH)) { kind = K_VEH; pedW = 0; }      // (an underpass or a tunnel of a street has a kerb of 0.75 m beside the lanes: nobody walks there)
     // compact copy without duplicate / non-finite points
     const src = road.pts, m = src.length >> 1;
     let n = 0; const px = new Float64Array(m), pz = new Float64Array(m);

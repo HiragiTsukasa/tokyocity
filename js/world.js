@@ -297,12 +297,19 @@ export class World {
     if (l < 1e-6 || Math.abs(this.terrainY(x, z) - y) > 0.3) return false;
     const u = dx / l * (l + FACE_D), v = dz / l * (l + FACE_D), f = this.floorY(x + u, z + v, y);
     if (!(Math.abs(f - y) > FACE_H)) return false;
-    return Math.abs(this.floorY(x - u, z - v, y) - y) < FACE_H / 2 && !this._led(x + u, z + v, dx / l, dz / l);
+    return Math.abs(this.floorY(x - u, z - v, y) - y) < FACE_H / 2 && (this._abuts(x, z, y, f) || !this._led(x + u, z + v, dx / l, dz / l));
+  }
+  // Is the face before him the abutment of the bridge above him? (the way up there leads over it, not the one he is on)
+  _abuts(x, z, y, f) {
+    if (!this._nDecks || f < y) return false;
+    const D = this._decksAt(x, z, y, 0, true);
+    return D.over !== null && Math.abs(D.roof + D.over.th - f) < 1;
   }
   /** The same for a step already found, from (x, z) to (qx, qz): does it end more than FACE_H above or below him, though he does not stand on a slope that steep? */
   leaps(x, z, qx, qz, y) {
-    if (!(Math.abs(this.floorY(qx, qz, y) - y) > FACE_H)) return false;
-    return Math.abs(this.floorY(x, z, y) - y) < FACE_H / 2 && Math.abs(this.floorY(2 * x - qx, 2 * z - qz, y) - y) < FACE_H / 2 && !this._led(qx, qz, (qx - x) / (Math.hypot(qx - x, qz - z) || 1), (qz - z) / (Math.hypot(qx - x, qz - z) || 1));
+    const f = this.floorY(qx, qz, y);
+    if (!(Math.abs(f - y) > FACE_H)) return false;
+    return Math.abs(this.floorY(x, z, y) - y) < FACE_H / 2 && Math.abs(this.floorY(2 * x - qx, 2 * z - qz, y) - y) < FACE_H / 2 && (this._abuts(x, z, y, f) || !this._led(qx, qz, (qx - x) / (Math.hypot(qx - x, qz - z) || 1), (qz - z) / (Math.hypot(qx - x, qz - z) || 1)));
   }
   // (where a way of the map leads over the wall it stays open: better a high step than a street that ends)
   // (for who follows it: beside it, across it the wall is a wall)
