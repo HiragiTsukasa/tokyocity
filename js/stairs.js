@@ -147,6 +147,8 @@ export function* stairSteps(B, cell, tile) {
         if (d.beside < 1.6 && d.beside > 0.01) { const w = { x: p.x + ux * more, z: p.z + uz * more, y: d.y, steps: 0 }; if (e) path.push(w); else path.unshift(w), path[1].steps = 0; }
         continue;
       }
+      // (flights side by side, and no deck near: as measured. Only a landing may be missing there, never more steps)
+      if (ends.some((v) => v[3] !== f && Math.abs(v[0] - p.x) + Math.abs(v[1] - p.z) < 1.2 && Math.abs(v[2] - p.y) < 0.5)) continue;
       const a = free && ends.find((v) => { const dx = v[0] - p.x, dz = v[1] - p.z, d = Math.hypot(dx, dz); return v[3] !== f && d < 2.8 && dx * ux + dz * uz > d * 0.8 && Math.abs(v[2] - p.y) < 1.8; });
       if (a) {
         if (p.y > a[2]) { const w = { x: a[0], z: a[1], y: a[2], steps: Math.round((p.y - a[2]) / RISE) }; if (e) path.push(w); else { path.unshift({ ...w, steps: 0 }); path[1].steps = w.steps; } }
