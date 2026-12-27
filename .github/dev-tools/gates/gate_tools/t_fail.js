@@ -154,7 +154,7 @@ const NETLOG = /Failed to load resource|net::ERR_|ERR_INTERNET_DISCONNECTED|ERR_
           // back up: it recovers by itself (README: retried after a while)
           H.clearFails();
           const t2 = Date.now(); let shown = 0;
-          while (Date.now() - t2 < 150000) { await pg.waitForTimeout(3000); shown = await pg.evaluate(() => { let n = 0; for (const t of window.__tw.plateau.tiles.values()) if (t.group && t.group.parent) n++; return n; }); if (shown >= 3) break; }
+          while (Date.now() - t2 < 150000) { await pg.waitForTimeout(3000); shown = await pg.evaluate(() => { let n = 0; for (const t of window.__tw.plateau.tiles.values()) if (t.group && t.group.parent && !t.fading) n++; return n; }); if (shown >= 3 && await pg.evaluate(() => { for (const c of window.__tw.world.cells.values()) for (const b of c.buildings) if (b.hidden) return true; return false; })) break; }   // (a model that is still dissolving in has not yet taken the place of the generated houses)
           const hid = await pg.evaluate(() => { let hid = 0; for (const c of window.__tw.world.cells.values()) for (const b of c.buildings) if (b.hidden) hid++; return hid; });
           C.ok(shown >= 3 && hid > 0, `[plateau/${how}] host back: real models appear without any action after ${((Date.now() - t2) / 1000).toFixed(0)} s (${shown} tiles shown, ${hid} generated buildings replaced)`);
         }

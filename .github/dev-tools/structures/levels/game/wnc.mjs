@@ -2,7 +2,7 @@
 // js/cellbuilder.js builds them and they reach js/world.js the way they do in the game (keep, pack, structured clone, unpack).
 // Fences, columns and decks as in the game, houses left out (as in the crossing test of the gate).
 import { createRequire } from 'module';
-const require = createRequire(import.meta.url), S = '/tmp/claude-0/s/543019230490/scratchpad/', NEWSIDE = true, ROOT = process.env.ROOT, V = '?v=' + 7;
+const require = createRequire(import.meta.url), S = '/tmp/claude-0/s/543019230490/scratchpad/', NEWSIDE = true, ROOT = process.env.ROOT, V = '?' + /main\.js\?(v=\d+)/.exec(require('fs').readFileSync(ROOT + '/index.html', 'utf8'))[1];
 const M0 = require(S + 'fl/tools/rig/mosaic.cjs'), imp = (f) => import(ROOT + '/js/' + f + '.js' + V);
 export const WT = require(S + 'tw/tools/watertiles.js');
 const { World } = await imp('world'), { Terrain } = await imp('terrain');
