@@ -698,6 +698,12 @@ export class World {
     for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'platform' && (lvl !== 1 || ar[i] === plate) && pointInRing(ar[i].ring, x, z)) return Y_PLATFORM;
     return 0;
   }
+  /** Is there a platform on the ground at a place? */
+  platformAt(x, z) {
+    const c = this._cellAt(x, z), ar = c ? c.areas : [];
+    for (let i = 0; i < ar.length; i++) if (ar[i].kind === 'platform' && !ar[i].over && pointInRing(ar[i].ring, x, z)) return true;
+    return false;
+  }
   /**
    * How good the surface under a point is: 3 = final elevation data, 2 = data with coarser parts (final data on its
    * way), 1 = the coarse stand-in raster, 0 = level fallback (no elevation data could be had).

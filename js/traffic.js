@@ -688,14 +688,19 @@ export class Traffic {
     if (seg.cls === 'motorway') return up ? this._deck(seg, i, s) : g;                  // (nothing but its own carriageway: walkers do not count it as a floor)
     const h = up ? this._deck(seg, i, s) : g, D = w._decksAt(x, z, up && more ? h + more : h, 0), t = D.top;
     this._roof = D.roof;
-    if (more && !up && D.open && D.low < h && t === D.low) return t;      // (a walker over the opening of a stair or a ramp: the ground is gone there, however deep it is)
+    if (more && t > -Infinity && t === D.low && t < g - 0.1 && w.platformAt(x, z)) { this._void = true; return t; }      // (steps down from a platform on the ground: that is one closed slab, js/platforms.js)
     if (t > h - 1) return t >= g || (t === D.low && (up || D.open)) || w._wetAt(x, z) ? t : g;       // (low: a tunnel, a cutting, steps in the ground; js/lowways.js)
     if (!up || (Math.abs(g - h) < 1 && !w._wetAt(x, z))) return g;
     this._void = true;
     return h;
   }
   // Is what carries a walker there hidden under the roof of a real model that lies a little higher? Nobody walks where that would swallow him.
-  _sunk(x, z, f, g) { const P = this.G.plateau; return f > g + 0.5 && !!P && P.enabled && P.wades(x, z, f); }
+  _sunk(x, z, f, g) {
+    const P = this.G.plateau; if (!(f > g + 0.5) || !P || !P.enabled) return false;
+    return P.wades(x, z, f) || P.wades(x + 0.4, z, f) || P.wades(x - 0.4, z, f) || P.wades(x, z + 0.4, f) || P.wades(x, z - 0.4, f);      // (as wide as he is)
+  }
+  // at the very edge of a raised way, where its railing stands?
+  _brink(seg, i, x, z, f, g) { return f !== g && seg.on !== null && seg.on[i] === 1 && this.G.world._decksAt(x, z, f, 0.35).top === -Infinity; }
   // height at which a way passes its point v
   _levelAt(seg, v) {
     if (seg.dh !== null) return along(seg.ds, seg.dh, seg.cum[v]);
@@ -1184,7 +1189,7 @@ export class Traffic {
     const x = this._sx + seg.dz[i] * off, z = this._sz - seg.dx[i] * off;
     if (!this._spawnOk(x, z, burst ? 7 : 22, burst ? 130 : 135)) return false;
     const g = this._gy(x, z), fy = this._floor(seg, i, s, x, z, g, 0.5);
-    if (this._void || this._roof < fy + HEAD || this.G.world.isBlocked(x, z, 0.3, true, fy) || (fy === g && Math.abs(g - this._road(x, z)) > 0.3) || this._sunk(x, z, fy, g)) return false;      // (nor on the tracks of a railway)
+    if (this._void || this._roof < fy + HEAD || this.G.world.isBlocked(x, z, 0.3, true, fy) || (fy === g && Math.abs(g - this._road(x, z)) > 0.3) || this._brink(seg, i, x, z, fy, g) || this._sunk(x, z, fy, g)) return false;      // (nor on the tracks of a railway)
     for (let k = 0; k < this.peds.length; k++) {
       const o = this.peds[k]; if (o.st !== S_OFF && Math.abs(o.x - x) + Math.abs(o.z - z) < 1.6) return false;
     }
@@ -1234,7 +1239,7 @@ export class Traffic {
           const a = Math.min(seg.len, Math.max(0, p.s + p.dir * 0.5)), i = this._pieceAt(seg, a); this._sample(seg, i, a);
           const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off, g = this._gy(x, z), f = this._floor(seg, i, a, x, z, g, 0.5);
           // (at the very edge of a deck stands its railing: nearer to the middle)
-          if (f !== g && seg.on !== null && seg.on[i] && Math.abs(p.off) > 0.2 && this.G.world._decksAt(x, z, f, 0.35).top === -Infinity) p.off *= 0.6;
+          if (Math.abs(p.off) > 0.2 && this._brink(seg, i, x, z, f, g)) p.off *= 0.6;
           else if (this._void || this._roof < f + HEAD || Math.abs(f - p.fy) > 0.6 + len2(x - p.x, z - p.z) || this._sunk(x, z, f, g)) {
             if (this._sunk(p.x, p.z, p.fy, this._gy(p.x, p.z))) { p.st = S_OUT; continue; }      // (the model has come only now)
             this._turn(p);
