@@ -7,7 +7,9 @@ const S = '/tmp/claude-0/s/543019230490/scratchpad';
 const { start } = require(S + '/gate/tools/g.js');
 const a = process.argv.slice(2), name = a[0], lat = a[1], lon = a[2], q = a[3] && !a[3].startsWith('--') ? a[3] : 'mid';
 const TAG = process.env.TAG || 'x', BASE = { marunouchi: 0, ginza: 0, nishishinjuku: 0, kabukicho: 0, shibuya: 3, setagaya: 0, hachioji: 0, okutama: 1 };   // stalled streets that were there before
-const BOT_A = fs.readFileSync(S + '/gate/tools/t_pass.js', 'utf8').match(/const BOT = (async \(\) => \{[\s\S]*?\n\});\n\(async/)[1];
+const BOT_A = fs.readFileSync(S + '/gate/tools/t_pass.js', 'utf8').match(/const BOT = (async \(\) => \{[\s\S]*?\n\});\n\(async/)[1]
+  // an underpass open to the sky lies on its own floor: this bot walks without a height, on the ground beside it. Bot B walks it with real steps.
+  .replace('if (r.tunnel || r.elev', 'if (r.low) { window.__lowWays = (window.__lowWays || 0) + 1; continue; } if (r.tunnel || r.elev');
 const BOT_B = async () => {
   const G = window.__tw, w = G.world, P = G.player, geo = await window.__gate.geo();
   const R = 0.35, STEP = 0.2;
@@ -88,7 +90,7 @@ const BOT_B = async () => {
     const A = await H.page.evaluate('(' + BOT_A + ')()'); out.A = A;
     const B = await H.page.evaluate(BOT_B); out.B = B;
     console.log(name, 'settled', out.settled, JSON.stringify(out.stat));
-    console.log(name, 'A (baseline bot):', A.streets, 'streets', A.km, 'km, stalled', A.stalled, ', no way within 12 m', A.blocked);
+    console.log(name, 'A (baseline bot):', A.streets, 'streets', A.km, 'km (underpasses left to B:', (await H.page.evaluate(() => window.__lowWays || 0)) + '), stalled', A.stalled, ', no way within 12 m', A.blocked);
     for (const e of A.list) console.log('   A', JSON.stringify(e));
     console.log(name, 'B (real steps):', B.n, 'streets', B.km, 'km, bridges', B.bridges, ', stalled', B.stalled, ', no way', B.noway, ', steps > 0.45 m', B.steps, JSON.stringify(B.cls), 'notReady', B.notReady || 0);
     for (const e of B.list) console.log('   B', JSON.stringify(e));
