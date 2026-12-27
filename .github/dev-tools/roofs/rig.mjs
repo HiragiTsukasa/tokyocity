@@ -36,7 +36,8 @@ async function fetchShim(url, o = {}) {
   return mk(r.meta.status, r.body, r.meta.headers);
 }
 class WorkerShim {
-  constructor(url) {
+  constructor(url, o) {
+    if (o && o.type === 'module') throw new Error('no module workers here');      // (cells and helper work are then done on the main thread, as in a browser without them)
     const file = path.join(ROOT, url.slice(LOCAL.length).split('?')[0]), src = fs.readFileSync(file, 'utf8');
     const self = this.self = { postMessage: (m) => { setTimeout(() => { if (this.onmessage && !this.dead) this.onmessage({ data: m }); }, 0); }, onmessage: null };
     const importScripts = (u) => { const code = fs.readFileSync(path.join(ROOT, u.slice(LOCAL.length).split('?')[0]), 'utf8'); self.DracoDecoderModule = vm.runInThisContext('(function(){ var module, exports, process, require; ' + code + '\n; return DracoDecoderModule; })')(); };
@@ -67,6 +68,7 @@ async function rig() {
   const geo = await import(ROOT + '/js/geo.js?' + VQ);
   const { World } = await import(ROOT + '/js/world.js?' + VQ);
   const M = await import(ROOT + '/js/meshers.js?' + VQ);
+  const { CellBuilder } = await import(ROOT + '/js/cellbuilder.js?' + VQ);
   const { Player } = await import(ROOT + '/js/player.js?' + VQ);
   const { Plateau } = await import(ROOT + '/js/plateau.js?' + VQ);
   const CFG = await import(ROOT + '/js/config.js?' + VQ);
@@ -74,10 +76,10 @@ async function rig() {
   const tw = require(S + 'ts/tools/tw.js').load({ root: ROOT });
   const makeTerrain = async () => { const t = new Terrain({ memoryMB: 4096 }); await t.init({ index: mosaic.D, worker: false }); return t; };
   const load = async (t, x0, z0, x1, z1) => { const r = t._tileRange(x0, z0, x1, z1); for (let ty = r.ty0; ty <= r.ty1; ty++) for (let tx = r.tx0; tx <= r.tx1; tx++) { if (t.tiles.has(t._key(tx, ty))) continue; const d = await mosaic.tile(tx, ty); t._setTile(tx, ty, d.h, d.flags); if (t._say) { const q = t._tileWorldRect(tx, ty, t._s); t._emit('update', { x0: q.x0, z0: q.z0, x1: q.x1, z1: q.z1, tx, ty, z: t.z, quality: 2, previous: 0, base: false }); } } };   // (t._say: tell the listeners, as the loader of js/terrain.js does)
-  return (RIG = { geo, World, M, Player, Plateau, CFG, THREE, tw, makeTerrain, load, K: 8, KEYM: 1048576 });
+  return (RIG = { geo, World, CellBuilder, M, Player, Plateau, CFG, THREE, tw, makeTerrain, load, K: 8, KEYM: 1048576 });
 }
 export async function bench(o) {
-  const { geo, World, M, Plateau, CFG, THREE, tw, makeTerrain, load, K, KEYM, Player } = await rig();
+  const { geo, World, CellBuilder, M, Plateau, CFG, THREE, tw, makeTerrain, load, K, KEYM, Player } = await rig();
   const { CONFIG, setQuality } = CFG;
   setQuality(o.q || 'mid');
   const c = o.x !== undefined ? { x: o.x, z: o.z } : geo.lonLatToWorld(o.lon, o.lat), X = c.x, Z = c.z, R = o.R || (CONFIG.q.viewRadius + 48);
@@ -85,16 +87,17 @@ export async function bench(o) {
   const renderer = { capabilities: { isWebGL2: true, getMaxAnisotropy: () => 4, maxTextureSize: 4096 }, getContext: () => ({ getContextAttributes: () => ({ antialias: true }) }), initTexture() {}, extensions: { has: () => true, get: () => null }, getRenderTarget: () => null, setRenderTarget() {}, render() {} };
   const G = { terrain, config: { q: CONFIG.q, quality: CONFIG.quality, WALK: 1.4, RUN: 4.2 }, renderer, scene: { add() {} }, paused: true, noRender: true };
   const W = new World(G); G.world = W; M.initMeshers(renderer);
+  const CB = new CellBuilder({ send() {}, wake: null, terrain, tiles: null }); W._near = () => true;      // (what the cell worker does: js/cellbuilder.js)
   const tileXY = (x, z) => { const ll = geo.worldToLonLat(x, z), n = 16384, r = ll.lat * Math.PI / 180; return [Math.floor((ll.lon + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)]; };
   const a = tileXY(X - R - 300, Z - R - 300), b = tileXY(X + R + 300, Z + R + 300);
-  for (let y = a[1]; y <= b[1]; y++) for (let x = a[0]; x <= b[0]; x++) { const k = x * KEYM + y; let d = null; try { d = tw.tile(x, y); } catch (e) { console.log('tile', x, y, e.message); } W._tiles.set(k, { key: k, tx: x, ty: y, state: d ? 'ready' : 'failed', data: d, used: 0 }); }
+  for (let y = a[1]; y <= b[1]; y++) for (let x = a[0]; x <= b[0]; x++) { const k = x * KEYM + y; let d = null; try { d = tw.tile(x, y); } catch (e) { console.log('tile', x, y, e.message); } CB._tiles.set(k, { key: k, tx: x, ty: y, state: d ? 'ready' : 'failed', data: d, used: 0 }); }
   if (!o.lateDem) await load(terrain, X - R - 700, Z - R - 700, X + R + 700, Z + R + 700);   // (lateDem: the elevation data arrive after the models are on screen)
   const jobs = [];
-  for (const T of W._tiles.values()) { if (!T.data) continue; for (let cy = 0; cy < K; cy++) for (let cx = 0; cx < K; cx++) {
+  for (const T of CB._tiles.values()) { if (!T.data) continue; for (let cy = 0; cy < K; cy++) for (let cx = 0; cx < K; cx++) {
     const r = W._cellRect(T.tx * K + cx, T.ty * K + cy), d = Math.hypot(Math.max(r.x0 - X, 0, X - r.x1), Math.max(r.z0 - Z, 0, Z - r.z1));
     if (d <= R) jobs.push({ d, T, gx: T.tx * K + cx, gy: T.ty * K + cy }); } }
   jobs.sort((p, q) => p.d - q.d);
-  const addCell = (j) => { const cell = W._makeCell(j.T, j.gx, j.gy), g = W._buildGen(cell, j.T); let r; do r = g.next(); while (!r.done); W._buildCollision(cell); W.cells.set(cell.key, cell); W._nDecks += cell.decks.length; if (W.stats) W.stats.cellsBuilt = (W.stats.cellsBuilt || 0) + 1; for (const fn of W._builtCbs) fn(cell); return cell; };
+  const addCell = (j) => { const cell = CB._makeCell(j.T, j.gx, j.gy), g = CB._buildGen(cell, j.T); let r; do r = g.next(); while (!r.done); cell.demY = cell.beyond = cell.waysBy = cell.tw = cell.wallsNear = cell.walls = cell.shapes = null; CB.cells.set(cell.key, CB._stand(cell)); W._take({ cell }); return cell; };
   const pl = new Plateau(G, { quality: o.q || 'mid', lite: o.lite !== false, base: LOCAL, enabled: o.plateau !== false });
   G.plateau = pl;
   if (o.pr) { pl.q.radius = o.pr; pl.q.keep = 20; }

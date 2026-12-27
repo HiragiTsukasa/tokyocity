@@ -284,17 +284,17 @@ and not on a real phone. `js/roofs.js`: 42 KB, 14 KB compressed.
 
 | Kind | State | Proof, and what is left |
 |---|---|---|
-| J01 roof plate in the air | gone, but for ends of roofs | audit's detector 484 → 8 cases, 217,929 → 1,236 m²; each of the 8 is the end or a wing of a roof that stands on posts (see above). After item 5 with the present detector: 11 cases, 653 m² (before it 10, 720). The low tram shelters (熊野前, 小台, 宮ノ前, 滝野川一丁目, 西永福, 両国) keep their real height and stand beside the track. Looked at: 久我山, 東村山, 上中里 and more than 25 other models |
-| J05 track into a closed real building | done with item 5, see "Tracks through real buildings" | elevated 73 cases / 1,811 m² → 44 / 520 (narrow strips at the edge of a deck; 東小金井 38, 高島平 38, 阿佐ケ谷 26, 祖師ヶ谷大蔵 24); on the ground 17 / 181 → 15 / 162 (西武新宿, バスタ新宿, 大塚, 十条, 狭間); a train on raised tracks touches a model at 2 of 237,539 points (before: 248; with houses of the map 1,144); beside tracks on the ground 199 (before: 656) |
-| J06 track or street into a block invented from the map | done for tracks (`js/railhouses.js`); streets open | elevated 37 / 4,537 → 0; on the ground 11 / 2,693 → 0; streets 9 / 156 → 9 / 160 (the edge of a house in a lane, no block across it) |
+| J01 roof plate in the air | gone, but for ends of roofs | audit's detector 484 → 8 cases, 217,929 → 1,236 m²; each of the 8 is the end or a wing of a roof that stands on posts (see above). After item 5 with the present detector: 11 cases, 651 m² (before it 10, 720). The low tram shelters (熊野前, 小台, 宮ノ前, 滝野川一丁目, 西永福, 両国) keep their real height and stand beside the track. Looked at: 久我山, 東村山, 上中里 and more than 25 other models |
+| J05 track into a closed real building | done with item 5, see "Tracks through real buildings" | elevated 73 cases / 1,811 m² → 4 / 52 (高島平 38, 高松 6, 葛西 4, 祖師ヶ谷大蔵 4); on the ground 17 / 181 → 1 / 32 (バスタ新宿); a train on raised or ground tracks touches a model, a lining or a house of the map at 10 of 237,539 points (before: 1,144 on raised tracks, 656 on the ground) |
+| J06 track or street into a block invented from the map | done | elevated 37 / 4,537 → 0; on the ground 11 / 2,693 → 0; public streets 9 / 156 → 5 / 32, service roads 6 / 366 → 6 / 144 (`railHouses`, `streetHouses` in js/railhouses.js) |
 | J14 opened station is a tunnel between blank walls | gone at all seven | pictures from the platform or the track: 東京, 上野, 下高井戸, 国分寺, 町田, 駒込, 三鷹: neighbouring platforms visible between columns or posts. The bright hairlines in the ceiling of 上野 came from gaps between neighbouring ceiling pieces: the pieces overlap by 12 mm now (`grown`), none seen in three new pictures. Other stations of this kind (the audit expects 50 to 100) go through the same code but were not looked at one by one |
-| J17 part of a building hangs over the way | done but for 汐留 (117 m²), 汐留デッキ (119), 水道橋 (93), 万願寺 (49), 浮間舟渡 (end of the roof, 146) and smaller ones: 11 cases, 653 m²; cut along tracks 4 cases, 414 m² (立川北口デッキ 157, 高輪ゲートウェイ 127, バスタ新宿 96, 品川 34) | the piers of the line carry (`piersOf`, js/openings.js; `borne`, js/roofs.js) |
+| J17 part of a building hangs over the way | done but for 汐留 (117 m²), 汐留デッキ (119), 水道橋 (93), 万願寺 (49), 浮間舟渡 (end of the roof, 146) and smaller ones: 11 cases, 651 m²; cut along tracks 5 cases, 368 m² (立川北口デッキ 157, 日野 124, 分倍河原 43, 品川 34, 御茶ノ水 10) | the piers of the line carry (`piersOf`, js/openings.js; `borne`, js/roofs.js) |
 | J15 covered shopping streets | not in this release | not in the data the game has, see "What comes next" |
 | J23 shelter as a block of flats | gone at 福生, 町屋駅前 and 赤羽 | pictures: thin roof on posts. 赤羽: the audit names no coordinates; the bus shelters of the station square (mapped as footprints without a height) are roofs on posts now. Not checked against `t.stations` (not in the game yet). Eight small footprints with a mapped height (5 to 9 m) at 立川 stay buildings |
-| J24 public street into a closed real building | mostly | 30 / 338 → 19 / 130; what is left are edges of 12 m at most, but 台場 (24 m, a service way 10 m wide on the map) |
+| J24 public street into a closed real building | done | 30 / 338 → 0. The street gets a room 4.6 m high through the model (`_lowRails`, js/plateau.js) |
 | J22 ceiling too low over the rails | gone | audit's detector 87 → 1 case that is left (a generated building at 中板橋); no train touches an opened model at 葛西臨海公園, 新高島平, 旗の台; at the 95 places of the audit only at 日暮里 (5 points) and 羽田空港第3 (3) |
-| J26 generated building hangs low | done | 梅屋敷 and 片倉 measured from the rail (`over`, js/railhouses.js) |
-| J30 real building ends in the air over a railway cutting | done | 日暮里 13118:3#261, 川井: lowered to the ground of the cutting (`_shift`, js/plateau.js); real buildings that end in the air 60 cases / 18,408 m² → 10 / 1,304 (most: overhangs of the real thing, 新宿西口, 国立競技場, 東京タワー) |
+| J26 generated building hangs low | done | 梅屋敷 and 片倉 measured from the rail (`over`, js/railhouses.js); 梅屋敷 is gone from the list of low parts over a street |
+| J30 real building ends in the air over a railway cutting | done | 日暮里 13118:3#261, 川井: lowered to the ground of the cutting (`_shift`, js/plateau.js); real buildings that end in the air 60 cases / 18,408 m² → 20 / 1,459 (most of the area: overhangs of the real thing, 新宿西口, 国立競技場, 東京タワー) |
 | J31 building that has been pulled down | not in this release | 東村山 13213:28#1469 stands, now as a roof on posts: needs a list of model ids |
 
 ## Tracks through real buildings (item 5, struct-roofs)
@@ -310,21 +310,63 @@ What a real model or a house of the map becomes where the map's tracks and stree
 | track or street under a part of a real model, with a pier of the line near | the pier is the support; no column of its own within 12 m of it | js/openings.js `piersOf`, js/roofs.js `borne` |
 | street that goes on at both ends | runs through at street level whatever its share of the model | js/openings.js `passages` |
 | house of the map with tracks through it | split along the tracks: a storey on columns over tracks on the ground, rooms under a viaduct, a shelter over a platform; the rest stays. Works without real models too (`plateau=0`) | js/railhouses.js |
-| whose roof is it: the height map has one height per place, large stations lie askew in each other's boxes | a model is cut and lined only where its own triangles are (`_ownOf`), and its bands are kept while decks and platforms stay (`t.bandsOf`) | js/plateau.js `_bands` |
+| whose roof is it: the height map has one height per place, large stations lie askew in each other's boxes | a model is cut and lined only where its own triangles are, with its own roof heights there (`_ownStep`: one height per cell), and its bands are kept while decks and platforms stay (`t.bandsOf`) | js/plateau.js `_bandsStep` |
+| track on the ground whose train would touch a closed model (the wall is nearer to the track of the map than a train is wide) | a room 3.3 m wide and 4.4 m high along the track, lined; the building stands, its blocking lines follow the new wall (`_kerb`). A model that nothing had to be taken from (a roof edge over the train) stays whole. Also models lower than 2.2 m | js/deckcut.js `lowBands`, js/plateau.js `_lowRails` |
+| public street on the ground whose middle runs through a closed model | the same, as wide as the carriageway and 4.6 m high. Not for a street that ends in the model | the same |
+| public street on the ground through a house of the map | a house of known height that stands on both sides bridges it at 4.8 m if it is high enough; otherwise what stands in the street is left out. What the real model there becomes still goes by the house as it was (`cell.laned`) | js/railhouses.js `streetHouses` |
 | roof or upper part of the map that hangs into the trains | lifted to 4.6 m over the rail | js/railhouses.js `over` |
 | wall at the edge of the deck between platform and train | left out | js/spans.js `platformGap` |
 
 Rules, not data: the spacing and the thickness of posts, the clearance (4.05 m for the train, 4.6 m under roofs), 1.6 m from a track to a wall, all materials. Data: the height and the place of tracks,
 platforms and piers, the outline and the roof of the models.
+Heights of tracks and streets on the ground are taken along the way every 6 m. A piece steeper than a train or a car climbs is the wall of an underpass (野方, 環七): what crosses it has its own deck.
+
+**Two editions of a tile.** The edition with photos and the one without hold the same buildings in another order. Openings were carried from one to the other by number, so they could land on another building, and what was open depended
+on how one had arrived (open issue 32). Since 2026-12-26 the worker numbers a tile that comes again like the one on screen (`like`, js/plateauworker.js), and `_alike` (js/plateau.js) has everything decided anew if they do not match. Rule:
+**the number of a building is only good within one tile object**; `13106:76#148` can be another building after a different arrival. Compare by outline (tool: `arr.sh` with `kinds.js` in `.github/dev-tools/gates/air-sweep/`).
+
 Limits (coordinates are world metres x, z):
 - 小川 (-27526, -6264): a tower of the map stands on a podium that is hidden for a real model: 1,061 m² without support, as before.
-- 高輪ゲートウェイ (-2248, 5109): a block of lining stands on a siding, 127 m²; as before, but counted now. 六本木ヒルズ (-3448, 2262): a service way 2.2 m wide ends at a wall under the building, as before.
-- 西武新宿 (-6099, -1697): roofs 1.4 m over the rail (models 13104:75#29, 34, 40, not opened: too low to be what they are taken for); the train passes through 31 points of them.
-- Closed buildings right beside a track on the ground are touched at 江古田 13, 上石神井 9, 高輪ゲートウェイ 9, 荒川車庫前 9, 新小金井 9, 浜松町 8, 王子駅前 6 points and fewer elsewhere: the wall of the model is nearer to the track of the map than a train is wide.
-- 府中 (-25942, 1006), curved platforms: the ceiling under the roof ends in steps of up to 1 m over the tracks. An edge that follows the roof obliquely was tried: it leaves gaps under the roof at 葛西. Not taken.
-- 梅屋敷 (-3504, 12670), 高円寺 (-10690, -2778), 昭和島 (-1508, 12167), 上野 (819, -3636): 6 to 18 m of a small street under a part lower than 1.8 m.
-- 東村山 (-27248, -8736), 高輪ゲートウェイ (-2407, 5010), 中野 (-9290, -2678), 上野 (771, -3567), 五反野 (3829, -9412), 高円寺 (-10706, -2529): a public street passes the edge or a corner of a house of the map. 台場 (401, 6139): a secondary street ends 24 m in a real building.
+- 六本木ヒルズ (-3448, 2262): a service way 2.2 m wide ends at a wall under the building, as before. Service roads are not led through anything: 127 cases, 2,280 m (they often end in a building on purpose).
+- 高島平 (-9571, -11950), 37.8 m²: the last strip without a ceiling. バスタ新宿 (-6104, -900): 32 m of track under a storey 50 m high; the train does not touch it.
+- Trains still touch single points at バスタ新宿 / 新宿 (-6044, -840; -6056, -897), 日野 (-33822, 264), 多摩動物公園 (-32812, 3546), 高尾山口 (-45050, 5463), 新橋 (-791, 1770, raised), 蒲田 (-4635, 13200, a house of the map).
+- 府中 (-25942, 1006), 南千住, 台場, 阿佐ケ谷: the ceiling under a curved roof ends in steps of up to 0.6 m (the grid of the height map). An edge that follows the roof obliquely was tried: it leaves gaps under the roof at 葛西. Not taken.
+- 高円寺 (-10690, -2778), 昭和島 (-1508, 12167), 上野 (819, -3636): 6 m of a small street under a part lower than 1.8 m.
+- 高円寺 (-10691, -2577), 東京スカイツリー (3792, -3255), 荒川一中前 (2015, -5854), 高輪ゲートウェイ (-2396, 4996), 大塚駅前 (-3427, -5617): a public street touches the edge of a house of the map over 4 to 10 m.
+- Posts between two tracks where there is no other place stand closer to the middle of a track than 1.9 m, clear of the cars (秋葉原 529, -1952 and, measured with `posts.mjs`, 663, -1892; 浮間舟渡 -6739, -12190). 45 posts stand on a road, as before.
+- Pieces of real models that nobody carries (sweep): 立川北口デッキ (-32026, -1882) 157 m², 日野 (-33774, 165) 124, 分倍河原 (-27038, 1453) 43, 品川 (-2640, 5863) 34, 御茶ノ水 (-158, -2044) 10. 日野 and 分倍河原 look the same in pictures before and after this run.
+- Real models whose walls end above the ground: 10 cases → 20 (1,304 → 1,459 m²) during the second run: small models that a street now leads through, so that much of their wall is the passage. They do not hang.
 - 錦糸町 (4246, -1739), 2,689 m² "hardly carried" is the detector: the roof stands on 39 posts in one row down the platform.
+
+## Forty stations looked at (2026-12-26, end of struct-roofs)
+
+Four pictures each: from the track, from the platform (or beside the track), from the street at eye level, from above; beside the photographs of the station that the photo survey had collected (`stations/`). `look.js pts40.json <folder>`.
+In none of the 40 does a roof hang without posts or a track lead into a wall. The verdicts are about roofs, tracks and buildings over them, not about signs, colours or shop fronts.
+
+| Station | Beside the photographs |
+|---|---|
+| 新小岩, 水道橋, 南千住, 梅屋敷, 綾瀬, 王子 | platforms under roofs on posts, on a viaduct or a bank: right in kind. Roof edge of 南千住 in steps; glazed or closed sides (南千住, 梅屋敷) are open here |
+| 錦糸町 | platforms and roofs right; the storey over the tracks is a brick block of the map, the real station building is plain |
+| 西荻窪 | red roofs on single and double rows of posts: right |
+| 国立 | platforms, viaduct and the old station house with its red roof: right |
+| 両国 | platforms with their roofs: right in kind |
+| 高井戸 | one roof over an island on two rows of posts: right. The real ground floor under it is closed, here open |
+| 立川南 | the monorail runs through a hall over the street: right; the real hall is glazed and bright, here grey walls |
+| 西台, 葛西 | platforms with screens and a wall behind them, the arch in front of 葛西: right. The houses around 西台 are blocks of the map |
+| 経堂, 豪徳寺, 祖師ヶ谷大蔵 | side platforms with walls behind them on both sides of three or four tracks: right. The real roofs are vaults, here flat underneath |
+| 秋葉原 | platforms with roofs beside one another: right in kind; the photographed platform has two rows of steel posts, here one row and a wall |
+| 日暮里, 東京 | many platforms each under its own roof, at 東京 the brick arcade and the raised platform above: right in kind |
+| 北千住 | tracks and platforms inside a building with columns: right; the long walls beside them are darker and barer than in reality |
+| 武蔵境 | two halls over the platforms: right; the side wall is dark and closed, the real one glazed |
+| 小川 | island platforms with roofs and a storey across the tracks: right; the storey looks like a block of flats |
+| 新井薬師前, 中板橋, 尾山台, 戸越銀座, 武蔵新田, 井の頭公園, 下井草, 久我山 | low roofs on one row of posts along the platforms, at 久我山 the building over the tracks: right in kind. The platforms are level with the ground (about 1.1 m high in reality), as at every station on the ground: not part of this work |
+| 穴守稲荷 | as above; at its end a house of the map on columns over the tracks that no photograph shows |
+| 高輪ゲートウェイ | a wide roof on columns over platforms and tracks; the real one is a light folded roof with glass walls. The large houses beside it are blocks of the map |
+| 西武新宿 | platforms with roofs on two rows of posts and room for the trains; in the photograph the platform lies in a closed hall |
+| 台場 | island platform with screens under a roof on one row of posts: right; the real roof is round and wide, here a narrow one whose edge ends in steps |
+| 大久保, 高円寺, 阿佐ケ谷, 野方, 沼袋 | the photographs show only entrances and fronts, not the platforms: nothing to compare the roofs with. Viaduct and piers fit at 高円寺 and 阿佐ケ谷; 野方 has a brick block of the map over the tracks where the real station is a low grey one; 沼袋 is being rebuilt |
+
+The train ride of the game (js/trainride.js) is a drawn scene and does not pass through the city, so nothing can be seen from it here. What a train would touch is measured instead, at all 438 places (`ride.js`).
 
 ## What comes next
 

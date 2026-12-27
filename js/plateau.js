@@ -1567,7 +1567,8 @@ export class Plateau {
       if (!overlap(h, c, pad)) continue;
       out.cells.push(c);
       const box = roadBoxes(c), roads = c.roads, lines = [];
-      if (!reach) for (const b of c.buildings) if (b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
+      // (a house that a public street has been led through counts as it was: c.laned, js/railhouses.js)
+      if (!reach) for (const L of c.laned ? [c.buildings, c.laned] : [c.buildings]) for (const b of L) if (!(b.lane && L === c.buildings) && b.cx + b.rad > h.x0 && b.cx - b.rad < h.x1 && b.cz + b.rad > h.z0 && b.cz - b.rad < h.z1) out.houses.push(b);
       if (!reach) for (const a of c.areas) if (a.kind === 'platform') out.plats.push(a.ring, 0);
       if (!reach && c.columns) for (const p of c.columns) if (p.pier && p.y1 - this.G.world.terrainY(p.x, p.z) > 3.5) out.piers.push(p.x, p.z, Math.max(p.a, p.w), p.y1);
       for (let r = 0; r < roads.length; r++) {
@@ -1723,8 +1724,10 @@ export class Plateau {
         for (let k = 0; k + 3 < n; k += 2) L.push([p[k], p[k + 1], p[k + 2], p[k + 3], half, STREET_ROOM, 0.5, p, k, a, b]);
       }
     }
-    for (const s of ways.low) {
-      const [ax, az, bx, bz, half, room, reach] = s;
+    const X = ways.lowBox || (ways.lowBox = Float32Array.from(ways.low.flatMap(([ax, az, bx, bz, , , r]) => [Math.min(ax, bx) - r - 0.1, Math.min(az, bz) - r - 0.1, Math.max(ax, bx) + r + 0.1, Math.max(az, bz) + r + 0.1])));
+    for (let i = 0, k = 0; k < X.length; i++, k += 4) {
+      if (X[k] > x1 || X[k + 2] < x0 || X[k + 1] > z1 || X[k + 3] < z0) continue;
+      const s = ways.low[i], [ax, az, bx, bz, half, room, reach] = s;
       if (Math.max(ax, bx) < x0 - reach || Math.min(ax, bx) > x1 + reach || Math.max(az, bz) < z0 - reach || Math.min(az, bz) > z1 + reach) continue;
       const p = s[7], n = p ? p.length : 0;
       if (p && ((!s[9] && p[0] > x0 && p[0] < x1 && p[1] > z0 && p[1] < z1) || (!s[10] && p[n - 2] > x0 && p[n - 2] < x1 && p[n - 1] > z0 && p[n - 1] < z1))) continue;

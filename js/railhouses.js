@@ -89,6 +89,9 @@ export function streetHouses(builder, cell) {
       if (!Z) continue;
       const out = bridge(cell, b, Z);
       if (!out) continue;
+      // (what a real model there is goes by the house of the map as it was: js/plateau.js _ways)
+      if (!b.lane) (cell.laned || (cell.laned = [])).push(b);
+      for (const q of out) q.lane = true;
       list.splice(i, 1, ...out); i--;      // (its parts are looked at again: more than one street can run through a house)
       break;
     }
