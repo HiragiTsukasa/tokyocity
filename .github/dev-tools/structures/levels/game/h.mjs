@@ -2,7 +2,7 @@
 import { createRequire } from 'module'; import { existsSync, readFileSync } from 'fs';
 const require = createRequire(import.meta.url), S = '/tmp/claude-0/s/543019230490/scratchpad/', ROOT = process.env.ROOT || '/home/user/tokyocity';
 process.env.ROOT = ROOT;
-const M0 = require(S + 'fl/tools/rig/mosaic.cjs'), T0 = require(S + 'ws/tools/tw.cjs');
+const M0 = require(S + 'fl/tools/rig/mosaic.cjs'), T0 = require(S + 'sfl/tools/tw.cjs');
 const imp = (f) => import(ROOT + '/js/' + f + '.js?v=7');
 export const { CellBuilder } = await imp('cellbuilder'), { Terrain } = await imp('terrain'), geo = await imp('geo'), levels = await imp('levels');
 export const tw = T0.load(ROOT), KEYM = 1048576, K = 8, tiles = T0.tiles;
