@@ -1730,8 +1730,8 @@ export class Plateau {
         if (x < B[o] || x > B[o + 2] || z < B[o + 1] || z > B[o + 3] || (v - 1) / 10 > B[o + 4] + 0.3) continue;
         const top = t.seat[n] + (v - 1) / 10;
         if (top < y + 0.35 || top > y + 1.8) continue;
-        const C = t.cut && t.cut.get(n);
-        if (!(C && C.bands && C.bands.some((b) => { const dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux; return s > -0.4 && s < b.l + 0.4 && e > b.a && e < b.b && top > b.y0 + b.k * s && top <= b.y0 + b.k * s + b.h + 0.1; }))) return true;
+        const C = t.cut && t.cut.get(n), out = C && (C.bands || C.open);
+        if (!(out && out.some((b) => { const dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux; return s > -0.4 && s < b.l + 0.4 && e > b.a && e < b.b && top > b.y0 + b.k * s && top <= b.y0 + b.k * s + b.h + 0.1; }))) return true;
       }
     }
     return false;
