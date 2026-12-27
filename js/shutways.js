@@ -7,21 +7,21 @@ const RAIL = 1.7;        // half the width of a track that is closed (m): the en
 const SIDE = 0.9;        // a crossing is as wide as the way and this much more on either side (m)
 const EDGE = 0.05;
 
-// (a lane between two ramps is a service road or a small street in the map, but it has the name of the expressway)
+// (a lane between two ramps is a service road or a small street in the map, but it has the name of the expressway: it opens no way across the lanes. It is not closed itself: some side streets carry that name, too)
 const EXPRESS = /^首都高速|高速道路$|自動車道$/;
 const express = (rd) => rd.cls === 'motorway' || (rd.cls !== 'path' && rd.cls !== 'rail' && rd.cls !== 'transit' && !!rd.name && EXPRESS.test(rd.name));
 const walkable = (rd) => !rd.tunnel && !express(rd) && rd.cls !== 'rail' && rd.cls !== 'transit' && rd.sub !== 'platform';
-const shut = (rd) => !rd.tunnel && (express(rd) || ((rd.cls === 'rail' || rd.cls === 'transit') && rd.sub !== 'tram'));
+const shut = (rd) => !rd.tunnel && (rd.cls === 'motorway' || ((rd.cls === 'rail' || rd.cls === 'transit') && rd.sub !== 'tram'));
 
 function listOf(cell) {
   const out = { shut: [], open: [] };
   for (const rd of cell.roads) {
     const s = shut(rd), L = s ? out.shut : walkable(rd) ? out.open : null;
     if (!L) continue;
-    const p = rd.pts, w = s ? (express(rd) ? rd.width / 2 : RAIL) : rd.width / 2 + rd.sidewalk + SIDE;
+    const p = rd.pts, w = s ? (rd.cls === 'motorway' ? rd.width / 2 : RAIL) : rd.width / 2 + rd.sidewalk + SIDE;
     for (let i = 0; i + 3 < p.length; i += 2) {
       if (rd.on ? rd.on[i >> 1] : rd.bridge) continue;            // (on a bridge: its deck, js/world.js: _decksAt)
-      L.push({ ax: p[i], az: p[i + 1], ex: p[i + 2] - p[i], ez: p[i + 3] - p[i + 1], w, rail: s && !express(rd), x0: Math.min(p[i], p[i + 2]) - w, x1: Math.max(p[i], p[i + 2]) + w, z0: Math.min(p[i + 1], p[i + 3]) - w, z1: Math.max(p[i + 1], p[i + 3]) + w });
+      L.push({ ax: p[i], az: p[i + 1], ex: p[i + 2] - p[i], ez: p[i + 3] - p[i + 1], w, rail: s && rd.cls !== 'motorway', x0: Math.min(p[i], p[i + 2]) - w, x1: Math.max(p[i], p[i + 2]) + w, z0: Math.min(p[i + 1], p[i + 3]) - w, z1: Math.max(p[i + 1], p[i + 3]) + w });
     }
   }
   return out;

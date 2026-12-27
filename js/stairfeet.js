@@ -52,7 +52,8 @@ function follow(L, cell, x, z, y, ux, uz, half, terrainY) {
     if (l < 0.05) continue;
     const f = Math.min(1, (FOLLOW - far) / l), bx = ax + dx * f, bz = az + dz * f, yb = terrainY(bx, bz);
     if (Math.abs(yb - ya) > 0.6 + l * f * 0.2) return;      // (no way on foot)
-    L.push([ax, az, bx, bz, ya, yb, Math.min(half, 1.5), LEAD_ROOM]);
+    const k = far > 0 ? Math.min(1.2, far) / l : 0;      // (from a little before a bend: the wall may stand right in it)
+    L.push([ax - dx * k, az - dz * k, bx, bz, ya, yb, Math.min(half, 1.5), LEAD_ROOM]);
     ax = bx; az = bz; ya = yb; far += l * f;
   }
 }

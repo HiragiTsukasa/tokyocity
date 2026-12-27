@@ -37,3 +37,7 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels`, branch
 - F6: 箱崎: lanes with the name of an expressway but of class service or minor opened its strip to walkers; 国分寺: a piece of a station path along the track did. Both FIXED in js/shutways.js (flood of 国分寺: rail 200 samples -> 0).
 - js/stairfeet.js `follow`: from the foot of a stair the walkway of the map is followed 16 m through the wall of a real model (豊洲, 府中).
 - 赤坂見附 (-2736.3,457.6): not a fault: the stair leads one metre down to the door of the station.
+- 13:33 Crossing test, 110 tiles: 28,927 walks, blocked 111 (93 before), jumps 81 (89). The new ones: side streets that carry the name of an expressway in the map (中央自動車道) were closed. Changed: such a street opens no way across the lanes, but is not
+  closed itself. The 12 tiles again: blocked 18.
+- 13:50 F8: the mesh before the lens is named now (whonear.js, wkw.js): sides of stairs, parapets of viaducts, retaining walls beside or above the walker, and only at a few places the real model. js/world.js `wallAt`, asked by js/camera.js: 新宿南口 of about
+  1,110 samples: near 21 -> 13, player hidden 73 -> 27, short view 52 -> 118; 西日暮里 11 -> 10, 国分寺 4 -> 5.

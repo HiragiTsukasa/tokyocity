@@ -71,7 +71,7 @@ export class FollowCamera {
     const N = Math.max(2, Math.ceil(hl / PROBE_STEP));
     let free = 0, hit = -1;
     const floor = this._py - PIVOT_H, sp = Math.sin(this.pitch);
-    const shut = (x, z, t) => w.isBlocked(x, z, PROBE_R, false, floor) || (w.roofY && w.roofY(x, z, floor + t * RAMP) < this._py + sp * t + ROOF_CLEAR);
+    const shut = (x, z, t) => w.isBlocked(x, z, PROBE_R, false, floor) || (w.roofY && w.roofY(x, z, floor + t * RAMP) < this._py + sp * t + ROOF_CLEAR) || (w.wallAt && w.wallAt(x, z, PROBE_R, this._py + sp * t));
     try {
       // the pivot trails the player slightly; if that lag put it against a wall, use the player's own spot
       if (w.isBlocked(this._px, this._pz, PROBE_R, false, floor)) {
@@ -122,6 +122,7 @@ export class FollowCamera {
         side = true;
         if (w.floorY(x - dz * SIDE_LEAST * s, z + dx * SIDE_LEAST * s, up) + CAM_MIN_Y / 2 > most) return false;
       }
+      if (need > base && w.wallAt && w.wallAt(x, z, PROBE_R, need)) return false;      // (nor into a wall beside or behind the ground it looks over)
       if (need > base && w.roofY) {   // lifted: not into a bridge above the camera, or above the line to it
         for (; roofs < i; roofs++) { const t = want * (roofs + 1) / n; roof = Math.min(roof, (w.roofY(this._px - dx * t, this._pz - dz * t, floor + t * RAMP) - ROOF_CLEAR - py) / t); }
         if (need > py + roof * l) return false;
