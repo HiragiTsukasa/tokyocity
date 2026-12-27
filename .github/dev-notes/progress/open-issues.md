@@ -146,3 +146,6 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
     Single steps over 8 ms still occur now and then (longest 18 ms; 23 before), at other places from run to run, in code that was there before (posting the survey, seating). To take the sum away, bands, cut and lining have to run in the
     helper worker: they need the triangles of the model, the height map of the tile, decks and platforms.
 32. (struct-roofs, 2026-12-26) **Done.** What a model became depended on where one came from: the two editions of a tile number their buildings differently and openings were carried over by number. See `roofs.md`, "Two editions of a tile".
+
+## From struct-dependents, run 3 (2026-12-27)
+- Street bot 西新宿 3 and 歌舞伎町 2 (published release 0 and 0): ramps on the mapped middle line of a street; one can walk past at 2 to 5 m. Needs real street widths, or a decision of the release gate. Details and the rest of what is left: struct-dependents.md, the last entries.
