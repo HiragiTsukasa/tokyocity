@@ -15,3 +15,10 @@
   ground over the full width for 1.5 m wherever one sample was high. Now `dug()` opens half a metre by half a metre, in five strips, only where the ground lies above the steps: 王子 72 -> 7 m2, 赤坂 21 -> 7.5, 多摩センター 32 -> 17, 代々木八幡 23 -> 12, 町田 19 -> 11.
   What is left there above 1 m2 are floors of low ways that lie higher than the lattice (seen in lw.mjs, not a hole). The 13 other places: 1.6 to 11 m2 in single points, measured before `dug()`. Left: a sliver of grass beside the steps at 赤坂 (-2978,1150).
 - env.sh of tv/tools sets S and ROOT: a script that uses $S after it serves an empty folder.
+- Final checks, all on the js of this commit. Cost, phone profile (software GPU), alternating 2 runs each at 6 places with nothing else running, 53bb0ee -> now: calls 71/82/61/63/62/66 -> 71/84/61/63/62/67; triangles (k) 195/259/202/234/241/205 -> 214/275/218/249/241/216
+  (東京, 秋葉原, 中目黒, お台場, 立川, スカイツリー); frame, median ms 230/305/285/241/234/212 -> 229/303/277/242/218/204; traffic step 0.50-0.84 -> 0.52-1.00 ms. Not measured on a real phone. Boots at 10 places: 0 errors.
+- Four rides by the 乗車 panel from the street below a viaduct station (ui_ride.js: 秋葉原-上野, 中目黒-渋谷, 立川南-多摩センター, お台場海浜公園-新橋): arrived free, 0 errors.
+- 40 s of traffic: people in piers 0/0/0/3/0/0, cars in piers 0/8/0/0/4/0, cars at walls 0/0/6/8/0/0 of about 11,000 to 14,000 samples (okachimachi, oguard, nakameguro, yurakucho, dogenzaka, hakozaki); 6 signals nearer than wanted to a low deck.
+- J04 GONE: Skytree complete to the tip from the audit's camera (up.js, before and after), Rainbow Bridge with the city from the beach, Marunouchi towers complete. The follow camera itself does not tilt far enough to show the tip from the foot.
+- After `dug()` the routes tama, odaiba, shinjuku were taken again (32+ pictures looked at); the six others were taken before it.
+- Not done: a tram on the 都電 line was never photographed; expressway ramps and tunnels with traffic only by numbers at 箱崎, 道玄坂 and 中目黒.
