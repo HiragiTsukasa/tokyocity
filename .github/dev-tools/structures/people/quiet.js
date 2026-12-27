@@ -1,0 +1,4 @@
+const G0 = require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js');
+(async () => { const H = await G0.start({ mobile: false }); await H.boot('autostart=1&nosave=1&q=mid&lat=35.6595&lon=139.7005', 400000); const t0 = Date.now();
+  for (;;) { await H.page.waitForTimeout(15000); const s = await H.page.evaluate(() => { const p = window.__tw.plateau; return [p._shown.length, p._cellDirty.size, p._wallDirty.size, p._seatDirty.size, p._queue.length, window.__tw.renderer.info.render.frame, p.stats.rebuilt, p.status && p.status.loading, p._shown.reduce((a, t) => a + (t.rev | 0), 0)]; }).catch((e) => e.message.slice(0, 80)); const T = Math.round((Date.now() - t0) / 1000); console.log(T, JSON.stringify(s)); if (T > 420 || (s[0] > 5 && s[1] + s[2] + s[3] + s[4] === 0)) break; }
+  await H.close(); process.exit(0); })().catch((e) => { console.log('FAILED', e.message.slice(0, 200)); process.exit(1); });

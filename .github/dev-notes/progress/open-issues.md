@@ -194,8 +194,8 @@ Solved: posts of platform roofs through viaducts down to the street, platforms o
 - **Single places** where a surface still lies 0.3 to 1.4 m over a walkway: 府中 3 of 960 samples, 立川 6 of 3,565, 聖蹟桜ヶ丘 4 of 306, a stair at 新宿 (-5929.3,-771.3) 12 of 2,211 (0.3 m). Finder: `wade.js`.
 
 ## From struct-fix-other (2026-12-27)
-- **Roof of the real station model across a stair at 上野 (860.0,-3548.6), (863.7,-3552.7)**: it is drawn up to 1.1 m above the steps. People of the game keep away since 2026-12-27; the player can still walk into it. Read from the numbers, not proven: the stair of the map goes through a roof that belongs to a second copy of the same
-  station model in the neighbouring map tile of the city model (seat 2.97 and 2.82, 0.60 m and 0.675 m cells); the height map of the copy has nothing there, so neither js/deckcut.js nor `Plateau.wades` knows of it. Needs one owner for a model that two tiles hold (js/plateau.js).
+- **Roof of the real station model across a stair at 上野 (860.0,-3548.6)**: Done by the station fixes (merged 2026-12-27 17:00): the steps are what is drawn there now.
+- **People at railings**: about 0 to 20 of 1,580 looks at walkers on decks and stairs still find a railing over a shoulder (上野, 秋葉原 (586.4,-1907.4), narrow or curved flights): js/traffic.js `_brink` keeps 0.35 m.
 - **First start loads 0.4 to 0.7 MB and 28 scripts more than before roadmap 5** (finding of the structure review, minor). It is the code and the measured heights of the first map tiles, needed before anybody can walk; without a build step scripts cannot be joined. They are
   asked for in parallel (js/early.js, one `importScripts` in each worker).
 - **js/plateau.js on the main thread per frame while tiles arrive, about twice the published figure** (finding, minor): every part is cut into steps of about 3 ms (`due()`), but one frame can hold a step of several parts. One budget for all parts together would even it out; see issue 31.

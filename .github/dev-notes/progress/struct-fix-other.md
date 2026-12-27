@@ -18,4 +18,7 @@ struct-fix-levels is still at work (run 3) and will push once more: merge it bef
   奥多摩 822/1874/1860. What is left over is work that the published version does not do: heights matched to ways, more stairs, walls and decks.
 - Last people check on the final rules: 上野 1, 代田橋 0, お台場 0, 多摩センター 3, 渋谷 0 of about 1,580 each. Street bot: 渋谷 1 (allowed 3), 西新宿 1 = 中央通り, the known underpass (rule A; rule B 0), no page errors.
 - Boots with 0 errors: 東京 and 上野 (phone), 八王子 (phone, low), 新宿 (desktop, high). Credit line looked at on phone (two lines, clear of the buttons) and desktop. 新宿 desktop high settles in 355 s with the software renderer, 323 s before: not new.
-- DONE. Deferred, see open-issues "From struct-fix-other": start download, one frame budget for js/plateau.js, smaller wall layers, roof at 上野.
+- 17:20 The push met the station fixes; merged, no conflict, 301 x ?v=8. On the merged tree: boots 東京, 上野, 八王子 (phone), 渋谷 (desktop) 0 errors; people 上野 20/1,583, 新宿 0/1,580, 立川 3/1,584, 秋葉原 21/1,584, all at railings, none in a roof any more.
+  渋谷 on the desktop was not settled after 300 s: about 200 frames of time-boxed work at one frame a second with the software renderer; the queues empty at the same pace without the station fixes (quiet.js).
+- DONE. Deferred, see open-issues "From struct-fix-other": start download, one frame budget for js/plateau.js, smaller wall layers, people at railings.
+- Tools: .github/dev-tools/structures/people (traf2.js with pT.json: people and cars against what is drawn; shot.js: stills with decks and models; cpu3.mjs, sums.mjs, mem.py, quiet.js, sky.js).

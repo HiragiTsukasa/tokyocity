@@ -1,0 +1,6 @@
+// checksums of map tiles and cells: node sums.mjs  (ROOT = checkout)
+import crypto from 'crypto'; const H=await import('/home/user/tokyocity/.github/dev-tools/structures/levels/game/h.mjs');
+const hash=(o)=>{const h=crypto.createHash('sha1');const seen=new Set();(function f(o,d){if(o===null||o===undefined)return h.update('n');if(typeof o==='number'||typeof o==='string'||typeof o==='boolean')return h.update(String(o)+';');if(typeof o==='function')return;if(ArrayBuffer.isView(o))return h.update(new Uint8Array(o.buffer,o.byteOffset,o.byteLength));if(seen.has(o)||d>12)return;seen.add(o);if(Array.isArray(o))return o.forEach(v=>f(v,d+1));for(const k of Object.keys(o).sort())if(k!=='ms'&&k!=='struct'&&k!=='buildMs'){h.update(k);f(o[k],d+1);}})(o,0);return h.digest('hex').slice(0,10);};
+const L={tokyo:[14552,6451],shibuya:[14549,6452],shinjuku:[14549,6451],koenji:[14547,6450],nakameguro:[14549,6453],setagaya:[14547,6453],okutama:[14522,6447],ueno:[14553,6449],hachi:[14530,6453]};
+if(process.argv[2]!=='cells')for(const k in L)console.log(k,hash(await H.tw.tile(...L[k])));
+for(const k of ['shibuya','nakameguro','tokyo','ueno']){const P=await H.place(k,200);console.log('cells',k,P.cells.map(c=>hash(c.meshes)+(c.low?hash(c.low.cut):'')).join(' '));}
