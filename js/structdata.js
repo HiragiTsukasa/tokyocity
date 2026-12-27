@@ -253,6 +253,8 @@
       store: s,
       begin: function (tx, ty) { s.load(tx, ty); },
       ready: function (tx, ty, ms) { return s.within(tx, ty, ms === undefined ? 2500 : ms); },
+      /** a tile that ready() had no answer for: the request that is still under way, or, where that one has failed, a new one now. Promise as of ready() */
+      retry: function (tx, ty) { var e = s.tiles.get(tx + '_' + ty), f = s.files.get(fileOf(tx, ty)); if (e && e.bad) e.t = -1e15; if (f && f.bad) f.t = -1e15; return s.load(tx, ty); },
       give: function (tx, ty) { var t = s.peek(tx, ty); if (!t) return null; s.drop(tx, ty); try { return pack(t); } catch (e) { return null; } },
       drop: function (tx, ty) { s.drop(tx, ty); }
     };

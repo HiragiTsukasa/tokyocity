@@ -1506,7 +1506,7 @@ export class Plateau {
     // (a low one is no obstacle and never a roof, but a platform or a shed of it can stand too near to a track: _lowRails)
     for (; L.small.length; L.small.length -= 2) {
       const i = L.small[L.small.length - 2], b = i * BST;
-      if (!L.now && !this._lowRails(L.ways, t.bld[b], t.bld[b + 1], t.bld[b + 2], t.bld[b + 3]).length) { t.seen[i] = L.small[L.small.length - 1]; if (performance.now() > until) return true; continue; }
+      if (!L.now && !this._lowRails(L.ways, t.bld[b], t.bld[b + 1], t.bld[b + 2], t.bld[b + 3]).length && !this._sunk(t, i)) { t.seen[i] = L.small[L.small.length - 1]; if (performance.now() > until) return true; continue; }
       const g = L.now || (L.now = this._openStep(t, L, i, L.small[L.small.length - 1], null));
       for (;;) { begin(); if (g.next().done) break; if (performance.now() > until) return true; }
       L.now = null;
@@ -1704,8 +1704,26 @@ export class Plateau {
     // (the same decks and platforms as the last time, at the same height: the same bands. A tile is looked at again with every map cell that comes in)
     const from = [y0, ground]; for (const c of cells) from.push(c.decks, c.decks.length); for (const p of halls) from.push(p); for (const v of low) from.push(v);
     if (low.length) from.push(C && C.plan ? C.plan.lab : null);
+    const sunk = ground && cells.length > 0 && this._sunk(t, i);
+    if (sunk) from.push('sunk');
     const was = t.bandsOf && t.bandsOf.get(i);
-    return { cells, halls, low, from, y0, was: was && was.from.length === from.length && was.from.every((v, k) => v === from[k]) ? was.bands : null };
+    return { cells, halls, low, from, y0, sunk, was: was && was.from.length === from.length && was.from.every((v, k) => v === from[k]) ? was.bands : null };
+  }
+  // A building under a viaduct whose roof lies hardly above the ground there: the survey has put it too low by metres (赤羽: the rooms under the
+  // tracks, their floor 4 m under the street). What is left of it is a bare sheet at the height of the knees, right through the passage: not a building
+  _sunk(t, i) {
+    const B = t.bld, o = i * BST;
+    if (B[o + 4] - (t.dip ? t.dip[i] : 0) >= WALL_MIN_H || !(t.dip && t.dip[i] > 1)) return false;
+    const w = this.G.world, N = 9, H = this._halls(B[o], B[o + 1], B[o + 2], B[o + 3]);      // (H: the platforms up there)
+    let n = 0, up = 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const x = B[o] + (B[o + 2] - B[o]) * (c + 0.5) / N, z = B[o + 1] + (B[o + 3] - B[o + 1]) * (r + 0.5) / N, y = this._topOf(t, i, x, z);
+      if (!(y > -Infinity)) continue;
+      n++;
+      const D = w._decksAt(x, z, undefined, 0, true);
+      if ((D.deck && D.top > y + 2) || H.some((p) => { const ex = p.bx - p.ax, ez = p.bz - p.az, l = Math.hypot(ex, ez) || 1, s = ((x - p.ax) * ex + (z - p.az) * ez) / l; return p.ya > y + 2 && s > 0 && s < l && Math.abs((x - p.ax) * ez - (z - p.az) * ex) < p.hw * l; })) up++;
+    }
+    return n > 0 && up * 4 >= n;
   }
   // the open tracks on the ground that pass a rectangle nearer than a train is wide, and the public streets on the ground whose middle runs through it:
   // [ax, az, bx, bz, height at a, at b, half the width and the height of the room they need, how far beside the middle a model is in the way]×n
@@ -1763,9 +1781,14 @@ export class Plateau {
     return (x, z, y) => { const c = Math.floor((x - t.ox - w.x0) / w.res), r = Math.floor((z - t.oz - w.z0) / w.res); return c >= 0 && r >= 0 && c < w.nx && r < w.nz && C.plan.lab[r * w.nx + c] > 0 ? -Infinity : y; };
   }
   *_bandsStep(t, i, ground, ways, C) {
-    const B = t.bld, o = i * BST, { cells, halls, low, from, y0, was } = this._bandsFrom(t, i, ground, ways, C);
+    const B = t.bld, o = i * BST, { cells, halls, low, from, y0, sunk, was } = this._bandsFrom(t, i, ground, ways, C);
     if (was) return was;
     let own = t.own && t.own.get(i) || null, bands = null;
+    if (sunk) {      // (all of it is taken out, and the ground under the viaduct is free)
+      const w = B[o + 2] - B[o] + 2, d = (B[o + 3] - B[o + 1]) / 2 + 1, x = B[o] - 1 - t.ox, z = (B[o + 1] + B[o + 3]) / 2 - t.oz, top = B[o + 4] + 2;
+      bands = [{ x, z, ux: 1, uz: 0, l: w, a: -d, b: d, y0: y0 - 1, k: 0, h: top, box: [x, y0 - 1, z - d, x + w, y0 - 1 + top, z + d], ground: true, over: Infinity }];
+      bands.box = bands[0].box; bands.own = own;
+    }
     if (!own && halls.length) own = yield* this._ownStep(t, i);      // (needed in any case)
     const h = t.hm, at = (x, z) => {
       if (own) return own(x, z);
