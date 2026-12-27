@@ -25,6 +25,7 @@ const PLAT = 14;                       // m: platforms so near to the tracks bel
 const ROOF_OVER = 4.6;                 // m over the rail: the lowest roof over a track
 const BIT = 60;                        // m²
 const OPEN = 3.6, LEVEL = 2;           // m over the rail: a measured top no higher than this is that of trains and masts, the tracks are open; at the height of the rails
+const SLIVER = 30;      // m²
 const COL = 0.35, COL_STEP = 9, COL_TRACK = 2.35;
 
 export function railHouses(builder, cell) {
@@ -49,9 +50,10 @@ export function railHouses(builder, cell) {
     }
     return T;
   };
+  const freed = [];      // (houses under a viaduct that made way for the tracks on the ground)
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
-    if (b.at || !b.ring || b.ring.length < 6) continue;
+    if ((b.at && !capped(b)) || !b.ring || b.ring.length < 6) continue;
     const roof = b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5;
     const S = tracks();
     if (b.minH > 2.4 && !roof) { if (S.length) over(cell, b, S, builder.tracks); continue; }
@@ -65,12 +67,22 @@ export function railHouses(builder, cell) {
       const Z = zoneOf(cell, b, inside, S, up, base);
       if (!Z) continue;
       const next = [];
-      for (const q of out) { if (q.at && up && inside.some((k) => S[k + 3] && has(q, S[k], S[k + 1]))) lower(q, Z); const r = q.at ? null : divide(cell, q, Z, base, S); if (r) { hit = true; next.push(...r); } else next.push(q); }
+      for (const q of out) { if (q.at && up && inside.some((k) => S[k + 3] && has(q, S[k], S[k + 1]))) lower(q, Z); const r = q.at && !(capped(q) && !up) ? null : divide(cell, q, Z, base, S); if (r) { hit = true; next.push(...r); } else next.push(q); }
       out = next;
     }
-    if (hit) { list.splice(i, 1, ...out); i += out.length - 1; }
+    if (hit) out = out.filter((q) => q.at || !q.estimated || q.area > SLIVER || !within(q, S, builder.tracks));      // (an offcut that a train would still touch)
+    if (hit) { if (capped(b)) freed.push(b); list.splice(i, 1, ...out); i += out.length - 1; }
+  }
+  // the measured storeys above that viaduct stood on them: they get columns down to the ground, between the tracks
+  for (const f of freed) for (const b of list) {
+    if (b.cols || !b.at || !(b.at[0] === b.at[0]) || b.top === undefined || b.h - b.minH < STOREY - 0.6 || !has(f, b.cx, b.cz)) continue;
+    const S = tracks(), in1 = within(b, S, builder.tracks);
+    if (in1) b.cols = columns(cell, b, { ux: S[in1[0] + 4], uz: S[in1[0] + 5], low: in1.reduce((m, k) => Math.min(m, S[k + 2]), Infinity) }, S);
   }
 }
+
+// a house that stands on the ground and ends below a deck (js/housetops.js): tracks on the ground pass through it as through any other
+const capped = (b) => !!b.at && b.at[0] !== b.at[0] && b.top !== undefined && !b.rise;
 
 const STREET_CLEAR = 4.8, STREET_RUN = 3;      // m: under a house that bridges a street; a street that is in a house for less only touches it
 export function streetHouses(builder, cell) {
@@ -239,7 +251,7 @@ function divide(cell, b, Z, base, S) {
     }
     if (b.estimated) {      // (the height is a guess, unless the scan has it: js/housetops.js. A guess builds nothing over open tracks)
       const up = b.top - Z.y;
-      if (!(up > OPEN)) continue;
+      if (!(up > OPEN) || capped(b)) continue;      // (nor a storey between them and the slab of a viaduct)
       if (up < CLEAR + STOREY - 0.6) { const y0 = Math.max(over + SHED, over + up - SHED_T); out.push(Object.assign(p, { minH: y0, h: y0 + SHED_T, at: [base + y0, base + y0 + SHED_T] })); continue; }
     }
     p.minH = over + CLEAR; p.h = Math.max(b.h, p.minH + STOREY); p.at = [Z.y + CLEAR, Math.max(base + b.h, Z.y + CLEAR + STOREY)];
