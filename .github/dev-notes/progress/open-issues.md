@@ -172,7 +172,7 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 ## From struct-fix-levels (2026-12-27)
 Solved in this round: terraces (新宿サザンテラス and 117 more, js/terraces.js), steps inside carriageways at Shibuya, stairs without a body, most holes at stairs and portals (js/skirts.js), ways out of stairs behind walls
 (js/wallways.js, js/stairfeet.js), walking onto expressways and main lines (js/shutways.js), feet in the road at 飯田橋, `stairUp`. The hole of 西新宿 中央通り × 東通り above (struct-fix-walls) is closed: 379 of 382 rays meet something.
-- **The camera of a raised deck can stand in the wall of a real model** (audit F8): 69 of about 8,700 camera samples of the walks. Tried and taken back: a boom that ends where the model's roof lies above it (js/camera.js, height map of
+- **The camera of a raised deck can stand in the wall of a real model** (audit F8): 69 of 8,624 camera samples of the walks. Tried and taken back: a boom that ends where the model's roof lies above it (js/camera.js, height map of
   js/plateau.js): the count stayed (3 to 4, 3 to 3, 5 to 5) and the view was short seven times as often at 秋葉原. What stands before the lens is mostly not the model. Next: name the mesh in front of the near plane at the places of the log.
 - **Platforms of the game have no opening for their stairs** (吉祥寺 (-16985.3,-2423.1): the last 1.2 m of the climb go through the slab): js/platforms.js `planPlatforms`. Belongs to the station interiors (roadmap 11 to 16).
 - **Flat platform roofs that count as canopies are not cut over a stair** (亀戸 (5339.6,-1786.3): roof 10.2, stair 9.2): rules CANOPY_*, js/openings.js.
@@ -180,4 +180,6 @@ Solved in this round: terraces (新宿サザンテラス and 117 more, js/terrac
   two decks measured apart at 昭島 (-36767.7,-3609.7). At a lift shaft at the end of a spur (お台場, 西日暮里, 五反田) the walk is meant to end.
 - **Slopes and steps of 1 to 1.8 m** beside decks: 赤坂見附 (-2702,307), 六本木 (-3143,2055). The foot of the stair at 赤坂見附 (-2736.3,457.6) lies 1 m in the ground.
 - **飯田橋: 20 of 3,910 floor samples have nothing drawn within 0.3 m**, and hairlines of sky are left at the edges of openings (31 of 5,081 rays at 新宿, 飯田橋 and 五反田).
+- **A stair at 蒲田 (-4570.9,13122.4) to (-4580.1,13119.0) goes down and up again** (3.9, 2.1, 3.9 m) and its two ends are stopped by a fence; read with the passage below it, it is one stair with a wrong second half.
+- **Station stairs far below the street stand free in the void** (四ツ谷 (-3399.9,-471.0), 15 m under the street): they have steps and walls but no hall. Nobody gets there from the street (flood); only tests that put the player there see it.
 

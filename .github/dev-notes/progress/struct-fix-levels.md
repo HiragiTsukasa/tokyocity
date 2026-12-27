@@ -22,4 +22,7 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels`, branch
 - 11:38 Crossing test before/after: 28,730 walks both, blocked 89 -> 93, jumps 89 -> 89. The new ones: flood of 四面道 the same as before (1,696 m2).
 - 11:42 Camera (F8): tried, measured, no gain, taken back. Open.
 - 11:45 Steps in roads, 119 places: along 3,470, across 9,640, bridge ends 18 of 473 (before the round 3,502 / 9,664 / 26). Walks: 794, arrived 758 (audit 677 of 754).
+- 11:50 Merged dd582f6 (shapes). `leadsOn` alone had made new false flights at 町田 and 新宿 (83 floor samples without a body): a flight beside another gets a landing only. Back to 1 sample; 三鷹 32 of 32 walks arrive (29 before).
+- 11:55 Street bots: 丸の内, 銀座, 世田谷, 八王子 0; 渋谷 1 (allowed 3), 奥多摩 1 (allowed 1), 西新宿 and 歌舞伎町 1 each: 中央通り, the underpass that bot A asks for without a height. The B runs as on the tree of the wall fixes. Cell building 13 to 25 % more CPU than that tree (with the shapes merge).
+- 12:05 "no surface" in wk.js at 新宿西口, 新宿南口 and 四ツ谷 is a false alarm of its probe: what.js finds the tread within 0.03 m of the feet. DONE.
 
