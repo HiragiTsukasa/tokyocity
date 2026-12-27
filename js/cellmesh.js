@@ -450,6 +450,7 @@ function groundAt(cell, b, x, z, dx, dz) {
 }
 // sk: how far the walls of a building that stands on the ground reach below its floor level (its footing in the slope)
 function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
+  if (b.rise) { buildRise(g, b, ox, oz, cell); return; }
   if (b.estimated && b.minH > 2.4 && b.h - b.minH < 0.5) { buildShelter(g, b, ox, oz, tb, cell); return; }
   const ring = b.ring, n = ring.length >> 1, hv = hash2(b.cx, b.cz);
   const ps = pickStyle(b, hv, urban, cell.landuse.length ? landuseAt(cell, b.cx, b.cz) : 0), style = ps.style, tint = ps.tint;
@@ -551,6 +552,79 @@ function buildBuilding(g, b, ox, oz, tb, urban, cell, sk) {
   if (y0 > 0.5) roofPoly(g, ring, b.holes, ox, oz, y0, ROOF_BOTTOM, true, -1);
   // (the columns of a storey over tracks: js/railhouses.js)
   if (b.cols) for (let i = 0, K = b.cols; i < K.length; i += 4) box(g, K[i] - ox - K[i + 3], K[i + 1] - oz - K[i + 3], K[i] - ox + K[i + 3], K[i + 1] - oz + K[i + 3], K[i + 2] - b.baseY - 0.6, y0, COLUMN, COLUMN);
+}
+// A body of bare concrete round a court whose planted roof climbs along it (b.rise: [angle in degrees, height]…, js/housetops.js); where an expressway
+// passes through its walls they are open. The heights of the roof are data; the plants on it only stand for a garden, none of them is a real one.
+function buildRise(g, b, ox, oz, cell) {
+  const R = b.rise, cx = b.holes[0].reduce((s, v, i) => s + (i & 1 ? 0 : v), 0) / (b.holes[0].length / 2), cz = b.holes[0].reduce((s, v, i) => s + (i & 1 ? v : 0), 0) / (b.holes[0].length / 2), base = b.baseY, P = PLAIN_PERIOD, RAD = Math.PI / 180;
+  const reach = (ring, a) => {      // how far the outline is from the middle in direction a
+    const ux = Math.cos(a), uz = Math.sin(a); let far = 0;
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const px = ring[j] - cx, pz = ring[j + 1] - cz, ex = ring[i] - ring[j], ez = ring[i + 1] - ring[j + 1], D = ux * ez - uz * ex;
+      if (Math.abs(D) < 1e-9) continue;
+      const t = (px * ez - pz * ex) / D, q = (px * uz - pz * ux) / D;
+      if (q >= 0 && q <= 1 && t > far) far = t;
+    }
+    return far;
+  };
+  const roads = [];
+  for (const d of cell.decks) if (d.motor && d.ey) for (let i = 0; i + 1 < d.ey.length; i++) roads.push([d.pts[i * 2], d.pts[i * 2 + 1], d.pts[i * 2 + 2], d.pts[i * 2 + 3], d.ey[i], d.ey[i + 1], d.width / 2 + 0.6]);
+  const open = (x, z) => {          // what the expressways take out of a wall there: [from, to]… upwards
+    const out = [];
+    for (const [ax, az, ex, ez, y0, y1, hw] of roads) {
+      const dx = ex - ax, dz = ez - az, l = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l));
+      if (Math.hypot(ax + dx * t - x, az + dz * t - z) < hw) { const y = y0 + (y1 - y0) * t; out.push([y - 1.8, y + 5.4]); }
+    }
+    out.sort((a, c) => a[0] - c[0]);
+    for (let i = 1; i < out.length; i++) if (out[i][0] < out[i - 1][1] + 0.8) { out[i - 1][1] = Math.max(out[i - 1][1], out[i][1]); out.splice(i--, 1); }
+    return out;
+  };
+  const wall = (ax, az, bx, bz, nx, nz, a0, b0, a1, b1, u, k) => {      // a → b, from a0/b0 up to a1/b1
+    const l = Math.hypot(bx - ax, bz - az) / P, v = (x, y, z, q) => g.vf(x - ox, y - base, z - oz, nx, 0, nz, k, k - 3, k - 9, q, (y - base) / P, -1);
+    const p = v(ax, a0, az, u), q = v(bx, b0, bz, u + l), r = v(bx, b1, bz, u + l), s = v(ax, a1, az, u);
+    if ((bz - az) * nx - (bx - ax) * nz > 0) { g.tri(q, p, s); g.tri(q, s, r); } else { g.tri(p, q, s); g.tri(q, r, s); }
+  };
+  const both = (A, B, y0, y1, u) => {
+    const dx = B[0] - A[0], dz = B[1] - A[1], l = Math.hypot(dx, dz) || 1; let nx = dz / l, nz = -dx / l;
+    const cut = open((A[0] + B[0]) / 2, (A[1] + B[1]) / 2); let lo = base - SKIRT;
+    const piece = (from, a1, b1) => { wall(A[0], A[1], B[0], B[1], nx, nz, from, from, a1, b1, u, 176); wall(A[0], A[1], B[0], B[1], -nx, -nz, from, from, a1, b1, u, 96); };
+    for (const [c0, c1] of cut) { const t = Math.min(c0, y0, y1); if (t > lo + 0.1) piece(lo, t, t); lo = Math.max(lo, c1); }
+    if (Math.min(y0, y1) + PARA > lo) piece(lo, y0 + PARA, y1 + PARA);
+  };
+  const PARA = 1.1, STEP = 2.5, at = (a, ring) => { const r = reach(ring, a * RAD); return [cx + Math.cos(a * RAD) * r, cz + Math.sin(a * RAD) * r]; };
+  const flat = (A, B, D, E, ya, yb, c, code, per, dy) => {
+    const v = (p, y) => g.vf(p[0] - ox, y - base + dy, p[1] - oz, 0, 1, 0, c[0], c[1], c[2], (((p[0] % 512) + 512) % 512) / per, (((p[1] % 512) + 512) % 512) / per, code), a = v(A, ya), q = v(B, yb), r = v(D, yb), s = v(E, ya);
+    const up = (B[0] - A[0]) * (D[1] - A[1]) - (B[1] - A[1]) * (D[0] - A[0]) < 0;
+    if (up) { g.tri(a, q, r); g.tri(a, r, s); } else { g.tri(a, r, q); g.tri(a, s, r); }
+  };
+  const mix = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+  let u = 0;
+  for (let k = 0; k + 3 < R.length; k += 2) {
+    const n = Math.max(1, Math.round((R[k + 2] - R[k]) / STEP));
+    for (let i = 0; i < n; i++) {
+      const s0 = i / n, s1 = (i + 1) / n, a0 = R[k] + (R[k + 2] - R[k]) * s0, a1 = R[k] + (R[k + 2] - R[k]) * s1, y0 = R[k + 1] + (R[k + 3] - R[k + 1]) * s0, y1 = R[k + 1] + (R[k + 3] - R[k + 1]) * s1;
+      const o0 = at(a0, b.ring), o1 = at(a1, b.ring), i0 = at(a0, b.holes[0]), i1 = at(a1, b.holes[0]);
+      both(o0, o1, y0, y1, u); both(i1, i0, y1, y0, u); u += Math.hypot(o1[0] - o0[0], o1[1] - o0[1]) / P;
+      flat(i0, i1, mix(i1, o1, 0.42), mix(i0, o0, 0.42), y0, y1, GARDEN, -1, P, 0); flat(mix(i0, o0, 0.42), mix(i1, o1, 0.42), mix(i1, o1, 0.58), mix(i0, o0, 0.58), y0, y1, PATHWAY, -2, ROOF_FLAT_PERIOD, 0); flat(mix(i0, o0, 0.58), mix(i1, o1, 0.58), o1, o0, y0, y1, GARDEN, -1, P, 0);
+      for (const t of [0.2, 0.78]) { const h = hash2(o0[0] * t, i0[1]); if (h % 5 < 3) bush(g, mix(i0, o0, t + (h >>> 8) % 100 / 900), (y0 + y1) / 2 - base, 0.9 + (h >>> 16) % 100 / 70, ox, oz, h); }
+    }
+  }
+  // the end walls: the low end of the roof against the high one
+  const a = R[0], e = at(a, b.holes[0]), f = at(a, b.ring), d = Math.hypot(f[0] - e[0], f[1] - e[1]) || 1, top = R[R.length - 1] + PARA;
+  for (let i = 0; i < 6; i++) {
+    const p = mix(e, f, i / 6), q = mix(e, f, (i + 1) / 6), nx = (f[1] - e[1]) / d, nz = -(f[0] - e[0]) / d; let lo = R[1];
+    for (const [c0, c1] of open((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)) { if (c1 < lo) continue; if (c0 > lo) for (const s of [1, -1]) wall(p[0], p[1], q[0], q[1], nx * s, nz * s, lo, lo, c0, c0, 0, s > 0 ? 176 : 172); lo = c1; }
+    if (top > lo) for (const s of [1, -1]) wall(p[0], p[1], q[0], q[1], nx * s, nz * s, lo, lo, top, top, 0, s > 0 ? 176 : 172);
+  }
+}
+const GARDEN = [92, 118, 64], PATHWAY = [172, 164, 148];
+function bush(g, p, y, r, ox, oz, h) {      // a crown of five sides on the ground
+  const c = [[74, 104, 52], [88, 122, 60], [66, 96, 58]][h % 3], x = p[0] - ox, z = p[1] - oz, n = 5, H = r * (1.3 + (h >>> 4) % 10 / 12);
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, e = (i + 1) / n * Math.PI * 2, m = (a + e) / 2, k = 0.86 + 0.14 * Math.cos(m), v = (X, Y, Z, ny) => g.vf(X, Y, Z, Math.cos(m) * 0.8, ny, Math.sin(m) * 0.8, c[0] * k, c[1] * k, c[2] * k, 0, 0, -1);
+    const A = v(x + Math.cos(a) * r, y + H * 0.45, z + Math.sin(a) * r, 0.5), B = v(x + Math.cos(e) * r, y + H * 0.45, z + Math.sin(e) * r, 0.5), T = v(x, y + H, z, 0.7), F = v(x + Math.cos(a) * r * 0.6, y - 0.1, z + Math.sin(a) * r * 0.6, 0), G = v(x + Math.cos(e) * r * 0.6, y - 0.1, z + Math.sin(e) * r * 0.6, 0);
+    g.tri(A, T, B); g.tri(F, A, B); g.tri(F, B, G);
+  }
 }
 // horizontal cap; code −2 = flat-roof layer, −1 = plain (soffits). uv anchored to the world so it does not depend on the cell
 function roofPoly(g, ring, holes, ox, oz, y, c, down, code) {

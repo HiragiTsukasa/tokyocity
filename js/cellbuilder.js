@@ -34,6 +34,7 @@ import { plates } from './plates.js?v=7';
 import { terraces } from './terraces.js?v=7';
 import { stairSteps } from './stairs.js?v=7';
 import { clearHouses } from './clearhouses.js?v=7';
+import { measureHouses, keepOff } from './housetops.js?v=7';
 import { railHouses, streetHouses } from './railhouses.js?v=7';
 import { hallsOf, stopsOf } from './platforms.js?v=7';
 import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=7';
@@ -315,7 +316,7 @@ export class CellBuilder {
       const list = [];
       this._tiles.forEach((tile) => { if (tile.state === 'ready' && !needTiles.has(tile.key)) list.push(tile); });
       list.sort((a, b) => a.used - b.used);
-      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { this._tiles.delete(list[i].key); this.o.send({ type: 'places', key: list[i].key, list: null }); }
+      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }); this._tiles.delete(list[i].key); this.o.send({ type: 'places', key: list[i].key, list: null }); }
     }
   }
 
@@ -347,7 +348,7 @@ export class CellBuilder {
     if (relief) yield* this._heights(cell);
     yield* this._surface(cell);
     yield;
-    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); terraces(cell); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); cell.stops = stopsOf(cell, this.struct); yield; railHouses(this, cell); streetHouses(this, cell); }
+    if (relief) { yield* this._openWater(cell, tile); yield* this._decks(cell, tile); terraces(cell); yield* lowWays(this, cell, tile); yield* stairSteps(this, cell, tile); plates(cell); measureHouses(cell); clearHouses(cell); cell.halls = hallsOf(cell, this.struct); cell.stops = stopsOf(cell, this.struct); yield; railHouses(this, cell); keepOff(this, cell); streetHouses(this, cell); }
     this._levels(cell, tile);
     yield;
     if (relief) yield* this._tracks(cell, tile);
@@ -1420,15 +1421,38 @@ export class CellBuilder {
   _post(m) { this._worker.postMessage(m); }
   _drop(tile) { this._post({ type: 'cancel', id: tile.req, tx: tile.tx, ty: tile.ty }); this._inflight = Math.max(0, this._inflight - 1); this._tiles.delete(tile.key); }
   _load(tile) { tile.req = ++this._reqId; tile.since = now(); this._post({ type: 'load', id: tile.req, tx: tile.tx, ty: tile.ty }); }
+  // The structure data of a tile that was built without it has come (js/tileworker.js: owe): its cells, and those beside it that asked it for its
+  // decks, walls and tracks, are built anew, as after better elevation data. Until then they stay as they stand
+  _onLate(old, m) {
+    const s = m.struct && this.struct ? this.struct.take(m.struct) : null;
+    const b = this._builder;
+    if (b && b.redo) { const c = this.cells.get(b.cell.key); if (c) { c.overRedo = true; this._redo.set(c.key, now()); } }      // (what is being built anew just now begins again)
+    this._abortBuild(); this._check = null;
+    // (what was worked out from the old one goes with it, also what the tiles beside it found when they looked over the border)
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const key = (old.tx + dx) * KEYM + old.ty + dy, t = this._tiles.get(key);
+      this.hydro.levels.delete(key);
+      if (!t || t.state !== 'ready') continue;
+      const n = { key, tx: t.tx, ty: t.ty, state: 'ready', data: t.data, error: null, used: t.used, req: t.req, since: t.since, owed: t.owed, walls: t.walls };
+      if (t === old) { n.data = m.data; n.owed = false; n.walls = s && hasWalls() ? s.walls : null; }
+      this._tiles.set(key, n);
+    }
+    this._nCache.clear();
+    this.hydro.serial++;
+    const x0 = old.tx * K - 2, z0 = old.ty * K - 2;
+    for (const c of this.cells.values()) if (c.gx >= x0 && c.gx <= x0 + K + 3 && c.gy >= z0 && c.gy <= z0 + K + 3) { c.overRedo = true; this._redo.set(c.key, now()); }
+    this._dirty = true;
+  }
   _onTile(m) {
     if (m && m.type === 'net') { this._netAt = now(); this.netBytes += m.bytes; }
     if (!m || m.type !== 'tile') return;
     this._wake();
     const key = m.tx * KEYM + m.ty, tile = this._tiles.get(key);
+    if (m.late) { if (tile && tile.state === 'ready' && m.id === tile.req) this._onLate(tile, m); return; }
     if (!tile || tile.state !== 'loading' || m.id !== tile.req) return; // answer to a request that was made again (main-thread fallback, retry)
     this._inflight = Math.max(0, this._inflight - 1);
     if (m.ok) {
-      tile.state = 'ready'; tile.data = m.data; tile.error = null; if (m.struct && this.struct) { const s = this.struct.take(m.struct); tile.walls = s && hasWalls() ? s.walls : null; } this.hydro.serial++;
+      tile.state = 'ready'; tile.data = m.data; tile.owed = !!m.owed; tile.error = null; if (m.struct && this.struct) { const s = this.struct.take(m.struct); tile.walls = s && hasWalls() ? s.walls : null; } this.hydro.serial++;
       this.o.send({ type: 'places', key, list: m.data.places });
       // cells that were built without this tile's share of their ground layers get it now
       for (const c of this.cells.values()) if (c.overMissing && c.overMissing.indexOf(key) >= 0) { c.overRedo = true; this._redo.set(c.key, now()); }
