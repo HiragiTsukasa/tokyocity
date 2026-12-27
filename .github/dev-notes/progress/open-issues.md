@@ -189,7 +189,7 @@ measured stair (秋葉原, 四ツ谷). The hole of 西新宿 中央通り × 東
 ## From struct-fix-stations (2026-12-27)
 Solved: posts of platform roofs through viaducts down to the street, platforms on the ground that end at a street below them (錦糸町), stations over tracks of which only the roof was left (日暮里), lids of walkways at the height of the hips at 新宿大ガード,
 両国 and 上野. Rules: `../roofs.md`, "On viaducts and in halls"; checks: `.github/dev-tools/structures/stations/`.
-- **About 50 posts of 330 still stand on the ground beside a raised deck** (日暮里 (511,-5068) 13, 北千住 17 columns, 渋谷 10, 上野 5): no place on the deck within 4 m that is under the roof and 1.9 m from every track. Finder: `posts.js`.
+- **108 of 469 posts at 54 stations still stand on the ground within 3.5 m of a raised deck** (高輪ゲートウェイ 37, 北千住 17 columns, 日暮里 (511,-5068) 13, 渋谷 10, 上野 5): no place on the deck within 4 m that is under the roof and 1.9 m from every track. Finder: `posts.js`. At 上野 (796,-3575) a piece of 201 m² of a roof cut for a walkway has only posts beside it.
 - **Halls over tracks are empty**: floor, walls, ceiling at an assumed 4 m over the walkways, no gates, shops or lights, and sunlight falls on their floors (the ceiling throws no shadow). Roadmap items 11 to 16.
 - **Single places** where a surface still lies 0.3 to 1.4 m over a walkway: 府中 3 of 960 samples, 立川 6 of 3,565, 聖蹟桜ヶ丘 4 of 306, a stair at 新宿 (-5929.3,-771.3) 12 of 2,211 (0.3 m). Finder: `wade.js`.
 
