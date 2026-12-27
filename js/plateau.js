@@ -85,7 +85,29 @@ const SOLID_IN = 1.1;                  // m: a point this far inside a footprint
 const WALL_MIN_H = 2.2;                // real models lower than this (kerbs, planters) are no obstacle
 const BANK = 2.5, BANK_SHARE = 0.25;   // m over the rails, share of the ground under an opening: the hillside beside the tracks
 const STOREY_LEAST = 2.4;              // m: a floor lower than this under the roof is the roof
-const HALL_LEAST = 2.2, HALL_FLOOR = 0.3, HALL_CEIL = [226, 226, 222], HALL_PAVE = [128, 126, 121];      // the floor of a hall over the tracks above the underside of the storey (m); colours
+// The openings in the floor of a hall where stairs come up through it: what of a piece of the floor (its underside at y0) lies beside them, with
+// room for the head of whoever climbs there. steps: js/deckcut.js bandsStep
+function stepsOut(steps, piece, y0, mix) {
+  let left = [piece];
+  for (const S of steps || []) {
+    let a = 0, b = S.l;
+    const lo = (y0 - HALL_LEAST - S.y) / (S.k || 1e-9), hi = (y0 + HALL_FLOOR + 0.1 - S.y) / (S.k || 1e-9);      // (where along it the steps are at these heights)
+    a = Math.max(a, Math.min(lo, hi)); b = Math.min(b, Math.max(lo, hi));
+    if (!(b - a > 0.3)) continue;
+    const s = (p) => (p.x - S.x) * S.ux + (p.z - S.z) * S.uz, e = (p) => (p.x - S.x) * S.uz - (p.z - S.z) * S.ux, next = [];
+    for (let p of left) {
+      for (const g of [(q) => a - s(q), (q) => s(q) - b, (q) => S.a - e(q), (q) => e(q) - S.b]) {
+        const o = clip(p, g, mix);
+        if (o.length > 2) next.push(o);
+        p = clip(p, (q) => -g(q), mix);
+        if (p.length < 3) break;
+      }
+    }
+    left = next;
+  }
+  return left;
+}
+const HALL_H = 4, HALL_LEAST = 2.2, HALL_FLOOR = 0.3, HALL_CEIL = [226, 226, 222], HALL_PAVE = [128, 126, 121];      // m: the height of a hall over the tracks, its least height, its floor above the underside of the storey; colours
 const DECK_REACH = 4, TRACK_FREE = 1.9; // m: how far a post is moved on to a deck beside it; what it keeps from the middle of a track
 const POST_UP = 2;                     // m: a post or a column stands on a platform or a railway deck that lies this much over the ground
 const BST = 12;                        // numbers per building in a tile's list (see js/plateauworker.js: bld)
@@ -1616,7 +1638,7 @@ export class Plateau {
     if (!C || C.plan) {      // raised ways that pass it (see js/deckcut.js)
       const bands = this._bands(t, i, !C, ways, C);
       if (bands.length) C = C || { kind: 1, cells: bands.cells || NOTHING, lim: 0, lines: NOTHING, nStand: 0, plan: { ways: [] }, w: null, shut: NOTHING, res: null, ceil: null, close: null };
-      if (C) C.bands = bands.length ? bands : null;
+      if (C) { C.bands = bands.length ? bands : null; C.steps = bands.steps && bands.steps.length ? bands.steps : null; }
       if (C && bands.cells && C.cells !== bands.cells) C.cells = Int32Array.from(new Set([...C.cells, ...bands.cells]));
       if (C && C.bands) this._beside(t, bands, ways);
     }
@@ -2049,19 +2071,23 @@ export class Plateau {
   // W.hall: whoever walks there is inside: the height of the ceiling over him (0: nobody is), see _cutStep and _lineStep
   _underFloor(t, W, roof, y0, rails) {
     const b = W.box, x0 = b[0] + t.ox, z0 = b[1] + t.oz, x1 = b[2] + t.ox, z1 = b[3] + t.oz, least = rails + TRAIN_CLEAR;
+    let top = -Infinity;
     W.hall = 0;
     if (!(rails === rails) || !(y0 >= least - 0.01)) return y0;
     for (const c of this.G.world.cells.values()) {
       if (!c.decks.length || c.x0 > x1 + 30 || c.x1 < x0 - 30 || c.z0 > z1 + 30 || c.z1 < z0 - 30) continue;
       for (const d of c.decks) {
-        if (!d.path || d.stair || !d.pts || !d.ey || d.under || d.x0 > x1 || d.x1 < x0 || d.z0 > z1 || d.z1 < z0) continue;
+        if (!d.path || !d.pts || !d.ey || d.under || d.x0 > x1 || d.x1 < x0 || d.z0 > z1 || d.z1 < z0) continue;
         for (let k = 0; k < d.ey.length; k++) {
           const x = d.pts[k * 2], z = d.pts[k * 2 + 1], y = d.ey[k] - d.th - 0.1;
           if (!(y >= least - 0.1 && y < roof - STOREY_LEAST && x > x0 && x < x1 && z > z0 && z < z1)) continue;
+          if (y > top) top = y;
+          if (d.stair) continue;
           W.hall = roof; if (y < y0) y0 = Math.max(y, least);
         }
       }
     }
+    if (W.hall) W.hall = Math.min(roof, top + HALL_H);      // (over the highest way in it)
     return y0;
   }
   // Opens building i of a tile below as a whole: its roofs stay as they are, and every corner of a wall or of its underside
@@ -2376,7 +2402,7 @@ export class Plateau {
       const y = v ? Math.min(W.y0, seat + (v - 1) / 10) : W.y0;
       if (y > W.lo) { if (C.bands) wallBeside(C.bands, ax, az, bx, bz, W.lo - LINER_DEEP, y, close); else close.push(ax, az, bx, bz, W.lo - LINER_DEEP, y); }
     }
-    // a storey in which people walk is a hall: its floor, its ceiling and the inside of its walls (flat: [piece of the roof seen from above, underside of the storey, ceiling or NaN]×n),
+    // a storey in which people walk is a hall: its floor, its ceiling and the inside of its walls (flat: [piece of the roof seen from above, 0 the underside of the storey, 1 the floor, 2 the ceiling, its height]×n),
     // no higher than the roof of the model at the place
     const flat = [];
     if (halls) {
@@ -2386,7 +2412,9 @@ export class Plateau {
         if (!W.hall) continue;
         let y = W.hall;
         for (const p of ceil[j]) if (p.y - 0.35 < y) y = p.y - 0.35;
-        flat.push(ceil[j], W.y0, y > W.y0 + HALL_LEAST ? y : NaN);
+        if (!(y > W.y0 + HALL_LEAST)) { flat.push(ceil[j], 0, W.y0); continue; }
+        flat.push(ceil[j], 2, y);
+        for (const p of stepsOut(C.steps, ceil[j], W.y0, mix)) flat.push(p, 0, W.y0, p, 1, W.y0 + HALL_FLOOR);
       }
       for (const L of C.walls ? C.walls.values() : []) for (const w of L) for (const [from, to, q] of w.cuts) {
         const W = ways[q], a = Math.max(from, w.s0), b = Math.min(to, w.s1), p = w.p - 0.06, n = Math.ceil((b - a) / 3);
@@ -2475,7 +2503,7 @@ export class Plateau {
     if (!t.cut || !t.group) return null;
     let n = 0;
     for (const [i, C] of t.cut) {
-      if (C.plan) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; for (let j = 0, F = C.flat || []; j < F.length; j += 3) n += (F[j].length - 2) * 9; }
+      if (C.plan) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; for (let j = 0, F = C.flat || []; j < F.length; j += 3) n += (F[j].length - 2) * 3; }
       if (C.roof && C.roof.geo) n += C.roof.geo.pos.length / 3;   // (posts and columns: js/roofs.js)
       C.lid = C.lids && C.lids.length ? lidSlab(C.lids, C.plan.ways, CANOPY_SLAB, [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]], facadeSpec().soffit, facadeSpec().plain) : null;   // (roofs over tracks raised over the trains)
       if (C.lid) n += C.lid.pos.length / 3;
@@ -2501,11 +2529,8 @@ export class Plateau {
       }
       for (let j = 0, F = C.flat || []; j < F.length; j += 3) {      // (its pieces as those of C.ceil)
         if (!(j % 48) && due()) yield;
-        const p = grown(F[j], 0.012), y = F[j + 1], top = F[j + 2], down = (h, c) => { for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q + 1], p[q]]) put(e.x, h, e.z, 0, -127, 0, c[0], c[1], c[2], e.x, e.z); };
-        down(y, soffit);
-        if (!(top === top)) continue;
-        down(top, HALL_CEIL);
-        for (let q = 1; q + 1 < p.length; q++) for (const e of [p[0], p[q], p[q + 1]]) put(e.x, y + HALL_FLOOR, e.z, 0, 127, 0, HALL_PAVE[0], HALL_PAVE[1], HALL_PAVE[2], e.x, e.z);
+        const p = grown(F[j], 0.012), up = F[j + 1] === 1, y = F[j + 2], c = up ? HALL_PAVE : F[j + 1] ? HALL_CEIL : soffit;
+        for (let q = 1; q + 1 < p.length; q++) for (const e of up ? [p[0], p[q], p[q + 1]] : [p[0], p[q + 1], p[q]]) put(e.x, y, e.z, 0, up ? 127 : -127, 0, c[0], c[1], c[2], e.x, e.z);
       }
       const r = t.skc[i * 3], g = t.skc[i * 3 + 1], b = t.skc[i * 3 + 2];
       for (let j = 0, S = C.close; j < S.length; j += 6) {
