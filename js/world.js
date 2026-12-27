@@ -297,7 +297,7 @@ export class World {
     if (l < 1e-6 || Math.abs(this.terrainY(x, z) - y) > 0.3) return false;
     const u = dx / l * (l + FACE_D), v = dz / l * (l + FACE_D), f = this.floorY(x + u, z + v, y);
     if (!(Math.abs(f - y) > FACE_H)) return false;
-    return Math.abs(this.floorY(x - u, z - v, y) - y) < FACE_H / 2 && (this._abuts(x, z, y, f) || !this._led(x + u, z + v, dx / l, dz / l));
+    return Math.abs(this.floorY(x - u, z - v, y) - y) < FACE_H / 2 && (this._abuts(x, z, y, f) || !(this._led(x + u, z + v, dx / l, dz / l, f) && this._led(x, z, dx / l, dz / l, y)));
   }
   // Is the face before him the abutment of the bridge above him? (the way up there leads over it, not the one he is on)
   _abuts(x, z, y, f) {
@@ -309,11 +309,12 @@ export class World {
   leaps(x, z, qx, qz, y) {
     const f = this.floorY(qx, qz, y);
     if (!(Math.abs(f - y) > FACE_H)) return false;
-    return Math.abs(this.floorY(x, z, y) - y) < FACE_H / 2 && Math.abs(this.floorY(2 * x - qx, 2 * z - qz, y) - y) < FACE_H / 2 && (this._abuts(x, z, y, f) || !this._led(qx, qz, (qx - x) / (Math.hypot(qx - x, qz - z) || 1), (qz - z) / (Math.hypot(qx - x, qz - z) || 1)));
+    const l = Math.hypot(qx - x, qz - z) || 1, ux = (qx - x) / l, uz = (qz - z) / l;
+    return Math.abs(this.floorY(x, z, y) - y) < FACE_H / 2 && Math.abs(this.floorY(2 * x - qx, 2 * z - qz, y) - y) < FACE_H / 2 && (this._abuts(x, z, y, f) || !(this._led(qx, qz, ux, uz, f) && this._led(x, z, ux, uz, y)));
   }
   // (where a way of the map leads over the wall it stays open: better a high step than a street that ends)
-  // (for who follows it: beside it, across it the wall is a wall)
-  _led(x, z, ux, uz) {
+  // (for who follows it: beside it, across it the wall is a wall; and he must be on it at his height y: the street that begins on top of an abutment is not his)
+  _led(x, z, ux, uz, y) {
     const c = this._cellAt(x, z);
     if (c) for (const rd of c.roads) {
       if (rd.tunnel || rd.cls === 'motorway' || rd.cls === 'rail' || rd.cls === 'transit') continue;
@@ -322,7 +323,11 @@ export class World {
         const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l = Math.sqrt(ex * ex + ez * ez) || 1;
         if (Math.abs(ex * ux + ez * uz) < 0.75 * l) continue;
         const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (l * l))), qx = ax + ex * t - x, qz = az + ez * t - z;
-        if (qx * qx + qz * qz < r * r) return true;
+        if (qx * qx + qz * qz >= r * r) continue;
+        if (rd.on && rd.ey && rd.on[i / 2] && Math.abs(rd.ey[i / 2] + (rd.ey[i / 2 + 1] - rd.ey[i / 2]) * t - y) > 1) continue;
+        // (a way that ends here reaches no further than its end)
+        const o = ((x - ax) * ex + (z - az) * ez) / l; if ((i === 0 && o < -0.15) || (i + 5 >= p.length && o > l + 0.15)) continue;
+        return true;
       }
     }
     return false;

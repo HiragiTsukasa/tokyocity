@@ -189,7 +189,38 @@ export function* stairSteps(B, cell, tile) {
     }
     if (gone.size) cell.decks = cell.decks.filter((d) => !d.rd || !gone.has(d.rd));
   }
+  for (const l of cell.lifts) aside(cell, l);
   for (const l of cell.lifts) cell.columns.push({ x: l.x, z: l.z, ux: Math.cos(l.ang), uz: Math.sin(l.ang), a: l.l / 2, w: l.w / 2, y1: Math.max(l.y0, l.y1) + 2.4 });
+}
+// The map has a lift as a point, a stair beside it as a line: a shaft of the usual size on that point may reach into the flight. It stands beside it then, as
+// far as 2.6 m from its point; where that leads into another flight or into a house it stays (a wrong place is no better than a tight one).
+function aside(cell, l) {
+  const ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y0 = Math.min(l.y0, l.y1) - 0.3, y1 = Math.max(l.y0, l.y1) + 2.4, q = [0, 0, 0];
+  const worst = (x, z) => {
+    let far = 0.02, nx = 0, nz = 0;
+    for (const st of cell.stairs) {
+      if (st.indoors || x < st.box[0] - 2 || x > st.box[2] + 2 || z < st.box[1] - 2 || z > st.box[3] + 2) continue;
+      const L = st.L, len = L.c[L.n - 1];
+      for (let s = 0; s <= len; s += 0.25) {
+        at(L, s, 0, q); if (q[1] > y1 || q[1] < y0 - 0.5) continue;
+        const dx = x - q[0], dz = z - q[2], d = Math.hypot(dx, dz); if (d > st.half + 2.5) continue;
+        let i = 0; while (i < L.n - 2 && L.c[i + 1] < s) i++;
+        // across the flight, away from its middle
+        const h = L.c[i + 1] - L.c[i] || 1, tx = (L.x[i + 1] - L.x[i]) / h, tz = (L.z[i + 1] - L.z[i]) / h, o = dx * tz - dz * tx, g = o < 0 ? -1 : 1, cx = tz * g, cz = -tx * g;
+        if (Math.abs(dx * tx + dz * tz) > Math.abs(ux * tx + uz * tz) * a + Math.abs(uz * tx - ux * tz) * w) continue;
+        const need = st.half + 0.05 + Math.abs(cx * ux + cz * uz) * a + Math.abs(cx * uz - cz * ux) * w - Math.abs(o);
+        if (need > far) { far = need; nx = cx; nz = cz; }
+      }
+    }
+    return far > 0.02 ? [far, nx, nz] : null;
+  };
+  let x = l.x, z = l.z;
+  for (let k = 0; k < 5; k++) {
+    const m = worst(x, z);
+    if (!m) { if (k && !inHouse(cell, x, z)) { l.x = x; l.z = z; } return; }
+    x += m[1] * m[0]; z += m[2] * m[0];
+    if (Math.hypot(x - l.x, z - l.z) > 2.6) return;
+  }
 }
 // The way down to a station stands on the pavement. Where the lanes of the map reach under it, it is moved aside; false: there is no room for it.
 const isLane = (r) => !r.tunnel && r.cls !== 'path' && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'motorway' && r.cls !== 'service' && !(r.pr && r.pr.kind > 0 && r.pr.kind < 4);
@@ -260,8 +291,9 @@ function fromEdge(ways, path) {
   let a = 0; while (a + 2 < n && top.y - P[a + 1].y < 0.25) a++;
   const A = P[a], B = P[a + 1], l = Math.hypot(B.x - A.x, B.z - A.z), at = (s) => [A.x + (B.x - A.x) * s / l, A.z + (B.z - A.z) * s / l];
   if (l < 1 || A.y - B.y < 1) return path;
-  let d = 0; while (d < 3.2 && on(...at(d + 0.05))) d += 0.05;
-  if (d < 0.2 || d >= 3.2 || d > l * 0.45 || (A.y - B.y) * d / l < 0.4) return path;
+  // (a flight that leaves the deck at a slant lies under it for longer; what is left of it stays no steeper than 40 degrees)
+  let d = 0; while (d < 5.2 && on(...at(d + 0.05))) d += 0.05;
+  if (d < 0.2 || d >= 5.2 || (d > 3.2 || d > l * 0.45) && !(l - d > 1 && (A.y - B.y) / (l - d + 0.15) < 0.84) || (A.y - B.y) * d / l < 0.4) return path;
   const [x, z] = at(d - 0.15), steps = e ? A.steps : B.steps;
   const Q = [...P.slice(0, a + 1), { x, z, y: A.y, steps: 0 }, ...P.slice(a + 1)].map((q) => ({ ...q }));
   // (the number of steps stands with the later one of two points)

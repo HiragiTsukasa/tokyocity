@@ -1,0 +1,10 @@
+// lay.mjs <tile name>: for the EDGE stops: along the stair every 0.5 m, stair height and every other floor there
+import { world } from '/home/user/tokyocity/.github/dev-tools/structures/levels/game/w.mjs'; import fs from 'fs';
+const V=await import(process.env.ROOT+'/js/levels.js?v=7');
+const nm=process.argv[2],q=fs.readFileSync('tiles.txt','utf8').split('\n').map(l=>l.split(' ')).find(l=>l[0]===nm)[1]; const {W,cells}=await world(q,1000); const f=(v)=>+(+v).toFixed(1),S=new Set(),O={};
+for(const l of fs.readFileSync('k1.ndjson','utf8').trim().split('\n')){const d=JSON.parse(l);if(d.k!=='A stop'||d.nm!==nm)continue;const key=Math.round(d.at[0]/3)+','+Math.round(d.at[1]/3);if(S.has(key))continue;S.add(key);
+ let st=null;for(const c of cells)for(const k of c.decks){if(!k.stair||!k.pts)continue;const p=k.pts,n=p.length,h=(i,v)=>Math.hypot(p[i]-v[0],p[i+1]-v[1])<0.2;if((h(0,d.from)&&h(n-2,d.to))||(h(n-2,d.from)&&h(0,d.to)))st=k;} if(!st)continue;
+ const p=st.pts;let s=0;const rows=[];const kinds=new Map();for(let i=0;i+3<p.length;i+=2){const ex=p[i+2]-p[i],ez=p[i+3]-p[i+1],L=Math.hypot(ex,ez);for(let t=0;t<L;t+=0.5){const x=p[i]+ex*t/L,z=p[i+1]+ez*t/L,y=st.ey[i/2]+(st.ey[i/2+1]-st.ey[i/2])*t/L;const o=[];for(const c of cells)for(const k of c.decks){if(k===st||x<k.x0||x>k.x1||z<k.z0||z>k.z1)continue;let h;if(k.ring){let on=false;const r=k.ring;for(let a=0,n=r.length>>1,j=n-1;a<n;j=a++)if((r[a*2+1]>z)!==(r[j*2+1]>z)&&x<(r[j*2]-r[a*2])*(z-r[a*2+1])/(r[j*2+1]-r[a*2+1])+r[a*2])on=!on;if(!on)continue;h=k.y;}else{h=V.deckAt(k.pts,k.ey,x,z,O);if((O.end&&O.over>0.02)||O.e>(O.d>=0?k.l:k.r))continue;}
+   if(Math.abs(h-y)<4){const id=k.ring?'ring':k.stair?'stair':k.path?'path w'+f(k.l+k.r):'way';o.push(id+(k.low?' low'+k.low:'')+' '+f(h));}}rows.push(f(s+t)+':'+f(y)+' g'+f(W.terrainY(x,z))+(o.length?' ['+o.join(', ')+']':''));}s+=L;}
+ console.log('##',nm,d.at.join(),'w',f(st.l+st.r),'low',st.low,'under',st.under,'\n  '+rows.slice(0,34).filter((_,i)=>i%2===0).join('\n  ')); }
+process.exit(0);

@@ -1,0 +1,9 @@
+import { world } from '/home/user/tokyocity/.github/dev-tools/structures/levels/game/w.mjs'; import fs from 'fs';
+const nm=process.argv[2],q=fs.readFileSync('tiles.txt','utf8').split('\n').map(l=>l.split(' ')).find(l=>l[0]===nm)[1]; const {W,cells,P}=await world(q,1000); const N={},ex=[];
+const inH=(x,z)=>P.cells.some(c=>x>c.x0-1&&x<c.x1+1&&z>c.z0-1&&z<c.z1+1&&c.buildings.some(b=>{const r=b.ring;let on=false;for(let i=0,j=r.length-2;i<r.length;j=i,i+=2)if((r[i+1]>z)!==(r[j+1]>z)&&x<(r[j]-r[i])*(z-r[i+1])/(r[j+1]-r[i+1])+r[i])on=!on;return on;}));
+for(const l of fs.readFileSync('k1_'+nm+'.nd','utf8').trim().split('\n')){const d=JSON.parse(l);if(d.k!=='E dead')continue;let b=null,ux=0,uz=0;for(const c of P.cells)for(const k of c.decks){if(!k.pts)continue;const p=k.pts,n=p.length;for(const [i,j] of [[0,2],[n-2,n-4]])if(Math.hypot(p[i]-d.at[0],p[i+1]-d.at[1])<0.15){b=k;const h=Math.hypot(p[i]-p[j],p[i+1]-p[j+1])||1;ux=(p[i]-p[j])/h;uz=(p[i+1]-p[j+1])/h;}}
+ const r=b&&b.rd||{},pf=r.pr,sub=(r.cls||'?')+'/'+(r.sub||''),h=[1,3].some(s=>inH(d.at[0]+ux*s,d.at[1]+uz*s));
+ // another way of the map at this end?
+ let on=0,st=0,lift=0;for(const c of P.cells){for(const rd of c.roads){const p=rd.pts;if(rd===r||r.src===rd)continue;for(const i of [0,p.length-2])if(Math.hypot(p[i]-d.at[0],p[i+1]-d.at[1])<0.6&&!(rd.cls===r.cls&&rd.pts===r.pts))on++;}for(const s of c.stairs||[]){const L=s.L;for(const i of [0,L.n-1])if(Math.hypot(L.x[i]-d.at[0],L.z[i]-d.at[1])<3)st++;}for(const q of c.lifts||[])if(Math.hypot(q.x-d.at[0],q.z-d.at[1])<4)lift++;}
+ const k=sub+(h?' house':'')+(lift?' lift':'')+(st?' stair':'')+(on>1?' joins':'')+(d.y-d.ground>2?' up':' low');N[k]=(N[k]||0)+1;if(!h&&!lift&&sub!=='path/platform')ex.push([k,d.at.join(),d.y,d.ground]);}
+console.log(JSON.stringify({nm,N,ex:ex.slice(0,12)}));process.exit(0);
