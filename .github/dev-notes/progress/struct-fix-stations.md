@@ -16,3 +16,4 @@ Findings: (1) roof posts down to the street, platform missing over the road (錦
   the lining in `_lidsOut`; all of them 0 again in runs few, few2, few3.
 - 16:27 merged the shared branch (station signs removed). Final runs on snap7: air/res/fin.ndjson, n7.ndjson, boots4.txt, bot/*.log. Then push and report.
 - 16:55 final air sweep: no kind worse; ride test better than the base. Street bot at 錦糸町: real steps as in the base. Walking the slabs found a pit at their ends (0.8 m, no way out): slabs reach 1.2 m farther (`BRIDGE_ON`), 24 of 24 walks at 錦糸町, 32 of 32 at 新小岩. Merged version 8. Then boots, push, report.
+- 17:20 the door at 日暮里 had been shut by the door filter of 16:15; doors now begin at the underside of the storey (`DOOR_LOW` 1 m). Ride test at 16 stations: 0 or as the base. Boots 0 errors. DONE; left: see progress/open-issues.md.
