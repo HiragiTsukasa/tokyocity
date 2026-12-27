@@ -149,3 +149,14 @@ Numbers and limits: `terrain-water.md` sections 6 and 7.
 
 ## From struct-dependents, run 3 (2026-12-27)
 - Street bot 西新宿 3 and 歌舞伎町 2 (published release 0 and 0): ramps on the mapped middle line of a street; one can walk past at 2 to 5 m. Needs real street widths, or a decision of the release gate. Details and the rest of what is left: struct-dependents.md, the last entries.
+
+## From struct-fix-shapes (2026-12-27)
+- Cars jump at three joints where a way leaves a deck and goes on along the ground. お台場 (567.0,6171.8): the motorway deck ends at 4.71, the next piece lies on ground that is −0.70 there and
+  rises to 4.78 at (573.6,6166.3): the slope of the quay in the height map. 東京湾岸道路 (394.9,6320.8): 1.96 m. 四面道 (-13679.3,-2579.2): 0.44 m. Needed: a way that leaves a deck keeps its
+  height until the ground has come up to it (js/waysplit.js and the making of the decks in js/cellbuilder.js).
+- 渋谷, 井の頭線 (-6159…-6200, 2527…2542): the platforms measured there (height 1.1 and 1.26 m above the rail) are drawn up to about 1.3 m from the middle of the track, nearer than a car body allows.
+  The strips of the scan are too wide there; the edge has to be cut at the clearance of the track.
+- 大橋ジャンクション: the ventilation building inside the ring (-7202,3327; top about 46.5 T.P.) keeps the guessed brick front with windows that js/plateauworker.js gives to models without photographs.
+  For the exterior stage.
+- Triangles at 新宿 on "low": the platforms on the ground (27,000), the bodies of the footbridges (16,000) and the stairs (25,000) are the largest shares left. Simpler bodies of bridges far away would need a second mesh
+  per cell, thus more memory; not done.

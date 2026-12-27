@@ -764,6 +764,23 @@ function buildTrack(g, L, cell) {
 }
 // What lies in the openings along the tracks (cell.beds: js/beds.js): gravel beds, slopes, retaining walls, tunnel mouths
 const PORTAL_H = 5.3;
+// The faces beside the tracks come in short pieces (cut wherever the ground or a bed has a corner): those that go on straight are drawn as one.
+function* joined(W) {
+  let r = null, mid = [];
+  for (const w of W) {
+    if (r && r.k === w.k && Math.abs(r.b[0] - w.a[0]) < 0.002 && Math.abs(r.b[1] - w.a[1]) < 0.002 && Math.abs(r.b[2] - w.a[2]) < 0.005 && Math.abs(r.b[3] - w.a[3]) < 0.005 && Math.abs(r.s1 - w.s0) < 0.005 && r.nx * w.nx + r.nz * w.nz > 0.99995) {
+      const a = r.a, b = w.b, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      mid.push(w.a);
+      if (mid.every((p) => { const t = Math.hypot(p[0] - a[0], p[1] - a[1]) / l; for (let i = 0; i < 4; i++) if (Math.abs(a[i] + (b[i] - a[i]) * t - p[i]) > 0.01) return false; return true; })) {
+        r = { a, b, k: r.k, nx: r.nx, nz: r.nz, s0: r.s0, s1: w.s1 };
+        continue;
+      }
+    }
+    if (r) yield r;
+    r = w; mid = [];
+  }
+  if (r) yield r;
+}
 function buildBeds(g, cell) {
   const B = cell.beds, ox = cell.ox, oz = cell.oz, grass = cell.tw.rural ? C.meadow : C.lawn;
   for (const q of B.quads) {
@@ -789,7 +806,7 @@ function buildBeds(g, cell) {
     }
     if ((b[0] - a[0]) * w.nz - (b[1] - a[1]) * w.nx > 0) { g.tri(k, k + 2, k + 3); g.tri(k, k + 3, k + 1); } else { g.tri(k, k + 3, k + 2); g.tri(k, k + 1, k + 3); }
   };
-  for (const w of B.walls) {
+  for (const w of joined(B.walls)) {
     const a = w.a, b = w.b;
     if (w.k !== PORTAL) { face(w, a[2], a[3], b[2], b[3], C.revet, true); continue; }
     const ma = Math.min(a[3] - 0.5, a[2] + PORTAL_H), mb = Math.min(b[3] - 0.5, b[2] + PORTAL_H);
