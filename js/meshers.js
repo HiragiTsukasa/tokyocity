@@ -262,6 +262,7 @@ function hang(t, set, renderer) {
   t.dispose();
   t.image = t.isDataArrayTexture ? { data: set.data, width: set.size, height: set.size, depth: set.layers } : { data: set.data, width: set.size, height: set.size };
   t.needsUpdate = true;
+  t.onUpdate = () => { t.onUpdate = null; t.image.data = null; };      // (29 MB that nobody reads once they are on the graphics card; when its context is lost the page is loaded anew: js/main.js)
   try { renderer.initTexture(t); } catch (e) { /* (then with the first picture) */ }
 }
 // Paints the sets and hands them over one by one: on('ground' | 'ripples' | 'facade', set); in the worker of js/helper.js where there

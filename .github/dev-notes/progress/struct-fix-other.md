@@ -3,3 +3,7 @@ Checkout `wt/struct-fix-other`, branch wt-struct-fix-other, from 1dd8440 (2026-1
 struct-fix-levels is still at work (run 3) and will push once more: merge it before the end, then raise ?v=7 to ?v=8 everywhere.
 ## Log
 - 14:55 js/structdata.js: requests end only after 20 s without a byte, `within` waits as long as the file arrives (at most 15 s), `drop` stops a request nobody wants. js/tileworker.js: grid instead of n x n in guessHeights. js/skyline.js: asks again after 30 s.
+- 15:10 `join/test.mjs` has cases for slow, dead and unwanted requests (10,287 of 10,287). Tile worker: grid in guessHeights, both sides of a street in one pass (`reach2`), js/skirts.js scans rows outside its generator; checksums of 9 tiles and 4 places of cells
+  equal to 1dd8440 (`fo/tools/sums.mjs`). Best of 4 to 6 on a quiet machine, ms, old / before / now: Tokyo 307/423/433, Shibuya 362/594/433, Koenji 488/2141/566, Nakameguro 429/981/506, Setagaya 411/730/466.
+- 15:12 js/meshers.js lets go of the painted texture sets once they are on the graphics card (22 + 7 MB). Credits and texts in index.html and README done.
+- Two other agents (levels, stations) work at the same time, load 20: browser runs take several times as long. People on decks: `fo/tools/rw/traf2.js` (names what is drawn under each case) → `fo/out/tr2.log`.
