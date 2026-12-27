@@ -24,6 +24,7 @@ const DECK = 1.4, ROOM = 2.6;          // m from the rail down to the underside 
 const PLAT = 14;                       // m: platforms so near to the tracks belong to the zone
 const ROOF_OVER = 4.6;                 // m over the rail: the lowest roof over a track
 const BIT = 60;                        // m²
+const OPEN = 3.6, LEVEL = 2;           // m over the rail: a measured top no higher than this is that of trains and masts, the tracks are open; at the height of the rails
 const COL = 0.35, COL_STEP = 9, COL_TRACK = 2.35;
 
 export function railHouses(builder, cell) {
@@ -150,7 +151,7 @@ function lower(q, Z) {
   if (!(Z.low - DECK < q.at[1]) || !(Z.low + 3 > q.at[0])) return;
   const top = Math.max(q.at[0] + 0.4, Z.low - DECK); q.h -= q.at[1] - top; q.at[1] = top;
 }
-const floorOf = (cell, b, top) => {      // (as js/cellmesh.js: buildingBase puts it, near enough to decide)
+export const floorOf = (cell, b, top) => {      // (as js/cellmesh.js: buildingBase puts it, near enough to decide)
   let y = top ? -Infinity : Infinity;
   for (let k = 0, r = b.ring, L = cell.lat; k < r.length; k += 2) if (r[k] >= L.x0 && r[k] <= L.x1 && r[k + 1] >= L.z0 && r[k + 1] <= L.z1) y = (top ? Math.max : Math.min)(y, L.heightAt(r[k], r[k + 1]));
   return y < Infinity && y > -Infinity ? y : cell.lat.heightAt(b.cx, b.cz);
@@ -218,13 +219,15 @@ function parted(b, Z) {
 // a house without the zone, and the part in the zone → the parts, or null: it stays
 function divide(cell, b, Z, base, S) {
   const { mid, sides, a0, a1 } = parted(b, Z);
+  // (its measured top is the height of the rails: it is the outline of the viaduct or the bank itself, with its platforms)
+  if (b.top !== undefined && Math.abs(b.top - Z.y) < LEVEL && mid.reduce((n, q) => { const p = part(b, q); return n + (p ? p.area : 0); }, 0) > b.area * 0.3) return [];
   const out = sides.slice(), both = sides.some((p) => p.flank === 1) && sides.some((p) => p.flank === 2);
   for (const q of mid) {
     const p = part(b, q);
     if (!p) continue;
     if (Z.up) {
       const top = Z.low - DECK - base, over = Z.y - base + CLEAR;
-      if (both && !b.estimated && b.h > over + STOREY) out.push(Object.assign({}, p, { minH: over, at: [Z.y + CLEAR, NaN] }));
+      if (both && (!b.estimated || b.top !== undefined) && b.h > over + STOREY) out.push(Object.assign({}, p, { minH: over, at: [Z.y + CLEAR, NaN] }));
       if (top >= ROOM) out.push(Object.assign(p, { h: Math.min(b.h, top), at: [NaN, Math.min(base + b.h, Z.low - DECK)] }));
       continue;
     }
@@ -233,6 +236,11 @@ function divide(cell, b, Z, base, S) {
       const y0 = Math.max(over + SHED, b.estimated ? 0 : b.h - SHED_T);
       out.push(Object.assign(p, { estimated: true, minH: y0, h: y0 + SHED_T, at: [base + y0, base + y0 + SHED_T] }));
       continue;
+    }
+    if (b.estimated) {      // (the height is a guess, unless the scan has it: js/housetops.js. A guess builds nothing over open tracks)
+      const up = b.top - Z.y;
+      if (!(up > OPEN)) continue;
+      if (up < CLEAR + STOREY - 0.6) { const y0 = Math.max(over + SHED, over + up - SHED_T); out.push(Object.assign(p, { minH: y0, h: y0 + SHED_T, at: [base + y0, base + y0 + SHED_T] })); continue; }
     }
     p.minH = over + CLEAR; p.h = Math.max(b.h, p.minH + STOREY); p.at = [Z.y + CLEAR, Math.max(base + b.h, Z.y + CLEAR + STOREY)];
     p.cols = columns(cell, p, Z, S);
@@ -297,7 +305,7 @@ function lifted(cell, b, S) {
 }
 
 // a part of a house as a house of its own, or null: a splinter
-function part(b, q) {
+export function part(b, q) {
   const r = q.ring, n = r.length >> 1;
   let a = 0, cx = 0, cz = 0, rad = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) { const x0 = r[j * 2] - r[0], z0 = r[j * 2 + 1] - r[1], x1 = r[i * 2] - r[0], z1 = r[i * 2 + 1] - r[1], c = x0 * z1 - x1 * z0; a += c; cx += (x0 + x1) * c; cz += (z0 + z1) * c; }

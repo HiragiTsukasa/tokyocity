@@ -21,6 +21,7 @@
 try { importScripts('structdata.js?v=7', 'structlevels.js?v=7', 'structshapes.js?v=7', 'walldata.js?v=7', 'stationdata.js?v=7', 'waysplit.js?v=7', 'wallfit.js?v=7'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
 var KNOW_WAIT = 2500;             // a map tile waits this long for its structure data (ms)
 var known = null;                 // the loader of the structure data
+var LATE_AGAIN = 30000;           // … and where its request has failed, it is made again at once and then every so often (ms): see owe()
 
 var CFG = { tilejson: 'https://tiles.openfreemap.org/planet', CELLS: 8, LON0: 139.7671, LAT0: 35.6812, WORLD_SCALE: 1, MX: 0, MZ: 0, N: 16384 };
 // WS: layout scale (in-game metres per real metre); WF: width factor for roads / tracks; HF: building height factor
@@ -2821,6 +2822,23 @@ function transferList(d) {
 }
 
 var jobs = {};                    // id → AbortController of a tile being loaded
+var owed = {};                    // id → timer of a tile that was sent without its structure data
+// A tile that had to be built from the map alone, because its structure data did not come in time or the request failed: when it is here, the
+// tile is made again with it and sent a second time (late: true; js/cellbuilder.js builds its cells anew)
+function owe(m, buf) {
+  var n = 0;
+  owed[m.id] = 1;
+  (function ask() {
+    known.retry(m.tx, m.ty).then(function (t) {
+      if (!owed[m.id]) { known.drop(m.tx, m.ty); return; }
+      if (t === undefined) { owed[m.id] = setTimeout(ask, n++ ? LATE_AGAIN : 500); return; }
+      delete owed[m.id];
+      if (!t) return;                                                   // (there is nothing about this tile)
+      var data = processTile(buf, m.tx, m.ty, t), g = known.give(m.tx, m.ty);
+      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, late: true, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
+    }).catch(function () { delete owed[m.id]; });                       // (it stays as it is)
+  })();
+}
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling
 self.onmessage = function (e) {
   var m = e.data;
@@ -2831,7 +2849,8 @@ self.onmessage = function (e) {
     if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=7' });
     return;
   }
-  if (m.type === 'cancel') { if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); } return; }
+  if (m.type === 'cancel') { if (owed[m.id]) { clearTimeout(owed[m.id]); delete owed[m.id]; }
+    if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); } return; }
   if (m.type === 'load') {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     if (ctl) jobs[m.id] = ctl;
@@ -2843,7 +2862,8 @@ self.onmessage = function (e) {
       var data;
       try { data = processTile(r[0], m.tx, m.ty, r[1]); } catch (e) { if (!r[1]) throw e; data = processTile(r[0], m.tx, m.ty, null); }      // (nothing in the structure data may cost the tile)
       var g = r[1] ? known.give(m.tx, m.ty) : null;
-      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
+      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, owed: r[1] === undefined, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
+      if (r[1] === undefined) owe(m, r[0]);
     }).catch(function (err) {
       delete jobs[m.id];
       peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });

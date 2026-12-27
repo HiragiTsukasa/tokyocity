@@ -8,6 +8,7 @@ They make `data/struct/` (heights of ways, bridges, piers, stairs, walls, platfo
 | `shapes/` | piers, spans, parapets, stairs, lifts, names, survey models, 205 landmark bridges | `shapes/README.md` | `shapes/notes.md` |
 | `walls/` | retaining walls and banks with their openings; platforms open to the sky | `walls/README.md` | `walls/notes.md` |
 | `join/` | the shipped files; tests, cross-checks, load measurement, 3D page | this file | – |
+| `houses/` | `js/housedata.js`: measured heights of houses beside structures; the check that no deck runs through a house | `houses/README.md` | – |
 | `js/` | readers of the files between the stages (`sd-*/out/data`). Only the scripts use them: the readers of the game are the ones in `js/` of the repository (`js/levels.js` here is `js/structlevels.js` there) | – | – |
 | `measure/` | small helpers of the measuring stages that the scripts import (map tiles, elevation, plane IX, wall extractor) | – | – |
 
