@@ -23,7 +23,7 @@
 // line and climbs in between. There is no face to draw, at most a skin (slope frame, sprayed concrete) a few centimetres above the ground.
 (function (root) {
   'use strict';
-  var REACH = 3, FAR = 9, SNAP = 0.7, NEAR = 0.3, ARM = 0.7, ARMS = 6, WIDE = 12.1, CLOSE = 0.05, TINY = 0.004;      // the ground runs to the foot or head within REACH m; nodes farther than FAR from a wall keep the lattice's own height; 
+  var REACH = 3, FAR = 9, SNAP = 0.7, NEAR = 0.3, ARM = 0.7, ARMS = 6, WIDE = 12.1, CLOSE = 0.05, TINY = 0.004, LOOP = 3;      // the ground runs to the foot or head within REACH m; nodes farther than FAR from a wall keep the lattice's own height; 
 
   /** Height of the ground at a place, a wall being a step along its upper edge. Without a wall within reach: the terrace there. at.near = its distance or 1e9 */
   function level(F, x, z) {
@@ -81,12 +81,32 @@
     // points and pieces
     var B = [], V = new Map(), vx = [], vz = [], point = function (x, z) { x = line(x, gx); z = line(z, gz); var a = Math.floor(x * 100), b = Math.floor(z * 100), u, v, l, i; for (u = a - 1; u <= a + 1; u++) for (v = b - 1; v <= b + 1; v++) { l = V.get(u * 16777259 + v); if (l) for (i = 0; i < l.length; i++) if (Math.abs(vx[l[i]] - x) < TINY && Math.abs(vz[l[i]] - z) < TINY) return l[i]; } l = V.get(a * 16777259 + b); if (!l) V.set(a * 16777259 + b, l = []); l.push(vx.length); vx.push(x); vz.push(z); return vx.length - 1; };
     yield 1; for (i = 0; i < A.length; i++) { if ((i & 63) === 63) yield 1; var a = A[i], c = cuts.get(i), last = [0, a[0], a[1]]; c = c ? c.sort(function (p, q) { return p[0] - q[0]; }) : []; c.push([1, a[2], a[3]]); var q0 = stub.has(i * 2) ? stub.get(i * 2) - 1e-9 : -1, q1 = stub.has(i * 2 + 1) ? stub.get(i * 2 + 1) + 1e-9 : 2; for (k = 0; k < c.length; k++) { var t0 = last[0], t1 = c[k][0]; if ((t0 + t1) / 2 < q0 || (t0 + t1) / 2 > q1) { last = c[k]; continue; } var pa = point(last[1], last[2]), pb = point(c[k][1], c[k][2]); if (pa !== pb) B.push({ a: pa, b: pb, ax: vx[pa], az: vz[pa], bx: vx[pb], bz: vz[pb], f0: a[4] + (a[6] - a[4]) * t0, h0: a[5] + (a[7] - a[5]) * t0, f1: a[4] + (a[6] - a[4]) * t1, h1: a[5] + (a[7] - a[5]) * t1, c0: k ? 7 : a[9], c1: k + 1 < c.length ? 7 : a[10], run: a[11], wide: a[12] || 0, of: i }); last = c[k]; } }
-    yield 1; yield* prune(); yield* ends(); yield 1;
+    yield 1; unloop(); yield* prune(); yield* ends(); yield 1;
     // around every point: the pieces that leave it, by angle, with the heights to their left and right
     var inc = new Array(vx.length); for (i = 0; i < inc.length; i++) inc[i] = []; for (i = 0; i < B.length; i++) { var g = B[i], th = Math.atan2(g.az - g.bz, g.bx - g.ax); inc[g.a].push([th, g.h0, g.f0]); inc[g.b].push([th > 0 ? th - Math.PI : th + Math.PI, g.f1, g.h1]); }
     // only steps part the ground at a point; where there is none it has one height
     for (i = 0; i < inc.length; i++) { l = inc[i].filter(function (e) { return Math.abs(e[1] - e[2]) > 1e-6; }); if (l.length) inc[i] = l.sort(function (p, q) { return p[0] - q[0]; }); else if (inc[i].length) { for (last = 0, k = 0; k < inc[i].length; k++) last += inc[i][k][1]; last /= inc[i].length; inc[i] = [[0, last, last]]; } }
     return { pieces: B, vx: vx, vz: vz, inc: inc };
+
+    // A chain that crosses itself or runs back at a corner of the survey (loops of some decimetres, spikes) would have the ground of its one side between pieces of the
+    // other, and the triangles beside it would climb from the foot to half the height of the wall: what lies between two visits of one point goes.
+    function unloop() {
+      var out = [], at = new Map(), len = 0, chain = NaN, last = -1, i, k, s, c;
+      for (i = 0; i < B.length; i++) {
+        s = B[i]; c = A[s.of][8]; if (s.run < 0 || c !== chain || s.a !== last) { at.clear(); chain = s.run < 0 ? NaN : c; len = 0; if (s.run >= 0) at.set(s.a, [out.length, 0]); }
+        out.push(s); last = s.b; if (s.run < 0) continue; len += Math.sqrt(Math.pow(s.bx - s.ax, 2) + Math.pow(s.bz - s.az, 2)); k = at.get(s.b);
+        if (k && len - k[1] < LOOP) { while (out.length > k[0]) { c = out.pop(); if (c.b !== s.b) at.delete(c.b); } len = k[1]; } else at.set(s.b, [out.length, len]);
+      }
+      // two pieces between the same two points (ends that were both joined to each other): one is enough, and of a pair there and back none
+      var by = new Map(), g; for (i = 0; i < out.length; i++) { s = out[i]; if (s.run < 0) continue; k = Math.min(s.a, s.b) * 67108864 + Math.max(s.a, s.b); g = by.get(k); if (g === undefined) by.set(k, i); else if (out[g]) { if (out[g].a !== s.a) out[g] = null; out[i] = null; } }
+      B = out.filter(Boolean);
+      // a last piece too short to be closed at its end (see ends()): the wall ends one point earlier
+      var deg = new Map(), next = function (p, e) { return (p.a === e ? 1 : 0) + (p.b === e ? 2 : 0); }; for (i = 0; i < B.length; i++) { deg.set(B[i].a, (deg.get(B[i].a) || 0) + 1); deg.set(B[i].b, (deg.get(B[i].b) || 0) + 1); }
+      for (i = 0; i < B.length; i++) for (k = -1; k <= 1; k += 2) {
+        for (g = i; ; g += k) { s = B[g]; c = B[g + k]; if (!s || !c || s.run < 0 || c.run < 0 || (k > 0 ? s.c0 : s.c1) > 2 || deg.get(k > 0 ? s.a : s.b) !== 1 || deg.get(k > 0 ? s.b : s.a) !== 2 || next(c, k > 0 ? s.b : s.a) !== (k > 0 ? 1 : 2) || Math.sqrt(Math.pow(s.bx - s.ax, 2) + Math.pow(s.bz - s.az, 2)) >= 0.2) break; if (k > 0) { c.c0 = s.c0; deg.set(s.b, 1); } else { c.c1 = s.c1; deg.set(s.a, 1); } s.run = -2; }
+      }
+      B = B.filter(function (p) { return p.run !== -2; });
+    }
 
     // Loose ends: a crease that sticks out beyond a wall or another bank by less than its own width goes, and so does what a wall has inside the slope of a bank it ends at.
     function* prune() {
@@ -213,19 +233,24 @@
       var gx = px[d] - px[c], gz = pz[d] - pz[c]; u = gx * (az - pz[c]) - gz * (ax - px[c]); v = gx * (pz[b] - pz[c]) - gz * (px[b] - px[c]); return !((u > 1e-9 && v > 1e-9) || (u < -1e-9 && v < -1e-9)); }
     function through(a, b) { var ex = px[b] - px[a], ez = pz[b] - pz[a], l = ex * ex + ez * ez, i, t, d; for (i = 0; i < np; i++) { if (i === a || i === b) continue; t = ((px[i] - px[a]) * ex + (pz[i] - pz[a]) * ez) / l; if (t <= 0 || t >= 1) continue; d = (px[i] - px[a]) * ez - (pz[i] - pz[a]) * ex; if (d * d < 1e-10 * l) return i; } return -1; }      // a point that lies on the edge a, b
     function square(a, b, list) {
-      var x0 = X[a], x1 = X[a + 1], z0 = Z[b], z1 = Z[b + 1], i, j, e, on = [[0, 1], [1, 2], [3, 2], [0, 3]], rims = [[], [], [], []]; np = 0; EA.length = EB.length = 0; add(x0, z0, 0, b * (m + 1) + a); add(x0, z1, 0, (b + 1) * (m + 1) + a); add(x1, z1, 0, (b + 1) * (m + 1) + a + 1); add(x1, z0, 0, b * (m + 1) + a + 1);      // NW SW SE NE
+      var x0 = X[a], x1 = X[a + 1], z0 = Z[b], z1 = Z[b + 1], i, j, e, edge = 0, on = [[0, 1], [1, 2], [3, 2], [0, 3]], rims = [[], [], [], []]; np = 0; EA.length = EB.length = 0; add(x0, z0, 0, b * (m + 1) + a); add(x0, z1, 0, (b + 1) * (m + 1) + a); add(x1, z1, 0, (b + 1) * (m + 1) + a + 1); add(x1, z0, 0, b * (m + 1) + a + 1);      // NW SW SE NE
       function end(s, t, q) { // point of piece s at t: inside a point of the graph, on the border of the square computed from the coordinate of that border (never one the piece runs along)
         if (t <= 0) { return add(s.ax, s.az, 1, s.a); } if (t >= 1) return add(s.bx, s.bz, 1, s.b); var x = s.ax + (s.bx - s.ax) * t, z = s.az + (s.bz - s.az) * t, up = s.ax === s.bx, dw = up ? 1e9 : Math.abs(x - x0), de = up ? 1e9 : Math.abs(x - x1), flat = s.az === s.bz, dn = flat ? 1e9 : Math.abs(z - z0), ds = flat ? 1e9 : Math.abs(z - z1), d = Math.min(dw, de, dn, ds), t2; if (d === dw || d === de) { x = d === dw ? x0 : x1; t2 = (x - s.ax) / (s.bx - s.ax); z = s.az + (s.bz - s.az) * t2; } else { z = d === dn ? z0 : z1; t2 = (z - s.az) / (s.bz - s.az); x = s.ax + (s.bx - s.ax) * t2; } return add(x, z, 2 + q, Math.round(t2 * 1e6)); }
       for (i = 0; i < list.length; i++) { var s = B[list[i]]; if (!inBox(s.ax, s.az, s.bx, s.bz, x0, z0, x1, z1)) continue; if (T1 - T0 < 1e-9) { if (T0 <= 0) add(s.ax, s.az, 1, s.a); else if (T1 >= 1) add(s.bx, s.bz, 1, s.b); continue; } var t0 = T0, t1 = T1, u = end(s, t0, list[i]), v = end(s, t1, list[i]); if (u < 0 || v < 0 || u === v) continue; EA.push(u); EB.push(v); }
       // border of the square in order
       for (i = 0; i < np; i++) { if (Math.abs(px[i] - x0) < 1e-6 && i !== 0 && i !== 1) rims[0].push(i); else if (Math.abs(pz[i] - z1) < 1e-6 && i > 3) rims[1].push(i); else if (Math.abs(px[i] - x1) < 1e-6 && i > 3) rims[2].push(i); else if (Math.abs(pz[i] - z0) < 1e-6 && i > 3) rims[3].push(i); }
-      for (e = 0; e < 4; e++) { var R = rims[e], vert = e === 0 || e === 2; R.sort(function (p, q) { return vert ? pz[p] - pz[q] : px[p] - px[q]; }); R.unshift(on[e][0]); R.push(on[e][1]); for (i = 0; i + 1 < R.length; i++) { EA.push(R[i]); EB.push(R[i + 1]); } }
+      for (e = 0; e < 4; e++) { var R = rims[e], vert = e === 0 || e === 2; R.sort(function (p, q) { return vert ? pz[p] - pz[q] : px[p] - px[q]; }); R.unshift(on[e][0]); R.push(on[e][1]); edge += R.length - 1; for (i = 0; i + 1 < R.length; i++) { EA.push(R[i]); EB.push(R[i + 1]); } }
       // a crease that turns back runs over itself: the points on an edge part it
       for (i = 0; i < EA.length; i++) if ((j = through(EA[i], EB[i])) >= 0) { EA.push(j); EB.push(EB[i]); EB[i--] = j; }
       // doubles out, then the other edges, short ones first
       var have = new Uint8Array(np * np), na = 0; for (i = 0; i < EA.length; i++) { u = EA[i]; v = EB[i]; if (have[u * np + v]) continue; have[u * np + v] = have[v * np + u] = 1; EA[na] = u; EB[na++] = v; } EA.length = EB.length = na;
       var cand = []; for (i = 0; i < np; i++) for (j = i + 1; j < np; j++) if (!have[i * np + j]) cand.push([Math.pow(px[i] - px[j], 2) + Math.pow(pz[i] - pz[j], 2), i, j]); cand.sort(function (p, q) { return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
-      for (i = 0; i < cand.length; i++) { u = cand[i][1]; v = cand[i][2]; if (through(u, v) >= 0) continue; for (j = 0; j < EA.length; j++) if (cross(u, v, EA[j], EB[j])) break; if (j < EA.length) continue; EA.push(u); EB.push(v); have[u * np + v] = have[v * np + u] = 1; }
+      // so many edges and it is all triangles: no need to try the long ones (unless two walls cross where the graph has no point)
+      var full = 3 * np - 3 - edge; for (i = 0; i < na && full; i++) for (j = i + 1; j < na; j++) if (cross(EA[i], EB[i], EA[j], EB[j])) { full = 0; break; }
+      for (i = 0; i < cand.length && EA.length !== full; i++) {
+        u = cand[i][1]; v = cand[i][2]; if (through(u, v) >= 0) continue; var ulo = Math.min(px[u], px[v]), uhi = Math.max(px[u], px[v]), vlo = Math.min(pz[u], pz[v]), vhi = Math.max(pz[u], pz[v]);
+        for (j = 0; j < EA.length; j++) { k = EA[j]; q = EB[j]; if ((px[k] > uhi && px[q] > uhi) || (px[k] < ulo && px[q] < ulo) || (pz[k] > vhi && pz[q] > vhi) || (pz[k] < vlo && pz[q] < vlo)) continue; if (cross(u, v, k, q)) break; }
+        if (j < EA.length) continue; EA.push(u); EB.push(v); have[u * np + v] = have[v * np + u] = 1; }
       // triangles: neighbours of a point in order of their angle
       for (i = 0; i < np; i++) { var A = []; for (j = 0; j < np; j++) if (have[i * np + j]) A.push([Math.atan2(pz[i] - pz[j], px[j] - px[i]), j]); A.sort(function (p, q) { return p[0] - q[0]; }); for (j = 0; j < A.length; j++) { u = A[j][1]; v = A[(j + 1) % A.length][1]; if (i > u || i > v || u === v || !have[u * np + v]) continue; if ((px[u] - px[i]) * (pz[i] - pz[v]) - (pz[i] - pz[u]) * (px[v] - px[i]) <= 1e-7) continue; tri(i, u, v); } }
     }

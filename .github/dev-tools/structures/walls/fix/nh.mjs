@@ -1,0 +1,5 @@
+const w=await import(process.env.ROOT+'/.github/dev-tools/structures/levels/game/w.mjs');let n=0,m=0;const seen=new Set();
+for(const a of process.argv.slice(2)){const P=await w.H.place(a,+(process.env.R||400));const poi=P.cells.flatMap(c=>(c.pois||[]).filter(p=>p.sub==='subway_entrance'));
+for(const t of P.B._tiles.values()){const T=t.data?.struct?.shapes;if(!T||seen.has(t.key))continue;seen.add(t.key);for(let i=0;i<T.count.stairs;i++){const s=T.stair(i);n++;if(!(s.problem&32)||s.build==='under')continue;const p=s.path,h=p[0].y>p[p.length-1].y?p[0]:p[p.length-1],f=h===p[0]?p[p.length-1]:p[0];if(h.y-f.y<2)continue;m++;const g=P.B.hydro.groundAt(h.x,h.z),g0=P.B.hydro.groundAt(f.x,f.z);const d=(q)=>Math.min(99,...poi.map(o=>Math.hypot(o.x-q.x,o.z-q.z))),D=T.deckAt(h.x,h.z,h.y,1.5);
+if(h.y-g>2)console.log(a,h.x.toFixed(0),h.z.toFixed(0),'rise',(h.y-f.y).toFixed(1),'head over ground',(h.y-g).toFixed(1),'foot',(f.y-g0).toFixed(1),'poi head',d(h).toFixed(1),'foot',d(f).toFixed(1),'deck',!!D,'problem',s.problem,s.kind);}}}
+console.log('stairs',n,'noHeight open',m);process.exit(0)

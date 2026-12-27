@@ -7,15 +7,19 @@ const S = '/tmp/claude-0/s/543019230490/scratchpad';
 const { start } = require(S + '/gate/tools/g.js');
 const a = process.argv.slice(2), name = a[0], lat = a[1], lon = a[2], q = a[3] && !a[3].startsWith('--') ? a[3] : 'mid';
 const TAG = process.env.TAG || 'x', BASE = { marunouchi: 0, ginza: 0, nishishinjuku: 0, kabukicho: 0, shibuya: 3, setagaya: 0, hachioji: 0, okutama: 1 };   // stalled streets that were there before
-const BOT_A = fs.readFileSync(S + '/gate/tools/t_pass.js', 'utf8').match(/const BOT = (async \(\) => \{[\s\S]*?\n\});\n\(async/)[1];
+const BOT_A = fs.readFileSync(S + '/gate/tools/t_pass.js', 'utf8').match(/const BOT = (async \(\) => \{[\s\S]*?\n\});\n\(async/)[1]
+  // an underpass open to the sky lies on its own floor: this bot walks without a height, on the ground beside it. Bot B walks it with real steps.
+  .replace('if (r.tunnel || r.elev', 'if (r.low) { window.__lowWays = (window.__lowWays || 0) + 1; continue; } if (r.tunnel || r.elev');
 const BOT_B = async () => {
   const G = window.__tw, w = G.world, P = G.player, geo = await window.__gate.geo();
   const R = 0.35, STEP = 0.2;
   const res = { n: 0, km: 0, bridges: 0, stalled: 0, noway: 0, steps: 0, list: [], stepList: [], cls: {} };
   const y0 = (x, z) => +w.floorY(x, z) || 0;
   // follow the polyline p (flat) with real steps; returns {ok, x, z, y, maxStep}
-  const follow = (p, br) => {
-    const n = p.length >> 1; let x = p[0], z = p[1], y = br ? y0(x, z) : +w.terrainY(x, z);
+  // (an underpass: from its own floor, not from the ground beside it)
+  const under = (x, z) => { const l = w._decksAt(x, z, undefined, 0).low; return l > -1e6 ? l : +w.terrainY(x, z); };
+  const follow = (p, br, low) => {
+    const n = p.length >> 1; let x = p[0], z = p[1], y = low ? under(x, z) : br ? y0(x, z) : +w.terrainY(x, z);
     const s0 = w.collide(x, z, R, y); x = s0.x; z = s0.z; y = +w.floorY(x, z, y);
     let mx = 0, at = null;
     for (let i = 1; i < n; i++) {
@@ -62,14 +66,15 @@ const BOT_B = async () => {
     res.n++; res.km += r.len / 1000; if (r.bridge) res.bridges++;
     res.cls[r.cls] = (res.cls[r.cls] || 0) + 1;
     const back = []; for (let i = n - 1; i >= 0; i--) back.push(p[i * 2], p[i * 2 + 1]);
-    const f1 = follow(p, r.bridge), f2 = follow(back, r.bridge);
+    const f1 = follow(p, r.bridge, r.low), f2 = follow(back, r.bridge, r.low);
+    if (r.low) { res.low = (res.low || 0) + 1; if (!f1.ok || !f2.ok) res.lowStalled = (res.lowStalled || 0) + 1; }
     for (const f of [f1, f2]) if (f.mx > 0.45) { res.steps++; if (res.stepList.length < 40) { const ll = geo.worldToLonLat(f.at[0], f.at[1]); res.stepList.push({ x: +f.at[0].toFixed(1), z: +f.at[1].toFixed(1), y0: +f.at[2].toFixed(2), y1: +f.at[3].toFixed(2), cls: r.cls, name: r.name || '', bridge: !!r.bridge, lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5) }); } }
     if (!f1.ok || !f2.ok) {
       res.stalled++;
       const t3 = through(p, 3, r.bridge), t6 = t3 ? true : through(p, 6, r.bridge), t12 = t6 ? true : through(p, 12, r.bridge);
       if (!t12) res.noway++;
       const f = !f1.ok ? f1 : f2, L = !f1.ok ? p : back, ll = geo.worldToLonLat(f.x, f.z);
-      if (res.list.length < 60) res.list.push({ x: +f.x.toFixed(2), z: +f.z.toFixed(2), y: +f.y.toFixed(2), tx: +L[f.i * 2].toFixed(1), tz: +L[f.i * 2 + 1].toFixed(1), lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6), cls: r.cls, name: r.name || '', bridge: !!r.bridge, w: +r.width.toFixed(1), len: Math.round(r.len), both: !f1.ok && !f2.ok, way: t3 ? 'within 3 m' : t6 ? 'within 6 m' : t12 ? 'within 12 m' : 'NO WAY within 12 m', why: why(f.x, f.z, f.y, L[f.i * 2], L[f.i * 2 + 1]) });
+      if (res.list.length < 60) res.list.push({ x: +f.x.toFixed(2), z: +f.z.toFixed(2), y: +f.y.toFixed(2), tx: +L[f.i * 2].toFixed(1), tz: +L[f.i * 2 + 1].toFixed(1), lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6), cls: r.cls, name: r.name || '', bridge: !!r.bridge, low: r.low || 0, w: +r.width.toFixed(1), len: Math.round(r.len), both: !f1.ok && !f2.ok, way: t3 ? 'within 3 m' : t6 ? 'within 6 m' : t12 ? 'within 12 m' : 'NO WAY within 12 m', why: why(f.x, f.z, f.y, L[f.i * 2], L[f.i * 2 + 1]) });
     }
   }
   res.km = +res.km.toFixed(2);
@@ -88,9 +93,9 @@ const BOT_B = async () => {
     const A = await H.page.evaluate('(' + BOT_A + ')()'); out.A = A;
     const B = await H.page.evaluate(BOT_B); out.B = B;
     console.log(name, 'settled', out.settled, JSON.stringify(out.stat));
-    console.log(name, 'A (baseline bot):', A.streets, 'streets', A.km, 'km, stalled', A.stalled, ', no way within 12 m', A.blocked);
+    console.log(name, 'A (baseline bot):', A.streets, 'streets', A.km, 'km (underpasses left to B:', (await H.page.evaluate(() => window.__lowWays || 0)) + '), stalled', A.stalled, ', no way within 12 m', A.blocked);
     for (const e of A.list) console.log('   A', JSON.stringify(e));
-    console.log(name, 'B (real steps):', B.n, 'streets', B.km, 'km, bridges', B.bridges, ', stalled', B.stalled, ', no way', B.noway, ', steps > 0.45 m', B.steps, JSON.stringify(B.cls), 'notReady', B.notReady || 0);
+    console.log(name, 'B (real steps):', B.n, 'streets', B.km, 'km, bridges', B.bridges, ', stalled', B.stalled, '(underpasses', (B.lowStalled || 0), 'of', (B.low || 0) + '), no way', B.noway, ', steps > 0.45 m', B.steps, JSON.stringify(B.cls), 'notReady', B.notReady || 0);
     for (const e of B.list) console.log('   B', JSON.stringify(e));
     for (const e of B.stepList) console.log('   step', JSON.stringify(e));
     let k = 0;
@@ -103,7 +108,9 @@ const BOT_B = async () => {
     console.log(name, 'errors', H.log.errors.length, H.log.errors.slice(0, 3).join(' | '), 'took', Math.round((Date.now() - t0) / 1000), 's');
     fs.writeFileSync(S + `/fxt/out/pass_${name}_${TAG}.json`, JSON.stringify(out, null, 1));
   } catch (e) { console.log(name, 'EXC', e.message.slice(0, 400)); }
-  const max = BASE[name] === undefined ? 0 : BASE[name], ok = !!out.A && out.A.stalled <= max && !(out.errors || []).length;
-  console.log(name, ok ? 'PASS' : 'FAIL', 'stalled', out.A ? out.A.stalled : '?', 'allowed', max);
+  // (the underpasses A leaves out count from B: nothing drops out of the test)
+  const sum = out.A && out.B ? out.A.stalled + (out.B.lowStalled || 0) : NaN;
+  const max = BASE[name] === undefined ? 0 : BASE[name], ok = sum <= max && !(out.errors || []).length;
+  console.log(name, ok ? 'PASS' : 'FAIL', 'stalled', sum, 'allowed', max);
   await H.close(); process.exit(ok ? 0 : 1);
 })();

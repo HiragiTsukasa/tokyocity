@@ -1,0 +1,10 @@
+// a real push (player.update at 30 Hz) out of the pockets; then the same against a house wall in the open: he must stay
+const G0=require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js');
+const P=[['akasaka',-2821,524.8],['tennozu',-1476.2,6440.4],['kichijoji',-16962.2,-2367.4],['hakozaki',1750,-78.2],['mitaka',-18702.2,-2299.6],['akabane',-4107.9,-10635],['machida',-29001.9,15289],['ariake',2337.2,5178],['meguro',-4658.4,5229],['ochanomizu',-296,-2057.9]];
+(async()=>{const g=await import(process.env.ROOT+'/js/geo.js');const q=g.worldToLonLat(P[0][1],P[0][2]);const H=await G0.start({mobile:true,dpr:1});await H.boot(`autostart=1&nosave=1&q=low&plateau=1&lite=0&lat=${q.lat}&lon=${q.lon}`,200000);
+for(const [n,x,z] of P){await H.page.evaluate(([x,z])=>{const G=window.__tw;G.player.teleport(x,z,0);G.followCam.snap();},[x,z]);try{await H.settle(150000,4);}catch(e){}
+const r=await H.page.evaluate(([x,z])=>{const G=window.__tw,p=G.player,W=G.world,I=G.input,upd=p.update.bind(p),out={};p.update=()=>{};
+const run=(x,z,s)=>{const res=[];for(let d=0;d<8;d++){p.teleport(x,z,0);let y=p.terrainY;const c=W.collide(x,z,.35,y);p.teleport(c.x,c.z,0);const a=d*Math.PI/4;let mv={x:Math.sin(a),y:Math.cos(a)},worst=0,jump=0,at=0;G.followCam.yaw=0;Object.defineProperty(I,'move',{value:mv,configurable:true,writable:true});for(let f=0;f<s*30;f++){const px=p.pos.x,pz=p.pos.z,t=performance.now();upd(1/30);const ms=performance.now()-t;if(ms>worst)worst=ms;const j=Math.hypot(p.pos.x-px,p.pos.z-pz);if(j>.4&&j>.1){jump++;at=at||+(f/30).toFixed(1);}}
+res.push([+Math.hypot(p.pos.x-c.x,p.pos.z-c.z).toFixed(1),jump,at,p._penned(p.pos.x,p.pos.z,p.terrainY)?'SHUT':'ok',+worst.toFixed(0)].join('/'));}return res;};
+out.pocket=run(x,z,12);const s=G.ui._streetSpot(x,z);out.open=run(s.x,s.z,12);delete I.move;p.update=upd;return out;},[x,z]).catch(e=>String(e).slice(0,300));console.log(n,'\n  pocket (moved/jumps/first at s/state/worst frame ms)',(r.pocket||[r]).join(' '),'\n  open  ',(r.open||[]).join(' '));}
+console.log('errors',H.errs().length,H.errs().slice(0,3));await H.close();process.exit(0)})();

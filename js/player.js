@@ -61,6 +61,9 @@ const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function wrapPi(a) { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; }
 
+const PEN = 50;       // m²: less ground than this to walk on is no place to be, he is shut in there
+const STEPS = 6;
+
 export class Player {
   constructor(G) {
     this.G = G;
@@ -241,7 +244,7 @@ export class Player {
    * decides between a bridge and the way below it; without it he stands on the bridge.
    */
   teleport(x, z, heading, y) {
-    this.pos.x = x; this.pos.z = z; this._on = null;
+    this.pos.x = x; this.pos.z = z; this._on = this._look = this._open = null;
     this._vx = this._vz = 0; this.speed = 0; this._animSpeed = 0; this._turnRate = 0; this._roll = 0;
     const cam = this.G.followCam;
     if (typeof heading === 'number' && isFinite(heading)) {
@@ -354,20 +357,65 @@ export class Player {
     }
     return false;
   }
-  // Wedged in, between two buildings or under a bridge that comes too low, with no way out in any direction: on to the
+  // Shut in: is less than `area` m² all the ground that can be reached on foot from (x, z), feet at height y? Then the places
+  // reached, [x, z, …], else null. (steps to the points of a grid, in short pieces as in a real walk)
+  _penned(x, z, y, area) { const g = this._pennedSteps(x, z, y, area); let r; while (!(r = g.next()).done); return r.value; }
+  // (the same bit by bit: on open ground it takes as long as several frames)
+  * _pennedSteps(x, z, y, area = PEN) {
+    const w = this.G.world, S = 0.4, N = STEPS, at = [x, z, y, 0, 0], seen = new Set(), key = (i, j, h) => i + ',' + j + ',' + Math.round(h / 1.5);
+    if (!w || typeof w.floorY !== 'function' || !this._worldReady(x, z)) return null;
+    seen.add(key(0, 0, y));
+    for (let k = 0; k < at.length; k += 5) for (let d = 0; d < 4; d++) {
+      if (d === 0) yield;
+      const i = at[k + 3] + (d === 0) - (d === 1), j = at[k + 4] + (d === 2) - (d === 3), tx = x + i * S, tz = z + j * S;
+      if (seen.has(key(i, j, at[k + 2]))) continue;
+      if (!this._worldReady(tx, tz)) return null;                                    // (nobody knows what is there)
+      let px = at[k], pz = at[k + 1], fy = at[k + 2];
+      for (let n = 0; n < N + 2; n++) {
+        const dx = tx - px, dz = tz - pz, l = Math.hypot(dx, dz);
+        if (l < 0.01) break;
+        const q = this._hop(px, pz, dx * Math.min(1, S / N / l), dz * Math.min(1, S / N / l), fy);
+        if (!q) break;
+        px = q.x; pz = q.z; fy = +w.floorY(px, pz, fy) || 0;
+      }
+      if (Math.hypot(px - tx, pz - tz) > S * 0.6 || seen.has(key(i, j, fy))) continue;
+      seen.add(key(i, j, fy)); at.push(px, pz, fy, i, j);
+      if (at.length / 5 * S * S > area) return null;
+    }
+    const out = [];
+    for (let k = 0; k < at.length; k += 5) out.push(at[k], at[k + 1]);
+    return out;
+  }
+  // Wedged in, between two buildings or under a bridge that comes too low, with no way out in any direction, or shut in on a few
+  // square metres: on to the
   // nearest open place. (a: the direction he pushes in; the way he came from is tried first)
-  _free(a) {
-    const w = this.G.world, p = this.pos, y = this.terrainY;
-    if (!w || typeof w.floorY !== 'function' || this._canLeave(p.x, p.z, y, 0.8, a + Math.PI)) return;
-    for (let r = 0.6; r < 40; r += r < 4 ? 0.6 : 2) for (let d = 0; d < 24; d++) {
-      const t = d * Math.PI / 12, x = p.x + Math.sin(t) * r, z = p.z - Math.cos(t) * r;
+  _free(a = this.heading) { const g = this._freeSteps(a); while (!g.next().done); }
+  // (the same bit by bit; the open place that is nearest to where he pushes comes first)
+  * _freeSteps(a) {
+    const w = this.G.world, p = this.pos, x0 = p.x, z0 = p.z, y = this.terrainY;
+    if (!w || typeof w.floorY !== 'function') return;
+    const shut = [], isShut = (x, z) => { for (let k = 0; k < shut.length; k += 2) if (Math.abs(shut[k] - x) < 0.3 && Math.abs(shut[k + 1] - z) < 0.3) return true; return false; };
+    if (this._canLeave(x0, z0, y, 0.8, a + Math.PI)) {
+      const pen = yield* this._pennedSteps(x0, z0, y);
+      if (!pen) { this._open = { x: x0, z: z0, y, t: this._t }; return; }
+      shut.push(...pen);
+    }
+    // (back in the same pocket: a little further away this time)
+    const was = this._freed, again = was && Math.hypot(was.x - x0, was.z - z0) < 4 ? was.n + 1 : 0;
+    for (let r = 0.6 + again * 2; r < 40; r += r < 4 ? 0.6 : 2) for (let d = 0; d < 24; d++) {
+      const t = a + (d & 1 ? -(d + 1) : d) * Math.PI / 24, x = x0 + Math.sin(t) * r, z = z0 - Math.cos(t) * r;
+      yield;
       if (!this._worldReady(x, z)) continue;
       const fy = +w.floorY(x, z, y) || 0;
-      if (Math.abs(fy - y) > 3) continue;
+      if (Math.abs(fy - y) > 3 || isShut(x, z)) continue;
       if (w._inShut && w._inShut(x, z, fy)) continue;      // (a closed room under a viaduct is no open place: js/spans.js)
       const c = w.collide(x, z, this.radius, fy);
       if (c.stop || Math.hypot(c.x - x, c.z - z) > 0.01 || !this._canLeave(x, z, fy, 3, t)) continue;
-      p.x = x; p.z = z; this._vx = this._vz = 0; this.terrainY = fy;
+      const pen = yield* this._pennedSteps(x, z, fy);
+      if (pen) { shut.push(...pen); continue; }
+      // (he has walked on in the meantime, out of the pocket perhaps)
+      if (Math.hypot(p.x - x0, p.z - z0) > 1) return;
+      p.x = x; p.z = z; this._vx = this._vz = 0; this.terrainY = fy; this._freed = { x: x0, z: z0, n: again };
       return;
     }
   }
@@ -430,7 +478,18 @@ export class Player {
     // he pushes on and gets nowhere: a wall in front of him, or is he wedged in?
     // (measured from where he was a moment ago: between two walls he trembles without moving on)
     if (!hasDir || !this._jam || Math.hypot(this.pos.x - this._jam.x, this.pos.z - this._jam.z) > 0.15) this._jam = { x: this.pos.x, z: this.pos.z, t: 0 };
-    else if (this._worldReady(ox, oz) && (this._jam.t += dt) > 0.8) { this._jam = null; this._free(Math.atan2(dirX, -dirZ)); }
+    else if (this._worldReady(ox, oz) && (this._jam.t += dt) > 0.8) {
+      const p = this.pos, o = this._open;
+      this._jam = null;
+      if (!this._look && !(o && this._t - o.t < 20 && Math.hypot(p.x - o.x, p.z - o.z) < 2 && Math.abs(this.terrainY - o.y) < 1)) this._look = this._freeSteps(Math.atan2(dirX, -dirZ));
+    }
+    // is he shut in, and where to? (looked at a little in every frame)
+    if (this._look) {
+      const t0 = performance.now();
+      let r = null;
+      do r = this._look && this._look.next(); while (r && !r.done && performance.now() - t0 < 2);
+      if (!r || r.done) this._look = null;
+    }
     this._animSpeed += (actual - this._animSpeed) * (1 - Math.exp(-(actual > this._animSpeed ? 9 : 12) * dt));
     if (this._animSpeed < 0.004) this._animSpeed = 0;
 

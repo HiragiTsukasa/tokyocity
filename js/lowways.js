@@ -20,6 +20,7 @@ const DEEP = 0.45;                    // the sides of a ramp have walls from thi
 const FOOT = 0.75, WALL = 0.3, PARA = 0.95;   // narrow footway beside the lanes, thickness of the walls, parapet above the street (m)
 const HIGH = 4.7, LOWH = 2.5;         // clear height for cars, for people
 const ROOM = 2.6;                     // a tunnel with less ground above its floor than this all along is a way on the ground, below a house or a railway
+const THIN = 0.5;                     // … and one whose floor lies at the level of the street where two pieces of it meet has not been measured: shut (m)
 const OFF = [0.5, 1, 1.6, 2.4, 3.4, 4.6, 6];
 
 let WALLC, CEIL, LAMP, CAP, BLACK, KERB, BED, ROADC;
@@ -28,6 +29,19 @@ function paints() { if (WALLC) return; WALLC = paint(0xb3b1a9); CEIL = paint(0x8
 const isLow = (r) => r.pr && !r.pr.rel && r.cls !== 'rail' && r.cls !== 'transit' && (r.pr.kind === 7 ? r.tunnel : r.pr.kind === 6 && !r.tunnel);
 export const lowKind = isLow;
 const joins = (a, b) => { const p = a.pts, q = b.pts, e = p.length - 2, f = q.length - 2; return [[0, 0], [0, f], [e, 0], [e, f]].some(([i, j]) => Math.abs(p[i] - q[j]) + Math.abs(p[i + 1] - q[j + 1]) < 0.5); };
+// The ways by the places of their two ends: (x, z) → those that may end within a metre of there, in the order of the list
+function byEnds(list) {
+  const M = new Map(), put = (x, z, i) => { const k = Math.floor(x / 2) * KEYM + Math.floor(z / 2), l = M.get(k); if (!l) M.set(k, [i]); else if (l[l.length - 1] !== i) l.push(i); };
+  list.forEach((r, i) => { const p = r.pts || r, e = r.pts ? p.length - 2 : 0; put(p[0], p[1], i); if (e) put(p[e], p[e + 1], i); });
+  return (x, z) => {
+    const u0 = Math.floor((x - 1) / 2), u1 = Math.floor((x + 1) / 2), v0 = Math.floor((z - 1) / 2), v1 = Math.floor((z + 1) / 2);
+    let out = null;
+    for (let u = u0; u <= u1; u++) for (let v = v0; v <= v1; v++) { const l = M.get(u * KEYM + v); if (l) out = out ? out.concat(l) : l; }
+    if (!out) return NONE;
+    return [...new Set(out)].sort((a, b) => a - b).map((i) => list[i]);
+  };
+}
+const NONE = [];
 const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l; };
 
 // a stair whose foot is at the place a, and that comes up to the ground
@@ -53,7 +67,8 @@ export function* lowWays(B, cell, tile) {
     if (!t || t.state !== 'ready') continue;
     for (const r of B._records(t, gx, gy).roads) { if (!r.tunnel) near9.push(r); if ((r.tunnel || isLow(r)) && r.cls !== 'rail' && r.cls !== 'transit') { const p = r.pts, e = p.length - 2; ends.push([p[0], p[1], r], [p[e], p[e + 1], r]); } }
   }
-  const streetsAt = (x, z) => near9.filter((r) => { const p = r.pts, e = p.length - 2; return Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.8 || Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.8; });
+  const atStreets = byEnds(near9);
+  const streetsAt = (x, z) => atStreets(x, z).filter((r) => { const p = r.pts, e = p.length - 2; return Math.abs(p[0] - x) + Math.abs(p[1] - z) < 0.8 || Math.abs(p[e] - x) + Math.abs(p[e + 1] - z) < 0.8; });
   // Which tunnels are open. Those that hang together have the same say. What the data gives is the floor of a passage when there is room enough
   // below the ground somewhere, and when every end of it leads out: to a street or a path on the ground, a ramp, a stair that comes up. The
   // corridors of the stations have ends that lead to a gate or to rooms of which nothing is known; they stay shut.
@@ -71,7 +86,11 @@ export function* lowWays(B, cell, tile) {
         M[k] = Math.max(M[k], h.groundAt(p[j], p[j + 1]) - profileY(r.pr, c));
       }
       for (const a of E[i]) {
-        if (E.some((q, j) => j !== i && q.some((b) => one(a, b)))) continue;
+        if (E.some((q, j) => j !== i && q.some((b) => one(a, b)))) {
+          // (one tunnel goes on as another at the level of the street above: that is no floor, but the ground that was measured in its place)
+          if (h.groundAt(a[0], a[1]) - a[2] < THIN) bad.add(k);
+          continue;
+        }
         mouthsNear.push([...a, r.cls === 'path', r]);
         if (r.cls !== 'path' && r.cls !== 'service') continue;
         if (a[0] < cell.x0 - wx || a[0] > cell.x1 + wx || a[1] < cell.z0 - wz || a[1] > cell.z1 + wz) continue;      // (nothing is known of what comes there)
@@ -94,15 +113,16 @@ export function* lowWays(B, cell, tile) {
   for (const q of ends) { const r = q[2]; if (!r.pr || shut.has(r)) continue; const p = r.pts, e = p.length - 2, last = q[0] === p[e] && q[1] === p[e + 1], y = profileY(r.pr, r.s0 + (last ? run(p) : 0)), o = last ? e - 2 : 2; deepEnds.push([q[0], q[1], y, r, p[o] - q[0], p[o + 1] - q[1], h.groundAt(q[0], q[1]) - y]); }
   if (deepEnds.length > 1) {
     const free = near9.filter((r) => !r.pr && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'path' && r.sub !== 'steps');
+    const atFree = byEnds(free), atDeep = byEnds(deepEnds);
     const cos = (ax, az, bx, bz) => (ax * bx + az * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz) || 1);
     for (const r0 of free) {
       const found = [0, 1].map((side) => {
         let r = r0, last = side === 1, c = 0;
         for (let hop = 0; hop < 4 && c < 60; hop++) {
           const p = r.pts, e = p.length - 2, k = last ? e : 0, a = last ? e - 2 : 2, x = p[k], z = p[k + 1], ux = x - p[a], uz = z - p[a + 1];      // (leaves r at x, z)
-          const g = deepEnds.find((d) => d[3].cls === r0.cls && Math.abs(d[0] - x) + Math.abs(d[1] - z) < 0.8 && cos(ux, uz, d[4], d[5]) > 0.8);
+          const g = atDeep(x, z).find((d) => d[3].cls === r0.cls && Math.abs(d[0] - x) + Math.abs(d[1] - z) < 0.8 && cos(ux, uz, d[4], d[5]) > 0.8);
           if (g) return { c, y: g[2], r: g[3], deep: g[6] };
-          const n = free.find((o) => { if (o === r || o.cls !== r0.cls || o.name !== r0.name) return false; const q = o.pts, f = q.length - 2; return [0, f].some((v) => Math.abs(q[v] - x) + Math.abs(q[v + 1] - z) < 0.2 && cos(ux, uz, q[v ? f - 2 : 2] - x, q[(v ? f - 2 : 2) + 1] - z) > 0.8); });
+          const n = atFree(x, z).find((o) => { if (o === r || o.cls !== r0.cls || o.name !== r0.name) return false; const q = o.pts, f = q.length - 2; return [0, f].some((v) => Math.abs(q[v] - x) + Math.abs(q[v + 1] - z) < 0.2 && cos(ux, uz, q[v ? f - 2 : 2] - x, q[(v ? f - 2 : 2) + 1] - z) > 0.8); });
           if (!n) return null;
           const q = n.pts; last = Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.2; r = n; c += run(q);
         }
@@ -120,7 +140,7 @@ export function* lowWays(B, cell, tile) {
   const isOpen = (r) => mids.has(r) || (isLow(r) && !shut.has(r)), isTun = (r) => (mids.has(r) ? mids.get(r).kind === 7 : r.tunnel);
   if (!R.some(isOpen) && !mouthsNear.length) return;
   paints();
-  const at = (x, z, not) => ends.filter((q) => q[2] !== not && Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.8).map((q) => q[2]);
+  const atEnds = byEnds(ends), at = (x, z, not) => atEnds(x, z).filter((q) => q[2] !== not && Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.8).map((q) => q[2]);
   // A street on the ground that leads to the mouth of a tunnel: the elevation data rises to the hill some metres before it. There it has a
   // floor of its own, from that of the tunnel to where the ground is down on it.
   const toMouth = (r, i) => {
@@ -130,7 +150,7 @@ export function* lowWays(B, cell, tile) {
       const x = p[k ? e : 0], z = p[k ? e + 1 : 1];
       let m = mouthsNear.find((v) => Math.abs(v[0] - x) + Math.abs(v[1] - z) < 0.8), before = 0;
       if (!m) {                                  // (or begins in the next cell)
-        const o = near9.find((q) => q !== r && !q.tunnel && q.cls === r.cls && q.width === r.width && run(q.pts) < 30 && [0, q.pts.length - 2].some((a) => Math.abs(q.pts[a] - x) + Math.abs(q.pts[a + 1] - z) < 0.1 && ((m = mouthsNear.find((v) => { const b = a ? 0 : q.pts.length - 2; return Math.abs(v[0] - q.pts[b]) + Math.abs(v[1] - q.pts[b + 1]) < 0.8; })) || false)));
+        const o = atStreets(x, z).find((q) => q !== r && !q.tunnel && q.cls === r.cls && q.width === r.width && run(q.pts) < 30 && [0, q.pts.length - 2].some((a) => Math.abs(q.pts[a] - x) + Math.abs(q.pts[a + 1] - z) < 0.1 && ((m = mouthsNear.find((v) => { const b = a ? 0 : q.pts.length - 2; return Math.abs(v[0] - q.pts[b]) + Math.abs(v[1] - q.pts[b + 1]) < 0.8; })) || false)));
         if (!o || !m) continue;
         before = run(o.pts);
       }

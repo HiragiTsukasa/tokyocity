@@ -1,0 +1,4 @@
+// pieces of the wall graph near a place, with foot and head. node wl.mjs x,z,r
+const w=await import(process.env.ROOT+'/.github/dev-tools/structures/levels/game/w.mjs');const TG=globalThis.TWWallGround,os=TG.steps;const G=[];TG.steps=function*(F,lat,...a){const r=yield* os(F,lat,...a);G.push(r);return r;};
+for(const a of process.argv.slice(2)){G.length=0;const [x,z,r]=a.split(',').map(Number);await w.world(x+','+z,30);const f=v=>v.toFixed(1);for(const g of G)for(const s of g.graph.pieces){const mx=(s.ax+s.bx)/2,mz=(s.az+s.bz)/2;const ex=s.bx-s.ax,ez=s.bz-s.az,t=Math.max(0,Math.min(1,((x-s.ax)*ex+(z-s.az)*ez)/(ex*ex+ez*ez||1)));if(Math.hypot(s.ax+ex*t-x,s.az+ez*t-z)<r)console.log(`${s.a}:${s.ax.toFixed(3)},${s.az.toFixed(3)} -> ${s.b}:${s.bx.toFixed(3)},${s.bz.toFixed(3)} of ${s.of} c ${s.c0}${s.c1} run ${s.run} foot ${f(s.f0)} ${f(s.f1)} head ${f(s.h0)} ${f(s.h1)}`);}}
+process.exit(0)

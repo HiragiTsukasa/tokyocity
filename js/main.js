@@ -306,7 +306,7 @@ async function boot() {
   let low = start.low ? G.world.terrainY(start.x, start.z) : undefined;      // the height of his feet if he was below a bridge
   if (typeof start.y === 'number' && Math.abs(G.world.floorY(start.x, start.z, start.y + 0.1) - start.y) < 1) low = start.y + 0.1;      // … or as it was stored: in a tunnel, on one of several decks
   const floor = start.exact ? G.world.floorY(start.x, start.z, low) : 0;
-  if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS, false, low) && !G.world.barred(start.x, start.z, CONFIG.PLAYER_RADIUS - 0.05, floor + 0.1) && !G.world.isAstray(start.x, start.z, floor)
+  if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS, false, low) && !G.world.barred(start.x, start.z, CONFIG.PLAYER_RADIUS - 0.05, floor + 0.1) && !G.world.isAstray(start.x, start.z, floor) && !G.player._penned(start.x, start.z, floor)
     && (floor > G.world.terrainY(start.x, start.z) + 0.5 || ui._offTracks(start.x, start.z, 2.2))) {      // (not between rails: they are fenced in now)
     G.player.teleport(start.x, start.z, start.heading, low);
     G.followCam.yaw = G.player.heading; G.followCam.snap();
@@ -315,7 +315,7 @@ async function boot() {
     const p = G.world.nearestWalkable(start.x, start.z) || G.world.collide(start.x, start.z, CONFIG.PLAYER_RADIUS) || start;
     const dx = p.x - start.away.x, dz = p.z - start.away.z;
     const h = dx * dx + dz * dz > 4 ? Math.atan2(dx, -dz) : Math.PI * 1.5;
-    G.player.teleport(p.x, p.z, h);
+    G.player.teleport(p.x, p.z, h); G.player._free();
     G.followCam.yaw = h; G.followCam.snap();
     if (tokyoSt) ui.setArrival(tokyoSt);
   } else ui.placePlayerNear(start.x, start.z, start.heading);   // no heading: placePlayerNear picks one with a free view
