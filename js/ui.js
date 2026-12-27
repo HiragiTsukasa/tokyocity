@@ -423,13 +423,17 @@ export class UI {
         }
         if (world.isBlocked(c.x, c.z, WALL_CLEAR, true) || world._wetAt(c.x, c.z)) continue;
         if (accept && !accept(c.x, c.z)) continue;
+        if (shut.length && isShut(c)) continue;
         if (c.f < 0) c.f = self._footing(c.x, c.z, true);
         if (!best || c.s + c.f < best.s + best.f) best = c;
         }
         return best;
       };
+      // (ground shut in on all sides is no place to arrive at: look again without it)
+      const shut = [], isShut = (c) => { for (let k = 0; k < shut.length; k += 2) if (Math.abs(shut[k] - c.x) < 0.8 && Math.abs(shut[k + 1] - c.z) < 0.8) return true; return false; };
       const cost = (c) => c.s + c.f, spot = (c) => ({ x: c.x, z: c.z, low: true });
       // well away from the tracks if such a spot is not much farther (passing trains, camera behind the player)
+      for (let turn = 0; ; turn++) {
       const tight = yield* pick(6);
       if (!tight) return null;
       const roomy = yield* pick(14);
@@ -438,7 +442,11 @@ export class UI {
       const open = yield* pick(c === roomy ? 14 : 6, 2.6);
       // (a spot costs its distance at least: none beyond `known` can take the place of one that costs less)
       const sure = c === roomy && cost(roomy) < known && ((open && cost(open) < known) || cost(roomy) + 30 < known);
-      return Object.assign(spot(open && cost(open) <= cost(c) + 30 ? open : c), { sure });
+      const end = open && cost(open) <= cost(c) + 30 ? open : c, pl = self.G.player;
+      const pen = turn < 8 && pl && pl._pennedSteps ? yield* pl._pennedSteps(end.x, end.z, world.terrainY(end.x, end.z)) : null;
+      if (!pen) return Object.assign(spot(end), { sure });
+      shut.push(...pen);
+      }
     } catch (e) { console.error(e); }
     return null;
   }
@@ -719,6 +727,7 @@ export class UI {
       h = best;
     }
     G.player.teleport(p.x, p.z, h, p.low ? world.terrainY(p.x, p.z) : undefined);
+    try { G.player._free(); if (G.player.pos.x !== p.x || G.player.pos.z !== p.z) { p = { x: G.player.pos.x, z: G.player.pos.z, low: p.low }; G.player.teleport(p.x, p.z, h, G.player.terrainY); } } catch (e) { console.error(e); }      // (shut in there)
     if (G.followCam) { G.followCam.yaw = h; if (G.followCam.snap) G.followCam.snap(); }
     try { if (G.traffic && G.traffic.reset) G.traffic.reset(); } catch (e) { console.error(e); }
     this._lpx = p.x; this._lpz = p.z;
