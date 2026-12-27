@@ -52,6 +52,9 @@ export class Skyline {
     G.scene.add(this.mesh);
   }
 
+  /** Fetches the outlines (done once the world stands; js/trainride.js asks for them too). */
+  load() { if (!this._load) { this._load = 1; this._fetch(); } }
+
   async _fetch() {
     try {
       const r = await fetch('data/skyline.bin?v=7'); if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -93,7 +96,7 @@ export class Skyline {
   update(dt) {
     const G = this.G, p = G.player && G.player.pos, w = G.world;
     if (!p || !w) return;
-    if (!this.bodies) { if (!this._load && !(w.status && w.status.loading)) { this._load = 1; this._fetch(); } return; }
+    if (!this.bodies) { if (!(w.status && w.status.loading)) this.load(); return; }
     const far = Math.hypot(p.x - this._x, p.z - this._z);
     if (!(far < STEP)) this._make(p.x, p.z);
     const U = this.U, fog = G.scene.fog, y = w.terrainY(p.x, p.z), k = far < STEP * 4 ? Math.min(1, dt * 0.6) : 1;

@@ -1,0 +1,17 @@
+const fs = require('fs'), { layer } = require('./mvt.js'), D = '/tmp/claude-0/s/543019230490/scratchpad/st/st-bridges/cache/ofm/';
+const N = 16384, R = Math.PI / 180, E2 = 0.00669437999014, s0 = Math.sin(35.6812 * R), W0 = Math.sqrt(1 - E2 * s0 * s0), MX = 6378137 / W0 * Math.cos(35.6812 * R) * R, MZ = 6378137 * (1 - E2) / (W0 ** 3) * R;
+const area = (p) => { let a = 0; for (let i = 0, n = p.length; i < n; i += 2) a += p[i] * p[(i + 3) % n] - p[(i + 2) % n] * p[i + 1]; return a / 2; };
+const dp = (p, tol) => { // closed ring
+  const n = p.length / 2; let a = 0, b = 0, best = -1; for (let i = 1; i < n; i++) { const d = Math.hypot(p[i * 2] - p[0], p[i * 2 + 1] - p[1]); if (d > best) { best = d; b = i; } }
+  const keep = new Set([a, b]), rec = (i, j) => { let m = -1, w = tol; const ax = p[(i % n) * 2], az = p[(i % n) * 2 + 1], bx = p[(j % n) * 2], bz = p[(j % n) * 2 + 1], l = Math.hypot(bx - ax, bz - az) || 1; for (let k = i + 1; k < j; k++) { const d = Math.abs((p[(k % n) * 2] - ax) * (bz - az) - (p[(k % n) * 2 + 1] - az) * (bx - ax)) / l; if (d > w) { w = d; m = k; } } if (m >= 0) { keep.add(m % n); rec(i, m); rec(m, j); } };
+  rec(0, b); rec(b, n); return [...keep].sort((x, y) => x - y).flatMap((i) => [p[i * 2], p[i * 2 + 1]]); };
+const inR = (r, x, z) => { let on = false; for (let i = 0, n = r.length / 2, j = n - 1; i < n; j = i++) if ((r[i * 2 + 1] > z) !== (r[j * 2 + 1] > z) && x < (r[j * 2] - r[i * 2]) * (z - r[i * 2 + 1]) / (r[j * 2 + 1] - r[i * 2 + 1]) + r[i * 2]) on = !on; return on; };
+let all = [], tot = 0; const MIN = +process.argv[2] || 60;
+for (const f of fs.readdirSync(D)) { const m = f.match(/14_(\d+)_(\d+)\.pbf/); if (!m) continue; const tx = +m[1], ty = +m[2];
+  for (const b of layer(fs.readFileSync(D + f), 'building')) { const h = b.props.render_height, lo = b.props.render_min_height || 0; for (const r of b.rings) { if (r.length < 6) continue; const s = area(r); if (!(s > 0)) continue; tot++; if (!(h >= MIN)) continue; let cx = 0, cy = 0; for (let i = 0; i < r.length; i += 2) { cx += r[i]; cy += r[i + 1]; } cx /= r.length / 2; cy /= r.length / 2; if (cx < 0 || cx >= 1 || cy < 0 || cy >= 1) continue;
+      const p = []; for (let i = 0; i < r.length; i += 2) p.push(((tx + r[i]) / N * 360 - 180 - 139.7671) * MX, -(Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + r[i + 1]) / N))) / R - 35.6812) * MZ); all.push({ h, lo, p, a: Math.abs(area(p)) }); } } }
+const n0 = all.length; all.sort((a, b) => b.h - a.h);
+const out = []; for (const o of all) { if (o.a < 40 && o.h < 220) continue; let cx = 0, cz = 0; for (let i = 0; i < o.p.length; i += 2) { cx += o.p[i]; cz += o.p[i + 1]; } cx /= o.p.length / 2; cz /= o.p.length / 2; o.cx = cx; o.cz = cz; if (o.lo > 0 && o.h < 220 && o.h - o.lo < 6) continue; if (out.some((q) => q.h >= o.h && q.lo <= o.lo + 1 && Math.abs(q.cx - cx) < 150 && Math.abs(q.cz - cz) < 150 && o.p.every((_, i) => i % 2 || inR(q.p, o.p[i], o.p[i + 1])))) continue; out.push(o); }
+for (const o of out) o.q = dp(o.p, 2.2).map(Math.round); const good = out.filter((o) => o.q.length >= 6); const pts = good.reduce((s, o) => s + o.q.length / 2, 0);
+console.log('rings', tot, 'tall', n0, 'kept', good.length, 'points', pts, 'tris', pts * 3 - good.length * 2); fs.writeFileSync('tall' + MIN + '.json', JSON.stringify(good.map((o) => [Math.round(o.h), Math.round(o.lo), ...o.q])));
+for (const o of good.filter((o) => o.h > 300)) console.log(o.h, o.lo, o.a.toFixed(0), JSON.stringify(o.q));

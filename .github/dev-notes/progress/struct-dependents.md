@@ -7,3 +7,4 @@
 - 01:10 PROPS/WIRES: nothing in piers, walls, railings (world.barred); wires do not cross decks. PEOPLE go round piers, turn at walls and houses; CARS keep off piers (_dodge).
 - 01:20 J04 skyline: js/skyline.js + data/skyline.bin (1740 real buildings >= 60 m from the map tiles, Skytree and Tokyo Tower), haze in js/sky.js measured mostly along the ground.
 - Tools: /tmp/claude-0/s/543019230490/scratchpad/sd/tools (stand.js, trains.js, view.js, route.js, ask.js, snap.sh); snapshots sd/snap<n>; ride data next (sd/ride).
+- RIDE: js/trainride.js draws what lies beside the real line (data/ride.bin, 1 tram hop of 74 lines without a found track); 11 pictures looked at, 0.1-3 ms per drawing. Tools and builders in .github/dev-tools/structures/dependents/. Next: signals under decks, cars at piers, arrivals, joints, maps, README, routes.

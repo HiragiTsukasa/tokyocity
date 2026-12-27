@@ -1,6 +1,20 @@
-// Train ride scene: full-screen 2D canvas. A view from the carriage window with a procedurally drawn
-// Tokyo skyline scrolling past in parallax (or a tunnel for subway lines), an LED display that
-// advances through the real intermediate stations, and a progress bar.
+// Train ride scene: full-screen 2D canvas. The view from the carriage window, an LED display that advances through the real
+// intermediate stations, and a progress bar.
+//
+// What passes outside is what lies beside the real line (data/ride.bin, about every 50 m): the height of the track above the ground,
+// tunnels, rivers, the larger streets it crosses, how high the houses on this side are next to the track and behind, trees and grass.
+// Behind them stand the tall buildings of js/skyline.js in the direction in which they are. Not real: the look of the single houses.
+// data/ride.bin: length of the index (u32), the index { line: [samples between two stations, …] }, 6 bytes per sample: kind (1 ground,
+// 2 bank, 3 cutting, 4 viaduct, 5 tunnel) + 8 water + 16 street + 32 green on the left + 64 on the right; (height + 12) × 4; height
+// of the houses left, right (m), and of those behind, left, right.
+let DATA = null, asked = null;
+function rideData() {
+  return asked || (asked = fetch('data/ride.bin?v=7').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then((b) => {
+    const n = new DataView(b).getUint32(0, true), idx = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), at = {}; let o = 4 + n;
+    for (const id in idx) at[id] = idx[id].map((k) => { const p = { o, n: k }; o += k * 6; return p; });
+    DATA = { at, b: new Uint8Array(b) };
+  }).catch((e) => { asked = null; console.warn('ride', e.message || e); }));
+}
 const TAU = Math.PI * 2;
 const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic UI','Yu Gothic',Meiryo,sans-serif";
 
@@ -23,7 +37,6 @@ function easeVel(u) { return u <= 0 || u >= 1 ? 0 : u < RAMP ? u / RAMP : u > 1 
 const NEAR_COLS = ['#e9e3d7', '#cfd6dd', '#bda893', '#dccab3', '#a3b5c6', '#f2f0ea', '#aab7a3', '#c9b9b0', '#8f9fb3'];
 const HOUSE_COLS = ['#efe9dc', '#d8cdbb', '#c4b6a2', '#e4ded2', '#b7c1c9', '#d9c2a8'];
 const ROOF_COLS = ['#5d6470', '#7a4b3c', '#3f4a5a', '#6b6f5e', '#8a8f98'];
-const SIGN_COLS = ['#e64a3c', '#2f8df0', '#f2b21e', '#2fa868', '#ffffff', '#e86a9a'];
 
 export class TrainRide {
   constructor(G, root, canvas, skipBtn) {
@@ -57,6 +70,10 @@ export class TrainRide {
     this.t = 0; this.arrivedT = 0;
     this.done = false;
     this.seed = Math.floor(Math.random() * 1000);
+    this.side = this.seed & 1;                    // the window looks to the left (0) or to the right (1) of the way
+    this.beam = /monorail$/.test(this.line.id); this.wires = !/monorail$|^yurikamome$|^nippori-toneri$|^metro-(ginza|marunouchi)/.test(this.line.id);
+    this._hops = null; this._course();
+    if (this.G.skyline && this.G.skyline.load) this.G.skyline.load();
     this.active = true;
     this.root.classList.remove('hidden', 'out');
     this.skipBtn.classList.remove('hidden');
@@ -105,16 +122,6 @@ export class TrainRide {
     this.gy = this.topH + this.winH * 0.84;
     // total scroll length (px of the trackside layer)
     this.L = this.duration * 1250 * S;
-    // rivers / open tunnel sections, kept clear of stations
-    this.zones = [];
-    const RP = 4300 * S, half = 520 * S;
-    for (let j = 1; j * RP < this.L - RP * 0.5; j++) {
-      if (hash(j, this.seed + 7) < 0.42) continue;
-      const c = j * RP + (hash(j, this.seed + 8) - 0.5) * RP * 0.4;
-      let ok = true;
-      for (let k = 0; k <= this.n; k++) if (Math.abs(k / this.n * this.L - c) < half + 900 * S) { ok = false; break; }
-      if (ok) this.zones.push([c - half, c + half]);
-    }
     if (!this._ledPat) {
       const p = document.createElement('canvas'); p.width = 3; p.height = 3;
       const c = p.getContext('2d'); c.fillStyle = 'rgba(0,0,0,.2)'; c.fillRect(2, 0, 1, 3); c.fillRect(0, 2, 3, 1);
@@ -122,7 +129,31 @@ export class TrainRide {
     }
   }
 
-  _inZone(u) { for (const z of this.zones) if (u > z[0] && u < z[1]) return true; return false; }
+  // the pieces of the way in data/ride.bin: for every hop where its samples lie and which way round
+  _course() {
+    if (!DATA) { rideData().then(() => { if (DATA && this.active) this._course(); }); return; }
+    const ids = this.line.stations, P = DATA.at[this.line.id]; this._hops = null;
+    if (!P) return;
+    const H = [], m = ids.length;
+    for (let k = 0; k < this.n; k++) {
+      const A = this.stops[k].id, B = this.stops[k + 1].id; let hop = null;      // (a station can be on a line twice: 都庁前)
+      for (let i = 0; i < m && !hop; i++) if (P[i]) { const p = ids[i], q = ids[(i + 1) % m]; if (p === A && q === B) hop = { p: P[i], back: false }; else if (p === B && q === A) hop = { p: P[i], back: true }; }
+      if (!hop) return;
+      H.push(hop);
+    }
+    this._hops = H;
+  }
+  // what is outside at the place u (px of the trackside layer): in _k (kind), _h (height of the track), _near, _far, _w, _r, _g
+  _at(u) {
+    const q = clamp(u / this.L, 0, 0.99999) * this.n, k = Math.floor(q), H = this._hops;
+    if (!H) { this._k = this.underground ? 5 : 1; this._h = this._near = 0; this._far = 12; this._near = 8; this._w = this._r = this._g = false; return this._k; }
+    const h = H[k], i = Math.floor((h.back ? 1 - (q - k) : q - k) * h.p.n * 0.99999), o = h.p.o + i * 6, B = DATA.b, f = B[o], right = (this.side === 1) !== h.back ? 1 : 0;
+    this._k = f & 7; this._w = (f & 8) !== 0; this._r = (f & 16) !== 0; this._g = (f & (32 << right)) !== 0;
+    this._h = B[o + 1] / 4 - 12; this._near = B[o + 2 + right]; this._far = B[o + 4 + right];
+    return this._k;
+  }
+  // the height of the track, evened out over the length of a train
+  _height(u) { let s = 0, n = 0; const d = this.L / this.n * 0.02; for (let i = -3; i <= 3; i++) if (this._at(u + i * d) !== 5) { s += this._h; n++; } return n ? s / n : 0; }
 
   _tick(now) {
     if (!this.active) return;
@@ -152,7 +183,17 @@ export class TrainRide {
     ctx.beginPath(); ctx.rect(0, this.topH - 2, W, this.winH + 4); ctx.clip();
     const shake = (Math.sin(clock * 11.3) * 0.8 + Math.sin(clock * 23.7) * 0.5) * S * vel;
     ctx.translate(0, shake);
-    if (this.underground) this._tunnel(ctx, scroll, vel, clock); else this._skyline(ctx, scroll, vel, clock);
+    // in the open, in a tunnel, or on the way from one into the other
+    const ha = scroll - W / 2 - 60 * S, st = 40 * S, runs = []; let open = false;
+    for (let x = Math.floor(ha / st) * st; x < scroll + W / 2 + 60 * S; x += st) { const t = this._at(x) === 5; if (!t) open = true; const r = runs[runs.length - 1]; if (r && r[2] === t) r[1] = x + st; else runs.push([x, x + st, t]); }
+    this.dark = this._at(scroll) === 5;
+    if (open) this._outside(ctx, scroll, vel, clock);
+    for (const [a, b, t] of runs) {
+      if (!t) continue;
+      const xa = this._sx(a, scroll, 1), xb = this._sx(b, scroll, 1);
+      ctx.save(); ctx.beginPath(); ctx.rect(xa, this.topH - 6, xb - xa, this.winH + 12); ctx.clip(); this._tunnel(ctx, scroll, vel, clock); ctx.restore();
+      if (open) { ctx.fillStyle = '#8d8a84'; for (const x of [xa, xb]) if (x > 0 && x < W) ctx.fillRect(x - 14 * S, this.topH - 6, 28 * S, this.winH + 12); }      // the portal
+    }
     ctx.restore();
 
     this._interior(ctx, prog, vel, clock);
@@ -161,8 +202,10 @@ export class TrainRide {
   // x on screen of trackside distance `d` for parallax factor f
   _sx(d, scroll, f) { return this.W / 2 + (d - scroll) * f; }
 
-  _skyline(ctx, scroll, vel, clock) {
-    const W = this.W, S = this.S, top = this.topH, wh = this.winH, gy = this.gy, seed = this.seed;
+  _outside(ctx, scroll, vel, clock) {
+    const W = this.W, S = this.S, top = this.topH, wh = this.winH, seed = this.seed, F = wh * 0.9;
+    // the eye is 2.5 m above the rails; hz: the horizon; a thing D metres away and y metres above the ground there stands at hz + (eye − y) × F / D
+    const h = this._height(scroll), eye = h + 2.5, hz = top + wh * 0.52, gy = hz, low = top + wh + 8;
     // sky
     let g = ctx.createLinearGradient(0, top, 0, gy);
     g.addColorStop(0, '#3f8fe0'); g.addColorStop(0.6, '#9ccbf2'); g.addColorStop(1, '#e3f1fb');
@@ -184,175 +227,124 @@ export class TrainRide {
       ctx.fill();
     }
 
-    // far silhouettes
-    this._silhouette(ctx, scroll, 0.045, 74 * S, 0.16, 0.5, '#b4cbe2', seed + 1, gy - 4 * S, true);
-    this._silhouette(ctx, scroll, 0.1, 58 * S, 0.12, 0.42, '#93b0cd', seed + 2, gy - 2 * S, false);
-    // haze
-    g = ctx.createLinearGradient(0, gy - wh * 0.3, 0, gy);
-    g.addColorStop(0, 'rgba(225,238,250,0)'); g.addColorStop(1, 'rgba(225,238,250,.55)');
-    ctx.fillStyle = g; ctx.fillRect(0, gy - wh * 0.3, W, wh * 0.3);
 
-    // mid buildings
-    this._buildings(ctx, scroll, 0.22, 84 * S, 0.16, 0.56, seed + 3, gy, 0.35, false);
-    // water under bridges (drawn before the near rows so banks overlap it)
-    for (const z of this.zones) {
-      const xa = this._sx(z[0], scroll, 0.55), xb = this._sx(z[1], scroll, 0.55);
-      if (xb < -50 || xa > W + 50) continue;
-      const wy = gy - wh * 0.12;
-      g = ctx.createLinearGradient(0, wy, 0, top + wh);
-      g.addColorStop(0, '#8dbfe6'); g.addColorStop(1, '#4f8fc4');
-      ctx.fillStyle = g; ctx.fillRect(xa, wy, xb - xa, top + wh - wy);
-      ctx.fillStyle = 'rgba(255,255,255,.5)';
-      for (let i = 0; i < 14; i++) {
-        const gx = xa + hash(i, seed + 40) * (xb - xa), gyy = wy + 6 * S + hash(i, seed + 41) * (top + wh - wy - 10 * S);
-        ctx.fillRect(gx, gyy, (10 + hash(i, seed + 42) * 26) * S, 1.5 * S);
-      }
-      // embankments
-      ctx.fillStyle = '#8fa98a';
-      ctx.beginPath(); ctx.moveTo(xa - 60 * S, top + wh); ctx.lineTo(xa - 10 * S, wy - 6 * S); ctx.lineTo(xa + 16 * S, wy - 6 * S); ctx.lineTo(xa + 40 * S, top + wh); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(xb + 60 * S, top + wh); ctx.lineTo(xb + 10 * S, wy - 6 * S); ctx.lineTo(xb - 16 * S, wy - 6 * S); ctx.lineTo(xb - 40 * S, top + wh); ctx.fill();
+    this._towers(ctx, scroll, eye, hz, F);
+    // the ground, to the horizon
+    g = ctx.createLinearGradient(0, hz, 0, low);
+    g.addColorStop(0, '#c9d3da'); g.addColorStop(0.12, '#b3b9b6'); g.addColorStop(1, '#9d9c94');
+    ctx.fillStyle = g; ctx.fillRect(0, hz, W, low - hz);
+    // the houses behind, those next to the track, with the rivers and streets between them
+    this._row(ctx, scroll, 0.2, 90 * S, 95, eye, hz, F, seed + 3, 2);
+    this._ground(ctx, scroll, eye, hz, F, low);
+    this._row(ctx, scroll, 0.36, 128 * S, 48, eye, hz, F, seed + 4, 1);
+    this._row(ctx, scroll, 0.6, 150 * S, 27, eye, hz, F, seed + 5, 0);
+
+    // what the track itself lies on, seen beside it
+    const st = 24 * S, by = low - wh * 0.1;
+    for (let x = Math.floor((scroll - W / 2) / st) * st; x < scroll + W / 2 + st; x += st) {
+      const kind = this._at(x), y = this._h, X = this._sx(x, scroll, 1), w = st + 1;
+      if (kind === 3 || y < -1) {                          // the wall or the slope of a cutting
+        const t = hz + (2.5 + Math.min(y, -1.2)) * F / 9; ctx.fillStyle = '#93938c'; ctx.fillRect(X, t, w, low - t); ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(X, t, w, 3 * S); ctx.fillStyle = '#6f8f5c'; ctx.fillRect(X, t - 7 * S, w, 7 * S);
+      } else if (kind === 2) { const t = hz + 2.9 * F / 9; ctx.fillStyle = '#7d9a63'; ctx.fillRect(X, t, w, low - t); }
+      else if (kind === 4 || y > 3) {                      // the wall along a viaduct
+        const t = hz + 1.75 * F / 6; ctx.fillStyle = '#b9b8b2'; ctx.fillRect(X, t, w, low - t); ctx.fillStyle = '#d3d2cc'; ctx.fillRect(X, t, w, 4 * S); ctx.fillStyle = 'rgba(0,0,0,.16)'; if (Math.round(x / st) % 9 === 0) ctx.fillRect(X, t, 2 * S, low - t);
+      } else { const t = hz + 1.5 * F / 7; ctx.strokeStyle = 'rgba(90,98,104,.8)'; ctx.lineWidth = 1.4 * S; ctx.beginPath(); ctx.moveTo(X, t); ctx.lineTo(X + w, t); ctx.moveTo(X, t + 9 * S); ctx.lineTo(X + w, t + 9 * S); ctx.moveTo(X, t); ctx.lineTo(X, by); ctx.stroke(); }      // a fence
     }
-    // near buildings and houses
-    this._buildings(ctx, scroll, 0.42, 118 * S, 0.2, 0.74, seed + 4, gy, 0.22, true);
-    this._houses(ctx, scroll, 0.72, 96 * S, seed + 5, gy);
-
     // station platforms
     for (let k = 0; k <= this.n; k++) this._platform(ctx, scroll, k);
-
-    // track bed
-    ctx.fillStyle = '#8b8378'; ctx.fillRect(0, gy, W, top + wh - gy + 6);
-    ctx.fillStyle = '#6f685f'; ctx.fillRect(0, gy, W, 3 * S);
-    // neighbouring track: sleepers + rails
-    const ry = gy + (top + wh - gy) * 0.55;
-    ctx.fillStyle = '#5d554c';
-    const sw = 26 * S, so = scroll * 1.15;
-    for (let x = -((so % sw) + sw) % sw; x < W; x += sw) ctx.fillRect(x, ry - 3 * S, 9 * S, 9 * S);
-    ctx.fillStyle = '#c9cdd2'; ctx.fillRect(0, ry - 2 * S, W, 2 * S); ctx.fillRect(0, ry + 4 * S, W, 2.4 * S);
-    // bridge girders over water
-    for (const z of this.zones) {
-      const xa = this._sx(z[0], scroll, 1), xb = this._sx(z[1], scroll, 1);
-      if (xb < -50 || xa > W + 50) continue;
-      ctx.fillStyle = '#5f7f86'; ctx.fillRect(xa, gy - 5 * S, xb - xa, 9 * S);
+    // the track beside it: ballast, sleepers and rails; or the other beam of a monorail
+    if (this.beam) { ctx.fillStyle = '#bdbcb6'; ctx.fillRect(0, by, W, low - by); ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(0, by, W, 2 * S); }
+    else {
+      ctx.fillStyle = '#8b8378'; ctx.fillRect(0, by, W, low - by); ctx.fillStyle = '#6f685f'; ctx.fillRect(0, by, W, 3 * S);
+      const ry = by + (low - by) * 0.5, sw = 26 * S, so = scroll * 1.15;
+      ctx.fillStyle = '#5d554c'; for (let x = -((so % sw) + sw) % sw; x < W; x += sw) ctx.fillRect(x, ry - 3 * S, 9 * S, 9 * S);
+      ctx.fillStyle = '#c9cdd2'; ctx.fillRect(0, ry - 2 * S, W, 2 * S); ctx.fillRect(0, ry + 4 * S, W, 2.4 * S);
     }
-
-    // catenary poles + wires
-    const pw = 300 * S, f = 1.12, po = scroll * f;
-    const wy1 = top + wh * 0.1, wy2 = top + wh * 0.19;
+    // catenary poles + wires (not where a rail beside the track feeds the trains)
+    if (!this.wires) return;
+    const pw = 380 * S, f = 1.12, po = scroll * f, wy1 = top + wh * 0.06, wy2 = top + wh * 0.13;
     ctx.strokeStyle = 'rgba(40,46,56,.75)'; ctx.lineWidth = 1.3 * S;
-    for (let k = Math.floor(po / pw) - 1; k * pw - po < W + pw; k++) {
-      const x = k * pw - po;
-      ctx.beginPath(); ctx.moveTo(x, wy1); ctx.quadraticCurveTo(x + pw / 2, wy1 + 12 * S, x + pw, wy1); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(x, wy2); ctx.quadraticCurveTo(x + pw / 2, wy2 + 5 * S, x + pw, wy2); ctx.stroke();
-    }
     const blur = 1 + vel * 1.6;
     for (let k = Math.floor(po / pw) - 1; k * pw - po < W + pw; k++) {
       const x = k * pw - po;
-      ctx.fillStyle = '#59616c'; ctx.fillRect(x - 4 * S * blur, top - 4, 8 * S * blur, gy - top + 8);
+      ctx.beginPath(); ctx.moveTo(x, wy1); ctx.quadraticCurveTo(x + pw / 2, wy1 + 12 * S, x + pw, wy1); ctx.moveTo(x, wy2); ctx.quadraticCurveTo(x + pw / 2, wy2 + 5 * S, x + pw, wy2); ctx.stroke();
+      ctx.fillStyle = '#59616c'; ctx.fillRect(x - 4 * S * blur, top - 4, 8 * S * blur, by - top + 4);
       ctx.fillStyle = '#6d7682'; ctx.fillRect(x - 4 * S * blur, wy1 - 5 * S, 46 * S, 4 * S); ctx.fillRect(x - 4 * S * blur, wy2 - 2 * S, 38 * S, 3 * S);
     }
-    // through-truss of bridges flashing past in the foreground
-    for (const z of this.zones) {
-      const ff = 1.5, xa = this._sx(z[0], scroll, ff), xb = this._sx(z[1], scroll, ff);
-      if (xb < -80 || xa > W + 80) continue;
-      const tw = 170 * S, bw = 15 * S * (1 + vel * 0.5);
-      ctx.fillStyle = '#4f6b72';
-      ctx.fillRect(xa, top - 4, xb - xa, 15 * S);
-      ctx.strokeStyle = '#557880'; ctx.lineWidth = bw; ctx.lineCap = 'butt';
-      ctx.beginPath();
-      for (let x = xa, i = 0; x < xb; x += tw, i++) {
-        if (x + tw < -40 || x > W + 40) continue;
-        if (i % 2 === 0) { ctx.moveTo(x, top + wh + 10); ctx.lineTo(x + tw, top - 6); } else { ctx.moveTo(x, top - 6); ctx.lineTo(x + tw, top + wh + 10); }
-      }
-      ctx.stroke();
+  }
+
+  // The tall buildings of the city, where they stand as seen from here. The way is taken as straight from station to station.
+  _towers(ctx, scroll, eye, hz, F) {
+    const B = this.G.skyline && this.G.skyline.bodies, W = this.W, S = this.S; if (!B) return;
+    const q = clamp(scroll / this.L, 0, 0.99999) * this.n, k = Math.floor(q), t = q - k, P = this.stops, a = P[k], b = P[k + 1];
+    const dir = (i) => { const p = P[clamp(i, 0, this.n - 1)], r = P[clamp(i, 0, this.n - 1) + 1]; return Math.atan2(r.z - p.z, r.x - p.x); };
+    let d0 = dir(k), e = t < 0.5 ? dir(k - 1) : dir(k + 1), w = Math.abs(t - 0.5); while (e - d0 > Math.PI) e -= TAU; while (e - d0 < -Math.PI) e += TAU;
+    d0 += (e - d0) * w * w * 2;                             // (it turns evenly from one hop into the next)
+    const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, ux = Math.cos(d0), uz = Math.sin(d0), s = this.side ? 1 : -1, nx = -uz * s, nz = ux * s, m = this.side ? -1 : 1, L = [];
+    for (const o of B) {
+      const dx = o.x - x, dz = o.z - z, D = dx * nx + dz * nz; if (D < 170 || D > 8000 || o.h < D * 0.012) continue;
+      const X = W / 2 + m * (dx * ux + dz * uz) * F / D; if (X < -200 || X > W + 200) continue;
+      L.push(o, D, X);
+    }
+    const I = []; for (let i = 0; i < L.length; i += 3) I.push(i); I.sort((p, r) => L[r + 1] - L[p + 1]);
+    for (const i of I) {
+      const o = L[i], D = L[i + 1], X = L[i + 2], c = o.n, r = o.q; let lo = Infinity, hi = -Infinity, tl = Infinity, th = -Infinity;
+      for (let j = 0; j < c; j++) { const v = m * (r[j * 2] * ux + r[j * 2 + 1] * uz) / 10; if (v < lo) lo = v; if (v > hi) hi = v; const y = m * (r[o.t + j * 2] * ux + r[o.t + j * 2 + 1] * uz) / 10; if (y < tl) tl = y; if (y > th) th = y; }
+      const f = F / D, p = 0.75 * Math.exp(-D / 3000) + 0.12, y0 = hz + (eye - o.lo) * f, y1 = hz + (eye - o.h) * f;
+      ctx.fillStyle = `rgba(112,140,172,${p.toFixed(3)})`; ctx.beginPath(); ctx.moveTo(X + lo * f, y0); ctx.lineTo(X + tl * f, y1); ctx.lineTo(X + Math.max(th * f, tl * f + 1.2 * S), y1); ctx.lineTo(X + Math.max(hi * f, lo * f + 1.2 * S), y0); ctx.fill();
+      if (D < 1500 && o.h - o.lo > 40) { ctx.fillStyle = 'rgba(235,243,250,.22)'; for (let y = y1 + 5 * S; y < y0 - 4 * S; y += Math.max(5 * S, 8 * f)) ctx.fillRect(X + lo * f + 2 * S, y, (hi - lo) * f - 4 * S, Math.max(1, 2.4 * f)); }
     }
   }
 
-  _silhouette(ctx, scroll, f, cw, minH, maxH, color, seed, base, landmarks) {
-    const W = this.W, wh = this.winH, off = scroll * f + 5000;
-    ctx.fillStyle = color;
-    for (let k = Math.floor(off / cw) - 1; k * cw - off < W + cw; k++) {
-      const r1 = hash(k, seed), r2 = hash(k, seed + 0.5), r3 = hash(k, seed + 0.9);
-      const x = k * cw - off, w = cw * (0.6 + 0.5 * r1);
-      const h = wh * (minH + (maxH - minH) * r2 * r2 * (r3 > 0.8 ? 1.35 : 1));
-      ctx.fillRect(x, base - h, w, h + 8);
-      if (r3 > 0.9) ctx.fillRect(x + w * 0.42, base - h - wh * 0.06, w * 0.08, wh * 0.06);       // antenna
-      if (landmarks && k % 23 === 7) {                                                           // lattice tower silhouette
-        const th = wh * 0.62, tx = x + cw * 0.5;
-        ctx.beginPath(); ctx.moveTo(tx - th * 0.14, base); ctx.lineTo(tx - th * 0.018, base - th); ctx.lineTo(tx + th * 0.018, base - th); ctx.lineTo(tx + th * 0.14, base); ctx.fill();
-        ctx.fillRect(tx - th * 0.07, base - th * 0.45, th * 0.14, th * 0.035);
-      }
+  // rivers and streets below, lawns and trees: strips that run away from the track towards the horizon
+  _ground(ctx, scroll, eye, hz, F, low) {
+    const W = this.W, S = this.S, st = 60 * S, near = 0.72, far = 0.12, yn = Math.min(low, hz + eye * F / 14), yf = hz + eye * F / 160, R = [];
+    for (let x = Math.floor((scroll - W / 2 / far) / st) * st; x < scroll + W / 2 / far; x += st) { this._at(x); const c = this._k === 5 ? 0 : this._w ? 2 : this._r ? 1 : this._g ? 3 : 0, r = R[R.length - 1]; if (r && r[2] === c && r[1] === x) r[1] = x + st; else if (c) R.push([x, x + st, c]); }
+    for (const pass of [3, 1, 2]) for (const [a, b, c] of R) {
+      if (c !== pass) continue;
+      let p = a, q = b; if (c === 1) { const m = (a + b) / 2, w = Math.min(b - a, 150 * S) / 2; p = m - w; q = m + w; }
+      const x0 = this._sx(p, scroll, near), x1 = this._sx(q, scroll, near), x2 = this._sx(q, scroll, far), x3 = this._sx(p, scroll, far);
+      if (Math.max(x0, x1, x2, x3) < -20 || Math.min(x0, x1, x2, x3) > W + 20) continue;
+      ctx.fillStyle = c === 2 ? '#6fa5cf' : c === 1 ? '#6d7176' : '#86a66d';
+      ctx.beginPath(); ctx.moveTo(x3, yf); ctx.lineTo(x2, yf); ctx.lineTo(x1, yn); ctx.lineTo(x1, low); ctx.lineTo(x0, low); ctx.lineTo(x0, yn); ctx.fill();
+      if (c === 2) { ctx.fillStyle = 'rgba(255,255,255,.45)'; for (let i = 0; i < 16; i++) { const v = hash(i, 41 + (p / st | 0)), y = yf + (yn - yf) * v * v, f = far + (near - far) * v * v; ctx.fillRect(this._sx(p + (q - p) * hash(i, 42 + (p / st | 0)), scroll, f), y, (6 + v * 26) * S, 1 + 1.2 * v * S); } }
+      if (c === 1) { ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.5 * S; ctx.beginPath(); ctx.moveTo((x2 + x3) / 2, yf); ctx.lineTo((x0 + x1) / 2, yn); ctx.stroke(); }
     }
   }
 
-  _buildings(ctx, scroll, f, cw, minH, maxH, seed, base, gap, detailed) {
-    const W = this.W, S = this.S, wh = this.winH, off = scroll * f + 3000;
+  // A row of houses D metres away: as high as the real ones there (which: 0, 1 next to the track, 2 behind), none where there are none.
+  _row(ctx, scroll, f, cw, D, eye, hz, F, seed, which) {
+    const W = this.W, S = this.S, off = scroll * f + 3000, s = F / D, base = hz + eye * s, low = this.topH + this.winH + 8;
     for (let k = Math.floor(off / cw) - 1; k * cw - off < W + cw; k++) {
-      const r1 = hash(k, seed), r2 = hash(k, seed + 0.3), r3 = hash(k, seed + 0.6), r4 = hash(k, seed + 0.8);
-      if (r3 < gap) continue;
-      const x = k * cw - off, w = cw * (0.55 + 0.42 * r1);
-      if (this._inZone((x + w / 2 - W / 2) / f + scroll)) continue;
-      const h = wh * (minH + (maxH - minH) * r2 * r2);
-      const col = NEAR_COLS[Math.floor(r4 * NEAR_COLS.length)];
-      const y = base - h;
-      if (!detailed) {
-        ctx.fillStyle = mix(col, '#a9bfd6', 0.5); ctx.fillRect(x, y, w, h + 4);
-        ctx.fillStyle = 'rgba(70,95,125,.22)';
-        const step = 9 * S;
-        for (let yy = y + 6 * S; yy < base - 4 * S; yy += step) ctx.fillRect(x + 3 * S, yy, w - 6 * S, 3 * S);
+      const r1 = hash(k, seed), r2 = hash(k, seed + 0.3), r3 = hash(k, seed + 0.6), r4 = hash(k, seed + 0.8), x = k * cw - off, w0 = cw * (0.6 + 0.36 * r1);
+      const kind = this._at((x + w0 / 2 - W / 2) / f + scroll); if (kind === 5 || this._w || (this._r && which < 2)) continue;
+      const real = which === 2 ? this._far : this._near;
+      if (this._g || !real) {                               // no house: a tree now and then where it is green
+        if (!this._g || r3 > 0.75) continue;
+        const h = (5 + r1 * 6) * s, tx = x + cw * 0.5; ctx.fillStyle = '#6b5644'; ctx.fillRect(tx - 0.2 * s, base - h * 0.5, 0.4 * s, h * 0.5);
+        ctx.fillStyle = r2 > 0.5 ? '#5f9a57' : '#4d8a52'; ctx.beginPath(); ctx.arc(tx, base - h * 0.72, h * 0.34, 0, TAU); ctx.arc(tx - h * 0.2, base - h * 0.52, h * 0.24, 0, TAU); ctx.arc(tx + h * 0.22, base - h * 0.54, h * 0.24, 0, TAU); ctx.fill();
         continue;
       }
-      ctx.fillStyle = col; ctx.fillRect(x, y, w, h + 4);
-      ctx.fillStyle = 'rgba(0,0,0,.13)'; ctx.fillRect(x + w * 0.78, y, w * 0.22, h + 4);       // shaded side
-      ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(x, y, w, 3 * S);                          // parapet
-      // windows
-      const cols = Math.max(2, Math.min(6, Math.floor(w / (17 * S)))), rows = Math.max(2, Math.min(11, Math.floor(h / (17 * S))));
-      const cwid = (w * 0.78 - 8 * S) / cols, rh = (h - 12 * S) / rows;
-      ctx.fillStyle = r1 > 0.5 ? 'rgba(52,78,108,.62)' : 'rgba(84,120,150,.55)';
-      if (r2 > 0.55) for (let j = 0; j < rows; j++) ctx.fillRect(x + 5 * S, y + 9 * S + j * rh, w * 0.78 - 10 * S, rh * 0.5);  // ribbon windows
-      else for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) ctx.fillRect(x + 5 * S + i * cwid, y + 9 * S + j * rh, cwid * 0.62, rh * 0.55);
-      if (r3 > 0.72) {                                                                          // rooftop sign / water tank
-        ctx.fillStyle = SIGN_COLS[Math.floor(r1 * SIGN_COLS.length)];
-        ctx.fillRect(x + w * 0.12, y - 15 * S, w * 0.5, 13 * S);
-        ctx.fillStyle = 'rgba(40,40,40,.5)'; ctx.fillRect(x + w * 0.2, y - 2 * S, 2 * S, 2 * S); ctx.fillRect(x + w * 0.5, y - 2 * S, 2 * S, 2 * S);
-      } else if (r3 > 0.5) { ctx.fillStyle = '#9aa3ad'; ctx.fillRect(x + w * 0.55, y - 9 * S, 14 * S, 9 * S); }
-    }
-  }
-
-  _houses(ctx, scroll, f, cw, seed, base) {
-    const W = this.W, S = this.S, off = scroll * f + 1000;
-    for (let k = Math.floor(off / cw) - 1; k * cw - off < W + cw; k++) {
-      const r1 = hash(k, seed), r2 = hash(k, seed + 0.3), r3 = hash(k, seed + 0.6);
-      const x = k * cw - off;
-      if (this._inZone((x + cw / 2 - W / 2) / f + scroll)) continue;
-      if (r3 < 0.2) {                                         // tree
-        const tx = x + cw * 0.5, th = (34 + r1 * 26) * S;
-        ctx.fillStyle = '#6b5644'; ctx.fillRect(tx - 2.5 * S, base - th * 0.5, 5 * S, th * 0.5);
-        ctx.fillStyle = r2 > 0.5 ? '#5f9a57' : '#4d8a52';
-        ctx.beginPath(); ctx.arc(tx, base - th * 0.72, th * 0.36, 0, TAU); ctx.arc(tx - th * 0.2, base - th * 0.55, th * 0.26, 0, TAU); ctx.arc(tx + th * 0.22, base - th * 0.56, th * 0.26, 0, TAU); ctx.fill();
-        continue;
-      }
-      if (r3 < 0.3) continue;
-      const w = cw * (0.62 + 0.3 * r1), h = (30 + r2 * 46) * S, y = base - h;
-      ctx.fillStyle = HOUSE_COLS[Math.floor(r2 * HOUSE_COLS.length)]; ctx.fillRect(x, y, w, h + 4);
-      ctx.fillStyle = ROOF_COLS[Math.floor(r1 * ROOF_COLS.length)];
-      if (r3 > 0.62) { ctx.beginPath(); ctx.moveTo(x - 5 * S, y); ctx.lineTo(x + w * 0.5, y - 17 * S); ctx.lineTo(x + w + 5 * S, y); ctx.fill(); }
-      else ctx.fillRect(x - 2 * S, y - 4 * S, w + 4 * S, 5 * S);
-      ctx.fillStyle = 'rgba(55,80,105,.6)';
-      const n = Math.max(1, Math.floor(w / (26 * S)));
-      for (let i = 0; i < n; i++) { ctx.fillRect(x + 7 * S + i * 26 * S, y + 8 * S, 13 * S, 10 * S); if (h > 52 * S) ctx.fillRect(x + 7 * S + i * 26 * S, y + 30 * S, 13 * S, 10 * S); }
-      if (r1 > 0.6) {                                         // shop sign at street level
-        ctx.fillStyle = SIGN_COLS[Math.floor(r3 * 7919 % SIGN_COLS.length)];
-        ctx.fillRect(x + 2 * S, base - 22 * S, w - 4 * S, 8 * S);
-      }
+      if (which === 0 && (real > 25 || r3 < 0.35)) continue;      // (next to the track only the small ones, with gaps; the high ones stand in the row behind)
+      const H = Math.max(3.2, which === 0 ? Math.min(real, 9) * (0.7 + 0.3 * r2) : real * (r3 < 0.55 ? 1 : 0.45 + 0.5 * r2)), h = H * s, y = base - h, house = H < 11, fl = 3.2 * s;
+      const pale = which === 2 ? 0.45 : which === 1 ? 0.14 : 0, col = mix((house ? HOUSE_COLS : NEAR_COLS)[Math.floor(r4 * (house ? HOUSE_COLS : NEAR_COLS).length)], '#a9bfd6', pale);
+      if (y > low) continue;
+      ctx.fillStyle = col; ctx.fillRect(x, y, w0, Math.min(low, base) - y);
+      ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(x + w0 * 0.8, y, w0 * 0.2, Math.min(low, base) - y);
+      if (house && r3 > 0.5) { ctx.fillStyle = mix(ROOF_COLS[Math.floor(r1 * ROOF_COLS.length)], '#a9bfd6', pale); ctx.beginPath(); ctx.moveTo(x - 0.4 * s, y); ctx.lineTo(x + w0 * 0.5, y - 1.9 * s); ctx.lineTo(x + w0 + 0.4 * s, y); ctx.fill(); }
+      else { ctx.fillStyle = 'rgba(0,0,0,.16)'; ctx.fillRect(x, y, w0, Math.max(1.5, 0.5 * s)); if (!house && r1 > 0.5) { ctx.fillStyle = mix('#9aa3ad', '#a9bfd6', pale); ctx.fillRect(x + w0 * 0.5, y - 2.2 * s, 3.5 * s, 2.2 * s); } }
+      ctx.fillStyle = r1 > 0.5 ? 'rgba(52,78,108,.55)' : 'rgba(84,120,150,.5)';
+      const n = Math.max(1, Math.round(H / 3.2)), c = Math.max(1, Math.round(w0 * 0.8 / (3.4 * s)));
+      for (let i = 0; i < n; i++) { const wy = y + (i + 0.3) * fl; if (wy > low) break; if (r2 > 0.6 && !house) ctx.fillRect(x + 0.6 * s, wy, w0 * 0.8 - 1.2 * s, fl * 0.42); else for (let j = 0; j < c; j++) ctx.fillRect(x + (j + 0.22) * w0 * 0.8 / c, wy, w0 * 0.8 / c * 0.55, fl * 0.45); }
     }
   }
 
   // Station platform passing by at trackside distance of stop k
   _platform(ctx, scroll, k) {
-    const W = this.W, S = this.S, top = this.topH, wh = this.winH, gy = this.gy;
+    const W = this.W, S = this.S, top = this.topH, wh = this.winH, gy = this._at(k / this.n * this.L) === 5 ? this.gy : top + wh * 0.9 + 1;
     const c = this._sx(k / this.n * this.L, scroll, 1), half = 290 * S;
     if (c + half < -40 || c - half > W + 40) return;
-    const xa = c - half, xb = c + half, ug = this.underground;
+    const xa = c - half, xb = c + half, ug = this._at(k / this.n * this.L) === 5;
     const roofY = top + wh * 0.2, floorY = gy - 16 * S;
     if (ug) {
       // lit platform hall
@@ -411,25 +403,12 @@ export class TrainRide {
     g.addColorStop(0, '#0b0d11'); g.addColorStop(0.5, '#1b1e25'); g.addColorStop(1, '#0c0e12');
     ctx.fillStyle = g; ctx.fillRect(0, top - 4, W, wh + 8);
 
-    // open sections: columns between the two tracks with the far wall dimly lit
-    for (const z of this.zones) {
-      const xa = this._sx(z[0], scroll, 1), xb = this._sx(z[1], scroll, 1);
-      if (xb < -40 || xa > W + 40) continue;
-      ctx.fillStyle = '#2a2f39'; ctx.fillRect(xa, top + wh * 0.12, xb - xa, gy - top - wh * 0.12);
-      const fo = scroll * 0.6;
-      ctx.fillStyle = 'rgba(255,240,200,.16)';
-      for (let x = xa - ((fo % (120 * S)) + 120 * S) % (120 * S); x < xb; x += 120 * S) if (x > xa) ctx.fillRect(x, top + wh * 0.3, 40 * S, 3 * S);
-      ctx.fillStyle = '#0e1014';
-      for (let x = xa; x < xb; x += 74 * S) ctx.fillRect(x, top - 4, 22 * S * (1 + vel * 0.4), wh + 8);
-    }
-
     // wall joints
     const jw = 132 * S, jo = scroll;
     ctx.fillStyle = 'rgba(255,255,255,.035)';
     for (let k = Math.floor((jo - W / 2) / jw) - 1; ; k++) {
       const x = this._sx(k * jw, scroll, 1);
       if (x > W + 10) break;
-      if (this._inZone(k * jw)) continue;
       ctx.fillRect(x, top, 3 * S * (1 + vel * 2), wh);
     }
     // cables
@@ -500,7 +479,7 @@ export class TrainRide {
       const sh = ctx.createLinearGradient(x, wy, x + ww * 0.7, wy + whh);
       sh.addColorStop(0, 'rgba(255,255,255,.16)'); sh.addColorStop(0.3, 'rgba(255,255,255,.03)'); sh.addColorStop(0.5, 'rgba(255,255,255,.09)'); sh.addColorStop(0.62, 'rgba(255,255,255,0)');
       ctx.fillStyle = sh; ctx.fillRect(x, wy, ww, whh);
-      if (this.underground) {                                  // faint reflection of the lit carriage
+      if (this.dark) {                                         // faint reflection of the lit carriage
         ctx.fillStyle = 'rgba(255,250,235,.05)'; ctx.fillRect(x, wy, ww, whh);
         ctx.fillStyle = 'rgba(255,250,235,.1)'; ctx.fillRect(x, wy + whh * 0.05, ww, 4 * S);
       }
