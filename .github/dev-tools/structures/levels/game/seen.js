@@ -1,0 +1,9 @@
+// is something drawn under a walker? seen.js name:lat:lon:x:z:y,...  prints who stands there and takes a picture
+const G0=require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js'),fs=require('fs');
+(async()=>{const H=await G0.start({mobile:true,dpr:2,init:fs.readFileSync('/tmp/claude-0/s/543019230490/scratchpad/rw/tools/page.js','utf8')});let first=true;
+for(const a of process.argv[2].split(',')){const [n,lat,lon,x,z,y]=a.split(':').map((v,i)=>i?+v:v);try{if(first){await H.boot(`autostart=1&nosave=1&q=mid&plateau=1&lite=0&lat=${lat}&lon=${lon}`,400000);await H.page.evaluate(()=>window.__rwInit());first=false;}
+ await H.page.evaluate(([x,z,y])=>{const G=window.__tw;G.player.teleport(x,z,0,y);G.followCam.snap();},[x,z,y]);const s=await H.settle(240000,5);
+ const r=await H.page.evaluate(([x,z,y])=>{const G=window.__tw,W=G.world,E=window.__eye;G.player.teleport(x,z,0,y);const D=W._decksAt(x,z,y,0),d=D.deck||{},L=[];for(const c of W.cells.values())for(const k of c.decks)if(k.x0<=x+1&&k.x1>=x-1&&k.z0<=z+1&&k.z1>=z-1)L.push([k.stair?'stair':k.low?'low'+k.low:'deck',k.indoors,k.shut,k.y0,k.y1].join('/'));
+  return {floor:W.floorY(x,z,y),terr:W.terrainY(x,z),down:E.down(x,z,y),down3:E.down(x,z,y+1.5),pl:G.player.terrainY,L,near:[[0,0],[1,0],[-1,0],[0,1],[0,-1]].map(([a,b])=>{const f=W.floorY(x+a,z+b,y),e=E.down(x+a,z+b,f);return [+f.toFixed(2),e===null?null:+e.toFixed(2)];})};},[x,z,y]);console.log(n,s,JSON.stringify(r));
+ for(const [k,yaw,p,dd] of [['a',0,.5,6],['b',2.1,.5,6],['c',4.2,.9,4]]){await H.page.evaluate(([yaw,p,dd])=>{const c=window.__tw.followCam;c.yaw=yaw;c.pitch=p;c.dist=dd;c.snap();},[yaw,p,dd]);await H.page.waitForTimeout(1200);await H.shot(`/tmp/claude-0/s/543019230490/scratchpad/sv/shots/seen_${n}_${k}.png`);}
+}catch(e){console.log(n,'EXC',e.message.slice(0,300));}}console.log('errs',H.errs().length);await H.close();process.exit(0);})();

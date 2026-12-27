@@ -1399,6 +1399,7 @@ function buildSpan(g, p, cell) {
   wallStrip(g, n, -r - lip, 0, 0, -1, sc, ys, -th, tr);
   ribbon(g, n, l, l + lip, 0, C.deck, ys, tl);
   ribbon(g, n, -r - lip, -r, 0, C.deck, ys, tr);
+  if (!path && !rail && p.sidewalk > 0) ribbon(g, n, -r, l, 0, roadColour(p), ys, -0.12);      // (the slab itself: where two streets meet on a bridge, the pavements stop short of each other, and the water would show between them)
   const c = C.deckSide, ct = C.deck;
   for (let e = 0; e < 2; e++) {                    // the ends of the slab
     const i = e ? n - 1 : 0, k = e ? n - 2 : 0, dx = LP[k * 2 + 2] - LP[k * 2], dz = LP[k * 2 + 3] - LP[k * 2 + 1], L = Math.sqrt(dx * dx + dz * dz);
