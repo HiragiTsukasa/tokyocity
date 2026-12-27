@@ -26,7 +26,7 @@ export function ask(m, transfer) {
   if (gone || (!CANVAS && !m.survey && !m.posts)) return null;
   try {
     if (!w) {
-      w = new Worker(new URL('./helperworker.js?v=7', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./helperworker.js?v=8', import.meta.url), { type: 'module' });
       w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); quit(); };
       w.onmessage = (e) => {
         const s = slips.get(e.data.id);

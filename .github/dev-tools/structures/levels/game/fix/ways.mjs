@@ -1,4 +1,4 @@
 // node ways.mjs place…: retaining walls that cross a stair or low way at its height (counted before opening with OPEN=0)
-import * as H from './h.mjs';const W=await import(process.env.ROOT+'/js/wallways.js?v=7');let N=0;
+import * as H from './h.mjs';const W=await import(process.env.ROOT+'/js/wallways.js?v=8');let N=0;
 for(const nm of process.argv.slice(2)){let P;try{P=await H.place(nm,+(process.env.R||100));}catch(e){continue;}let n=0;for(const c of P.cells)for(const b of c.barriers)if(b.top){const S=[];let s=0;for(let i=0;i<b.y.length;i++){if(i)s+=Math.hypot(b.pts[2*i]-b.pts[2*i-2],b.pts[2*i+1]-b.pts[2*i-1]);S.push(b.pts[2*i],b.y[i],b.pts[2*i+1],b.pts[2*i],b.top[i],b.pts[2*i+1],0,0,s);}const o=W.openFor(c,Float32Array.from(S));if(o.length!==1||o[0].length!==S.length){n++;if(process.env.V)console.log('  ',b.pts[0].toFixed(1),b.pts[1].toFixed(1),'y',b.y[0].toFixed(1),'top',b.top[0].toFixed(1),'pieces',o.length);}}N+=n;if(n)console.log(nm,n);}
 console.log('TOTAL',N);process.exit(0)

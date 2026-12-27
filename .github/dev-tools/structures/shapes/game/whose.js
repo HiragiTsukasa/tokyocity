@@ -8,7 +8,7 @@ const G = require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js'), fs
   try {
     let first = true;
     for (const [name, X, Z, h] of L) {
-      if (first) { const ll = await (async () => { const { worldToLonLat } = await import((process.env.ROOT || '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-shapes') + '/js/geo.js?v=7'); return worldToLonLat; })(); H.ll = ll; const p = ll(X, Z); await H.boot(`autostart=1&nosave=1&q=low&lat=${p.lat}&lon=${p.lon}`, 400000); first = false; }
+      if (first) { const ll = await (async () => { const { worldToLonLat } = await import((process.env.ROOT || '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-shapes') + '/js/geo.js?v=8'); return worldToLonLat; })(); H.ll = ll; const p = ll(X, Z); await H.boot(`autostart=1&nosave=1&q=low&lat=${p.lat}&lon=${p.lon}`, 400000); first = false; }
       await pg.evaluate(([X, Z]) => { const G = window.__tw; G.player.teleport(X, Z, 0); G.focus = null; }, [X, Z]); await pg.waitForTimeout(2500); await H.settle(200000, 4);
       const r = await pg.evaluate(async ([X, Z, h]) => {
         const G = window.__tw, w = G.world, g = w.terrainY(X, Z), out = { ground: +g.toFixed(1), decks: [], rays: [] };

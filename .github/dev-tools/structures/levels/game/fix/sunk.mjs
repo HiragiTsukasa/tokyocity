@@ -1,6 +1,6 @@
 // along the streets, paths and decks: is a surface drawn above the feet of who walks there (feet in the asphalt)? node sunk.mjs place…; V=1 lists
 import * as H from './h.mjs'; import { surf } from './surf.mjs';
-const { World } = await import(process.env.ROOT+'/js/world.js?v=7'); const R=+(process.env.R||100),KEYM=1048576; let N=0,B=0,F=0;
+const { World } = await import(process.env.ROOT+'/js/world.js?v=8'); const R=+(process.env.R||100),KEYM=1048576; let N=0,B=0,F=0;
 for(const nm of process.argv.slice(2)){ let P; try{P=await H.place(nm,R);}catch(e){console.log(nm,'ERR',e.message);continue;} const S=surf(P),W=new World({config:{q:{viewRadius:280}}}); let nd=0; for(const c of P.cells){W.cells.set(c.gx*KEYM+c.gy,c);nd+=c.decks.length;} W._nDecks=nd;
  const hit=new Map(); let n=0,b=0,fl=0;
  for(const c of P.cells)for(const rd of c.roads){ if(rd.tunnel||rd.cls==='rail'||rd.cls==='transit'||rd.cls==='motorway'||rd.skip||rd.stepped)continue; for(const r of rd.parts||[rd]){ if(r.skip||r.stepped)continue; const p=r.pts,hw=r.width/2;

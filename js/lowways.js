@@ -10,10 +10,10 @@
 // The elevation data, with a value every 4 m, shows a ramp between walls as a soft hollow: the ground is cut away as far as that hollow
 // reaches, the wall stands at the edge of the way, and between the two the ground is level again (the shoulder).
 // A tunnel that leads to where nothing is known ends at a portal, dark behind it. Nobody goes in there, and cars vanish in it.
-import { profileY } from './levels.js?v=7';
-import { due } from './step.js?v=7';
-import { paint } from './surfaces.js?v=7';
-import { inside, face, box, tint, KEYM, K } from './waysteps.js?v=7';
+import { profileY } from './levels.js?v=8';
+import { due } from './step.js?v=8';
+import { paint } from './surfaces.js?v=8';
+import { inside, face, box, tint, KEYM, K } from './waysteps.js?v=8';
 
 const STEP = 2.5;                     // a place every so many metres along the way
 const DEEP = 0.45;                    // the sides of a ramp have walls from this depth on (m)

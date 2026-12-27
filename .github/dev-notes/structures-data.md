@@ -27,7 +27,7 @@ File: gzip of `TWST`, format 1, number of tiles n, 0, 0; n × { u16 x, u16 y, 5 
 
 ## 2. Loading
 
-**Three answers, everywhere.** A tile; `null` = nothing is known there, for certain (no request is made); `undefined` = there is a file, but it is not here: still on its way, too slow, damaged, no network. After `undefined` build as today and go on; the next request after 30 s tries once more (a damaged file past the browser's cache).
+**Three answers, everywhere.** A tile; `null` = nothing is known there, for certain (no request is made); `undefined` = there is a file, but it is not here: still on its way, too slow, damaged, no network. A request ends only when nothing has arrived for 20 s; `ready` waits for a file that is arriving (at most 15 s). After `undefined` build as today and go on; the tile worker sends the tile a second time when the data come (`owe` in js/tileworker.js); the next request after 30 s tries once more (a damaged file past the browser's cache).
 
 ```js
 // ---- js/tileworker.js (classic worker). In the fallback without a worker there is no importScripts: the scripts are already on globalThis
@@ -40,7 +40,7 @@ const list = lines.map(l => ({ pts, class, subclass, brunnel, layer, oneway, ram
 const rs = t ? t.ways(list, { edges: true }) : list.map(() => null);                          // heights, kinds, edges: section 4
 const g = R.give(tx, ty);                         // everything unpacked, ready to be handed over (null: nothing)
 postMessage({ type: 'tile', ..., struct: g && g.data }, [...buffers, ...(g ? g.buffers : [])]);          // g.buffers belong into the transfer list, else 1 MB is copied
-R.drop(tx, ty);                                   // on 'cancel'
+R.drop(tx, ty);                                   // on 'cancel': stops the request too, when no other tile waits for the same file
 
 // ---- whoever builds the cells: js/cellbuilder.js in the cell worker, js/world.js on the page before that. Needs no page, no DOM
 import './structdata.js?v=N'; import './structlevels.js?v=N'; import './structshapes.js?v=N'; import './walldata.js?v=N'; import './wallground.js?v=N'; import './stationdata.js?v=N';
@@ -53,7 +53,7 @@ const t = P.tile(tx, ty); t.levels, t.shapes, t.walls, t.stations;              
 
 - One request per map tile, 29 KB (median), 75 KB (90 %), never more than 122 KB. Nothing else is asked while walking, only landmarks (`P.landmarks`, section 5).
 - Order in the worker: `begin` beside the map tile, `ready` after decoding it, `ways` once for all lines, `give` last. Unpacking and matching belong into the worker (section 9), never on the main thread.
-- A tile that came late (the map tile was built without it): do not rebuild cells the player stands in or looks at from close by. Keep today's ground there and take the data for cells that are built later.
+- A tile that came late (the map tile was built without it): its cells are built anew, as after better elevation data (`_onLate` in js/cellbuilder.js).
 - `t.ways(list, opt)` = `t.levels.matchAll` + the course of three ways the map draws in a wrong place (promenades of the Rainbow Bridge 508040811 and 508040812, 竹芝デッキ 1460917621, up to 7.7 m off): `r.pts` then holds the measured course; use it for everything that follows from this line.
 - Tiles overlap: a line of the map is cut 36 m outside its tile and platforms, spans and survey models reach over borders. Both neighbours give the same numbers there. The cell of the game that contains the middle (bent, stair, lift, name, platform) builds it.
 

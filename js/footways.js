@@ -2,10 +2,10 @@
 // (js/cellmesh.js: buildSpan); here is what makes it one of the painted steel bridges over the streets of Tokyo: two girders under it, its
 // paint, the height of its railing, and the columns with their cross beams, each where the structure data has it (js/structshapes.js: bent).
 // Runs in the cell worker; no three.js, no DOM.
-import { paint } from './surfaces.js?v=7';
-import { deckAt, plateY } from './levels.js?v=7';
-import { pointInRing } from './grid.js?v=7';
-import { inside, face, box, tint } from './waysteps.js?v=7';
+import { paint } from './surfaces.js?v=8';
+import { deckAt, plateY } from './levels.js?v=8';
+import { pointInRing } from './grid.js?v=8';
+import { inside, face, box, tint } from './waysteps.js?v=8';
 
 const paints = new Map();
 const paintOf = (hex) => { let p = paints.get(hex); if (!p) paints.set(hex, p = paint(parseInt(hex.slice(1), 16))); return p; };

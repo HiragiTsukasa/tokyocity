@@ -5,13 +5,14 @@
 // different queries, or when a versioned reference does not carry the expected version.
 const fs = require('fs'), path = require('path');
 const ROOT = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : '/home/user/tokyocity';
-const EXPECT = process.env.EXPECT || 'v=7';
+const EXPECT = process.env.EXPECT || 'v=8';
 const UNWIRED = new Set(['js/terrain.js', 'js/terrainworker.js']);       // research files, not loaded by the game
 const inclUnwired = process.argv.includes('--include-unwired');
 const files = ['index.html', ...fs.readdirSync(path.join(ROOT, 'css')).filter((f) => f.endsWith('.css')).map((f) => 'css/' + f),
   ...fs.readdirSync(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => 'js/' + f)];
 const refs = new Map();      // target -> Map(query -> [where])
 const add = (target, query, where) => {
+  if (query === '?v=N') return;      // (the pattern in a comment on how a file is loaded)
   if (!refs.has(target)) refs.set(target, new Map());
   const m = refs.get(target);
   if (!m.has(query)) m.set(query, []);

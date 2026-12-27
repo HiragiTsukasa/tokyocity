@@ -8,10 +8,10 @@
 // The textures of the first four (js/textures.js: ground set) and of the buildings (facade set) are painted while the title is shown
 // (js/helper.js). Until they are there every layer is drawn in its average colour.
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=7';
-import { asked } from './helper.js?v=7';
+import { CONFIG } from './config.js?v=8';
+import { asked } from './helper.js?v=8';
 import { GROUND, GROUND_PERIOD, BAND, TACTILE_PERIOD, STYLE, STYLE_DIM, STYLE_FX, FACADE, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, GROUND_AVG, BAND_AVG, CUT_SIZE, CUT_RANGE,
-  TEXTURED, ALIGNED, MT_BASE, C, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, STYLE_TINTS, setupSurfaces } from './surfaces.js?v=7';
+  TEXTURED, ALIGNED, MT_BASE, C, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, STYLE_TINTS, setupSurfaces } from './surfaces.js?v=8';
 
 // ---------------------------------------------------------------------------------------------
 // Shared materials
@@ -262,6 +262,7 @@ function hang(t, set, renderer) {
   t.dispose();
   t.image = t.isDataArrayTexture ? { data: set.data, width: set.size, height: set.size, depth: set.layers } : { data: set.data, width: set.size, height: set.size };
   t.needsUpdate = true;
+  t.onUpdate = () => { t.onUpdate = null; t.image.data = null; };      // (29 MB that nobody reads once they are on the graphics card; when its context is lost the page is loaded anew: js/main.js)
   try { renderer.initTexture(t); } catch (e) { /* (then with the first picture) */ }
 }
 // Paints the sets and hands them over one by one: on('ground' | 'ripples' | 'facade', set); in the worker of js/helper.js where there
@@ -271,7 +272,7 @@ async function paint(names, on) {
   const there = names.map((name) => asked({ set: name }).then((set) => { if (set) on(name, set); else left.push(name); }));
   await Promise.all(there);
   if (!left.length) return;
-  const T = await import('./textures.js?v=7');
+  const T = await import('./textures.js?v=8');
   for (const name of left) {
     const g = T.SETS[name]();
     let r, t0 = performance.now();

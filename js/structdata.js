@@ -205,21 +205,38 @@
   }
 
   // ------------------------------------------------------------------ network
-  /** get(name, json, fresh): bytes (or the object of a JSON file), null = there is no such file, undefined = no network, too slow (o.limit, 20 s) or not usable. fresh: past the browser's cache. o: base, query, fetch (address, options -> Response, bytes or null) */
+  /** get(name, json, fresh, job): bytes (or the object of a JSON file), null = there is no such file, undefined = no network, or not usable, or nothing has arrived for o.limit ms (20 s; what still arrives is not
+   *  cut off, however slow). fresh: past the browser's cache. job: { got: counts the pieces that arrive, stop(): give it up }. o: base, query, fetch (address, options -> Response, bytes or null), news (bytes that have just arrived) */
   function getter(o) {
-    var F = o.fetch || function (u, i) { return root.fetch(u, i); }, limit = o.limit || 20000;
-    return function (name, json, fresh) {
-      var c = typeof AbortController === 'function' ? new AbortController() : null, timer = null, late = new Promise(function (ok) { timer = setTimeout(function () { if (c) try { c.abort(); } catch (e) { /* old browser */ } ok(undefined); }, limit); });
+    var F = o.fetch || function (u, i) { return root.fetch(u, i); }, step = (o.limit || 20000) / 20;
+    return function (name, json, fresh, job) {
+      var c = typeof AbortController === 'function' ? new AbortController() : null, timer = null, idle = 0, end;
+      job = job || {}; job.got = 0;
+      var over = new Promise(function (ok) { end = ok; });
+      job.stop = function () { clearTimeout(timer); end(undefined); if (c) try { c.abort(); } catch (e) { /* old browser */ } };
+      // (steps are counted, not the clock: while this thread computes something else nothing can arrive)
+      (function tick() { if (++idle > 20) job.stop(); else timer = setTimeout(tick, step); })();
+      function heard(n) { idle = 0; job.got++; if (o.news) o.news(n); }
+      function body(r) {
+        if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (a) { heard(a.byteLength); return new Uint8Array(a); });
+        var rd = r.body.getReader(), parts = [], n = 0;
+        return (function next() {
+          return rd.read().then(function (q) {
+            if (!q.done) { parts.push(q.value); n += q.value.length; heard(q.value.length); return next(); }
+            var u = new Uint8Array(n), i, p = 0; for (i = 0; i < parts.length; i++) { u.set(parts[i], p); p += parts[i].length; } return u;
+          });
+        })();
+      }
       var init = c ? { signal: c.signal } : {}; if (fresh) init.cache = 'reload';
       var run = Promise.resolve().then(function () { return F((o.base || '') + name + (o.query || ''), init); }).then(function (r) {
-        if (r === null) return null; if (r === undefined) return undefined; if (r.byteLength !== undefined) { r = r.buffer ? r : new Uint8Array(r); return json ? JSON.parse(utf8(r)) : r; }      // bytes
-        if (r.status === 404 || r.status === 410) return null; if (!r.ok) return undefined; return json ? r.json() : r.arrayBuffer().then(function (a) { return new Uint8Array(a); });
-      }).catch(function () { return undefined; });
-      return Promise.race([run, late]).then(function (v) { clearTimeout(timer); return v; });
+        if (r === null || r === undefined) return r; if (r.byteLength !== undefined) return r.buffer ? r : new Uint8Array(r);      // (bytes)
+        if (r.status === 404 || r.status === 410) return null; if (!r.ok) return undefined; heard(0); return body(r);
+      }).then(function (b) { return b && json ? JSON.parse(utf8(b)) : b; }).catch(function () { return undefined; });
+      return Promise.race([run, over]).then(function (v) { clearTimeout(timer); return v; });
     };
   }
   /** Keeps tiles. o: base, query, fetch, limit, keep (number of tiles, 9), again (ms until a failed file is asked for once more, 30000), max (files under way at the same time, 4) */
-  function Store(o) { o = o || {}; this.get = getter({ base: o.base === undefined ? 'data/struct/' : o.base, query: o.query, fetch: o.fetch, limit: o.limit }); this.keep = o.keep || 9; this.again = o.again === undefined ? 30000 : o.again; this.tiles = new Map(); this.files = new Map(); this.max = o.max || 4; this.busy = 0; this.queue = []; this.loaded = 0; }
+  function Store(o) { o = o || {}; this.get = getter({ base: o.base === undefined ? 'data/struct/' : o.base, query: o.query, fetch: o.fetch, limit: o.limit, news: o.news }); this.keep = o.keep || 9; this.again = o.again === undefined ? 30000 : o.again; this.tiles = new Map(); this.files = new Map(); this.max = o.max || 4; this.busy = 0; this.queue = []; this.loaded = 0; }
   Store.prototype = {
     /** is there a file for this map tile? */
     has: function (tx, ty) { return fileOf(tx, ty) !== null; },
@@ -227,24 +244,40 @@
     // a file -> { p: Promise of its tiles or of null, bad, damaged }
     _file: function (name) {
       var self = this, f = this.files.get(name); if (f && !this._old(f)) return f; var fresh = !!(f && f.damaged);
-      f = { t: Date.now(), bad: false, damaged: false, p: null }; this.files.set(name, f);
-      f.p = new Promise(function (go) { if (self.busy < self.max) { self.busy++; go(); } else self.queue.push(go); }).then(function () { return self.get(name + '.bin', false, fresh); }).then(function (b) { var n = self.queue.shift(); if (n) n(); else self.busy--; if (!b) { f.bad = true; return null; } self.loaded += b.length; return gunzip(b).then(open).then(function (q) { if (!q) f.bad = f.damaged = true; return q; }); }).catch(function () { f.bad = true; return null; });
+      f = { t: Date.now(), bad: false, damaged: false, p: null, job: { got: 0 }, wait: true, off: false, want: new Set() }; this.files.set(name, f);
+      f.p = new Promise(function (go) { if (self.busy < self.max) { self.busy++; go(); } else self.queue.push(go); }).then(function () { f.wait = false; return f.off ? undefined : self.get(name + '.bin', false, fresh, f.job); }).then(function (b) { var n = self.queue.shift(); f.off = true; if (n) n(); else self.busy--; if (!b) { f.bad = true; return null; } self.loaded += b.length; return gunzip(b).then(open).then(function (q) { if (!q) f.bad = f.damaged = true; return q; }); }).catch(function () { f.bad = true; return null; });
       while (this.files.size > 6) { var k = this.files.keys().next().value; if (k === name) break; this.files.delete(k); } return f;      // a file is needed only until its tiles are taken out of it
     },
     /** Promise of the tile, of null or of undefined, see above */
     load: function (tx, ty) {
       var k = tx + '_' + ty, e = this.tiles.get(k), name; if (e && !this._old(e)) { this.tiles.delete(k); this.tiles.set(k, e); return e.p; }
       name = fileOf(tx, ty); if (!name) return Promise.resolve(null); e = { p: null, v: undefined, bad: false, t: Date.now() }; this.tiles.set(k, e); this._trim(k);
-      var f = this._file(name); e.p = f.p.then(function (q) { if (q && !q[k] && name === '14_' + k) { f.bad = f.damaged = true; q = null; } e.bad = f.bad; e.t = f.t; e.v = !q ? undefined : q[k] ? new Tile(tx, ty, q[k]) : null; return e.v; }); return e.p;
+      var f = this._file(name); f.want.add(k); e.p = f.p.then(function (q) { if (q && !q[k] && name === '14_' + k) { f.bad = f.damaged = true; q = null; } e.bad = f.bad; e.t = f.t; e.v = !q ? undefined : q[k] ? new Tile(tx, ty, q[k]) : null; return e.v; }); return e.p;
     },
     _trim: function (k) { while (this.tiles.size > this.keep) { var o = this.tiles.keys().next().value; if (o === k) break; this.tiles.delete(o); } },
     /** what is here, without waiting and without asking for it */
     peek: function (tx, ty) { if (!this.has(tx, ty)) return null; var e = this.tiles.get(tx + '_' + ty); return e ? e.v : undefined; },
-    /** like load(), but gives undefined when the tile is not here within ms. Only the time in which this thread is free
-     *  counts: while it computes other tiles nothing can arrive, and a tile on a slow phone would be built without its data, though that is there */
-    within: function (tx, ty, ms) { var v = this.peek(tx, ty), p; if (v !== undefined) return Promise.resolve(v); p = this.load(tx, ty); return new Promise(function (ok) { var n = 0, t = 0, tick = function () { if (++n > 10) ok(undefined); else t = setTimeout(tick, ms / 10); }; tick(); p.then(function (v) { clearTimeout(t); ok(v); }); }); },
+    /** like load(), but gives undefined when the tile is not here within ms, or, as long as its file is arriving, when nothing more has come for ms (most: the longest wait in all, 6 times ms). Only the time in which this
+     *  thread is free counts: while it computes other tiles nothing can arrive, and a tile on a slow phone would be built without its data, though that is there */
+    within: function (tx, ty, ms, most) {
+      var self = this, v = this.peek(tx, ty), p, f; if (v !== undefined) return Promise.resolve(v); p = this.load(tx, ty); f = this.files.get(fileOf(tx, ty)); most = most || ms * 6;
+      return new Promise(function (ok) {
+        var n = 0, all = 0, got = -1, t = 0;
+        (function tick() {
+          var g = !f ? 0 : f.wait ? self.pieces() : f.job.got; if (g !== got) { got = g; n = 0; }       // (one that stands in the queue: as long as those before it are arriving)
+          if (++n > 10 || ++all > most / ms * 10) ok(undefined); else t = setTimeout(tick, ms / 10);
+        })();
+        p.then(function (v) { clearTimeout(t); ok(v); });
+      });
+    },
+    pieces: function () { var s = 0; this.files.forEach(function (f) { s += f.job.got; }); return s; },
     put: function (t) { var k = t.tx + '_' + t.ty; this.tiles.delete(k); this.tiles.set(k, { p: Promise.resolve(t), v: t, bad: false, t: Date.now() }); this._trim(k); return t; },
-    drop: function (tx, ty) { this.tiles.delete(tx + '_' + ty); }
+    /** nobody wants the tile any more: it is forgotten, and its file is not loaded to the end when no other tile waits for that */
+    drop: function (tx, ty) {
+      var k = tx + '_' + ty, name = fileOf(tx, ty), f = this.files.get(name); this.tiles.delete(k);
+      if (!f || !f.want.delete(k) || f.want.size || f.off) return;
+      f.off = true; this.files.delete(name); if (f.job.stop) f.job.stop();
+    }
   };
 
   /** entry for the tile worker, see above */

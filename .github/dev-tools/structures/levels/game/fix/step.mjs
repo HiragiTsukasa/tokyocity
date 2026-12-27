@@ -1,5 +1,5 @@
 // node step.mjs place …: steps > 0.3 m inside the surface of streets (along: 1 m apart, across: at 0 and 0.35 w), and where a bridge ends. V=1 lists
-import * as H from './h.mjs'; import { deckAt } from '../snap/s2/js/levels.js?v=7';
+import * as H from './h.mjs'; import { deckAt } from '../snap/s2/js/levels.js?v=8';
 const R=+(process.env.R||200);let T=[0,0,0,0];
 for(const q of process.argv.slice(2)){try{const P=await H.place(q,R),cs=P.cells,B=P.B;const cell=(x,z)=>cs.find(c=>x>=c.x0&&x<c.x1&&z>=c.z0&&z<c.z1);const g=(x,z)=>{const c=cell(x,z);return c?c.lat.heightAt(x,z):NaN;};
 let n=0,a=0,b=0,e=0;const out=[];const seen=new Set();

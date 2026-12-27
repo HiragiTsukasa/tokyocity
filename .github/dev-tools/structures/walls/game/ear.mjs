@@ -1,5 +1,5 @@
 import { place } from './h.mjs'; import * as G from '../../st/sd-walls/tools/geo.mjs';
-const { CellWalls } = await import(process.env.ROOT+'/js/cellwalls.js?v=7');
+const { CellWalls } = await import(process.env.ROOT+'/js/cellwalls.js?v=8');
 const [p,X,Z]=process.argv.slice(2);const r=await place(p,40),x=r.w.x+ +X,z=r.w.z+ +Z,orig=globalThis.TWWallGround.level;
 const g=new Map(),grid=(x,z)=>{const [a,b]=G.tileAt(x,z),k=a+'_'+b;if(!g.has(k))g.set(k,G.readGrid(a,b));return g.get(k)?.at(x,z)??NaN;};
 const c=r.cells.find(c=>x>=c.x0&&x<c.x1&&z>=c.z0&&z<c.z1),tiles=[...new Set([...r.B._tiles.values()].map(t=>t.walls).filter(Boolean))];

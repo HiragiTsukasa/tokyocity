@@ -1,6 +1,6 @@
 // lay.mjs <tile name>: for the EDGE stops: along the stair every 0.5 m, stair height and every other floor there
 import { world } from '/home/user/tokyocity/.github/dev-tools/structures/levels/game/w.mjs'; import fs from 'fs';
-const V=await import(process.env.ROOT+'/js/levels.js?v=7');
+const V=await import(process.env.ROOT+'/js/levels.js?v=8');
 const nm=process.argv[2],q=fs.readFileSync('tiles.txt','utf8').split('\n').map(l=>l.split(' ')).find(l=>l[0]===nm)[1]; const {W,cells}=await world(q,1000); const f=(v)=>+(+v).toFixed(1),S=new Set(),O={};
 for(const l of fs.readFileSync('k1.ndjson','utf8').trim().split('\n')){const d=JSON.parse(l);if(d.k!=='A stop'||d.nm!==nm)continue;const key=Math.round(d.at[0]/3)+','+Math.round(d.at[1]/3);if(S.has(key))continue;S.add(key);
  let st=null;for(const c of cells)for(const k of c.decks){if(!k.stair||!k.pts)continue;const p=k.pts,n=p.length,h=(i,v)=>Math.hypot(p[i]-v[0],p[i+1]-v[1])<0.2;if((h(0,d.from)&&h(n-2,d.to))||(h(n-2,d.from)&&h(0,d.to)))st=k;} if(!st)continue;

@@ -1,5 +1,5 @@
 // Persistent progress (localStorage): visited station / landmark ids, last position, quality, real-building switch.
-import { CONFIG, QUALITY } from './config.js?v=7';
+import { CONFIG, QUALITY } from './config.js?v=8';
 
 /** What is stored, as it is: an object, or null (nothing, unreadable, or no storage to be had). */
 export function readSave() {

@@ -11,14 +11,14 @@
 <meta name="description" content="実在の東京を歩くウォーキングシミュレーション。OpenStreetMap の地図データから街を生成します。">
 <title>Tokyo Walk — 東京をあるく</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1622'/%3E%3Cpath d='M32 10 22 54h6l1.6-9h4.8l1.6 9h6z' fill='%23ff5a3c'/%3E%3Crect x='25' y='28' width='14' height='4' fill='%23fff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=7">
+<link rel="stylesheet" href="css/style.css?v=8">
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preconnect" href="https://cyberjapandata.gsi.go.jp" crossorigin>
-<link rel="modulepreload" href="js/config.js?v=7">
-<link rel="modulepreload" href="js/geo.js?v=7">
-<link rel="modulepreload" href="js/save.js?v=7">
-<link rel="modulepreload" href="js/celllink.js?v=7">
-<script type="module" async src="js/early.js?v=7"></script>
+<link rel="modulepreload" href="js/config.js?v=8">
+<link rel="modulepreload" href="js/geo.js?v=8">
+<link rel="modulepreload" href="js/save.js?v=8">
+<link rel="modulepreload" href="js/celllink.js?v=8">
+<script type="module" async src="js/early.js?v=8"></script>
 </head>
 <body>
 <div id="app">
@@ -57,7 +57,7 @@
     <button id="btn-run" class="ui" type="button" aria-pressed="false"><span class="ico-run"></span><span>走る</span></button>
   </div>
 
-  <div id="attrib" class="ui"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / OpenFreeMap</a><span> ・ </span><a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">国土交通省 PLATEAU</a><span> ・ </span><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイルを加工して作成</a></div>
+  <div id="attrib" class="ui"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / OpenFreeMap</a><span> ・ </span><a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">国土交通省 PLATEAU</a><span> ・ </span><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイルを加工して作成</a><span> ・ </span><a href="https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024" target="_blank" rel="noopener">東京都 点群データを加工して作成</a></div>
 
   <!-- ===== Menu ===== -->
   <div id="menu" class="ui overlay hidden" role="dialog" aria-modal="true" aria-label="メニュー">
@@ -140,6 +140,9 @@
             <li><b>OpenMapTiles</b><span>ベクタータイルのスキーマ（© OpenMapTiles）。</span><a href="https://openmaptiles.org/" target="_blank" rel="noopener">openmaptiles.org</a></li>
             <li><b>国土交通省 Project PLATEAU</b><span>建物の 3D 都市モデル（形状・高さ・外壁の写真）。東京都内の各区市町村の建築物モデルを実行時に取得しています。出典：国土交通省 PLATEAU（CC BY 4.0）。表示にあたり、平面座標への変換・高さの基準の変更・テクスチャの縮小・一部の壁面の置き換えや切り抜きなどの加工を行っています（縮尺は実寸のままです）。</span><a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">mlit.go.jp/plateau</a></li>
             <li><b>国土地理院 地理院タイル（標高タイル）</b><span>地面の起伏（標高）。基盤地図情報数値標高モデル（1m・5m・10mメッシュ）による標高タイルを実行時に取得しています。出典：国土地理院「地理院タイル」。地理院タイルを加工して作成（標高値を読み取り、平面座標へ変換して地面の形状を生成。細かな凹凸は誤差の範囲で平らにまとめています）。</span><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">maps.gsi.go.jp/development/ichiran.html</a></li>
+            <li><b>東京都デジタルツイン実現プロジェクト（区部・多摩地域点群データ）</b><span>高架・橋・歩道橋・階段・擁壁・駅のホームの高さと形、高台の広場、高架わきの家の高さ。出典：「東京都デジタルツイン実現プロジェクト 区部点群データ・多摩地域点群データ」（東京都、CC BY 4.0）を加工して作成（航空レーザー測量の点から、道と線路に沿った高さ、床の縁、柱、段差を読み取りました）。</span><a href="https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024" target="_blank" rel="noopener">区部（2024年度）</a><a href="https://www.geospatial.jp/ckan/dataset/tokyopc-tama-2023" target="_blank" rel="noopener">多摩地域（2023年度）</a></li>
+            <li><b>国土交通省 Project PLATEAU（橋梁モデル）</b><span>大きな橋の形と、橋の柱の位置。出典：国土交通省 PLATEAU「3D都市モデル（橋梁モデル）」を加工して作成。</span><a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">mlit.go.jp/plateau</a></li>
+            <li><b>立体構造のデータ（data/struct）</b><span>上の点群・橋梁モデル・標高タイルと、OpenStreetMap の経路・名称を合わせて作ったデータです。OpenStreetMap の派生データベースを含み、Open Database License (ODbL) 1.0 で提供します（© OpenStreetMap contributors）。</span><a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">opendatacommons.org/licenses/odbl</a></li>
             <li><b>Nominatim</b><span>区市町村の境界データの取得（データ © OpenStreetMap contributors）。</span><a href="https://nominatim.org/" target="_blank" rel="noopener">nominatim.org</a></li>
           </ul>
           <h3>ソフトウェア</h3>
@@ -148,7 +151,7 @@
             <li><b>Draco</b><span>3D 形状データの展開ライブラリ。Apache License 2.0 © Google</span><a href="https://github.com/google/draco" target="_blank" rel="noopener">github.com/google/draco</a></li>
             <li><b>MapLibre GL JS</b><span>全体地図の描画ライブラリ（5.24.2）。BSD 3-Clause License © MapLibre contributors（Mapbox GL JS © Mapbox, BSD 3-Clause ほかを含みます）。地図を開いたときにだけ読み込みます。</span><a href="lib/maplibre/LICENSE.txt" target="_blank" rel="noopener">ライセンス全文</a><a href="https://maplibre.org/" target="_blank" rel="noopener">maplibre.org</a></li>
           </ul>
-          <p class="fine">地面の高さと坂は国土地理院の標高データにもとづく実際の地形です（標高データが届かないあいだは、粗い地形または平らな地面で表示します）。川・堀・池の水面と岸の高さも、標高データから読み取っています（潮の影響を受ける川と海は平均海面の高さで、護岸の材料は推定です）。橋の形と高さ、高架の道路と線路、歩道橋・階段、トンネルと地下は、まだ実際と異なります。</p>
+          <p class="fine">地面の高さと坂は国土地理院の標高データにもとづく実際の地形です（標高データが届かないあいだは、粗い地形または平らな地面で表示します）。川・堀・池の水面と岸の高さも、標高データから読み取っています（潮の影響を受ける川と海は平均海面の高さで、護岸の材料は推定です）。高架の道路と線路、橋、歩道橋、階段、擁壁の高さは、東京都の点群データなどの測量にもとづきます。測量に写らない部分（柱の一部、桁の厚さ、階段の幅、地下道の床の高さなど）は推定です。道幅は道路の種類から決めた目安で、地下の駅と地下街はまだありません。</p>
           <p class="fine">路線名・駅名・駅の位置は OpenStreetMap のデータにもとづく実在のものです。建物は国土交通省 PLATEAU の 3D 都市モデルを優先して表示し、モデルが届くまでのあいだ・モデルのない場所・「実在建物」をオフにしたときは、OpenStreetMap の登録内容から生成した建物（実際の外観とは異なります）を表示します。写真付きのモデルが公開されているのは都心部と主要駅の周辺が中心で、それ以外の建物は実物の形と高さに生成した外壁を組み合わせています。</p>
         </section>
       </div>
@@ -297,7 +300,7 @@
   });
 })();
 </script>
-<script type="module" src="js/main.js?v=7" onerror="window.__bootFail()"></script>
+<script type="module" src="js/main.js?v=8" onerror="window.__bootFail()"></script>
 <noscript><div style="position:fixed;inset:0;display:grid;place-items:center;background:#0f1622;color:#fff;font-family:sans-serif;padding:24px;text-align:center">Tokyo Walk を遊ぶには JavaScript を有効にしてください。</div></noscript>
 </body>
 </html>

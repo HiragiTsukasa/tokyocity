@@ -1,5 +1,5 @@
 // every way near a point with its measured profile and the ground: node near2.mjs x,z [R=14]
-import * as H from './h.mjs'; import { profileY } from '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels/js/levels.js?v=7';
+import * as H from './h.mjs'; import { profileY } from '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-levels/js/levels.js?v=8';
 const R=+(process.env.R||14);
 for(const a of process.argv.slice(2)){const [x,z]=a.split(',').map(Number),P=await H.place(a,150),B=P.B;console.log('==',a);const seen=new Set();
  for(const c of P.cells){const rs=B._records(c.tileOf,c.gx,c.gy).roads;rs.forEach((r,ri)=>{const p=r.pts;let m=1e9;for(let i=0;i+3<p.length;i+=2){const ex=p[i+2]-p[i],ez=p[i+3]-p[i+1],t=Math.max(0,Math.min(1,((x-p[i])*ex+(z-p[i+1])*ez)/(ex*ex+ez*ez||1)));m=Math.min(m,Math.hypot(p[i]+ex*t-x,p[i+1]+ez*t-z));}

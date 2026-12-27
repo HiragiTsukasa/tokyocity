@@ -16,19 +16,19 @@
 // Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
 // wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
-import { feet } from './stairfeet.js?v=7';
-import { CONFIG } from './config.js?v=7';
-import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=7';
-import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=7';
-import { clip, split } from './cutout.js?v=7';
-import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=7';
-import { ask as askHelper } from './helper.js?v=7';
-import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=7';
-import { deckAt } from './levels.js?v=7';
-import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=7';
-import { begin, due, run } from './step.js?v=7';
+import { feet } from './stairfeet.js?v=8';
+import { CONFIG } from './config.js?v=8';
+import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=8';
+import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=8';
+import { clip, split } from './cutout.js?v=8';
+import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=8';
+import { ask as askHelper } from './helper.js?v=8';
+import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=8';
+import { deckAt } from './levels.js?v=8';
+import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=8';
+import { begin, due, run } from './step.js?v=8';
 
-const VER = '?v=7';
+const VER = '?v=8';
 // Per quality preset (distances in metres: the world is at true scale):
 //  radius      tiles whose box is nearer than this are loaded, nearest first. It reaches past the end of the fog of
 //              the preset (js/config.js: 325 / 425 / 565 m), so the real shapes cover everything that can be seen and
@@ -1713,6 +1713,25 @@ export class Plateau {
         if (top < y + 2) continue;
         const C = t.cut && t.cut.get(n);
         if (!(C && C.bands && C.bands.some((b) => { const dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux; return s > -0.4 && s < b.l + 0.4 && e > b.a && e < b.b && y > b.y0 + b.k * s && top <= b.y0 + b.k * s + b.h + 0.1; }))) return true;
+      }
+    }
+    return false;
+  }
+  /** Would somebody with his feet at height y stand in the lid of a real model, up to his knees or his neck? (The model of a station can lie higher than the deck of the map that crosses it; what js/deckcut.js has taken out counts no more.) */
+  wades(x, z, y) {
+    const S = this._shown;
+    for (let i = 0; i < S.length; i++) {
+      const t = S[i], h = t.hm;
+      if (!t.seat || x < h.x0 || x >= h.x1 || z < h.z0 || z >= h.z1) continue;
+      const v = h.data[Math.floor((z - h.z0) / h.res) * h.nx + Math.floor((x - h.x0) / h.res)] & 32767;
+      if (!v) continue;
+      const B = t.bld;
+      for (let o = 0, n = 0; o < B.length; o += BST, n++) {
+        if (x < B[o] || x > B[o + 2] || z < B[o + 1] || z > B[o + 3] || (v - 1) / 10 > B[o + 4] + 0.3) continue;
+        const top = t.seat[n] + (v - 1) / 10;
+        if (top < y + 0.35 || top > y + 1.8) continue;
+        const C = t.cut && t.cut.get(n);
+        if (!(C && C.bands && C.bands.some((b) => { const dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux; return s > -0.4 && s < b.l + 0.4 && e > b.a && e < b.b && top > b.y0 + b.k * s && top <= b.y0 + b.k * s + b.h + 0.1; }))) return true;
       }
     }
     return false;

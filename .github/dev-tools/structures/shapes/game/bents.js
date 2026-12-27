@@ -7,7 +7,7 @@ const G = require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js');
     await H.boot(`autostart=1&nosave=1&q=low&lat=${lat}&lon=${lon}`, 400000); await pg.waitForTimeout(2000);
     await pg.evaluate(([X, Z]) => { const G = window.__tw; G.player.teleport(X, Z, 0); }, [+X, +Z]); await pg.waitForTimeout(1500); await H.settle(200000, 4);
     const out = await pg.evaluate(async ([X, Z, R]) => {
-      for (const f of ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata']) await import(new URL('js/' + f + '.js?v=7', location.href).href);
+      for (const f of ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata']) await import(new URL('js/' + f + '.js?v=8', location.href).href);
       const S = globalThis.TWStruct, F = globalThis.TWShapes.FLAG, w = window.__tw.world, lines = [];
       const store = new S.Store({ base: new URL('data/struct/', location.href).href, fetch: (p) => fetch(p).then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : null)), keep: 40 });
       const boxes = [], roads = [];

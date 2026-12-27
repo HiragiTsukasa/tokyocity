@@ -8,8 +8,8 @@ const disk = p => Promise.resolve(fs.existsSync(p) ? new Uint8Array(fs.readFileS
 const store = new TW.Store({ base: ROOT + 'data/struct/', fetch: disk, keep: 30 });
 const [X, Z] = process.argv.slice(2).map(Number), tt = TW.tileAt(X, Z), tx = Math.floor(tt[0]), ty = Math.floor(tt[1]);
 const t = await store.load(tx, ty), T = t.shapes;
-const { planSpans } = await import(ROOT + 'js/spans.js?v=7');
-const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=7'); setupSurfaces(true);
+const { planSpans } = await import(ROOT + 'js/spans.js?v=8');
+const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=8'); setupSurfaces(true);
 let best = null; for (const i of T.inBox(X - 60, Z - 60, X + 60, Z + 60).bents) { const b = T.bent(i); if (b.kind !== 'abutment' || !b.cols.length) continue; const d = Math.hypot(b.x - X, b.z - Z); if (!best || d < best.d) best = { b, d }; }
 if (!best) { console.log('no abutment here'); process.exit(0); }
 const b = best.b, head = b.y - b.depth;

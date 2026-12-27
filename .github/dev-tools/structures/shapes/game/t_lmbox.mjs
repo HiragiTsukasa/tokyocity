@@ -2,7 +2,7 @@
 import fs from 'fs';
 const ROOT = process.env.ROOT || '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-shapes/';
 for (const f of ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata']) await import(ROOT + 'js/' + f + '.js');
-const geo = await import(ROOT + 'js/geo.js?v=7');
+const geo = await import(ROOT + 'js/geo.js?v=8');
 const SH = globalThis.TWShapes, TW = globalThis.TWStruct;
 const [key, ...ll] = process.argv.slice(2);
 const it = await SH.decodeLandmark(new Uint8Array(fs.readFileSync(ROOT + 'data/struct/landmarks/' + key + '.bin')));

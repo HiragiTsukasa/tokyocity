@@ -1,5 +1,5 @@
 // node rast.mjs outdir tx_ty …: per map tile a raster (2 m) of what the game has: ground (elevation data), 1 house, 2 bridge/viaduct deck, 4 path or street on the ground
-import * as H from './h.mjs'; import fs from 'fs'; import * as geo from '../../wt/struct-fix-levels/js/geo.js?v=7';
+import * as H from './h.mjs'; import fs from 'fs'; import * as geo from '../../wt/struct-fix-levels/js/geo.js?v=8';
 const [out,...T]=process.argv.slice(2);fs.mkdirSync(out,{recursive:true});const K=8,ST=2;
 const inR=(r,x,z)=>{let c=false;const n=r.length>>1;for(let i=0,j=n-1;i<n;j=i++)if((r[2*i+1]>z)!==(r[2*j+1]>z)&&x<(r[2*j]-r[2*i])*(z-r[2*i+1])/(r[2*j+1]-r[2*i+1])+r[2*i])c=!c;return c;};
 for(const q of T){try{const[tx,ty]=q.split('_').map(Number);if(fs.existsSync(out+'/'+q+'.bin'))continue;

@@ -2,7 +2,7 @@
 import fs from 'fs';
 const ROOT = process.env.ROOT || '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-shapes/';
 for (const f of ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata']) await import(ROOT + 'js/' + f + '.js');
-const { SIGNALS } = await import(ROOT + 'js/signals.js?v=7');
+const { SIGNALS } = await import(ROOT + 'js/signals.js?v=8');
 const S = globalThis.TWStruct, disk = p => Promise.resolve(fs.existsSync(p) ? new Uint8Array(fs.readFileSync(p)) : null);
 const store = new S.Store({ base: ROOT + 'data/struct/', fetch: disk, keep: 400 });
 let withT = 0, none = 0; const out = [];

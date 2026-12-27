@@ -29,7 +29,7 @@ use it when a change concerns more than roofs. `measure.js` counts posts, beams 
 How to read it: a "plate" is a piece with nothing that carries it within a few metres. The ends of a roof that stands on posts further in are
 reported too. "deck, viaduct or bridge drawn by the game" is what is left over from roadmap item 5.
 
-## Baseline: item 5, struct-roofs, end of its second run (query v=7, 2026-12-27), 438 places
+## Baseline: item 5, struct-roofs, end of its second run (query v=8, 2026-12-27), 438 places
 
 Sum = m² for plates, m² for "blocked" by tracks, m of street for the other "blocked" and "low". The per-place data is `baseline.ndjson.gz` ("after", with the ride). "Before" is the state
 at the start of struct-roofs measured with the same detector: `measure.js` was changed in this stage (what stands on a deck or a raised platform counts as carried, the landmark bridges are measured too, the height of streets and tracks is the real one),
