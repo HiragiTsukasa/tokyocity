@@ -1,9 +1,9 @@
 // What a real building model over a street or over railway tracks is, and where it is opened below: calculations only, on numbers,
 // without three.js, DOM or window. js/plateau.js has them done away from the main thread (surveyJob, postsJob → js/helperworker.js)
 // or, where there is no such worker, does them itself (survey, posts), and opens the models accordingly.
-import { CONFIG } from './config.js?v=7';
-import { stamp, fill, rasterize, planOpening, planMargin, wallCuts, closings } from './cutout.js?v=7';
-import { roofKind, platformRoof, roofPlan, railZone, platforms, besideTrack, waysAlong, ARCADE_MAX_H, ARCADE_WIDE, FAR_REACH, PORTAL_REACH, GIRDER_CLEAR } from './roofs.js?v=7';
+import { CONFIG } from './config.js?v=8';
+import { stamp, fill, rasterize, planOpening, planMargin, wallCuts, closings } from './cutout.js?v=8';
+import { roofKind, platformRoof, roofPlan, railZone, platforms, besideTrack, waysAlong, ARCADE_MAX_H, ARCADE_WIDE, FAR_REACH, PORTAL_REACH, GIRDER_CLEAR } from './roofs.js?v=8';
 
 const HS = CONFIG.HEIGHT_SCALE || 1;    // building heights are scaled by this (1 at true scale): height thresholds follow
 const BST = 12;                         // numbers per building in a tile's list (see js/plateauworker.js: bld)

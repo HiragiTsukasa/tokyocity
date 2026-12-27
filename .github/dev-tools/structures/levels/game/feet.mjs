@@ -1,2 +1,2 @@
-import * as H from './h.mjs';const {feet}=await import(process.env.ROOT+'/js/stairfeet.js?v=7');const P=await H.place(process.argv[2],60),[x,z]=process.argv[2].split(',').map(Number);
+import * as H from './h.mjs';const {feet}=await import(process.env.ROOT+'/js/stairfeet.js?v=8');const P=await H.place(process.argv[2],60),[x,z]=process.argv[2].split(',').map(Number);
 const terr=(a,b)=>{for(const c of P.cells)if(a>=c.x0&&a<c.x1&&b>=c.z0&&b<c.z1)return c.lat.heightAt(a,b);return NaN;};const o=feet(P.cells,x-3,z-3,x+3,z+3,terr,[]);for(let i=0;i<o.length;i+=9)console.log(o.slice(i,i+9).map(v=>+v.toFixed(2)).join(' '));process.exit(0)

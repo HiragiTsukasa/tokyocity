@@ -8,8 +8,8 @@ const disk = p => Promise.resolve(fs.existsSync(p) ? new Uint8Array(fs.readFileS
 const store = new TW.Store({ base: ROOT + 'data/struct/', fetch: disk, keep: 30 });
 const X = -6084.8, Z = -1364.7, tt = TW.tileAt(X, Z), tx = Math.floor(tt[0]), ty = Math.floor(tt[1]);
 const t = await store.load(tx, ty), T = t.shapes;
-const { planSpans } = await import(ROOT + 'js/spans.js?v=7');
-const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=7'); setupSurfaces(true);
+const { planSpans } = await import(ROOT + 'js/spans.js?v=8');
+const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=8'); setupSurfaces(true);
 const run = (roads) => { const cell = { tx, ty, x0: X - 124, z0: Z - 124, x1: X + 124, z1: Z + 124, ox: X, oz: Z, roads, columns: [], water: [], lat: { heightAt: () => 31 } }; for (const _ of planSpans({ struct: { tile: () => ({ shapes: T }), deckAt: () => null } }, cell)); return cell.columns.filter((c) => c.w > 22 && c.a > 0.75 && Math.hypot(c.x - X, c.z - Z) < 12).map((c) => ({ x: +c.x.toFixed(1), z: +c.z.toFixed(1), halfAlong: +c.a.toFixed(2), halfAcross: +c.w.toFixed(2), ux: +c.ux.toFixed(2), uz: +c.uz.toFixed(2) })); };
 const w0 = run([])[0]; console.log('no street     ', JSON.stringify(w0));
 const ax = -w0.uz, az = w0.ux, at = (o, s) => [w0.x + ax * o + w0.ux * s, w0.z + az * o + w0.uz * s];      // across, along

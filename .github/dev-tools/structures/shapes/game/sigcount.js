@@ -9,7 +9,7 @@ const G = require('/tmp/claude-0/s/543019230490/scratchpad/gate/tools/g.js'), fs
   const H = await G.start({ viewport: { width: 640, height: 360 } }), pg = H.page;
   try {
     await H.boot(`autostart=1&nosave=1&q=low&lat=35.7089&lon=139.8282`, 400000);
-    const n = await pg.evaluate(async () => { const m = await import('./js/signals.js?v=7'); window.__S = m; return m.SIGNALS.length; });
+    const n = await pg.evaluate(async () => { const m = await import('./js/signals.js?v=8'); window.__S = m; return m.SIGNALS.length; });
     for (let i = 0; i < n; i++) {
       if (done.has(i)) continue;
       const t0 = Date.now();

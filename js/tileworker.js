@@ -18,7 +18,7 @@
 
 // What is known about the structures of the real city (js/structdata.js): the heights of all ways that are not simply on the ground.
 // Without these scripts, or without the file of a map tile, the tile is made from the map alone.
-try { importScripts('structdata.js?v=7', 'structlevels.js?v=7', 'structshapes.js?v=7', 'walldata.js?v=7', 'stationdata.js?v=7', 'waysplit.js?v=7', 'wallfit.js?v=7'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
+try { importScripts('structdata.js?v=8', 'structlevels.js?v=8', 'structshapes.js?v=8', 'walldata.js?v=8', 'stationdata.js?v=8', 'waysplit.js?v=8', 'wallfit.js?v=8'); } catch (e) { /* (js/cellbuilder.js: _startHere brings its own) */ }
 var KNOW_WAIT = 2500;             // a map tile waits this long for its structure data (ms)
 var known = null;                 // the loader of the structure data
 var LATE_AGAIN = 30000;           // … and where its request has failed, it is made again at once and then every so often (ms): see owe()
@@ -2861,7 +2861,7 @@ self.onmessage = function (e) {
   if (m.type === 'init') {
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
-    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=7', news: news });
+    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=8', news: news });
     return;
   }
   if (m.type === 'cancel') {

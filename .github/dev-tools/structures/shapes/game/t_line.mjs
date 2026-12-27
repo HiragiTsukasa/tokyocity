@@ -8,8 +8,8 @@ const disk = p => Promise.resolve(fs.existsSync(p) ? new Uint8Array(fs.readFileS
 const store = new TW.Store({ base: ROOT + 'data/struct/', fetch: disk, keep: 30 });
 const [X, Z] = process.argv.slice(2).map(Number), tt = TW.tileAt(X, Z), tx = Math.floor(tt[0]), ty = Math.floor(tt[1]);
 const t = await store.load(tx, ty);
-const { planSpans } = await import(ROOT + 'js/spans.js?v=7');
-const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=7'); setupSurfaces(true);
+const { planSpans } = await import(ROOT + 'js/spans.js?v=8');
+const { setupSurfaces } = await import(ROOT + 'js/surfaces.js?v=8'); setupSurfaces(true);
 const run = (roads) => { const cell = { tx, ty, x0: X - 124, z0: Z - 124, x1: X + 124, z1: Z + 124, ox: X, oz: Z, roads, columns: [], barriers: [], buildings: [], water: [], lat: { heightAt: () => 3 } }; for (const _ of planSpans({ struct: { tile: () => ({ shapes: t.shapes }), deckAt: () => null } }, cell)); return cell.columns; };
 const base = run([]);
 // a column that is not a wall (small box), nearest to the middle

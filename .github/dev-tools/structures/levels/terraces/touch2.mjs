@@ -1,6 +1,6 @@
 // node touch.mjs regs.json out.jsonl [from-to]: how far the outline of each region meets a walking surface of the game at its height
 import * as H from './h.mjs'; import fs from 'fs';
-const { World } = await import(process.env.ROOT+'/js/world.js?v=7');let L=JSON.parse(fs.readFileSync(process.argv[2]));if(process.env.ONLY){const K=new Set(JSON.parse(fs.readFileSync(process.env.ONLY)));L=L.filter(o=>K.has(o.t+'/'+o.id));}const out=process.argv[3],[a,b]=(process.argv[4]||'0-99999').split('-').map(Number);
+const { World } = await import(process.env.ROOT+'/js/world.js?v=8');let L=JSON.parse(fs.readFileSync(process.argv[2]));if(process.env.ONLY){const K=new Set(JSON.parse(fs.readFileSync(process.env.ONLY)));L=L.filter(o=>K.has(o.t+'/'+o.id));}const out=process.argv[3],[a,b]=(process.argv[4]||'0-99999').split('-').map(Number);
 const done=new Set(fs.existsSync(out)?fs.readFileSync(out,'utf8').trim().split('\n').filter(Boolean).map(l=>{const o=JSON.parse(l);return o.t+'/'+o.id;}):[]);
 const G=new Map();L.forEach((o,i)=>{if(i<a||i>=b)return;const k=Math.round(o.x/350)+','+Math.round(o.z/350);if(!G.has(k))G.set(k,[]);G.get(k).push(o);});
 for(const g of G.values()){const T=g.filter(o=>!done.has(o.t+'/'+o.id));if(!T.length)continue;let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9;for(const o of T)for(const p of o.rim){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);z0=Math.min(z0,p[1]);z1=Math.max(z1,p[1]);}

@@ -1,6 +1,6 @@
 // the real World over cells built in Node (houses left out unless H=1): world(place, radius) → { W, cells, P }
 import * as H from './h.mjs';
-const imp=(f)=>import(process.env.ROOT+'/js/'+f+'.js?v=7'); export const {World}=await imp('world'), {packCell,unpack}=await imp('cellpack'), {Elevation}=await imp('elevation'); export { H };
+const imp=(f)=>import(process.env.ROOT+'/js/'+f+'.js?v=8'); export const {World}=await imp('world'), {packCell,unpack}=await imp('cellpack'), {Elevation}=await imp('elevation'); export { H };
 export async function world(nm,rad=200){ const P=await H.place(nm,rad); const G={config:{q:{viewRadius:280}}}, W=new World(G); G.world=W; G.terrain=new Elevation(G);
  const cells=[]; let nd=0; for(const c of P.cells){ if(!process.env.H){ c._col=null; } const p=packCell(c), u=unpack(structuredClone({data:p.data,lats:p.lats},{transfer:p.transfer})); u.stairs=c.stairs; u.lowways=c.low; cells.push(u); W.cells.set(u.key,u); nd+=u.decks.length; }
  W._nDecks=nd; return {W,cells,P}; }

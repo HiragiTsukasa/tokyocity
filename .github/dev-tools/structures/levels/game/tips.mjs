@@ -1,5 +1,5 @@
 // node tips.mjs places: ends of raised footways (not stairs) from which nobody comes further: the floor 0.9 m on is out of reach (>.65 up, >.7 down) although a way of the map goes on from there
-import * as H from './h.mjs';const {World}=await import(process.env.ROOT+'/js/world.js?v=7');const f=v=>+(+v).toFixed(2);let n=0,b=0,w=0;const seen=new Set();
+import * as H from './h.mjs';const {World}=await import(process.env.ROOT+'/js/world.js?v=8');const f=v=>+(+v).toFixed(2);let n=0,b=0,w=0;const seen=new Set();
 for(const nm of process.argv.slice(2)){let P;try{P=await H.place(nm,170);}catch(e){continue;}const W=new World({config:{q:{viewRadius:280}}});let nd=0;for(const c of P.cells){W.cells.set(c.gx*1048576+c.gy,c);nd+=c.decks.length;}W._nDecks=nd;W._builtAt=1;W._walls=new Map();
 for(const c of P.cells)for(const d of c.decks){if(!d.pts||!d.path||d.rail||d.motor||d.lid||d.stair||d.low||!d.rd)continue;const p=d.pts,m=p.length;for(const e of[0,m-2]){const x=p[e],z=p[e+1],y=d.ey[e/2],k=x.toFixed(1)+z.toFixed(1)+y.toFixed(0);if(seen.has(k)||!W._cellAt(x,z))continue;seen.add(k);let i=e?e-2:2;while(i>0&&i<m-2&&Math.hypot(p[i]-x,p[i+1]-z)<.3)i+=e?-2:2;const l=Math.hypot(x-p[i],z-p[i+1])||1,ux=(x-p[i])/l,uz=(z-p[i+1])/l;
 // the ways of the map that go on

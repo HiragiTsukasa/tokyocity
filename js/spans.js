@@ -16,12 +16,12 @@
 //                              js/structures.js draws the mesh up to there when the camera is not near the cell), and where the
 //                              roofs over platforms lie at its head (mesh.roofs, mesh.roofEnd: js/platforms.js)
 // Decks of the class 'foot' (footbridges, pedestrian decks) with their stairs and lifts are drawn by js/stairs.js (struct-levels).
-import { GB } from './meshwriter.js?v=7';
-import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=7';
-import { due } from './step.js?v=7';
-import { pointInRing } from './grid.js?v=7';
-import { platformRoofs, buildPlatforms, planPlatforms, hallsOf } from './platforms.js?v=7';
-import { buildSignals } from './signals.js?v=7';
+import { GB } from './meshwriter.js?v=8';
+import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=8';
+import { due } from './step.js?v=8';
+import { pointInRing } from './grid.js?v=8';
+import { platformRoofs, buildPlatforms, planPlatforms, hallsOf } from './platforms.js?v=8';
+import { buildSignals } from './signals.js?v=8';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
 const AGT = /ゆりかもめ|舎人ライナー|ニューシャトル|山口線|レオライナー/, THIRD_RAIL = /銀座線|丸ノ内線/, SLAB_TRACK = /東北新幹線|上越新幹線|北陸新幹線|つくばエクスプレス|りんかい線|埼京線|京葉線|武蔵野線|舎人|ゆりかもめ/;

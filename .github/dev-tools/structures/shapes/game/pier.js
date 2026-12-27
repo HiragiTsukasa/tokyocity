@@ -8,7 +8,7 @@ const [name, lat, lon] = process.argv.slice(2);
   try {
     await H.boot(`autostart=1&nosave=1&q=mid&lat=${lat}&lon=${lon}`, 400000); await pg.waitForTimeout(2000); await H.settle(200000, 4);
     out = Object.assign(out, await pg.evaluate(async () => {
-      for (const f of ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata']) await import(new URL('js/' + f + '.js?v=7', location.href).href);
+      for (const f of ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata']) await import(new URL('js/' + f + '.js?v=8', location.href).href);
       const S = globalThis.TWStruct, F = globalThis.TWShapes.FLAG, T0 = window.__tw, w = T0.world;
       const store = new S.Store({ base: new URL('data/struct/', location.href).href, fetch: (p) => fetch(p).then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : null)), keep: 40 });
       const boxes = [], roads = [], CAR = /^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|service|living_street|road)/, RAIL = /^(rail|subway|light_rail|tram|monorail|narrow_gauge)/;

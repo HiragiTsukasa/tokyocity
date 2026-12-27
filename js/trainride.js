@@ -9,7 +9,7 @@
 // of the houses left, right (m), and of those behind, left, right.
 let DATA = null, asked = null;
 function rideData() {
-  return asked || (asked = fetch('data/ride.bin?v=7').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then((b) => {
+  return asked || (asked = fetch('data/ride.bin?v=8').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then((b) => {
     const n = new DataView(b).getUint32(0, true), idx = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), at = {}; let o = 4 + n;
     for (const id in idx) at[id] = idx[id].map((k) => { const p = { o, n: k }; o += k * 6; return p; });
     DATA = { at, b: new Uint8Array(b) };

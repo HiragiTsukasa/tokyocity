@@ -1,6 +1,6 @@
 // node t_signals.mjs : known answers for js/signals.js (the mast beside its track, clear of the next one, the head towards the train that comes)
 const ROOT = process.env.ROOT || '/tmp/claude-0/s/543019230490/scratchpad/wt/struct-shapes/';
-const { SIGNALS, buildSignals } = await import(ROOT + 'js/signals.js?v=7');
+const { SIGNALS, buildSignals } = await import(ROOT + 'js/signals.js?v=8');
 const mk = () => { const F = []; let c = ''; return { F, ink(k) { c = k; return this; }, face(P, nx, ny, nz) { F.push({ c, P, n: [nx, ny, nz] }); }, both(P, nx, ny, nz) { F.push({ c, P, n: [nx, ny, nz], both: 1 }); }, bar(a, b, w, h, f) { F.push({ c, bar: [a, b, w, h, f] }); } }; };
 const INK = { pole: 'pole', board: 'board', dark: 'dark', green: 'green', white: 'white', plate: 'plate' };
 let bad = 0; const ok = (t, c) => { if (!c) bad++; console.log(c ? 'ok  ' : 'FAIL', t); };

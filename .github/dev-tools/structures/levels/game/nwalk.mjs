@@ -1,7 +1,7 @@
 // node nwalk.mjs [R=130] lat,lon | x,z … : the real Player (js/player.js) on the real World (js/world.js), without real models, along every stair, deck and low way
 // within R, both directions, walk and run. Prints every walk that ends early, with what stops it, and falls / climbs over 0.6 m. ALL=1 takes every line (else 16 a place, as wk.js)
 import * as H from './h.mjs';
-const {World}=await import(process.env.ROOT+'/js/world.js?v=7'),{Player}=await import(process.env.ROOT+'/js/player.js?v=7'),L=await import(process.env.ROOT+'/js/levels.js?v=7');
+const {World}=await import(process.env.ROOT+'/js/world.js?v=8'),{Player}=await import(process.env.ROOT+'/js/player.js?v=8'),L=await import(process.env.ROOT+'/js/levels.js?v=8');
 const R=+(process.env.R||130),f=(v)=>+(+v).toFixed(2);let again=0,N=0,OK=0,FA=0,CL=0;
 for(const nm of process.argv.slice(2)){const P=await H.place(nm,R+70),W=new World({config:{q:{viewRadius:280}}});let nd=0;
 for(const c of P.cells){W.cells.set(c.gx*1048576+c.gy,c);nd+=c.decks.length;if(c.barriers&&!c._fbb&&W._fenceBoxes)W._fenceBoxes(c);}W._nDecks=nd;W._builtAt=1;W.isReadyAt=()=>true;

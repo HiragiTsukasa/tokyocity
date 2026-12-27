@@ -12,7 +12,7 @@ let s=11;const R=()=>(s=(s*16807)%2147483647)/2147483647;const tag=process.argv[
  const r=await H.page.evaluate(async([a,h,u,brk,LIFT])=>{const T=await import(Object.keys(performance.getEntriesByType('resource').reduce((m,e)=>{if(/three\.module/.test(e.name))m[e.name]=1;return m;},{}))[0]).catch(()=>null);
   const G=window.__tw,p=G.player.position||G.player.pos,ms=[];G.scene.traverse(o=>{if(o.isMesh&&o.name==='ground'&&o.visible)ms.push(o);});
   // wood = the colour 0x4b603a (kept linear, 8 bit): the darkest green
-  const SU=await import('/js/surfaces.js?v=7'),tgt=SU.C.wood;
+  const SU=await import('/js/surfaces.js?v=8'),tgt=SU.C.wood;
   const cls=(g)=>{if(g.userData.wc)return g.userData.wc;const c=g.attributes.color,n=c.count,o=new Float32Array(n*3);for(let i=0;i<n;i++){const x=c.getX(i),y=c.getY(i),z=c.getZ(i),k=(Math.abs(x*255-tgt[0])<1.5&&Math.abs(y*255-tgt[1])<1.5&&Math.abs(z*255-tgt[2])<1.5);const v=k?0:1;o[i*3]=o[i*3+1]=o[i*3+2]=v;}return g.userData.wc=o;};
   const cand=[];for(const m of ms){const o=cls(m.geometry),ix=m.geometry.index.array,q=m.geometry.attributes.position;for(let t=0;t<ix.length;t+=3){if(o[ix[t]*3]||o[ix[t+1]*3]||o[ix[t+2]*3])continue;const x=(q.getX(ix[t])+q.getX(ix[t+1])+q.getX(ix[t+2]))/3+m.matrixWorld.elements[12],z=(q.getZ(ix[t])+q.getZ(ix[t+1])+q.getZ(ix[t+2]))/3+m.matrixWorld.elements[14];if(Math.hypot(x-p.x,z-p.z)<220)cand.push([x,z]);}}
   if(!cand.length)return {none:1,meshes:ms.length,sample:ms[0]&&Array.from(ms[0].geometry.attributes.color.array.slice(0,12))};

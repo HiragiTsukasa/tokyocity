@@ -185,3 +185,11 @@ measured stair (秋葉原, 四ツ谷). The hole of 西新宿 中央通り × 東
 - **飯田橋: 20 of 3,910 floor samples have nothing drawn within 0.3 m**; hairlines of sky at the edges of openings: 8 rays in about 109,000.
 - **Station stairs far below the street stand free in the void** (四ツ谷 (-3399.9,-471.0), 15 m under the street): they have steps and walls but no hall. Nobody gets there from the street (flood); only tests that put the player there see it.
 - **The foot of the ramp at 箱崎 (1933.8,-105.6)**: one can stand under the first metres of the ramp of the expressway, not on it.
+
+## From struct-fix-other (2026-12-27)
+- **People and real roofs at 上野 (860.0,-3548.6), (863.7,-3552.7)**: about 10 of 1,580 looks at walkers there still show one up to 1.1 m deep in the roof of the station model. Read from the numbers, not proven: the stair of the map goes through a roof that belongs to a second copy of the same
+  station model in the neighbouring map tile of the city model (seat 2.97 and 2.82, 0.60 m and 0.675 m cells); the height map of the copy has nothing there, so neither js/deckcut.js nor `Plateau.wades` knows of it. Needs one owner for a model that two tiles hold (js/plateau.js).
+- **First start loads 0.4 to 0.7 MB and 28 scripts more than before roadmap 5** (finding of the structure review, minor). It is the code and the measured heights of the first map tiles, needed before anybody can walk; without a build step scripts cannot be joined. They are
+  asked for in parallel (js/early.js, one `importScripts` in each worker).
+- **js/plateau.js on the main thread per frame while tiles arrive, about twice the published figure** (finding, minor): every part is cut into steps of about 3 ms (`due()`), but one frame can hold a step of several parts. One budget for all parts together would even it out; see issue 31.
+- **Wall textures in memory**: all walls share one array texture, so all layers have one size; smaller layers for the plain ones need a second array and a second material. The copies in page memory are gone since 2026-12-27 (js/meshers.js `hang`).
