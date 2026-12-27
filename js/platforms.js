@@ -271,3 +271,30 @@ function strip(g, L, w, up, c) {
     g.face([[L.x[i] - ox, L.y[i] + up, L.z[i] - oz], [L.x[i + 1] - ox, L.y[i + 1] + up, L.z[i + 1] - oz], [L.x[i + 1] + ox, L.y[i + 1] + up, L.z[i + 1] + oz], [L.x[i] + ox, L.y[i] + up, L.z[i] + oz]], 0, 1, 0);
   }
 }
+/**
+ * Where trains stop: for every track beside an open platform of the cell the place on its rails that lies at the middle of the platform,
+ * { x, z, y (the bed of the track), len (of the platform's edge there) }. A side closed by a fence has none (trains pass it).
+ */
+export function stopsOf(cell, struct) {
+  const out = [], st = struct && struct.tile(cell.tx, cell.ty), t = st && st.stations, ST = globalThis.TWStations, seen = new Set();
+  if (!t || !ST) return out;
+  t.home(cell.x0, cell.z0, cell.x1, cell.z1, (p) => {
+    if (seen.has(p.id) || p.closed || !p.rings.length || !(p.length > 4)) return;
+    seen.add(p.id);
+    const H = ST.HEIGHT[p.kind] || 1.2, edges = p.edges(-(ST.EDGE[p.kind] || 1.56));      // (moved away from the floor: the middle of the track)
+    for (let k = 0; k < p.tracks.length; k++) {
+      if (p.tracks[k].door === 5) continue;
+      let len = 0; for (const L of edges) if (L.track === k) for (let i = 1; i < L.x.length; i++) len += Math.hypot(L.x[i] - L.x[i - 1], L.z[i] - L.z[i - 1]);
+      if (len < 4) continue;
+      const q = p.at(p.length / 2); let d2 = Infinity, x = 0, z = 0, y = 0;
+      for (const L of edges) if (L.track === k) for (let i = 1; i < L.x.length; i++) {
+        const ex = L.x[i] - L.x[i - 1], ez = L.z[i] - L.z[i - 1], l = ex * ex + ez * ez; if (l < 1e-6) continue;
+        let f = ((q.x - L.x[i - 1]) * ex + (q.z - L.z[i - 1]) * ez) / l; f = f < 0 ? 0 : f > 1 ? 1 : f;
+        const px = L.x[i - 1] + ex * f, pz = L.z[i - 1] + ez * f, d = (px - q.x) ** 2 + (pz - q.z) ** 2;
+        if (d < d2) { d2 = d; x = px; z = pz; y = L.y[i - 1] + (L.y[i] - L.y[i - 1]) * f - H; }
+      }
+      if (d2 < Infinity) out.push({ x, z, y, len });
+    }
+  });
+  return out;
+}

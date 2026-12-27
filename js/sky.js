@@ -13,11 +13,19 @@ const SUN_DIR = new THREE.Vector3(-0.46, 0.8, 0.5).normalize();     // early-aft
 
 const v3 = (v) => `vec3(${v.map((q) => q.toFixed(5)).join(', ')})`, col3 = (hex) => v3(new THREE.Color(hex).toArray());
 // the clear sky in direction d (a unit vector, y up), with the wide glow round the sun
-const CLEAR_SKY = /* glsl */`
+export const CLEAR_SKY = /* glsl */`
 vec3 twSky(vec3 d) {
   float h = max(d.y, 0.0), s = max(dot(d, ${v3(SUN_DIR.toArray())}), 0.0);
   vec3 c = mix(${col3(COL_HORIZON)}, ${col3(COL_MID)}, smoothstep(0.0, 0.24, h));
   return mix(c, ${col3(COL_ZENITH)}, smoothstep(0.16, 0.9, h)) + ${col3(COL_SUN)} * (s * s * s * s * s * 0.07 * smoothstep(0.0, 0.14, h));
+}`;
+
+// What stands far away and high above the ground (h metres) is a pale shape against the sky, paler the further it is; what is low is lost in
+// the haze. city: 0 … 1, how much of a skyline there is around here; lit: how much its side faces the sun (−1 … 1). See js/skyline.js.
+export const SKYLINE = /* glsl */`
+vec3 twFar(vec3 sky, float d, float h, float city, float lit) {
+  float k = city * smoothstep(28.0, 90.0, h) * (0.10 + 0.50 * exp(-d / 2600.0));
+  return mix(sky, vec3(0.25, 0.36, 0.52) * (1.0 + 0.28 * lit), k);
 }`;
 
 // The haze of all materials. What gets out of sight must end in exactly the colour of the sky behind it. three.js mixes in one
@@ -33,14 +41,16 @@ THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
 THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
   uniform float fogNear;
   uniform float fogFar;
+  uniform vec3 fogColor;      // (not a colour here: how much of a skyline there is, the height of the ground around the player)
   varying vec3 vFogP;
   ${CLEAR_SKY}
+  ${SKYLINE}
 #endif`;
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   {
-    float fd = length(vFogP), ff = smoothstep(fogNear, fogFar, fd);
+    float fh = length(vFogP.xz), ff = smoothstep(fogNear, fogFar, length(vec2(fh, vFogP.y * 0.25)));      // (a tower is not lost in the haze above its own foot)
     if (ff > 0.0) {
-      vec3 fc = twSky(vFogP / fd);
+      vec3 fc = twFar(twSky(normalize(vFogP)), fh, cameraPosition.y + vFogP.y - fogColor.y, fogColor.x, 0.0);
       #ifdef TONE_MAPPING
         fc = toneMapping(fc);
       #endif
@@ -169,7 +179,7 @@ export class Sky {
     this._shadowSize = 0;
 
     // --- haze (its colour: see above) + clear colour
-    scene.fog = new THREE.Fog(this.horizonColor.getHex(), 200, 400);
+    scene.fog = new THREE.Fog(0x000000, 200, 400);
     scene.background = this.horizonColor.clone();
 
     this.applyQuality();
@@ -200,7 +210,6 @@ export class Sky {
     const fog = G.scene.fog;
     if (fog && fog.isFog) {
       fog.near = q.fogNear; fog.far = q.fogFar;
-      fog.color.copy(this.horizonColor);
     }
   }
 

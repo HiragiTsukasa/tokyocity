@@ -361,6 +361,9 @@ export class World {
     return false;
   }
 
+  /** Is the place, for somebody with his feet at height y, inside a pier or a column, or on a wall or a railing (r: his radius)? all: or in a house. */
+  barred(x, z, r, y, all) { return (all ? this.isBlocked(x, z, r, false, y) : this._columnPush(x, z, r, y, true) === true) || this._fencePush(x, z, r, y) !== null; }
+
   /** The built cell containing (x,z), or null. */
   cellAt(x, z) { return this._cellAt(x, z); }
   /** Do all the map cells stand that reach into a rectangle? */

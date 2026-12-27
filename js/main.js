@@ -11,6 +11,7 @@ import { Player } from './player.js?v=7';
 import { Input } from './input.js?v=7';
 import { FollowCamera } from './camera.js?v=7';
 import { Sky } from './sky.js?v=7';
+import { Skyline } from './skyline.js?v=7';
 import { UI } from './ui.js?v=7';
 import { Rail } from './rail.js?v=7';
 import { Places } from './places.js?v=7';
@@ -25,7 +26,7 @@ const canvas = document.getElementById('game');
 
 const G = {
   THREE, scene: null, camera: null, renderer: null, config: CONFIG,
-  world: null, terrain: null, props: null, traffic: null, player: null, input: null, followCam: null, sky: null,
+  world: null, terrain: null, props: null, traffic: null, player: null, input: null, followCam: null, sky: null, skyline: null,
   ui: null, rail: null, places: null, save: null, plateau: null,
   time: 0, dt: 0, paused: true,
   focus: null,        // {x,z}: where the world should load while the player is being moved (teleport / train)
@@ -142,7 +143,7 @@ function frame(now) {
     G.followCam.update(dt);
     if (G.props && G.props.update) guard('props', () => G.props.update(dt));
     if (!G.paused && G.traffic) guard('traffic', () => G.traffic.update(dt));
-    guard('sky', () => G.sky.update(dt));
+    guard('sky', () => { G.sky.update(dt); G.skyline.update(dt); });
   } else {
     if (G.props) guard('props', () => G.props.work(f ? f.x : player.pos.x, f ? f.z : player.pos.z, ui.asking));
     if (world.hurry) guard('programs', () => prepare(G, now, coming));
@@ -226,6 +227,7 @@ async function boot() {
   G.world.start();
   G.world.hurry = true;
   G.sky = new Sky(G);
+  G.skyline = new Skyline(G);
   G.player = new Player(G);
   G.world.beforeSwap = () => G.player.hold();
   G.followCam = new FollowCamera(G);

@@ -31,6 +31,7 @@ const VEH_SPEED = { motorway: 16.7, trunk: 13.9, primary: 12.5, secondary: 11.1,
 const PED_BOXES = 10, PED_HEADS = 2;
 const TRAIN_CAR = 20.0, TRAIN_GAP = 0.6, TRAIN_SPEED = 16.7, MAX_TRAINS = 2, MAX_TRAIN_CARS = 15, CHAIN = 64;
 const BOGIE = 7.1;              // … from the middle of the car (see geoTrain)
+const STOP_R = 1.7, STOP_BRAKE = 0.9, FOLLOW = 25;     // a platform's track is the drawn one that lies so near to its middle line (m); braking there (m/s²); room behind the train in front (m)
 const AHEAD = 30, LOOK = 170, GRADE = 0.25; // a train chooses its way this far ahead (m); steeper than this no drawn track is followed
 const S_OFF = 0, S_IN = 1, S_ON = 2, S_OUT = 3, S_DARK = 4;       // (S_DARK: a car on its way behind the black of a portal, js/lowways.js)
 
@@ -69,6 +70,12 @@ const TRAIN_FORMS = {
   'tokyo-monorail': [6, 15], 'yurikamome': [6, 9], 'rinkai': [10, 20], 'tsukuba-express': [6, 20], 'nippori-toneri': [5, 9],
   'toden-arakawa': [1, 13], 'hokuso': [8, 18],
 };
+// Which of these lines a track can belong to, by what the map calls it; and the two kinds of cars that do not run on rails: astride a
+// beam (1), and on tyres between the side walls of a guideway (2)
+const UNDER_LINE = /^(metro|toei)-/, BEAM_LINE = /monorail$/, WAY_LINE = /^(yurikamome|nippori-toneri)$/, STREET_LINE = /^(toden-arakawa|tokyu-setagaya)$/;
+const lineFits = (id, sub, cls) => (sub === 'monorail' ? BEAM_LINE.test(id) : sub === 'subway' ? UNDER_LINE.test(id) : cls === 'transit' ? WAY_LINE.test(id) || STREET_LINE.test(id) : !BEAM_LINE.test(id) && !WAY_LINE.test(id) && !STREET_LINE.test(id));
+const carKind = (id) => (BEAM_LINE.test(id) ? 1 : WAY_LINE.test(id) ? 2 : 0);
+const BEAM_CAR = 15, WAY_CAR = 9;      // length of these cars (m)
 const TRAIN_FORM_DEFAULT = [10, 20];   // the commonest Tokyo formation, for tracks no listed line can be matched to
 function segDist2(px, pz, ax, az, bx, bz) {
   const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
@@ -264,6 +271,49 @@ function geoTrainCab() {
   return g.build();
 }
 
+// A car of a monorail: its sides reach down beside the beam it rides on (the top of the beam is where the rails of others are).
+// Both ends are drawn as fronts: between two cars one does not see them.
+function geoBeamCar() {
+  const g = new GB(), L = BEAM_CAR / 2 - 0.25, W = 1.45;
+  g.box(-W, W, 1.02, 3.35, -L, L, C_SILVER, 0);
+  g.taper(0, W, W - 0.4, 3.35, 3.62, -L, L, -L + 0.2, L - 0.2, C_ROOF, 0);
+  for (const s of [-1, 1]) {
+    g.box(s > 0 ? 0.62 : -W + 0.04, s > 0 ? W - 0.04 : -0.62, -0.95, 1.02, -L + 0.3, L - 0.3, C_SILVER, 0);      // skirts: the guide wheels are behind them
+    g.box(s > 0 ? W - 0.05 : -W + 0.02, s > 0 ? W - 0.02 : -W + 0.05, -0.5, -0.1, -L + 0.3, L - 0.3, C_WHITE, 1);
+  }
+  g.box(-W - 0.014, W + 0.014, 1.2, 1.62, -L, L, C_WHITE, 1);
+  for (const z of [-L * 0.5, L * 0.5]) {                                                   // two doors per side
+    g.box(-W - 0.02, W + 0.02, 1.06, 3.1, z - 0.65, z + 0.65, C_CHROME, 0);
+    g.box(-W - 0.026, W + 0.026, 1.9, 2.95, z - 0.55, z - 0.05, C_GLASS, 0); g.box(-W - 0.026, W + 0.026, 1.9, 2.95, z + 0.05, z + 0.55, C_GLASS, 0);
+  }
+  for (const [a, b] of [[-L + 0.5, -L * 0.5 - 0.85], [-L * 0.5 + 0.85, L * 0.5 - 0.85], [L * 0.5 + 0.85, L - 0.5]]) g.box(-W - 0.02, W + 0.02, 1.85, 2.95, a, b, C_GLASS, 0);
+  for (const s of [-1, 1]) {
+    const z = s * L, a = Math.min(z, z + s * 0.03), b = Math.max(z, z + s * 0.03);
+    g.box(-W + 0.12, W - 0.12, 1.75, 3.15, a, b, C_GLASS, 0); g.box(-W + 0.1, W - 0.1, 1.15, 1.6, a, b, C_WHITE, 1);
+    g.box(-1.2, -0.8, 1.22, 1.4, a - 0.01, b + 0.01, C_LAMP, 0); g.box(0.8, 1.2, 1.22, 1.4, a - 0.01, b + 0.01, C_LAMP, 0);
+  }
+  return g.build();
+}
+// A car of the lines on rubber tyres: short, narrow and low.
+function geoWayCar() {
+  const g = new GB(), L = WAY_CAR / 2 - 0.2, W = 1.22;
+  g.box(-W, W, 0.95, 3.1, -L, L, C_SILVER, 0);
+  g.taper(0, W, W - 0.3, 3.1, 3.3, -L, L, -L + 0.12, L - 0.12, C_ROOF, 0);
+  g.box(-W + 0.12, W - 0.12, 0.35, 0.95, -L + 0.4, L - 0.4, C_UNDER, 0);
+  g.box(-W - 0.014, W + 0.014, 1.15, 1.6, -L, L, C_WHITE, 1);
+  g.box(-W - 0.014, W + 0.014, 2.92, 3.04, -L, L, C_WHITE, 1);
+  g.box(-W - 0.02, W + 0.02, 1.0, 2.85, -0.75, 0.75, C_CHROME, 0);                         // one double door per side
+  g.box(-W - 0.026, W + 0.026, 1.7, 2.75, -0.65, -0.05, C_GLASS, 0); g.box(-W - 0.026, W + 0.026, 1.7, 2.75, 0.05, 0.65, C_GLASS, 0);
+  g.box(-W - 0.02, W + 0.02, 1.7, 2.75, -L + 0.4, -0.95, C_GLASS, 0); g.box(-W - 0.02, W + 0.02, 1.7, 2.75, 0.95, L - 0.4, C_GLASS, 0);
+  for (const zw of [-2.4, 2.4]) { g.wheel(-0.85, 0.43, zw, 0.43, 0.26, C_BOGIE); g.wheel(0.85, 0.43, zw, 0.43, 0.26, C_BOGIE); }
+  for (const s of [-1, 1]) {
+    const z = s * L, a = Math.min(z, z + s * 0.03), b = Math.max(z, z + s * 0.03);
+    g.box(-W + 0.12, W - 0.12, 1.65, 2.85, a, b, C_GLASS, 0); g.box(-W + 0.1, W - 0.1, 1.15, 1.55, a, b, C_WHITE, 1);
+    g.box(-1.0, -0.7, 1.2, 1.36, a - 0.01, b + 0.01, C_LAMP, 0); g.box(0.7, 1.0, 1.2, 1.36, a - 0.01, b + 0.01, C_LAMP, 0);
+  }
+  return g.build();
+}
+
 // A car of a train is drawn between two planes across the track (attribute `ends`, along the car): it slides out of a tunnel
 // or from beyond the loaded world instead of appearing in one piece. What lies outside is pressed flat against the plane.
 // (Geometries without that attribute read 0, 0 there, which leaves them whole.)
@@ -387,8 +437,8 @@ export class Traffic {
       // the ways under it, one after the other: direction, where each is entered, how far that is from the beginning (m), and by how much the rails miss each other there
       on: false, cSeg: new Array(CHAIN).fill(null), cDir: new Int8Array(CHAIN), cA: new Float64Array(CHAIN), cD: new Float64Array(CHAIN), cX: new Float64Array(CHAIN), cH: new Float64Array(CHAIN), cZ: new Float64Array(CHAIN), n: 0,
       T: 0, B: 0, ended: false, E: 0,           // its head; where the track begins; does it end, and where
-      halt: Infinity, stay: 0, dwell: 0, eSeg: null, eRev: -1, eStop: false,   // where it stops because the track ends in the open, how long it has stood there and will
-      v: TRAIN_SPEED, ncars: 10, clen: TRAIN_CAR, col: TRAIN_COLORS[0], hx: 0, hy: 0, hz: 0, hhx: 0, hhz: 1,
+      halt: Infinity, stay: 0, dwell: 0, eSeg: null, eRev: -1, eStop: false, left: -Infinity,   // where it stops because the track ends in the open, how long it has stood there and will
+      v: TRAIN_SPEED, kind: 0, ncars: 10, clen: TRAIN_CAR, col: TRAIN_COLORS[0], hx: 0, hy: 0, hz: 0, hhx: 0, hhz: 1,
     });
 
     // ---- meshes (≤9 draw calls: 5 vehicle types, pedestrian limbs, pedestrian heads, train cars, train cab ends)
@@ -402,9 +452,11 @@ export class Traffic {
     this.pedHead = this._mkMesh(new THREE.IcosahedronGeometry(1, 1), this.pedMat, this.capPeds * PED_HEADS);
     this.trainMesh = this._mkMesh(geoTrain(), this.carMat, MAX_TRAINS * MAX_TRAIN_CARS);
     this.cabMesh = this._mkMesh(geoTrainCab(), this.carMat, MAX_TRAINS * 2);
+    this.beamMesh = this._mkMesh(geoBeamCar(), this.carMat, MAX_TRAINS * MAX_TRAIN_CARS); this.beamMesh.base = BEAM_CAR;
+    this.wayMesh = this._mkMesh(geoWayCar(), this.carMat, MAX_TRAINS * MAX_TRAIN_CARS); this.wayMesh.base = WAY_CAR;
     this.trainShade = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     this.trainShade.onBeforeCompile = ENDS; this.trainShade.customProgramCacheKey = () => 'tw-ends';
-    for (const m of [this.trainMesh, this.cabMesh]) {
+    for (const m of [this.trainMesh, this.cabMesh, this.beamMesh, this.wayMesh]) {
       const e = new THREE.InstancedBufferAttribute(new Float32Array(m.instanceMatrix.count * 2), 2);
       e.setUsage(THREE.DynamicDrawUsage); m.geometry.setAttribute('ends', e); m.customDepthMaterial = this.trainShade;
     }
@@ -429,7 +481,7 @@ export class Traffic {
     this.maxTrains = q.viewRadius >= 450 ? 2 : 1;
     const sh = !!q.shadow;
     for (const m of this.carMeshes) m.castShadow = sh;
-    this.pedBox.castShadow = sh; this.pedHead.castShadow = sh; this.trainMesh.castShadow = sh; this.cabMesh.castShadow = sh;
+    this.pedBox.castShadow = sh; this.pedHead.castShadow = sh; this.trainMesh.castShadow = sh; this.cabMesh.castShadow = sh; this.beamMesh.castShadow = sh; this.wayMesh.castShadow = sh;
   }
 
   // drop everything and repopulate around the (new) player position
@@ -439,7 +491,7 @@ export class Traffic {
     for (const t of this.trains) this._killTrain(t);
     this._trainTimer = 5 + Math.random() * 6; this._based = false;
     for (const m of this.carMeshes) m.count = 0;
-    this.pedBox.count = 0; this.pedHead.count = 0; this.trainMesh.count = 0; this.cabMesh.count = 0;
+    this.pedBox.count = 0; this.pedHead.count = 0; this.trainMesh.count = 0; this.cabMesh.count = 0; this.beamMesh.count = 0; this.wayMesh.count = 0;
     // the place is built and the screen still dark: everybody is there when it opens
     if (this.segs.veh.length + this.segs.ped.length === 0) return;
     if (this.G.camera) this.G.camera.updateMatrixWorld();       // (it has been put in its new place already, but no picture has been drawn from there yet)
@@ -451,7 +503,7 @@ export class Traffic {
   dispose() {
     if (this.group.parent) this.group.parent.remove(this.group);
     for (const m of this.carMeshes) m.geometry.dispose();
-    this.pedBox.geometry.dispose(); this.pedHead.geometry.dispose(); this.trainMesh.geometry.dispose(); this.cabMesh.geometry.dispose();
+    this.pedBox.geometry.dispose(); this.pedHead.geometry.dispose(); this.trainMesh.geometry.dispose(); this.cabMesh.geometry.dispose(); this.beamMesh.geometry.dispose(); this.wayMesh.geometry.dispose();
     this.carMat.dispose(); this.pedMat.dispose(); this.trainShade.dispose();
   }
 
@@ -547,7 +599,7 @@ export class Traffic {
     const cls = road.cls, sub = road.sub || '';
     let kind = 0, pedW = 0;
     const width = +road.width || 4, sidewalk = +road.sidewalk || 0;
-    if (cls === 'rail') { if (sub === 'subway' || sub === 'platform' || sub === 'funicular') return null; kind = K_RAIL; }      // (no train climbs the line of a cable car)
+    if (cls === 'rail' || cls === 'transit') { if (sub === 'platform' || sub === 'funicular') return null; kind = K_RAIL; }      // (no train climbs the line of a cable car)
     else if (cls === 'motorway') kind = K_VEH;
     else if (cls === 'trunk' || cls === 'primary' || cls === 'secondary' || cls === 'tertiary') { kind = K_VEH | K_WALK; pedW = sidewalk > 0 ? 1 : 0.25; }
     else if (cls === 'minor') { kind = width >= 3 * WF ? K_VEH | K_WALK : K_WALK; pedW = 0.5; }   // a back street narrower than 3 m takes no cars
@@ -577,7 +629,7 @@ export class Traffic {
     if (kind === K_RAIL && road.line) { const C = railCourse(road.line); ds = C.p; dh = C.h; }
     const ow = road.oneway === -1 || road.oneway === '-1' ? -1 : (road.oneway ? 1 : 0);
     return {
-      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false,
+      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false, pRev: -1, plats: null,
       ds, dh, lay: cls === 'path' ? Y_PATH : ROAD_Y[cls] || 0.03,          // … and how high its surface lies on the ground or on a bridge
       dark: road.dark || 0, endRev: -1, known: 0, blind: 0,           // is the way a dead end for cars (_deadEnd)
       swSide: sidewalk > 0 && (road.swSide | 0) === 1 ? 1 : 0,   // 1: divided-road half, sidewalk on the left of the polyline only
@@ -835,7 +887,7 @@ export class Traffic {
     c.hx = seg.dx[i] * c.dir; c.hz = seg.dz[i] * c.dir;
     c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = c.dir > 0 ? 0 : seg.len; c.jx = c.jz = 0;
     c.vf = (type === T_BUS ? 0.8 : type === T_TRUCK ? 0.88 : 0.9 + Math.random() * 0.2);
-    c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.nPicked = false; c.nSeg = null;
+    c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.nPicked = false; c.nSeg = null;
     c.ty = NaN; this._pose(c, 0, 0);
     if (!burst) { this._looks--; if (this._seenCar(c)) { this._off(c); return false; } }
     this._into = !this._into; this._vainCar = 0;
@@ -856,8 +908,25 @@ export class Traffic {
     c.type = type; c.len = CAR_LEN[type]; c.hw = CAR_HALF_W[type]; c.r = col[0]; c.g = col[1]; c.b = col[2];
     c.seg = seg; c.dir = d; c.s = s; c.i = i; c.lane = Math.random() < 0.5 ? 0 : 1; c.laneSign = Math.random() < 0.5 ? -1 : 1; c.off = this._carLane(c, seg);
     c.hx = seg.dx[i] * d; c.hz = seg.dz[i] * d; c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = d > 0 ? 0 : seg.len; c.jx = c.jz = 0;
-    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
+    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
     return true;
+  }
+
+  // By how much a car keeps off its lane, to the left or (negative) to the right, because a pier or a wall stands in it: as little as
+  // will do for its whole length and some way ahead.
+  _dodge(c, seg) {
+    const W = this.G.world, lane = this._carLane(c, seg), far = c.len * 0.5 + 2 + c.v * 1.1;
+    const free = (o) => {
+      for (const a of [far, (far + c.len * 0.5) / 2, c.len * 0.5, 0, -c.len * 0.45]) {
+        let s = c.s + c.dir * a; if (s < 0 || s > seg.len) continue;
+        const i = this._pieceAt(seg, s); this._sample(seg, i, s);
+        const q = c.dir * o; if (W.barred(this._sx + seg.dz[i] * q, this._sz - seg.dx[i] * q, c.hw + 0.12, c.y)) return false;
+      }
+      return true;
+    };
+    if (free(lane)) return 0;
+    for (let k = 1; k <= 6; k++) for (let e = c.shy < 0 ? -1 : 1, m = 0; m < 2; m++, e = -e) if (free(lane + e * k * 0.3)) return e * k * 0.3;
+    return 0;
   }
 
   // Height of the road under an axle `a` metres before the middle of a car (behind it: negative), w: from the centre line to
@@ -1008,7 +1077,8 @@ export class Traffic {
       const k = Math.min(1, dt * (0.6 + c.v * 0.55));
       let hx = c.hx + (tx - c.hx) * k, hz = c.hz + (tz - c.hz) * k; const hl = len2(hx, hz);
       if (hl > 1e-5) { c.hx = hx / hl; c.hz = hz / hl; } else { c.hx = tx; c.hz = tz; }
-      c.off += (this._carLane(c, seg) - c.off) * Math.min(1, dt * 1.5);
+      if (((this._tick + n) & 3) === 0) c.shy = this._dodge(c, seg);
+      c.off += (this._carLane(c, seg) + c.shy - c.off) * Math.min(1, dt * (c.shy ? 2.5 : 1.5));
       this._sample(seg, c.i, c.s);
       const l = Math.max(0, 1 - way / 5); c.jx *= l; c.jz *= l;      // (on the move: a waiting car does not slide)
       c.x = this._sx + c.hz * c.off + c.jx; c.z = this._sz - c.hx * c.off + c.jz;
@@ -1145,6 +1215,14 @@ export class Traffic {
           const a = Math.min(seg.len, Math.max(0, p.s + p.dir * 0.5)), i = this._pieceAt(seg, a); this._sample(seg, i, a);
           const x = this._sx + seg.dz[i] * p.off, z = this._sz - seg.dx[i] * p.off, f = this._floor(seg, i, a, x, z, this._gy(x, z), 0.5);
           if (this._roof < f + HEAD || Math.abs(f - p.fy) > 0.6 + len2(x - p.x, z - p.z)) this._turn(p);
+          else if (this.G.world.barred(x, z, 0.24, f, true)) {           // a pier, a wall or a house before him: round it, on the side nearer to where he walks, else back
+            const half = Math.max(0.6, seg.width / 2 + seg.sidewalk - 0.25); let to = NaN;
+            for (let k = 1; k <= 8 && to !== to; k++) for (let e = -1; e <= 1; e += 2) {
+              const o = p.off + (p.off > 0 ? e : -e) * k * 0.35; if (Math.abs(o) > half) continue;
+              if (!this.G.world.barred(this._sx + seg.dz[i] * o, this._sz - seg.dx[i] * o, 0.26, f, true)) { to = o; break; }
+            }
+            if (to === to) p.off = to; else this._turn(p);
+          }
         }
       }
       if (p.idle > 0) {                                                  // standing around
@@ -1243,7 +1321,7 @@ export class Traffic {
     for (let j = i, to = from; j >= 0; to = D[j--], k++) { t.cSeg[k] = S[j]; t.cDir[k] = -R[j]; t.cA[k] = A[j] + R[j] * (to - D[j]); t.cD[k] = from - to; }
     for (let j = k; j < n; j++) t.cSeg[j] = null;
     t.n = k; t.cX[0] = t.cH[0] = t.cZ[0] = 0; for (let j = 1; j < k; j++) this._joint(t, j);
-    t.T = t.ncars * t.clen; t.B = 0; t.ended = false; t.E = 0; t.halt = Infinity; t.stay = 0; t.v = 0; t.eSeg = null;
+    t.T = t.ncars * t.clen; t.B = 0; t.ended = false; t.E = 0; t.halt = Infinity; t.stay = 0; t.v = 0; t.eSeg = null; t.left = t.T + 30;
   }
 
   _spawnTrain() {
@@ -1260,11 +1338,13 @@ export class Traffic {
       const way = this._route(seg, dir, []);
       let busy = false; for (const tr of this.trains) if (tr.on && (tr.cSeg[tr.n - 1] === seg || this._meets(tr, way))) busy = true;
       if (busy) continue;
-      t.on = true; t.n = 1; t.cSeg[0] = seg; t.cDir[0] = dir; t.cA[0] = dir > 0 ? 0 : seg.len; t.cD[0] = t.cX[0] = t.cH[0] = t.cZ[0] = 0; t.T = 0; t.B = 0; t.ended = false; t.E = 0; t.halt = Infinity; t.stay = 0; t.eSeg = null;
+      // the real line this track most likely belongs to gives the train its colour, its kind of cars and its formation
+      const line = this._lineAt(x, z, seg);
+      if (!line && seg.sub === 'monorail') continue;                      // (a line that is not in the list)
+      t.on = true; t.kind = line ? carKind(line.id) : 0; t.n = 1; t.cSeg[0] = seg; t.cDir[0] = dir; t.cA[0] = dir > 0 ? 0 : seg.len; t.cD[0] = t.cX[0] = t.cH[0] = t.cZ[0] = 0; t.T = 0; t.B = 0; t.ended = false; t.E = 0; t.halt = Infinity; t.stay = 0; t.eSeg = null; t.left = -Infinity;
       t.v = TRAIN_SPEED;
       const q = dir > 0 ? 0 : seg.n - 2; t.hhx = seg.dx[q] * dir; t.hhz = seg.dz[q] * dir; this._onRails(t, 0); t.hx = this._sx; t.hy = this._sy; t.hz = this._sz;
-      // the real line this track most likely belongs to gives the train its colour and its formation
-      const line = this._lineAt(x, z), form = (line && TRAIN_FORMS[line.id]) || TRAIN_FORM_DEFAULT;
+      const form = (line && TRAIN_FORMS[line.id]) || TRAIN_FORM_DEFAULT;
       let cars = form[0];
       if (line && line.id === 'jr-ome') { const ome = this.G.rail.byId('ome'); if (ome && x < ome.x - 300) cars = 4; }   // 青梅〜奥多摩 runs 4-car sets
       t.ncars = Math.max(1, Math.min(MAX_TRAIN_CARS, Math.round(cars * WF))); t.clen = form[1];
@@ -1298,7 +1378,7 @@ export class Traffic {
     if (this._query(x, z, K_RAIL, seg) !== 0) return false;
     if (!this.G.world.cellAt(x + seg.dx[q] * d, z + seg.dz[q] * d)) return true;
     for (const r of seg.cell.roads) {
-      if (!r.tunnel || r.cls !== 'rail') continue;
+      if (!r.tunnel || (r.cls !== 'rail' && r.cls !== 'transit')) continue;
       const p = r.pts, n = p.length;
       if ((p[0] - x) ** 2 + (p[1] - z) ** 2 < JOIN_R2 || (p[n - 2] - x) ** 2 + (p[n - 1] - z) ** 2 < JOIN_R2) return true;
     }
@@ -1308,14 +1388,14 @@ export class Traffic {
   // The line of the rail database whose course passes nearest to (x,z). A line's course is taken as the straight
   // chords between its consecutive stations; lines sharing a corridor (within 60 m of the best) are equally likely.
   // Underground lines only win where no surface line is near (their open-air sections).
-  _lineAt(x, z) {
+  _lineAt(x, z, seg) {
     try {
       const rail = this.G.rail;
       if (!rail || typeof rail.stationsNear !== 'function' || typeof rail.linesAt !== 'function') return null;
       const near = rail.stationsNear(x, z, 2500), seen = new Set(), cand = [];
       let best = Infinity;
       for (let i = 0; i < near.length && i < 8; i++) for (const l of rail.linesAt(near[i].station)) {
-        if (!l || seen.has(l.id)) continue;
+        if (!l || seen.has(l.id) || !lineFits(l.id, seg.sub, seg.cls)) continue;
         seen.add(l.id);
         const ids = l.stations, m = ids.length - (l.loop ? 0 : 1);
         let d2 = Infinity;
@@ -1323,7 +1403,7 @@ export class Traffic {
           const a = rail.byId(ids[k]), b = rail.byId(ids[(k + 1) % ids.length]);
           if (a && b) d2 = Math.min(d2, segDist2(x, z, a.x, a.z, b.x, b.z));
         }
-        const d = Math.sqrt(d2) + (l.underground ? 150 : 0);
+        const d = Math.sqrt(d2) + (l.underground && seg.sub !== 'subway' ? 150 : 0);
         if (d < 1200) { cand.push(l, d); if (d < best) best = d; }
       }
       const ok = [];
@@ -1351,6 +1431,15 @@ export class Traffic {
         const gap = t.halt - t.T, lim = gap > 0.05 ? Math.sqrt(1.8 * gap) : 0; if (lim < vmax) vmax = lim;
         if (lim < 0.5) { if (t.stay === 0) t.dwell = 18 + Math.random() * 22; t.stay += dt; if (t.stay > t.dwell) { this._turnBack(t); vmax = TRAIN_SPEED; } }
       }
+      vmax = Math.min(vmax, this._gapAhead(t));
+      const at = this._platform(t);                                      // a platform: the middle of the train stops at its middle
+      if (at < Infinity) {
+        const gap = at - t.T, lim = gap > 0.05 ? Math.sqrt(2 * STOP_BRAKE * gap) : 0; if (lim < vmax) vmax = lim;
+        if (lim < 0.4) {
+          vmax = 0; if (t.stay === 0) t.dwell = 20 + Math.random() * 15; t.stay += dt;
+          if (t.stay > t.dwell) { if (t.halt < t.T + 90) this._turnBack(t); else { t.stay = 0; t.left = t.T + 30; } }      // (a terminus: back the way it came)
+        }
+      }
       if (t.v > vmax) t.v = vmax; else { t.v += 0.9 * dt; if (t.v > vmax) t.v = vmax; }
       t.T += t.v * dt;
       if (t.ended && t.T >= t.E) { if (t.T - t.ncars * t.clen > t.E + 1) this._killTrain(t); continue; }
@@ -1371,6 +1460,63 @@ export class Traffic {
       const i = this._onRails(t, t.T), j = this._sj, seg = t.cSeg[j], dir = t.cDir[j];
       t.hx = this._sx; t.hy = this._sy; t.hz = this._sz; t.hhx = seg.dx[i] * dir; t.hhz = seg.dz[i] * dir;
     }
+  }
+
+  // The platforms beside a way: where on it their middles lie (m), of those whose track it is.
+  _platsOf(seg) {
+    if (seg.pRev === this._rev) return seg.plats;
+    seg.pRev = this._rev; seg.plats = null;
+    const G = 8;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < seg.n; i++) { x0 = Math.min(x0, seg.px[i]); x1 = Math.max(x1, seg.px[i]); z0 = Math.min(z0, seg.pz[i]); z1 = Math.max(z1, seg.pz[i]); }
+    for (const cell of this.G.world.cells.values()) {
+      if (!cell.stops || !cell.stops.length || cell.x0 - G > x1 || cell.x1 + G < x0 || cell.z0 - G > z1 || cell.z1 + G < z0) continue;
+      for (const o of cell.stops) {
+        let best = STOP_R * STOP_R, at = -1;
+        for (let i = 0; i + 1 < seg.n; i++) {
+          const l = seg.cum[i + 1] - seg.cum[i], u = (o.x - seg.px[i]) * seg.dx[i] + (o.z - seg.pz[i]) * seg.dz[i];
+          if (u < -0.01 || u > l + 0.01) continue;
+          const v = (o.x - seg.px[i]) * seg.dz[i] - (o.z - seg.pz[i]) * seg.dx[i];
+          if (v * v < best) { best = v * v; at = seg.cum[i] + u; }
+        }
+        if (at < 0) continue;
+        this._sample(seg, this._pieceAt(seg, at), at);
+        const y = seg.dh ? along(seg.ds, seg.dh, at) : this._gy(this._sx, this._sz) + Y_RAIL;
+        if (Math.abs(y - o.y) < 2.5) (seg.plats || (seg.plats = [])).push(at);
+      }
+    }
+    return seg.plats;
+  }
+  // How far the head of a train may go to the next platform (as t.T): its middle stands at the middle of it. Infinity: none in reach.
+  _platform(t) {
+    const L = t.ncars * t.clen / 2; let to = Infinity;
+    for (let j = 0; j < t.n; j++) {
+      const P = this._platsOf(t.cSeg[j]); if (!P) continue;
+      const hi = j + 1 < t.n ? t.cD[j + 1] : Infinity;
+      for (const s of P) {
+        const d = t.cD[j] + t.cDir[j] * (s - t.cA[j]), at = d + L;
+        if (d < t.cD[j] - 0.5 || d > hi + 0.5 || at < t.left || at < t.T - 1 || at >= to) continue;
+        if (t.stay === 0 && t.v * t.v > 2 * (STOP_BRAKE + 0.5) * (at - t.T) + 0.5) continue;      // (come into sight too late to brake for it: it passes)
+        to = at;
+      }
+    }
+    return to;
+  }
+  // The speed at which a train still stops behind the one in front of it on its way.
+  _gapAhead(t) {
+    let lim = Infinity;
+    for (const u of this.trains) {
+      if (u === t || !u.on) continue;
+      const tail = u.T - u.ncars * u.clen;
+      let k = u.n - 1; while (k > 0 && u.cD[k] > tail) k--;
+      for (let found = false; k < u.n && !found; k++) for (let j = 0; j < t.n; j++) {
+        if (t.cSeg[j] !== u.cSeg[k] || t.cDir[j] !== u.cDir[k]) continue;
+        const s = u.cA[k] + u.cDir[k] * (Math.max(tail, u.cD[k]) - u.cD[k]), gap = t.cD[j] + t.cDir[j] * (s - t.cA[j]) - t.T;
+        if (gap < -5) break;                                             // (beside or behind: that one looks out for this)
+        found = true; lim = Math.min(lim, gap > FOLLOW ? Math.sqrt(2 * (gap - FOLLOW)) : 0); break;
+      }
+    }
+    return lim;
   }
 
   // by how much the rails miss each other where a train passes on to way j (m)
@@ -1461,7 +1607,7 @@ export class Traffic {
     const ta = this.trainMesh.instanceMatrix.array, tc = this.trainMesh.instanceColor.array;
     const ka = this.cabMesh.instanceMatrix.array, kc = this.cabMesh.instanceColor.array;
     const te = this.trainMesh.geometry.attributes.ends, ke = this.cabMesh.geometry.attributes.ends;
-    let nt = 0, nk = 0;
+    let nt = 0, nk = 0, nb1 = 0, nb2 = 0;
     for (const t of this.trains) {
       if (!t.on) continue;
       const cl = t.clen, ls = cl / TRAIN_CAR, b = BOGIE * ls, end = t.ended ? t.E : Infinity;     // (the 20 m model is scaled along the track to the length of the cars of this formation)
@@ -1474,6 +1620,11 @@ export class Traffic {
         let hx = fx - this._sx, hz = fz - this._sz; const l = len2(hx, hz) || 1, pit = (fy - this._sy) / l, pl = 1 / Math.sqrt(1 + pit * pit);
         hx /= l; hz /= l;
         const x = (fx + this._sx) / 2 - bx, y = (fy + this._sy) / 2, z = (fz + this._sz) / 2 - bz;
+        if (t.kind) {                                                    // on a beam or in a guideway
+          const M = t.kind === 1 ? this.beamMesh : this.wayMesh, q = t.kind === 1 ? nb1++ : nb2++, l1 = cl / M.base, E = M.geometry.attributes.ends.array;
+          wm(M.instanceMatrix.array, q * 16, x, y, z, hx, hz, -pit * pl, pl, 1, 1, l1); E[q * 2] = Math.max((t.B - m) / l1, -13); E[q * 2 + 1] = Math.min((end - m) / l1, 13);
+          this._col(M.instanceColor.array, q, t.col); continue;
+        }
         const z0 = Math.max((t.B - m) / ls, -13), z1 = Math.min((end - m) / ls, 13);     // the ends of the track, seen from the car
         wm(ta, nt * 16, x, y, z, hx, hz, -pit * pl, pl, 1, 1, ls); te.array[nt * 2] = z0; te.array[nt * 2 + 1] = z1;
         this._col(tc, nt++, t.col);
@@ -1481,7 +1632,8 @@ export class Traffic {
         if (k === t.ncars - 1) { wm(ka, nk * 16, x, y, z, -hx, -hz, pit * pl, pl, 1, 1, ls); ke.array[nk * 2] = -z1; ke.array[nk * 2 + 1] = -z0; this._col(kc, nk++, t.col); }
       }
     }
-    this.trainMesh.count = nt; this.cabMesh.count = nk;
+    this.trainMesh.count = nt; this.cabMesh.count = nk; this.beamMesh.count = nb1; this.wayMesh.count = nb2;
+    for (const m of [this.beamMesh, this.wayMesh]) if (m.count) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.ends.needsUpdate = true; }
     if (nt) { this.trainMesh.instanceMatrix.needsUpdate = true; this.trainMesh.instanceColor.needsUpdate = true; te.needsUpdate = true; }
     if (nk) { this.cabMesh.instanceMatrix.needsUpdate = true; this.cabMesh.instanceColor.needsUpdate = true; ke.needsUpdate = true; }
   }

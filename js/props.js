@@ -1139,7 +1139,7 @@ export class Props {
     const occ = [];
     const occFree = (x, z, r) => {
       for (let i = 0; i < occ.length; i += 4) { const dx = occ[i] - x, dz = occ[i + 1] - z, rr = r + occ[i + 2]; if (dx * dx + dz * dz < rr * rr) return false; }
-      return true;
+      return !w0.barred(x, z, Math.min(r, 0.35), w0.floorY(x, z, BASE === BASE ? BASE : w0.terrainY(x, z)));      // (nor in a pier, a wall or a railing)
     };
     this.recs.forEach(r => {                           // posts of the neighbouring cells that stand right at the shared border
       const c = r.cell, o = r.occ;
@@ -1466,7 +1466,14 @@ export class Props {
             }
             stood();
             // wires: from pole to pole at the height they have on each (list: first vertex, the props at both ends or -1)
-            const line = (to, x0, y0, z0, x1, y1, z1, sag) => { wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
+            // … but none through a viaduct or a footbridge, nor over one
+            const passes = (x0, y0, z0, x1, y1, z1, sag) => {
+              if (!w0._nDecks) return true;
+              const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2.5));
+              for (let k = 1; k < n; k++) { const t = k / n, X = x0 + (x1 - x0) * t, Z = z0 + (z1 - z0) * t; const y = y0 + (y1 - y0) * t; if (w0.roofY(X, Z, Math.max(w0.terrainY(X, Z), y - 7.6)) < y - sag * 4 * t * (1 - t) + 0.5) return false; }
+              return true;
+            };
+            const line = (to, x0, y0, z0, x1, y1, z1, sag) => { if (!passes(x0, y0, z0, x1, y1, z1, sag)) return; wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
             if (prev) {
               const d = Math.hypot(px - prev.x, pz - prev.z), qy = prev.y;
               if (d < 48) {
