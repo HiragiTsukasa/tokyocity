@@ -192,6 +192,7 @@ export function* stairSteps(B, cell, tile) {
     if (gone.size) cell.decks = cell.decks.filter((d) => !d.rd || !gone.has(d.rd));
   }
   for (const l of cell.lifts) aside(cell, l, lanes);
+  cell.lifts = cell.lifts.filter((l) => !l.gone);
   for (const l of cell.lifts) cell.columns.push({ x: l.x, z: l.z, ux: Math.cos(l.ang), uz: Math.sin(l.ang), a: l.l / 2, w: l.w / 2, y1: Math.max(l.y0, l.y1) + 2.4 });
 }
 function level(path, ground) {
@@ -213,7 +214,8 @@ function aside(cell, l, lanes) {
     const p = d.pts, n = p.length; arms += Math.hypot(p[0] - l.x, p[1] - l.z) < 1.6 || Math.hypot(p[n - 2] - l.x, p[n - 1] - l.z) < 1.6 ? 1 : 2;
   }
   const by = arms > 1 ? near : [];
-  if (standAside(cell, l, lanes, by, 0, by.length ? 4 : 2.6) || !by.length) return;
+  if (standAside(cell, l, lanes, by, 0, by.length ? 4 : 2.6)) return;
+  if (!by.length) { l.gone = !standAside(cell, l, lanes, by, 0, 4.5) && l.into > 0.9; return; }      // (no place for it, and it would close the flight: it is left out)
   if (!standAside(cell, l, lanes, by, PASS, 4)) standAside(cell, l, lanes, [], 0, 2.6);
 }
 // true: it stands free (moved or not). ways: decks to keep clear of, pass: all of their width (0) or this much of it; most: how far it may be moved
@@ -260,6 +262,7 @@ function standAside(cell, l, lanes, ways, pass, most) {
     return far;
   };
   const first = worst(l.x, l.z); if (!first) return true;
+  l.into = first[0];
   const was = inLane(l.x, l.z) + 0.02, home = inHouse(cell, l.x, l.z);
   for (const side of [1, -1]) {      // (to the nearer side of the flight, else to the other)
     let x = l.x, z = l.z, m = side > 0 ? first : [first[3] - first[0], -first[1], -first[2]];
