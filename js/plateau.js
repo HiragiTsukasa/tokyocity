@@ -25,7 +25,7 @@ import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, su
 import { ask as askHelper } from './helper.js?v=7';
 import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=7';
 import { deckAt } from './levels.js?v=7';
-import { bandsStep, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=7';
+import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=7';
 import { begin, due, run } from './step.js?v=7';
 
 const VER = '?v=7';
@@ -2145,6 +2145,23 @@ export class Plateau {
       if (ids.length) { pos.needsUpdate = true; C.lifts.push(k, ids); }
       if (st.length) { fu.needsUpdate = true; C.plain.push(k, st); }
     }
+    this._lidsOut(t, i, C);
+  }
+  // A roof on posts through which a walkway runs lower than a head: that part of it is taken out (js/deckcut.js lidsOf), C.res, C.close, C.ceil as for one that is cut
+  _lidsOut(t, i, C) {
+    const B = t.bld, o = i * BST, box = [B[o], B[o + 1], B[o + 2], B[o + 3]], cells = [], st = t.stale || (t.stale = new Set());
+    if (C.res) for (const k of C.res.keys()) st.add(k);
+    C.res = C.close = C.ceil = C.open = null;
+    for (const c of this.G.world.cells.values()) if (c.decks.length && c.x0 < box[2] + 30 && c.x1 > box[0] - 30 && c.z0 < box[3] + 30 && c.z1 > box[1] - 30 && c.decks.some((d) => d.path && d.x0 <= box[2] && d.x1 >= box[0] && d.z0 <= box[3] && d.z1 >= box[1])) cells.push(c);
+    if (!cells.length) return;
+    const own = t.own && t.own.get(i) || run(this._ownStep(t, i)), low = C.floor > -Infinity ? C.floor : -Infinity, at = (x, z) => { const y = own(x, z); return y > -Infinity && y < low ? low + CANOPY_SLAB : y; };
+    const bands = lidsOf(cells, box, t.ox, t.oz, at);
+    if (!bands.length) return;
+    bands.own = at; bands.ground = [];
+    const D = run(this._cutStep(t, i, { plan: { ways: [] }, bands, shut: [], walls: null, lim: C.lim }));
+    if (!D.res.size) return;
+    for (const k of D.res.keys()) st.add(k);
+    C.res = D.res; C.close = D.close; C.ceil = D.ceil; C.open = bands;
   }
   _lower(t, i, C) {
     t.rev = (t.rev | 0) + 1;
@@ -2242,6 +2259,10 @@ export class Plateau {
       }
       if (C.plan) { const c = Math.floor((lx - w.x0) / w.res), r = Math.floor((lz - w.z0) / w.res), l = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; top[k] = l > 0 ? C.plan.ways[l - 1].y0 : foot[k]; }
       else { const v = roofAt(x, z); const e = v && v <= C.lim ? seat + (v - 1) / 10 : NaN; top[k] = Math.max(e === e ? Math.min(C.y0, e - CANOPY_THIN, Math.max(C.hi + CANOPY_LEAST, e - CANOPY_SLAB)) : C.y0, C.floor > -Infinity ? C.floor : -Infinity); }
+      if (C.open) for (const b of C.open) {      // (under a walkway that runs through the roof: up to its underside)
+        const s = (lx - b.x) * b.ux + (lz - b.z) * b.uz, e = (lx - b.x) * b.uz - (lz - b.z) * b.ux;
+        if (s > -0.3 && s < b.l + 0.3 && e > b.a - 0.3 && e < b.b + 0.3) top[k] = Math.min(top[k], Math.max(foot[k], b.y0 + b.k * s));
+      }
       if (C.plan && top[k] > foot[k] + POST_UP) {      // (a column of a storey: on the platform or the deck of a railway that lies there, not through it down to the street)
         const p = this._platformY(lx + t.ox, lz + t.oz, top[k] - POST_UP), D = p === p ? null : this.G.world._decksAt(lx + t.ox, lz + t.oz, top[k] - POST_UP, 0, true), y = D ? D.deck && D.deck.rail ? D.top : NaN : p;
         if (y > foot[k] + POST_UP) on = y;
@@ -2503,7 +2524,7 @@ export class Plateau {
     if (!t.cut || !t.group) return null;
     let n = 0;
     for (const [i, C] of t.cut) {
-      if (C.plan) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; for (let j = 0, F = C.flat || []; j < F.length; j += 3) n += (F[j].length - 2) * 3; }
+      if (C.close) { n += C.close.length; for (let j = 0; j < C.ceil.length; j += 2) n += (C.ceil[j].length - 2) * 3; for (let j = 0, F = C.flat || []; j < F.length; j += 3) n += (F[j].length - 2) * 3; }
       if (C.roof && C.roof.geo) n += C.roof.geo.pos.length / 3;   // (posts and columns: js/roofs.js)
       C.lid = C.lids && C.lids.length ? lidSlab(C.lids, C.plan.ways, CANOPY_SLAB, [t.skc[i * 3], t.skc[i * 3 + 1], t.skc[i * 3 + 2]], facadeSpec().soffit, facadeSpec().plain) : null;   // (roofs over tracks raised over the trains)
       if (C.lid) n += C.lid.pos.length / 3;
@@ -2518,7 +2539,7 @@ export class Plateau {
     };
     const seen = new Set();
     for (const [i, C] of t.cut) {
-      if (!C.plan) continue;
+      if (!C.close) continue;
       const v0 = v;
       for (let j = 0; j < C.ceil.length; j += 2) {
         if (!(j & 31) && due()) yield;

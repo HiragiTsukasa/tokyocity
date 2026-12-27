@@ -82,6 +82,25 @@ function lidRuns(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at) {
   }
 }
 
+// The same for a roof on posts that a walkway or a stair runs through (上野, 両国: the deck over the tracks is a sheet of the survey half a metre
+// over the measured floor): only the lids over it → bands like those of bandsStep
+export function lidsOf(cells, box, ox, oz, at) {
+  const out = [];
+  for (const c of cells) for (const d of c.decks) {
+    if (!d.path || d.ring || !d.pts || d.under || d.low || d.x0 > box[2] || d.x1 < box[0] || d.z0 > box[3] || d.z1 < box[1]) continue;
+    const p = d.pts, w = Math.max(d.l, d.r);
+    for (let k = 0, e; k + 3 < p.length; k = e) {
+      e = reach(p, d.ey, k);
+      const ax = p[k], az = p[k + 1], bx = p[e], bz = p[e + 1], l = Math.hypot(bx - ax, bz - az);
+      if (l < 0.05 || Math.max(ax, bx) + w < box[0] || Math.min(ax, bx) - w > box[2] || Math.max(az, bz) + w < box[1] || Math.min(az, bz) - w > box[3]) continue;
+      lidRuns(out, d, ax, az, (bx - ax) / l, (bz - az) / l, l, d.ey[k >> 1], d.ey[e >> 1], ox, oz, at);
+    }
+  }
+  const all = out.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const { box } of out) for (let k = 0; k < 3; k++) { if (box[k] < all[k]) all[k] = box[k]; if (box[k + 3] > all[k + 3]) all[k + 3] = box[k + 3]; }
+  return out;
+}
+
 // Where a footway meets the outer wall of a storey over the tracks: a door as wide as the way (what lies behind it is a hall: js/plateau.js)
 const DOOR = 0.8, DOOR_H = 2.5;      // m: to both sides of the wall; its height
 function doorsAt(out, d, ax, az, ux, uz, l, ya, yb, ox, oz, at, open) {

@@ -207,6 +207,8 @@ item 5 has to answer there, and stations on viaducts will then become sheds on r
   (`stepsOut`). The height of the ceiling is an assumption. Interiors proper are roadmap items 11 to 16.
 - js/deckcut.js `bandsStep`: where only a part of a piece of a way is a walkway of its own (`walkwayPiece`), the rest of the piece is looked at like
   any other. It was left out before (新宿大ガード: 72 m of lid at the height of the hips; 両国).
+- A roof on posts (kind 2) through which a walkway or a stair runs lower than 1.6 m over its floor is cut there, too (js/plateau.js `_lidsOut`, js/deckcut.js
+  `lidsOf`): after it has been raised, with the same steps as a model that ways are cut through. Its posts end under the walkway.
 - Checks: `.github/dev-tools/structures/stations/`.
 
 ## Fit with the rest
