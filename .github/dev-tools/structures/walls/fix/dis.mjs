@@ -1,0 +1,5 @@
+// points of the wall graph where the ground beside two neighbouring pieces disagrees. node dis.mjs place|x,z … (R)
+const w=await import(process.env.ROOT+'/.github/dev-tools/structures/levels/game/w.mjs');const TG=globalThis.TWWallGround,os=TG.steps;let G=[];TG.steps=function*(F,lat,...a){const r=yield* os(F,lat,...a);G.push([r,lat]);return r;};
+let N=0,D=0,M=0;for(const a of process.argv.slice(2)){G=[];const P=await w.H.place(a,+(process.env.R||250));let n=0,d=0,m=0;const L=[];for(const [r,lat] of G){const g=r.graph;for(let i=0;i<g.inc.length;i++){const I=g.inc[i],x=g.vx[i],z=g.vz[i];if(!I.length||x<lat.x0||x>=lat.x1||z<lat.z0||z>=lat.z1)continue;n++;let mx=0;for(let k=0;k<I.length;k++){let e=I[(k+1)%I.length],q=Math.abs(I[k][1]-e[2]);mx=Math.max(mx,q);}if(mx>0.5){d++;L.push([+mx.toFixed(1),x.toFixed(1)+','+z.toFixed(1)]);}if(mx>1.5)m++;}}
+L.sort((p,q)=>q[0]-p[0]);console.log(a,'points',n,'>0.5',d,'>1.5',m,L.slice(0,+(process.env.TOP||4)).join(' | '));N+=n;D+=d;M+=m;}
+console.log('all',N,D,M);process.exit(0)
