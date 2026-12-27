@@ -15,3 +15,4 @@ Findings: (1) roof posts down to the street, platform missing over the road (錦
 - 16:15 comparison on snap4: air sweep of 90 places equal to the base but for 渋谷 (door lining 3.7 m over a track), ride test: 11 posts too near a track at 大崎, lining touched by a train at 高輪ゲートウェイ, 代々木, 大崎, 渋谷. Fixed: `_doors` (door only at the height of the storey), `_trackFree`, tracks passed to
   the lining in `_lidsOut`; all of them 0 again in runs few, few2, few3.
 - 16:27 merged the shared branch (station signs removed). Final runs on snap7: air/res/fin.ndjson, n7.ndjson, boots4.txt, bot/*.log. Then push and report.
+- 16:55 final air sweep: no kind worse; ride test better than the base. Street bot at 錦糸町: real steps as in the base. Walking the slabs found a pit at their ends (0.8 m, no way out): slabs reach 1.2 m farther (`BRIDGE_ON`), 24 of 24 walks at 錦糸町, 32 of 32 at 新小岩. Merged version 8. Then boots, push, report.

@@ -181,11 +181,16 @@ function gapsUnder(p, floor, struct, ground) {
   }
   return out;
 }
-const BRIDGE_T = 0.9, PLATE = 0.146;      // m: the slab over a street; how far the floor of a platform on the ground lies over its bed (js/cellmesh.js)
+// a piece over a street with BRIDGE_ON more at both ends: the ground dips before the wall of the street does (錦糸町: 0.8 m, one step before the slab, and nobody got out again)
+function reached(h) {
+  const l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, f = BRIDGE_ON / l, dx = (h.bx - h.ax) * f, dz = (h.bz - h.az) * f, dy = Math.max(-0.05, Math.min(0.05, (h.yb - h.ya) * f));
+  return { ax: h.ax - dx, az: h.az - dz, bx: h.bx + dx, bz: h.bz + dz, ya: h.ya - dy, yb: h.yb + dy, hw: h.hw };
+}
+const BRIDGE_ON = 1.2, BRIDGE_T = 0.9, PLATE = 0.146;      // m: the slab over a street; how far the floor of a platform on the ground lies over its bed (js/cellmesh.js)
 /** The pieces of platforms on the ground that cross a street below them, as decks: one walks on over the street. */
 export function platformBridges(cell) {
-  for (const h of cell.halls) if (h.over) {
-    const l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, n = Math.max(1, Math.ceil(Math.abs(h.yb - h.ya) / 0.08)), ox = -(h.bz - h.az) / l * h.hw, oz = (h.bx - h.ax) / l * h.hw, P = (f, s) => [h.ax + (h.bx - h.ax) * f + ox * s, h.az + (h.bz - h.az) * f + oz * s];
+  for (const o of cell.halls) if (o.over) {
+    const h = reached(o), l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, n = Math.max(1, Math.ceil(Math.abs(h.yb - h.ya) / 0.08)), ox = -(h.bz - h.az) / l * h.hw, oz = (h.bx - h.ax) / l * h.hw, P = (f, s) => [h.ax + (h.bx - h.ax) * f + ox * s, h.az + (h.bz - h.az) * f + oz * s];
     for (let i = 0; i < n; i++) {
       const r = Float64Array.from([...P(i / n, 1), ...P((i + 1) / n, 1), ...P((i + 1) / n, -1), ...P(i / n, -1)]);
       cell.decks.push({ ring: r, y: h.ya + (h.yb - h.ya) * (i + 0.5) / n + PLATE, th: BRIDGE_T, rail: false, x0: Math.min(r[0], r[2], r[4], r[6]), z0: Math.min(r[1], r[3], r[5], r[7]), x1: Math.max(r[0], r[2], r[4], r[6]), z1: Math.max(r[1], r[3], r[5], r[7]) });
@@ -193,8 +198,8 @@ export function platformBridges(cell) {
   }
 }
 function bridges(pen, cell) {
-  for (const h of cell.halls || []) if (h.over) {
-    const l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, nx = -(h.bz - h.az) / l, nz = (h.bx - h.ax) / l, P = (f, s, y) => [h.ax + (h.bx - h.ax) * f + nx * h.hw * s, h.ya + (h.yb - h.ya) * f + PLATE + y, h.az + (h.bz - h.az) * f + nz * h.hw * s];
+  for (const o of cell.halls || []) if (o.over) {
+    const h = reached(o), l = Math.hypot(h.bx - h.ax, h.bz - h.az) || 1, nx = -(h.bz - h.az) / l, nz = (h.bx - h.ax) / l, P = (f, s, y) => [h.ax + (h.bx - h.ax) * f + nx * h.hw * s, h.ya + (h.yb - h.ya) * f + PLATE + y, h.az + (h.bz - h.az) * f + nz * h.hw * s];
     pen.ink(C.platform, 1); pen.face([P(0, -1, 0), P(1, -1, 0), P(1, 1, 0), P(0, 1, 0)], 0, 1, 0);
     pen.ink(C.spSoffit, 1); pen.face([P(0, -1, -BRIDGE_T), P(1, -1, -BRIDGE_T), P(1, 1, -BRIDGE_T), P(0, 1, -BRIDGE_T)], 0, -1, 0);
     pen.ink(C.spConc, 1); for (const s of [-1, 1]) pen.face([P(0, s, -BRIDGE_T), P(1, s, -BRIDGE_T), P(1, s, 0), P(0, s, 0)], nx * s, 0, nz * s);

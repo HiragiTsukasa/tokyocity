@@ -13,3 +13,4 @@ models later, and the numbers are all 0 then.
 | `both.js`, `all.js` | the first two, all three |
 | `over.mjs <from> <to>` | (Node, no browser) where platforms go on as slabs over a street |
 | `plat.mjs <x,z,r>` | (Node) the platform data around a place |
+| `walk.js` | every platform slab over a street within 150 m, walked with the steps of the player both ways, four lines each; it lists the walks that stop |
