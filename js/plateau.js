@@ -1689,6 +1689,25 @@ export class Plateau {
     }
     return false;
   }
+  /** Would somebody with his feet at height y stand in the lid of a real model, up to his knees or his neck? (The model of a station can lie higher than the deck of the map that crosses it; what js/deckcut.js has taken out counts no more.) */
+  wades(x, z, y) {
+    const S = this._shown;
+    for (let i = 0; i < S.length; i++) {
+      const t = S[i], h = t.hm;
+      if (!t.seat || x < h.x0 || x >= h.x1 || z < h.z0 || z >= h.z1) continue;
+      const v = h.data[Math.floor((z - h.z0) / h.res) * h.nx + Math.floor((x - h.x0) / h.res)] & 32767;
+      if (!v) continue;
+      const B = t.bld;
+      for (let o = 0, n = 0; o < B.length; o += BST, n++) {
+        if (x < B[o] || x > B[o + 2] || z < B[o + 1] || z > B[o + 3] || (v - 1) / 10 > B[o + 4] + 0.3) continue;
+        const top = t.seat[n] + (v - 1) / 10;
+        if (top < y + 0.35 || top > y + 1.8) continue;
+        const C = t.cut && t.cut.get(n);
+        if (!(C && C.bands && C.bands.some((b) => { const dx = x - t.ox - b.x, dz = z - t.oz - b.z, s = dx * b.ux + dz * b.uz, e = dx * b.uz - dz * b.ux; return s > -0.4 && s < b.l + 0.4 && e > b.a && e < b.b && top > b.y0 + b.k * s && top <= b.y0 + b.k * s + b.h + 0.1; }))) return true;
+      }
+    }
+    return false;
+  }
   // the raised ways of the map that pass building i of a tile
   _bands(t, i, ground, ways, C) { return run(this._bandsStep(t, i, ground, ways, C)); }
   // what they are worked out from → { cells, halls, from, was: the same as the last time: those bands }
