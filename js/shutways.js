@@ -7,7 +7,10 @@ const RAIL = 1.7;        // half the width of a track that is closed (m): the en
 const SIDE = 0.9;        // a crossing is as wide as the way and this much more on either side (m)
 const EDGE = 0.05;
 
-const walkable = (rd) => !rd.tunnel && rd.cls !== 'motorway' && rd.cls !== 'rail' && rd.cls !== 'transit' && rd.sub !== 'platform';
+// (a lane between two ramps is a service road or a small street in the map, but it has the name of the expressway: it opens no way across the lanes. It is not closed itself: some side streets carry that name, too)
+const EXPRESS = /^首都高速|高速道路$|自動車道$/;
+const express = (rd) => rd.cls === 'motorway' || (rd.cls !== 'path' && rd.cls !== 'rail' && rd.cls !== 'transit' && !!rd.name && EXPRESS.test(rd.name));
+const walkable = (rd) => !rd.tunnel && !express(rd) && rd.cls !== 'rail' && rd.cls !== 'transit' && rd.sub !== 'platform';
 const shut = (rd) => !rd.tunnel && (rd.cls === 'motorway' || ((rd.cls === 'rail' || rd.cls === 'transit') && rd.sub !== 'tram'));
 
 function listOf(cell) {
@@ -18,7 +21,7 @@ function listOf(cell) {
     const p = rd.pts, w = s ? (rd.cls === 'motorway' ? rd.width / 2 : RAIL) : rd.width / 2 + rd.sidewalk + SIDE;
     for (let i = 0; i + 3 < p.length; i += 2) {
       if (rd.on ? rd.on[i >> 1] : rd.bridge) continue;            // (on a bridge: its deck, js/world.js: _decksAt)
-      L.push({ ax: p[i], az: p[i + 1], ex: p[i + 2] - p[i], ez: p[i + 3] - p[i + 1], w, x0: Math.min(p[i], p[i + 2]) - w, x1: Math.max(p[i], p[i + 2]) + w, z0: Math.min(p[i + 1], p[i + 3]) - w, z1: Math.max(p[i + 1], p[i + 3]) + w });
+      L.push({ ax: p[i], az: p[i + 1], ex: p[i + 2] - p[i], ez: p[i + 3] - p[i + 1], w, rail: s && rd.cls !== 'motorway', x0: Math.min(p[i], p[i + 2]) - w, x1: Math.max(p[i], p[i + 2]) + w, z0: Math.min(p[i + 1], p[i + 3]) - w, z1: Math.max(p[i + 1], p[i + 3]) + w });
     }
   }
   return out;
@@ -35,7 +38,11 @@ export function shutAt(cell, x, z, out) {
   let hit = null, by = null;
   for (const s of L.shut) { const h = inside(s, x, z); if (h && (!hit || s.w - h.d < by.w - hit.d)) { hit = h; by = s; } }
   if (!hit) return null;
-  for (const o of L.open) if (inside(o, x, z)) return null;
+  for (const o of L.open) {
+    // (a path that only runs along a track, a piece of a station say, is no crossing)
+    if (by.rail && Math.abs(o.ex * by.ez - o.ez * by.ex) < 0.3 * Math.hypot(o.ex, o.ez) * Math.hypot(by.ex, by.ez)) continue;
+    if (inside(o, x, z)) return null;
+  }
   let nx = x - hit.qx, nz = z - hit.qz, d = hit.d;
   if (d < 1e-4) { d = Math.hypot(by.ex, by.ez) || 1; nx = by.ez; nz = -by.ex; }
   out.x = hit.qx + nx / d * (by.w + EDGE); out.z = hit.qz + nz / d * (by.w + EDGE); out.stop = false;

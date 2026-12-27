@@ -199,7 +199,7 @@ async function start(opts = {}) {
         let st = null; try { st = await page.evaluate(STAT); } catch (e) { st = null; }
         if (!st) continue;
         const key = [st.cells, st.loading, st.pl ? [st.pl.loaded, st.pl.rebuilt, st.pl.texMB, st.pl.tris, JSON.stringify(st.pl.status)].join('/') : ''].join('|');
-        if (key === last && st.loading === 0 && st.cells > 0 && (!st.pl || !st.pl.status || !st.pl.status.loading)) { if (++stable >= quiet) return Math.round((Date.now() - t0) / 1000) - quiet; } else { stable = 0; last = key; }
+        if (key === last && st.loading === 0 && st.cells > 0 && (!st.pl || !st.pl.status || !st.pl.status.loading)) { if (await page.evaluate(() => { const p = window.__tw.plateau; return p && p._cellDirty ? p._cellDirty.size + p._wallDirty.size + p._seatDirty.size + p._queue.length : 0; })) { stable = 0; continue; } /* models still waiting for their openings */ if (++stable >= quiet) return Math.round((Date.now() - t0) / 1000) - quiet; } else { stable = 0; last = key; }
       }
       return null;
     },

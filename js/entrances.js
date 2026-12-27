@@ -14,7 +14,7 @@ export function mappedEntrances(cell, found, { lanes, ground, clearOf, inHouse, 
   const pts = (cell.pois || []).filter((p) => p.cls === 'entrance' && p.sub === 'subway_entrance');
   if (!pts.length) return out;
   pts.sort((a, b) => a.x - b.x || a.z - b.z);
-  for (const f of found) if (f.s.build === 'under') for (const p of f.s.path) if (ground(p.x, p.z) - p.y < 1.6) taken.push(p);
+  for (const f of found) if (f.s.build === 'under') for (const p of f.s.path) if (f.s.mouth || ground(p.x, p.z) - p.y < 1.6) taken.push(p);
   const line = [];
   for (const r of lanes) line.push(r);
   const walks = cell.roads.filter((r) => r.cls === 'path' && r.sub !== 'steps' && !r.tunnel && !r.ey);
