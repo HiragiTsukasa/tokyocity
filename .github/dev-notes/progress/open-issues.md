@@ -185,3 +185,10 @@ measured stair (秋葉原, 四ツ谷). The hole of 西新宿 中央通り × 東
 - **飯田橋: 20 of 3,910 floor samples have nothing drawn within 0.3 m**; hairlines of sky at the edges of openings: 8 rays in about 109,000.
 - **Station stairs far below the street stand free in the void** (四ツ谷 (-3399.9,-471.0), 15 m under the street): they have steps and walls but no hall. Nobody gets there from the street (flood); only tests that put the player there see it.
 - **The foot of the ramp at 箱崎 (1933.8,-105.6)**: one can stand under the first metres of the ramp of the expressway, not on it.
+
+## From struct-fix-stations (2026-12-27)
+Solved: posts of platform roofs through viaducts down to the street, platforms on the ground that end at a street below them (錦糸町), stations over tracks of which only the roof was left (日暮里), lids of walkways at the height of the hips at 新宿大ガード,
+両国 and 上野. Rules: `../roofs.md`, "On viaducts and in halls"; checks: `.github/dev-tools/structures/stations/`.
+- **About 50 posts of 330 still stand on the ground beside a raised deck** (日暮里 (511,-5068) 13, 北千住 17 columns, 渋谷 10, 上野 5): no place on the deck within 4 m that is under the roof and 1.9 m from every track. Finder: `posts.js`.
+- **Halls over tracks are empty**: floor, walls, ceiling at an assumed 4 m over the walkways, no gates, shops or lights, and sunlight falls on their floors (the ceiling throws no shadow). Roadmap items 11 to 16.
+- **Single places** where a surface still lies 0.3 to 1.4 m over a walkway: 府中 3 of 960 samples, 立川 6 of 3,565, 聖蹟桜ヶ丘 4 of 306, a stair at 新宿 (-5929.3,-771.3) 12 of 2,211 (0.3 m). Finder: `wade.js`.

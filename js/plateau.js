@@ -2336,8 +2336,18 @@ export class Plateau {
     for (const k of D.res.keys()) st.add(k);
     Object.assign(C, D); C.rev = (C.rev | 0) + 1; t.rev = (t.rev | 0) + 1;
   }
+  // the doors of a storey (js/deckcut.js doorsAt) only where the way is at its height: one that runs below it passes under its outer wall
+  _doors(C) {
+    const all = C.bands.all || C.bands, w = C.w;
+    if (!w || !C.plan.lab || !all.some((b) => b.door)) return;
+    const floor = (x, z) => { const c = Math.floor((x - w.x0) / w.res), r = Math.floor((z - w.z0) / w.res), q = c >= 0 && r >= 0 && c < w.nx && r < w.nz ? C.plan.lab[r * w.nx + c] : 0; return q > 0 ? C.plan.ways[q - 1].y0 : Infinity; };
+    const keep = all.filter((b) => !b.door || b.y0 + b.bed + b.k * b.l / 2 > Math.min(floor(b.x, b.z), floor(b.x + b.ux * b.l, b.z + b.uz * b.l)) - 0.3);
+    if (keep.length === C.bands.length && keep.every((b, k) => b === C.bands[k])) return;
+    for (const k of ['box', 'own', 'cells', 'steps', 'ground']) keep[k] = all[k];
+    keep.all = all; C.bands = keep;
+  }
   *_cutStep(t, i, C) {
-    if (C.bands) for (const b of C.bands) b.hit = false;
+    if (C.bands) { this._doors(C); for (const b of C.bands) b.hit = false; }
     const ways = C.plan.ways, halls = ways.some((W) => W.hall), seat = t.seat ? t.seat[i] : 0, res = new Map(), ceil = [], lids = [], NONE = [];
     let top = -Infinity, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const W of ways) { const b = W.box; if (W.y0 > top) top = W.y0; if (b[0] < x0) x0 = b[0]; if (b[1] < z0) z0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > z1) z1 = b[3]; }
