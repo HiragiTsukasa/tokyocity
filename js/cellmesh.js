@@ -767,6 +767,23 @@ function buildTrack(g, L, cell) {
 }
 // What lies in the openings along the tracks (cell.beds: js/beds.js): gravel beds, slopes, retaining walls, tunnel mouths
 const PORTAL_H = 5.3;
+// The faces beside the tracks come in short pieces (cut wherever the ground or a bed has a corner): those that go on straight are drawn as one.
+function* joined(W) {
+  let r = null, mid = [];
+  for (const w of W) {
+    if (r && r.k === w.k && Math.abs(r.b[0] - w.a[0]) < 0.002 && Math.abs(r.b[1] - w.a[1]) < 0.002 && Math.abs(r.b[2] - w.a[2]) < 0.005 && Math.abs(r.b[3] - w.a[3]) < 0.005 && Math.abs(r.s1 - w.s0) < 0.005 && r.nx * w.nx + r.nz * w.nz > 0.99995) {
+      const a = r.a, b = w.b, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      mid.push(w.a);
+      if (mid.every((p) => { const t = Math.hypot(p[0] - a[0], p[1] - a[1]) / l; for (let i = 0; i < 4; i++) if (Math.abs(a[i] + (b[i] - a[i]) * t - p[i]) > 0.01) return false; return true; })) {
+        r = { a, b, k: r.k, nx: r.nx, nz: r.nz, s0: r.s0, s1: w.s1 };
+        continue;
+      }
+    }
+    if (r) yield r;
+    r = w; mid = [];
+  }
+  if (r) yield r;
+}
 function buildBeds(g, cell) {
   const B = cell.beds, ox = cell.ox, oz = cell.oz, grass = cell.tw.rural ? C.meadow : C.lawn;
   for (const q of B.quads) {
@@ -792,7 +809,7 @@ function buildBeds(g, cell) {
     }
     if ((b[0] - a[0]) * w.nz - (b[1] - a[1]) * w.nx > 0) { g.tri(k, k + 2, k + 3); g.tri(k, k + 3, k + 1); } else { g.tri(k, k + 3, k + 2); g.tri(k, k + 1, k + 3); }
   };
-  for (const w of B.walls) {
+  for (const w of joined(B.walls)) {
     const a = w.a, b = w.b;
     if (w.k !== PORTAL) { face(w, a[2], a[3], b[2], b[3], C.revet, true); continue; }
     const ma = Math.min(a[3] - 0.5, a[2] + PORTAL_H), mb = Math.min(b[3] - 0.5, b[2] + PORTAL_H);
@@ -1289,13 +1306,14 @@ export function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c, plain) {
   const dx = bx - ax, dz = bz - az, l = Math.sqrt(dx * dx + dz * dz);
   if (l < 0.02) return;
   const ux = dx / l, uz = dz / l, nx = uz, nz = -ux, r = c[0], gg = c[1], b = c[2], dy = (by - ay) / l;
-  g.use(c);
-  const strip = (o, h0, h1, s) => {               // vertical strip at side offset o, seen from side s
+  const d = g.fine || g;                          // (rungs and posts are seen from near by only: js/structures.js)
+  d.use(c); g.use(c);
+  const strip = (o, h0, h1, s, to = g) => {               // vertical strip at side offset o, seen from side s
     const x0 = ax + nx * o, z0 = az + nz * o, x1 = bx + nx * o, z1 = bz + nz * o;
-    const p = g.v(x0, ay + h0, z0, nx * s, 0, nz * s, r, gg, b), q = g.v(x1, by + h0, z1, nx * s, 0, nz * s, r, gg, b), u = g.v(x1, by + h1, z1, nx * s, 0, nz * s, r, gg, b), v = g.v(x0, ay + h1, z0, nx * s, 0, nz * s, r, gg, b);
-    if (s > 0) { g.tri(q, p, v); g.tri(q, v, u); } else { g.tri(p, q, u); g.tri(p, u, v); }
+    const p = to.v(x0, ay + h0, z0, nx * s, 0, nz * s, r, gg, b), q = to.v(x1, by + h0, z1, nx * s, 0, nz * s, r, gg, b), u = to.v(x1, by + h1, z1, nx * s, 0, nz * s, r, gg, b), v = to.v(x0, ay + h1, z0, nx * s, 0, nz * s, r, gg, b);
+    if (s > 0) { to.tri(q, p, v); to.tri(q, v, u); } else { to.tri(p, q, u); to.tri(p, u, v); }
   };
-  if (!plain) for (let q = 1; q <= 3; q++) { const h = H * (0.06 + q * 0.22); strip(0, h, h + 0.03, 1); strip(0, h, h + 0.03, -1); }
+  if (!plain) for (let q = 1; q <= 3; q++) { const h = H * (0.06 + q * 0.22); strip(0, h, h + 0.03, 1, d); strip(0, h, h + 0.03, -1, d); }
   strip(0.035, H - 0.06, H, 1); strip(-0.035, H - 0.06, H, -1);
   const t0 = g.v(ax - nx * 0.035, ay + H, az - nz * 0.035, 0, 1, 0, r, gg, b), t1 = g.v(ax + nx * 0.035, ay + H, az + nz * 0.035, 0, 1, 0, r, gg, b);
   const t2 = g.v(bx - nx * 0.035, by + H, bz - nz * 0.035, 0, 1, 0, r, gg, b), t3 = g.v(bx + nx * 0.035, by + H, bz + nz * 0.035, 0, 1, 0, r, gg, b);
@@ -1305,9 +1323,9 @@ export function railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c, plain) {
     const t = (k * POST - sa) / (sb - sa) * l, x = ax + ux * t, z = az + uz * t, y = ay + dy * t;
     for (let q = 0; q < 4; q++) {
       const fx = q === 0 ? nx : q === 1 ? ux : q === 2 ? -nx : -ux, fz = q === 0 ? nz : q === 1 ? uz : q === 2 ? -nz : -uz, sx = fz, sz = -fx;   // face normal, and its left
-      const p0 = g.v(x + (fx + sx) * w, y - 0.05, z + (fz + sz) * w, fx, 0, fz, r, gg, b), p1 = g.v(x + (fx - sx) * w, y - 0.05, z + (fz - sz) * w, fx, 0, fz, r, gg, b);
-      const p2 = g.v(x + (fx - sx) * w, y + H - 0.03, z + (fz - sz) * w, fx, 0, fz, r, gg, b), p3 = g.v(x + (fx + sx) * w, y + H - 0.03, z + (fz + sz) * w, fx, 0, fz, r, gg, b);
-      g.tri(p0, p1, p2); g.tri(p0, p2, p3);
+      const p0 = d.v(x + (fx + sx) * w, y - 0.05, z + (fz + sz) * w, fx, 0, fz, r, gg, b), p1 = d.v(x + (fx - sx) * w, y - 0.05, z + (fz - sz) * w, fx, 0, fz, r, gg, b);
+      const p2 = d.v(x + (fx - sx) * w, y + H - 0.03, z + (fz - sz) * w, fx, 0, fz, r, gg, b), p3 = d.v(x + (fx + sx) * w, y + H - 0.03, z + (fz + sz) * w, fx, 0, fz, r, gg, b);
+      d.tri(p0, p1, p2); d.tri(p0, p2, p3);
     }
   }
 }
@@ -1804,7 +1822,8 @@ export function* buildCellMeshes(cell) {
   yield;
 
   // ---- open water: its surface, its banks
-  const sf = new GB(false, 4096), ge = new GB(false, 1024);
+  const sf = new GB(false, 4096), ge = new GB(false, 1024), nearby = new GB(false, 1024);
+  ge.fine = nearby;                                            // (of railings, stairs and lifts what is seen from near by only: last in the mesh)
   if (cell.opening) {
     const gw = new GB(false, 512);
     buildWater(gw, cell);
@@ -1814,8 +1833,7 @@ export function* buildCellMeshes(cell) {
     yield;
   }
   if (beds) { buildBeds(ge, cell); yield; }
-  const stairFine = new GB(false, 1024);                        // (of the stairs, what is seen from near by only)
-  yield* buildStairs(ge, cell, stairFine);
+  yield* buildStairs(ge, cell, nearby);
   buildFootBents(ge, cell);
   yield* buildLow(ge, cell);
   yield* buildSkirts(ge, cell, C.deckSide);
@@ -1895,12 +1913,14 @@ export function* buildCellMeshes(cell) {
     if (roadsNear) { const m = cell.meshes[cell.meshes.length - 1]; m.near = roadsNear; byQuads(m, gf.ni - roadsNear, cell); }
   }
   if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
-  const wallsNear = wallFine || stairFine.ni ? ge.ni : 0;
-  if (stairFine.ni) append(ge, stairFine);
+  const wallsNear = wallFine || nearby.ni ? ge.ni : 0;
+  if (nearby.ni) append(ge, nearby);
   if (wallFine) append(ge, wallFine);
+  yield;
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
   nearPart(cell);
-  if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; if (wallFine) byQuads(m, wallFine.ni, cell); }
+  if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; }
+  { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'elevated' && m.near) byQuads(m, m.a.index.length - m.near, cell); }
   yield;
 
   // ---- buildings: rigid, each on its own floor level

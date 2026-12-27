@@ -13,7 +13,7 @@ import './structshapes.js?v=7';
 import { pointInRing } from './grid.js?v=7';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
-const DETAIL_NEAR = 70;                        // the details of a cell are drawn when the camera is in it or this near to it (m)
+const LAY_UNDER = 0.05, LAY_OVER = 0.3;         // m: how far the slab of a bridge goes below the ground at its ends, and where it lies no higher than this above it
 const LOADS = 2;                               // landmark files on their way at a time
 const FAR_ROLES = { superstructure: 1, pier: 1, deck: 1, cable: 1, roof: 1 }, FULL_NEAR = 150;        // from farther away only these parts
 const SEEN_FAR = 3500, FAR_MAX = 2;            // beyond the fog: up to this distance (m), in a haze that is full there; so many bridges at a time, those that stand highest in the view (the files of one bridge count as one: 'rainbow', 'rainbow-shibaura', 'rainbow-daiba-1' …)
@@ -107,6 +107,7 @@ export class Structures {
     for (const p of parts) { nv += p.position.length / 3; ni += p.index.length; }
     const pos = new Float32Array(nv * 3), col = new Uint8Array(nv * 3), mat = new Uint8Array(nv), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni), c = new THREE.Color();
     const stone = new Set(parts.filter((p) => p.material === 'stone').map((p) => p.color));      // (a part of another material in the colour of the stone is of that stone: the arches of 日本橋)
+    const tops = [];
     let v = 0, i = 0, x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     for (const p of parts) {
       const P = p.position, I = p.index, n = P.length / 3;
@@ -120,6 +121,7 @@ export class Structures {
         if (k % SLICE === SLICE - 1) yield;
       }
       for (let k = 0; k < I.length; k++) { idx[i + k] = I[k] + v; if (k % SLICE === SLICE - 1) yield; }
+      if (p.role === 'top') tops.push(v, v + n);
       v += n; i += I.length;
       if (FAR_ROLES[p.role]) far = i;
       yield;
@@ -132,7 +134,7 @@ export class Structures {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);      // (around its box: found on the way)
     const mesh = new THREE.Mesh(geo, this._material());
     mesh.name = 'landmark ' + item.key; mesh.matrixAutoUpdate = false; mesh.castShadow = false; mesh.receiveShadow = true;
-    mesh.userData = { x: it.x, z: it.z, far, all: ni };
+    mesh.userData = { x: it.x, z: it.z, far, all: ni, tops, topY: null };
     return mesh;
   }
   // the piers of a landmark as boxes: each connected piece of a part 'pier' that stands on land
@@ -156,7 +158,25 @@ export class Structures {
     }
     return out;
   }
-  _cellBuilt(cell) { for (const e of this.items.values()) if (e.boxes) this._collide(cell, e.boxes); }
+  _cellBuilt(cell) {
+    for (const e of this.items.values()) if (e.boxes) {
+      this._collide(cell, e.boxes);
+      const it = e.item; if (it.x + it.r > cell.x0 && it.x - it.r < cell.x1 && it.z + it.r > cell.z0 && it.z - it.r < cell.z1) e.lay = true;
+    }
+  }
+  // The slab of a bridge reaches a few metres past its ends, over the street that is on the ground there: where its upper face lies up to a hand's
+  // breadth or two above that ground it goes below it, so that the street is seen and not the slab
+  *_lay(e) {
+    const m = e.mesh, u = m.userData, a = m.geometry.attributes.position, P = a.array, W = this.G.world, T = u.tops;
+    let n = 0, any = false;
+    if (!u.topY) { u.topY = []; for (let k = 0; k < T.length; k += 2) for (let v = T[k]; v < T[k + 1]; v++) u.topY.push(P[v * 3 + 1]); }
+    for (let k = 0; k < T.length; k += 2) for (let v = T[k]; v < T[k + 1]; v++, n++) {
+      const x = u.x + P[v * 3], z = u.z + P[v * 3 + 2], g = W.cellAt(x, z) ? W.terrainY(x, z) : NaN, y = u.topY[n], to = y > g - LAY_UNDER && y < g + LAY_OVER ? g - LAY_UNDER : y;
+      if (Math.abs(P[v * 3 + 1] - to) > 0.002) { P[v * 3 + 1] = to; any = true; }
+      if (n % 64 === 63) yield;
+    }
+    if (any && e.mesh === m) a.needsUpdate = true;
+  }
   _collide(cell, boxes) {
     let any = false;
     for (const b of boxes) if (b.x >= cell.x0 && b.x < cell.x1 && b.z >= cell.z0 && b.z < cell.z1 && !cell.columns.includes(b) && !this._wayThrough(cell, b)) { cell.columns.push(b); any = true; }
@@ -209,7 +229,7 @@ export class Structures {
     let mesh, boxes;
     try { mesh = yield* this._mesh(it, item); boxes = yield* this._boxes(it); } catch (err) { e.state = 2; e.t = performance.now(); return; }
     if (this.items.get(item.key) !== e) { mesh.geometry.dispose(); mesh.material.dispose(); return; }
-    e.mesh = mesh; e.state = 1; e.boxes = boxes; e.shownAt = performance.now();
+    e.mesh = mesh; e.state = 1; e.lay = true; e.boxes = boxes; e.shownAt = performance.now();
     this.group.add(mesh); this.stats.loaded++;
     for (const c of Array.from(this.G.world.cells.values())) { this._collide(c, boxes); yield; }
   }
@@ -232,6 +252,7 @@ export class Structures {
     const tick = this._t > 0.5;
     if (tick) {
       this._t = 0;
+      for (const e of this.items.values()) if (e.lay && e.state === 1) { e.lay = false; if (e.mesh.userData.tops.length) this._jobs.push(this._lay(e)); }
       // which ones are asked for: those around the walker, and of those farther away only what can be seen from here (no house in the
       // way): at 東京駅 some forty bridges lie within the distances they are seen from, and none of them is in sight from the street
       const near = this.L.near(x, z), want = new Set(), fog = G.config.q.fogFar, t = performance.now(), far = [], busy = !!(G.world.status && G.world.status.loading), c = cam.position;
@@ -344,24 +365,25 @@ export class Structures {
   _details(cam) {
     const x = cam.position.x, z = cam.position.z;
     let n = 0;
+    const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
     for (const cell of this.G.world.cells.values()) {
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
-      const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR;
-      if (w) { const all = here ? this._quads(w, cell, x, z) : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
+      const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < R * R;
+      if (w) { const all = here ? this._quads(w, cell, x, z, R) : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
       if (!m) continue;
       const u = m.userData, on = !u.near || here;
       if (u.roofEnd) this._roofs(m, cell);
-      const start = u.start || 0, count = (on ? this._quads(m, cell, x, z) : u.near) - start, r = m.geometry.drawRange;
+      const start = u.start || 0, count = (on ? this._quads(m, cell, x, z, R) : u.near) - start, r = m.geometry.drawRange;
       if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
       if (on && u.near) n++;
     }
     this.stats.details = n;
   }
-  // The end of a mesh holds what retaining walls have for near by, square by square (js/wallfaces.js: byQuads). Those the camera is near to are
-  // moved to the front of it (when it comes to another square: some 10 KB), so one range draws them. → where the drawing ends
-  _quads(m, cell, x, z) {
+  // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads). Those the camera is near to are
+  // moved to the front of it (when it comes to another square: up to some 100 KB in a large station), so one range draws them. → where the drawing ends
+  _quads(m, cell, x, z, R) {
     const u = m.userData, Q = u.quads, ix = m.geometry.index;
     if (!Q) return ix.count;
     const n = Math.round(Math.sqrt(Q.length)), sx = (cell.x1 - cell.x0) / n, sz = (cell.z1 - cell.z0) / n;
@@ -370,7 +392,7 @@ export class Structures {
       all += Q[q];
       if (!Q[q]) continue;
       const x0 = cell.x0 + (q % n) * sx, z0 = cell.z0 + Math.floor(q / n) * sz, dx = Math.max(x0 - x, 0, x - x0 - sx), dz = Math.max(z0 - z, 0, z - z0 - sz);
-      if (dx * dx + dz * dz < DETAIL_NEAR * DETAIL_NEAR) { mask |= 1 << q; sum += Q[q]; }
+      if (dx * dx + dz * dz < R * R) { mask |= 1 << q; sum += Q[q]; }
     }
     const from = ix.count - all;
     if (u.mask !== mask) {
