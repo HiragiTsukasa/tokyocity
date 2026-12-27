@@ -1,0 +1,6 @@
+// fold.mjs x,z …: walks every stair near a place up and down; ok / jump (m)
+import { world, walk } from '/home/user/tokyocity/.github/dev-tools/structures/levels/game/w.mjs';
+for (const nm of process.argv.slice(2)) { const [x, z] = nm.split(',').map(Number); let w; try { w = await world(nm, 90); } catch (e) { console.log(nm, 'ERR', String(e).slice(0, 100)); continue; } const { W, cells } = w; let n = 0;
+  for (const c of cells) for (const d of c.decks) { if (!d.stair || !d.pts || x < d.x0 - 12 || x > d.x1 + 12 || z < d.z0 - 12 || z > d.z1 + 12) continue; n++; const P = []; for (let i = 0; i < d.pts.length; i += 2) P.push([d.pts[i], d.pts[i + 1]]); const k = P.length - 1; const a = walk(W, P, d.ey[0]), b = walk(W, [...P].reverse(), d.ey[k]);
+    const f = (r, y) => r ? `${r.ok ? 'ok' : 'STOP ' + r.x.toFixed(1) + ',' + r.z.toFixed(1) + ',' + r.y.toFixed(1)} jump ${(r.jump || 0).toFixed(2)} endoff ${(r.y - y).toFixed(2)}` : 'ok'; console.log(nm, 'stair', P[0].map((v) => v.toFixed(1)).join(), d.ey[0].toFixed(1), '→', P[k].map((v) => v.toFixed(1)).join(), d.ey[k].toFixed(1), d.low ? 'low' : '', '| up', f(a, d.ey[k]), '| down', f(b, d.ey[0])); }
+  if (!n) console.log(nm, 'no stair'); } process.exit(0);

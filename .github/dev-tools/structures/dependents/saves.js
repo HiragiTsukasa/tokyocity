@@ -1,0 +1,17 @@
+// saves.js: an old save (no height) whose place is now inside a pier, a stair, a wall, a railway or below a low deck: where does the game put him? ROOT
+const L = require('/tmp/claude-0/s/543019230490/scratchpad/td/tools/lib.js'), G = L.G, KEY = 'tokyo-walk-v1';
+(async () => { const { worldToLonLat } = await import(process.env.ROOT + '/js/geo.js'); const H = await G.start({ viewport: { width: 640, height: 400 } }), pg = H.page;
+  for (const [n, la, lo] of [['akihabara', 35.6984, 139.7731], ['yurakucho', 35.6748, 139.7628], ['tama', 35.6250, 139.4245], ['odaiba', 35.6262, 139.7715]]) {
+    await H.boot(`autostart=1&nosave=1&q=low&plateau=0&lat=${la}&lon=${lo}`, 230000); await H.settle(150000, 3);
+    const S = await pg.evaluate(() => { const W = window.__tw.world, P = window.__tw.player.pos, near = (x, z) => Math.hypot(x - P.x, z - P.z) < 260, out = []; let k = 0;
+      for (const c of W.cells.values()) { for (const q of c.columns) if (near(q.x, q.z) && q.a > 0.5 && !out.some((o) => o[0] === 'pier')) out.push(['pier', q.x, q.z]);
+        for (const b of c.barriers || []) if (b.pts.length > 3 && near(b.pts[0], b.pts[1]) && k++ % 40 === 7 && !out.some((o) => o[0] === 'wall')) out.push(['wall', (b.pts[0] + b.pts[2]) / 2, (b.pts[1] + b.pts[3]) / 2]);
+        for (const d of c.decks) if (d.stair && d.pts) { for (let i = 0; i + 3 < d.pts.length; i += 2) for (const t of [0.2, 0.5, 0.8]) { const x = d.pts[i] + (d.pts[i + 2] - d.pts[i]) * t, z = d.pts[i + 1] + (d.pts[i + 3] - d.pts[i + 1]) * t; if (!near(x, z)) continue; const r = W.roofY(x, z, W.terrainY(x, z)) - W.terrainY(x, z); if (r > 0.3 && r < 1.5 && !out.some((o) => o[0] === 'stair')) out.push(['stair', x, z]); } }
+        for (const r of c.roads) if (r.cls === 'rail' && !r.tunnel && near(r.pts[0], r.pts[1]) && !out.some((o) => o[0] === 'rail')) out.push(['rail', r.pts[0], r.pts[1]]); }
+      return out; });
+    for (const [k, x, z] of S) { const ll = worldToLonLat(x, z); await pg.goto(H.base.replace('index.html', 'data/landmarks.json')); await pg.evaluate(([KEY, ll]) => localStorage.setItem(KEY, JSON.stringify({ v: 1, pos: { lon: ll.lon, lat: ll.lat, heading: 1 }, stations: ['tokyo'], landmarks: [], quality: 'low', plateau: false })), [KEY, ll]);
+      await H.goto('autostart=1&q=low'); await pg.waitForFunction(() => window.__tw && window.__tw.ui && window.__tw.ui.started && !window.__tw.paused, null, { timeout: 200000 }); await pg.waitForTimeout(1500);
+      const r = await pg.evaluate(([x, z]) => { const G = window.__tw, W = G.world, p = G.player.pos, y = G.player.groundY; let ways = 0; for (let i = 0; i < 16; i++) { let ok = true; for (let d = 0.5; d <= 4; d += 0.5) if (W.isBlocked(p.x + Math.sin(i * Math.PI / 8) * d, p.z + Math.cos(i * Math.PI / 8) * d, 0.3, false, y) || W._fencePush(p.x + Math.sin(i * Math.PI / 8) * d, p.z + Math.cos(i * Math.PI / 8) * d, 0.3, y) !== null) ok = false; if (ok) ways++; }
+        return { moved: +Math.hypot(p.x - x, p.z - z).toFixed(1), y: +y.toFixed(1), g: +W.terrainY(p.x, p.z).toFixed(1), barred: W.barred(p.x, p.z, 0.3, y, true), head: +(W.roofY(p.x, p.z, y) - y).toFixed(1), ways, rail: !G.ui._offTracks(p.x, p.z, 2), cam: +Math.hypot(G.camera.position.x - p.x, G.camera.position.z - p.z).toFixed(1) }; }, [x, z]);
+      console.log(n, k, x.toFixed(1), z.toFixed(1), JSON.stringify(r), 'err', H.errs().length, H.errs()[0] || ''); }
+  } await H.close(); process.exit(0); })();

@@ -152,6 +152,8 @@ export function* stairSteps(B, cell, tile) {
     }
     if (inner || (under && !clearOf(lanes, path, half, ground))) continue;
     if (!under) path = fromEdge(ways, path);
+    // (measured without any rise, on the ground: nothing to climb there, and nothing the ground would open for)
+    { let lo = Infinity, hi = -Infinity; for (const p of path) { lo = Math.min(lo, p.y); hi = Math.max(hi, p.y); } if (hi - lo < 0.3 && path.every((p) => Math.abs(p.y - ground(p.x, p.z)) < 0.4)) continue; }
     const L = lineOf(path, half);
     if (!L || L.c[L.n - 1] < 0.3) continue;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
