@@ -661,7 +661,7 @@ export class UI {
   }
 
   /** Find a standing spot near (x,z) and put the player there, facing away from it. */
-  placePlayerNear(x, z, heading, spot, station) {
+  placePlayerNear(x, z, heading, spot) {
     const G = this.G, world = G.world;
     let p = spot || this._streetSpot(x, z);
     if (!p) {
@@ -685,10 +685,9 @@ export class UI {
     }
     if (heading == null) {
       // Face the street, not a wall: of 16 directions take the one with the most open view ahead and room for the
-      // camera boom behind (off walls and tracks); slightly prefer looking away from the station building and
-      // having the station's name sign in view. Nothing (a stop sign, a pole, a tree) stands between camera and player.
-      let sign = null, posts = [];
-      try { if (station && G.props && G.props.ensureStationSign) sign = G.props.ensureStationSign(station); } catch (e) { sign = null; }
+      // camera boom behind (off walls and tracks); slightly prefer looking away from the station building.
+      // Nothing (a stop sign, a pole, a tree) stands between camera and player.
+      let posts = [];
       let best = h, bs = -Infinity;
       try { if (G.props && G.props.standing) posts = G.props.standing(p.x, p.z, 7); } catch (e) { posts = []; }
       try {
@@ -716,10 +715,6 @@ export class UI {
           for (let i = 0; i < posts.length; i += 4) {
             const back = -(posts[i] - p.x) * fx - (posts[i + 1] - p.z) * fz, side = Math.abs((posts[i] - p.x) * fz - (posts[i + 1] - p.z) * fx);
             if (back > 0.3 && back < 6 && side < 0.75) { sc -= 40; break; }
-          }
-          if (sign) {
-            const sx = sign.x - p.x, sz = sign.z - p.z, sd = Math.hypot(sx, sz);
-            if (sd > 5 && sd < 40) { const c = (sx * fx + sz * fz) / sd; if (c > 0.6) sc += 30 * Math.min(1, (c - 0.6) / 0.3); }
           }
           if (sc > bs) { bs = sc; best = hh; }
         }
@@ -781,7 +776,7 @@ export class UI {
       const [res] = await Promise.all([readyP, rideDone]);
       if (res && res.none) nowhere = true;
       else if (res) {
-        const p = this.placePlayerNear(aim.x, aim.z, null, res.spot, target.station || null);
+        const p = this.placePlayerNear(aim.x, aim.z, null, res.spot);
         if (target.station) this.setArrival(target.station);
         if (target.point) moved = Math.hypot(p.x - target.x, p.z - target.z) / (CONFIG.WORLD_SCALE || 1);
         ok = true;

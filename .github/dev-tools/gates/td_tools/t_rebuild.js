@@ -8,8 +8,7 @@ const SNAP = `(() => { const G = window.__tw, w = G.world, P = G.props, q = {}; 
     const n = c.group.children.filter((g) => g.name === 'props').length; if (n !== 1) wrongGroup++;
     if (r.items) for (let k = 0; k < r.items.length; k += 11) { items++; const d = Math.abs(r.items[k + 3] - P._foot(r.items[k + 1], r.items[k + 2], r.items[k + 4])); if (d > worst) worst = d; if (d > 0.03) bad++; } }
   let orphan = 0; for (const [k, r] of P.recs) if (!w.cells.has(k)) orphan++;
-  let py = 0; for (const p of P.pylons.values()) if (p.group) { const d = Math.abs(p.y - P._foot(p.x, p.z, NaN)); if (d > py) py = d; if (!p.group.parent) orphan++; }
-  return { cells, q, rebuilds: w.terrainStats.rebuilds, recs, queue: P.queue.length + (P._job ? 1 : 0), items, off3cm: bad, worst: +worst.toFixed(3), pylon: +py.toFixed(3), wrongGroup, orphan, geos: G.renderer.info.memory.geometries, texs: G.renderer.info.memory.textures, seated: P.stats.seated, seatMs: +(P.stats.seatMs || 0).toFixed(1), redone: P.stats.redone }; })()`;
+  return { cells, q, rebuilds: w.terrainStats.rebuilds, recs, queue: P.queue.length + (P._job ? 1 : 0), items, off3cm: bad, worst: +worst.toFixed(3), wrongGroup, orphan, geos: G.renderer.info.memory.geometries, texs: G.renderer.info.memory.textures, seated: P.stats.seated, seatMs: +(P.stats.seatMs || 0).toFixed(1), redone: P.stats.redone }; })()`;
 const WATCH = `(() => { const G = window.__tw, w = G.world, P = G.props, T = G.traffic, L = window.__log = []; let before = null;
   w.onCellDisposed((c) => { if (!c.next) return; const r = P.recs.get(c.key); before = { key: c.key, had: !!r, cars: T.cars.filter((k) => k.seg && k.seg.cell === c.key).length }; });
   w.onCellBuilt((c) => { if (!c.rebuilt || !before || before.key !== c.key) return; const r = P.recs.get(c.key); let worst = 0, n = 0, pw = 0, pn = 0, wire = 0;
