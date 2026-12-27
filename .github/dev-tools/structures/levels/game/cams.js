@@ -1,0 +1,2 @@
+// cams.js: args: v:file:x:z:yaw[:y[:pitch[:dist]]] third person, c:file:ex:ey:ez:tx:ty:tz free camera
+module.exports=async(H,p,u,a)=>{for(const s of a){if(!/^[vc]:/.test(s))continue;const q=s.split(':'),n=q.slice(2).map(v=>v===''?null:Number(v));if(q[0]==='v')console.log(q[1],JSON.stringify(await u.view(q[1]+'.png',n[0],n[1],n[2],n[3]===undefined?null:n[3],n[4]===undefined||n[4]===null?.25:n[4],n[5]||5.4)));else await u.cam(q[1]+'.png',...n);}};

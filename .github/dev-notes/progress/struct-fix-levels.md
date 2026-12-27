@@ -41,3 +41,12 @@ Checkout: `/tmp/claude-0/s/543019230490/scratchpad/wt/struct-fix-levels`, branch
   closed itself. The 12 tiles again: blocked 18.
 - 13:50 F8: the mesh before the lens is named now (whonear.js, wkw.js): sides of stairs, parapets of viaducts, retaining walls beside or above the walker, and only at a few places the real model. js/world.js `wallAt`, asked by js/camera.js: 新宿南口 of about
   1,110 samples: near 21 -> 13, player hidden 73 -> 27, short view 52 -> 118; 西日暮里 11 -> 10, 国分寺 4 -> 5.
+
+## Run 3 (2026-12-27, from 14:40 UTC): closing checks on the code of d05fe38 (snapshot `sfl/snap/s29`)
+- Crossing test, all 110 tiles (xp29): 28,927 walks, blocked 93 (93 after run 1), jumps 81 (89), lift 6. Walks in the browser, 40 places (wkF1, wkF2): 752 walks along lines, 729 arrive, 23 end early, 0 console errors.
+- The bot runs in `sfl/bot_s29` used other start points than the gate (西新宿, 歌舞伎町, 渋谷, 八王子): not comparable with `sfl/bot_old`; repeated with the points of fxt/tools/pass_all.sh.
+- **The bot must wait for the models**: with the machine loaded it began while real models still waited for their openings (`hid` 0 in its first line) and told of 9 false stalls at 渋谷 and 3 at 歌舞伎町. `settle` in gate/tools/g.js (copy: gates/gate_tools/g.js)
+  now waits until the queues of js/plateau.js are empty too. With it, stalled streets (rule A): 丸の内 0, 渋谷 1, 歌舞伎町 1, 西新宿 1; 銀座 0, 世田谷 0, 八王子 0, 奥多摩 1. The one at 歌舞伎町 and 西新宿 is 中央通り, an underpass that rule A asks for without a height (rule B with real steps passes).
+- Floods on the final code: 国分寺 and 蒲田 no rail, お台場 4 samples of motorway. 箱崎: the ramp itself is closed; left are its junction with the street (1990,-181), where the street crosses, and the first metres at its foot (1932,-105).
+- Walkable floors with nothing drawn: 7 of 73,132 samples at 40 places; opened ground without anything below: 9 of 291,381. Rays into nothing: 15 of 6,789 open samples at 6 places (新宿 5, 五反田 10).
+- Boots 6 of 6 clean (東京, 新宿, 渋谷, 赤坂見附, 飯田橋, 蒲田). No game code changed in run 3. DONE.
