@@ -1,0 +1,12 @@
+// tpic.js "name:lat:lon[:kind]",…: runs the traffic until a train stands (of the kind), then a free camera beside it takes a picture. ROOT
+const L = require('/tmp/claude-0/s/543019230490/scratchpad/td/tools/lib.js'), G = L.G;
+(async () => { for (const e of process.argv[2].split(',')) { const [n, la, lo, kind] = e.split(':'), H = await G.start({ viewport: { width: 960, height: 600 } });
+  try { await H.boot(`autostart=1&nosave=1&q=high&plateau=1&lite=0&lat=${la}&lon=${lo}`, 230000); await H.settle(200000, 4);
+    await H.page.addStyleTag({ content: '#hud, #place, #topright, #attrib, #btn-run, #btn-board, #station-hint, #toasts, #notices, #loading-pill, #minimap, #stick { display: none !important }' });
+    const r = await H.page.evaluate(async (kind) => { const G = window.__tw, T = G.traffic, W = G.world; G.noRender = true; const real = T.update.bind(T); T.update = () => {}; let got = null, still = 0;
+      for (let f = 0; f < 12000 && !got; f++) { G.time += 1 / 30; real(1 / 30); if (f % 200 === 199) await new Promise((r) => setTimeout(r, 0)); for (const t of T.trains) if (t.on && t.v < 0.02 && (kind === undefined || t.kind === kind)) { still++; if (still > 60) { got = t; break; } } }
+      if (!got) return null; const m = got.T - got.ncars * got.clen / 2; T._onRails(got, m); const x = T._sx, y = T._sy, z = T._sz; T._onRails(got, m + 5); const ux = (T._sx - x) / 5, uz = (T._sz - z) / 5; window.__shot = { x, y, z, ux, uz };
+      G.noRender = false; const cam = G.camera, ren = G.renderer; let s = 1; window.__fix = (side, up, along) => { G.followCam.update = () => {}; cam.position.set(x - uz * side + ux * along, y + up, z + ux * side + uz * along); cam.up.set(0, 1, 0); cam.lookAt(x + ux * 8 * Math.sign(-along || 1), y + 1.5, z + uz * 8 * Math.sign(-along || 1)); cam.updateMatrixWorld(); }; return { x: +x.toFixed(1), y: +y.toFixed(1), z: +z.toFixed(1), cars: got.ncars, clen: got.clen, kind: got.kind, ground: +W.terrainY(x, z).toFixed(1) }; }, kind === undefined ? undefined : +kind);
+    if (!r) { console.log(n, 'no train'); await H.close(); continue; }
+    for (const [i, v] of [[0, [11, 4, -26]], [1, [-11, 4, 26]]]) { await H.page.evaluate((v) => window.__fix(...v), v); await H.page.waitForTimeout(1500); await H.shot(`/tmp/claude-0/s/543019230490/scratchpad/sd/shots/view/t_${n}_${i}.png`); }
+    console.log(n, JSON.stringify(r), 'err', H.errs().length, H.errs()[0] || ''); } catch (x) { console.log(n, 'FAILED', x.stack.slice(0, 300)); } await H.close(); } process.exit(0); })();

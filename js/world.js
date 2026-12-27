@@ -373,7 +373,7 @@ export class World {
     return true;
   }
   /** True if (x,z) lies inside a solid building footprint of the map data (shown or hidden), or within r of one of its walls. */
-  inFootprint(x, z, r) {
+  inFootprint(x, z, r, y) {
     r = r || 0;
     if (y !== undefined && this.isBelow(x, z, y)) return false;
     const qid = ++this._qid;

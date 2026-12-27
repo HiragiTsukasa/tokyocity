@@ -915,18 +915,30 @@ export class Traffic {
   // By how much a car keeps off its lane, to the left or (negative) to the right, because a pier or a wall stands in it: as little as
   // will do for its whole length and some way ahead.
   _dodge(c, seg) {
-    const W = this.G.world, lane = this._carLane(c, seg), far = c.len * 0.5 + 2 + c.v * 1.1;
-    const free = (o) => {
-      for (const a of [far, (far + c.len * 0.5) / 2, c.len * 0.5, 0, -c.len * 0.45]) {
-        let s = c.s + c.dir * a; if (s < 0 || s > seg.len) continue;
-        const i = this._pieceAt(seg, s); this._sample(seg, i, s);
-        const q = c.dir * o; if (W.barred(this._sx + seg.dz[i] * q, this._sz - seg.dx[i] * q, c.hw + 0.12, c.y)) return false;
+    const W = this.G.world, lane = this._carLane(c, seg), near = -c.len * 0.45, far = c.len * 0.5 + 2 + c.v * 1.1;
+    // how much of the way is barred at the offset o, what is near counting more; given up as soon as it is no better than `most`
+    const bad = (o, most) => {
+      let n = 0;
+      for (let a = near; a <= far && n < most; a += 2.3) {
+        let s = c.s + c.dir * a, g = seg, d = c.dir;
+        if (s < 0 || s > seg.len) {                          // (his next way, as far as it is known already)
+          const on = c.dir > 0 ? s - seg.len : -s; if (a < 0 || on < 0 || c.nSeg === null || !c.nSeg.alive) continue;
+          g = c.nSeg; d = c.nDir; s = g.cum[c.nVi] + d * on; if (s < 0 || s > g.len) continue;
+        }
+        const i = this._pieceAt(g, s); this._sample(g, i, s);
+        const q = d * o; if (W.barred(this._sx + g.dz[i] * q, this._sz - g.dx[i] * q, c.hw + 0.12, c.y)) n += a < c.len * 0.5 + 2 ? 3 : 1;
       }
-      return true;
+      return n;
     };
-    if (free(lane)) return 0;
-    for (let k = 1; k <= 6; k++) for (let e = c.shy < 0 ? -1 : 1, m = 0; m < 2; m++, e = -e) if (free(lane + e * k * 0.3)) return e * k * 0.3;
-    return 0;
+    let most = bad(lane, 1e9), best = 0;
+    if (most === 0) return 0;
+    // (on his own half of the street, all of it where the traffic goes one way)
+    const hi = Math.max(lane, seg.width * 0.5 - c.hw - 0.1), lo = Math.min(lane, seg.ow ? -hi : c.hw * 0.5);
+    for (let k = 1; k <= 12 && most > 0; k++) for (let e = c.shy < 0 ? -1 : 1, m = 0; m < 2; m++, e = -e) {
+      const o = lane + e * k * 0.3; if (k > 3 && (o < lo || o > hi)) continue;
+      const b = bad(o, most); if (b < most) { most = b; best = e * k * 0.3; }
+    }
+    return best;
   }
 
   // Height of the road under an axle `a` metres before the middle of a car (behind it: negative), w: from the centre line to

@@ -8,7 +8,7 @@ const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf('--' + k)
       await H.boot(`autostart=1&nosave=1&q=${opt('q', 'high')}&plateau=${opt('plateau', '1')}&lite=0&lat=${p[0]}&lon=${p[1]}`, 230000); await H.settle(200000, 4);
       await H.page.evaluate(L.SURF); await H.page.evaluate(async () => { const m = await import('./js/levels.js?' + window.VQ); window.__deckAt = m.deckAt; });
       const r = await H.page.evaluate(async (secs) => {
-        const G = window.__tw, W = G.world, T = G.traffic, KN = ['', 'signal', 'lamp', 'pole', 'vending', 'sign', 'tree', 'pylon', 'rail', 'hedge', 'wall'], HT = [0, 6.5, 8.4, 9.1, 1.8, 2.5, 5.5, 5, 0.8, 0.8, 0], RD = [0, 0.1, 0.1, 0.15, 0.5, 0.15, 0.25, 0.3, 0.1, 0.3, 0];
+        const G = window.__tw, W = G.world, T = G.traffic, KN = ['', 'signal', 'lamp', 'pole', 'vending', 'sign', 'tree', 'pylon', 'rail', 'hedge', 'wall'], HT = [0, 5.2, 8.4, 9.1, 1.8, 2.5, 5.5, 5, 0.8, 0.8, 0], RD = [0, 0.1, 0.1, 0.15, 0.5, 0.15, 0.25, 0.3, 0.1, 0.3, 0];
         const out = { items: 0, bad: {}, list: [], wires: 0, wirebad: 0, wirelist: [] }, C = [...W.cells.values()], cols = [], bars = [];
         for (const c of C) { for (const q of c.columns) cols.push(q); for (const b of c.barriers || []) bars.push(b); }
         const add = (k, t, x, z, e) => { const key = KN[k] + ':' + t; out.bad[key] = (out.bad[key] || 0) + 1; if (out.list.length < 60) out.list.push([key, +x.toFixed(1), +z.toFixed(1), e]); };

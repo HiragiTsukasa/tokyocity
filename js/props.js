@@ -1301,8 +1301,11 @@ export class Props {
         if (hasPole) {
           occ.push(px, pz, 0.35, P_SIGNAL);
           stand(P_SIGNAL, px, pz);
-          const armL = Math.min(Math.max(sgn > 0 ? side - w * 0.25 : side + w * 0.25, 1.4), 7.5), HY = 6.1;
-          S.c(0x8d9096); S.cyl(px, -FOOT, pz, 0.12, 0.09, 6.6 + FOOT, 6);
+          const armL = Math.min(Math.max(sgn > 0 ? side - w * 0.25 : side + w * 0.25, 1.4), 7.5);
+          // below a viaduct the lamps hang as high as the deck leaves room, not lower than a truck needs
+          const gy = sy === sy ? sy : w0.terrainY(px, pz); let roof = Infinity; for (let k = 0; k <= 4; k++) { const q = armL * k / 4; roof = Math.min(roof, w0.roofY(px - ux * q, pz - uz * q, gy)); }
+          const HY = Math.max(4.75, Math.min(6.1, roof - gy - 0.6));
+          S.c(0x8d9096); S.cyl(px, -FOOT, pz, 0.12, 0.09, HY + 0.5 + FOOT, 6);
           S.beam(px, HY + 0.25, pz, px - ux * (armL - 0.5), HY + 0.25, pz - uz * (armL - 0.5), 0.05);
           S.beam(px, HY - 0.9, pz, px - ux * Math.min(1.4, armL * 0.5), HY + 0.2, pz - uz * Math.min(1.4, armL * 0.5), 0.03);
           const hx = px - ux * armL, hz = pz - uz * armL;
@@ -1418,6 +1421,7 @@ export class Props {
               if (nB < 4) continue;
               const kerb = this._foot(mx, mz, NaN) - lat.heightAt(mx, mz);
               if (!(kerb > -0.01 && kerb < 0.2)) continue;
+              { const y = w0.terrainY(mx, mz); let on = false; for (let q = -3; q <= 3 && !on; q++) on = w0.barred(mx + tx * hl * q / 3, mz + tz * hl * q / 3, 0.4, y); if (on) continue; }      // (a pier or a stair stands there)
               guardN++;
               stand(hedge ? P_HEDGE : P_RAIL, mx, mz);
               S.at(kerb);                              // (absolute heights from here on)
@@ -1510,7 +1514,7 @@ export class Props {
             const fx = mx + wl.nx * 0.36, fz = mz + wl.nz * 0.36, fy = this._foot(fx, fz, NaN);
             let lo = fy, hi = fy;
             for (let q = 0; q < 4; q++) { const y = this._foot(mx + wl.ex * (q & 1 ? 0.5 : -0.5) + wl.nx * (q & 2 ? 0.36 : -0.36), mz + wl.ez * (q & 1 ? 0.5 : -0.5) + wl.nz * (q & 2 ? 0.36 : -0.36), NaN); lo = Math.min(lo, y); hi = Math.max(hi, y); }
-            if (hi - lo > 0.32 || w0.roofY(fx, fz, fy) < fy + 2 || w0.shoreDist(mx, mz, 1) < 1) break;
+            if (hi - lo > 0.32 || w0.roofY(fx, fz, fy) < fy + 2 || w0.shoreDist(mx, mz, 1) < 1 || w0.barred(mx, mz, 0.5, fy)) break;
             let dup = false;
             for (let v = 0; v < vend.length; v += 2) if (Math.abs(vend[v] - mx) < 1 && Math.abs(vend[v + 1] - mz) < 1) { dup = true; break; }
             if (dup) break;
