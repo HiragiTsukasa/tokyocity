@@ -36,7 +36,7 @@ function wrapPi(a) { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI 
 const NEAR_STEP = 5, LENS = 0.24;       // m he walks before they are gathered again; how far beside its middle the lens still looks
 const NONE = [];
 class Faces {
-  constructor() { this.P = new Float32Array(9 * 1024); this.n = 0; this.x = this.z = Infinity; this.y = 0; this.R = 0; this.rev = -1; this.t = 0; }
+  constructor() { this.hung = []; this.P = new Float32Array(9 * 1024); this.n = 0; this.x = this.z = Infinity; this.y = 0; this.R = 0; this.rev = -1; this.t = 0; }
   /** Those within R of (x, z) that reach below the height top. */
   gather(pl, W, x, y, z, R, now) {
     const shown = pl && pl._shown && pl._tris ? pl._shown : NONE;
@@ -44,13 +44,14 @@ class Faces {
     if (!moved && (rev === this.rev || now - this.t < 250)) return;       // (while the models around him arrive: four times a second at most)
     this.x = x; this.y = y; this.z = z; this.R = R; this.rev = rev; this.t = now; this.n = 0;
     R += NEAR_STEP;
+    if (W.hungNear) W.hungNear(x, z, R, this.hung);
     if (W.facesNear) W.facesNear(x, z, R, (Q, mx, my, mz) => {
-      const lx = (x - mx) * 128, ly = (y - my) * 128, lz = (z - mz) * 128, r = R * 128;
+      const lx = (x - mx) * 64, ly = (y - my) * 64, lz = (z - mz) * 64, r = R * 64;
       for (let o = 0; o < Q.length; o += 12) {
         const ax = Q[o] - lx, bx = Q[o + 3] - lx, cx = Q[o + 6] - lx, dx = Q[o + 9] - lx;
         if ((ax > r && bx > r && cx > r && dx > r) || (ax < -r && bx < -r && cx < -r && dx < -r)) continue;
-        this._put(Q, o / 3, o / 3 + 1, o / 3 + 2, lx, ly, lz, r, 1 / 128);
-        if (cx !== dx || Q[o + 8] !== Q[o + 11] || Q[o + 7] !== Q[o + 10]) this._put(Q, o / 3, o / 3 + 2, o / 3 + 3, lx, ly, lz, r, 1 / 128);
+        this._put(Q, o / 3, o / 3 + 1, o / 3 + 2, lx, ly, lz, r, 1 / 64);
+        if (cx !== dx || Q[o + 8] !== Q[o + 11] || Q[o + 7] !== Q[o + 10]) this._put(Q, o / 3, o / 3 + 2, o / 3 + 3, lx, ly, lz, r, 1 / 64);
       }
     });
     for (const t of shown) {
@@ -184,11 +185,11 @@ export class FollowCamera {
     if (hl < 0.05) return want;
     const N = Math.max(2, Math.ceil(hl / PROBE_STEP));
     let free = 0, hit = -1;
-    const floor = this._py - PIVOT_H, sp = Math.sin(this.pitch);
+    const floor = this._py - PIVOT_H, sp = Math.sin(this.pitch), H = this._faces.hung;
     // (the height is that of the lens at the end of a boom of this length, or of the line to it, whichever is worse: a short boom is raised, see _ideal)
     const shut = (x, z, t) => {
       const g = w.floorY ? w.floorY(x, z, floor + t * RAMP) + CAM_MIN_Y : -Infinity, line = Math.max(g, this._py + sp * t), top = Math.max(g, this._ideal(t, sp)), roof = w.roofY ? w.roofY(x, z, floor + t * RAMP) : Infinity;
-      if (roof < top + ROOF_CLEAR) return true;
+      if (roof < top + ROOF_CLEAR || (H.length && (w.hangs(H, x, z, line, ROOF_CLEAR) || w.hangs(H, x, z, top, ROOF_CLEAR)))) return true;
       return w.shuts(x, z, PROBE_R, line, floor, high) || (top > line + 0.2 && w.shuts(x, z, PROBE_R, top, floor, high));
     };
     // (on a raised way the houses beside it count; not if he stands so close to one of them, or in the room it has been given, that there is no telling)
