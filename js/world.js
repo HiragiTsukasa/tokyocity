@@ -43,6 +43,7 @@ import * as codec from './cellpack.js?v=9';
 import { initMeshers, mountCell, disposeCellMeshes, updateMaterials } from './meshers.js?v=9';
 import { drapePolygon } from './drape.js?v=9';
 import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=9';
+import { due } from './step.js?v=9';
 
 const GATE_SLACK = 40;     // the walk gate only waits for neighbours this far inside the view radius (cells are built beyond it: js/grid.js: PREFETCH)
 const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS
@@ -1349,6 +1350,8 @@ export class World {
     for (let i = 0; i < L.length; i++) { const b = L[i]; if (!b.pass && y > b.baseY + b.minH - gap && y < b.baseY + b.h + gap && x > b._x0 && x < b._x1 && z > b._z0 && z < b._z1 && this._within(b, x, z)) return true; }
     return false;
   }
+  /** The faces of the cells within R of (x, z) made ready, a little at a time: where somebody arrives, before the camera asks for them. */
+  * faceSteps(x, z, R) { for (const c of [...this.cells.values()]) if (c._fsrc && rectDist(c, x, z) <= R) while (!this._faceStep(c, 1200)) if (due()) yield; }
   /** Calls fn(faces, x, y, z) for every cell within R of (x, z): its faces and the middle that they count from. Those that are not ready yet are made ready. */
   facesNear(x, z, R, fn) {
     for (const c of this.cells.values()) {

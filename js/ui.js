@@ -828,6 +828,7 @@ export class UI {
     }
     if (!p) { try { p = world.collide(x, z, CONFIG.PLAYER_RADIUS); } catch (e) { p = null; } }
     if (!p) p = { x, z };
+    if (world.faceSteps) yield* world.faceSteps(p.x, p.z, 24);
     let h = heading;
     if (h == null) {
       const dx = p.x - x, dz = p.z - z;

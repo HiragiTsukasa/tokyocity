@@ -323,6 +323,7 @@ async function boot() {
   if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS, false, low) && !G.world.barred(start.x, start.z, CONFIG.PLAYER_RADIUS - 0.05, floor + 0.1) && !G.world.isAstray(start.x, start.z, floor) && !G.player._penned(start.x, start.z, floor)
     && (floor > G.world.terrainY(start.x, start.z) + 0.5 || ui._offTracks(start.x, start.z, 2.2))) {      // (not between rails: they are fenced in now)
     G.player.teleport(start.x, start.z, start.heading, low);
+    await spread(G.world.faceSteps(G.player.pos.x, G.player.pos.z, 24), 40);
     G.followCam.yaw = G.player.heading; G.followCam.snap();
     await spread(G.traffic.resetSteps(), 40);
   } else if (start.away) {
