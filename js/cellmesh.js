@@ -1725,25 +1725,28 @@ let SKIRT = FOOTING;
 // The floor of a building on uneven ground lies at the level of most of the ground around it, and no more than SUNK below the highest
 // of it, so no window looks into the hill; on the low side its foundation shows. The ground is measured OUT metres before the walls:
 // a wall that stands a hand's breadth inside the outline does not count.
-const SUNK = 0.8, OUT = 0.9, SITE = [];
+const SUNK = 0.8, OUT = 0.9;
+let SITE = new Float64Array(512);
 function siteLevel(cell, ring, n, lo) {
   const lat = cell.lat;
   let area = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) area += ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
   const s = area > 0 ? 1 : -1;
-  SITE.length = 0;
+  let c = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) {
     const ax = ring[j * 2], az = ring[j * 2 + 1], ex = ring[i * 2] - ax, ez = ring[i * 2 + 1] - az, l = Math.sqrt(ex * ex + ez * ez);
     if (l < 0.5) continue;
     const m = Math.max(1, Math.min(40, Math.round(l / 2.5))), nx = ez / l * s * OUT, nz = -ex / l * s * OUT;
+    if (c + m > SITE.length) { const S = new Float64Array((c + m) * 2); S.set(SITE); SITE = S; }
     for (let k = 0; k < m; k++) {
       const t = (k + 0.5) / m, x = ax + ex * t + nx, z = az + ez * t + nz, y = x > lat.x0 && x < lat.x1 && z > lat.z0 && z < lat.z1 ? lat.heightAt(x, z) : cell.demY(x, z);
-      if (y === y) SITE.push(y);
+      if (y === y) SITE[c++] = y;
     }
   }
-  if (SITE.length < 3) return lo;
-  SITE.sort((a, b) => a - b);
-  return Math.max(SITE[SITE.length >> 1] - 0.2, SITE[Math.min(SITE.length - 1, SITE.length * 0.9 | 0)] - SUNK);
+  if (c < 3) return lo;
+  if (c > 40) SITE.subarray(0, c).sort();
+  else for (let i = 1; i < c; i++) { const y = SITE[i]; let j = i - 1; while (j >= 0 && SITE[j] > y) { SITE[j + 1] = SITE[j]; j--; } SITE[j + 1] = y; }
+  return Math.max(SITE[c >> 1] - 0.2, SITE[Math.min(c - 1, c * 0.9 | 0)] - SUNK);
 }
 function buildingBase(cell, b, tb) {
   const ring = b.ring, n = ring.length >> 1;

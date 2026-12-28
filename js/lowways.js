@@ -50,7 +50,7 @@ const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += M
 const PATHS = new WeakMap();
 function pathsOf(T) {
   let L = PATHS.get(T);
-  if (!L) { L = []; for (const i of T.inBox(-Infinity, -Infinity, Infinity, Infinity).stairs) { const s = T.stair(i), p = s && s.path; if (p && p.length > 1) L.push(p); } PATHS.set(T, L); }
+  if (!L) { L = { p: [], x: null, z: null }; for (const i of T.inBox(-Infinity, -Infinity, Infinity, Infinity).stairs) { const s = T.stair(i), p = s && s.path; if (p && p.length > 1) L.p.push(p); } L.x = Float64Array.from(L.p, (p) => p[0].x); L.z = Float64Array.from(L.p, (p) => p[0].z); PATHS.set(T, L); }
   return L;
 }
 // a stair whose foot is at the place a, and that comes up to the ground
@@ -58,8 +58,9 @@ function stairUp(B, a, h) {
   for (const t of B._tiles.values()) {
     const d = t.state === 'ready' && B.struct && B.struct.tile(t.tx, t.ty), T = d && d.shapes;
     if (!T) continue;
-    for (const p of pathsOf(T)) {
-      const x = p[0].x, z = p[0].z; if (!(x >= a[0] - 2 && x < a[0] + 2 && z >= a[1] - 2 && z < a[1] + 2)) continue;
+    const L = pathsOf(T);
+    for (let i = 0; i < L.x.length; i++) {
+      const x = L.x[i], z = L.z[i], p = L.p[i]; if (!(x >= a[0] - 2 && x < a[0] + 2 && z >= a[1] - 2 && z < a[1] + 2)) continue;
       for (const [u, v] of [[p[0], p[p.length - 1]], [p[p.length - 1], p[0]]]) if (Math.hypot(u.x - a[0], u.z - a[1]) < 2 && Math.abs(u.y - a[2]) < 1 && Math.abs(h.groundAt(v.x, v.z) - v.y) < 1.2) return true;
     }
   }
