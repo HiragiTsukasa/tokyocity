@@ -112,6 +112,7 @@ export class CellLink {
     try {
       const w = this.spare = new Worker(new URL('./tileworker.js?v=8', import.meta.url));
       w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this.spare === w) { this._more(false); this.post({ type: 'spare', port: null }); } };
+      w.postMessage({ type: 'spare' });
       port = this._line(w);
     } catch (e) { this.spare = null; }
     const m = { type: 'spare', port };
