@@ -78,13 +78,15 @@
       return false;
     }
     var P = T.P, first = T.first, count = T.count, n = T.vertices, VX = new Float32Array(n), VZ = new Float32Array(n), gone = null, need = function (k, x, z, d) { if (d * d > VX[k] * VX[k] + VZ[k] * VZ[k]) { VX[k] = x * d; VZ[k] = z * d; } };
-    var ax, az, ex, ez, m, r;
+    var r;
     for (p = 0; p < T.parts; p++) if (walls(T, p)) {
       HEAD = T.mark[p] === 4; r = Math.min(0.6, T.run[p] / 2) + FREE;
-      for (k = first[p]; k < first[p] + count[p] - 1; k++) {
-        ax = P[k * 2]; az = P[k * 2 + 1]; ex = P[k * 2 + 2] - ax; ez = P[k * 2 + 3] - az; L = Math.sqrt(ex * ex + ez * ez); if (!(L > 1e-3) || !street(ax, az, P[k * 2 + 2], P[k * 2 + 3])) continue; m = Math.max(1, Math.ceil(L / STEP));
-        for (i = 0; i <= m; i++) { depth(ax + ex * i / m, az + ez * i / m); if (MID) { need(i <= m * 0.6 ? k : k + 1, NX, NZ, D); continue; } if (D > -r && !FAR) { if (i <= m * 0.6) need(k, NX, NZ, D + r); if (i >= m * 0.4) need(k + 1, NX, NZ, D + r); } }
-      }
+      for (k = first[p]; k < first[p] + count[p] - 1; k++) push(k, r);
+    }
+    // piece k of a wall: how far do its ends have to move?
+    function push(k, r) {
+      var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez); if (!(L > 1e-3) || !street(ax, az, P[k * 2 + 2], P[k * 2 + 3])) return; var m = Math.max(1, Math.ceil(L / STEP));
+      for (var i = 0; i <= m; i++) { depth(ax + ex * i / m, az + ez * i / m); if (MID) { need(i <= m * 0.6 ? k : k + 1, NX, NZ, D); continue; } if (D > -r && !FAR) { if (i <= m * 0.6) need(k, NX, NZ, D + r); if (i >= m * 0.4) need(k + 1, NX, NZ, D + r); } }
     }
     // the same point at the joint of two parts of a chain; ends on the border of the tile do not move
     for (p = 0; p < T.parts; p++) {
@@ -100,13 +102,15 @@
     }
     for (p = 0; p < T.parts; p++) if (walls(T, p)) {
       HEAD = T.mark[p] === 4;
-      for (k = first[p]; k < first[p] + count[p] - 1; k++) {
-        ax = P[k * 2]; az = P[k * 2 + 1]; ex = P[k * 2 + 2] - ax; ez = P[k * 2 + 3] - az; L = Math.sqrt(ex * ex + ez * ez); if (!(L > 1e-3)) continue;
-        if (VX[k] || VZ[k] || VX[k + 1] || VZ[k + 1]) out.moved += L;
-        if (!street(ax, az, P[k * 2 + 2], P[k * 2 + 3])) continue; m = Math.max(1, Math.ceil(L / STEP));
-        for (i = 0, j = 0; i <= m; i++) { depth(ax + ex * i / m, az + ez * i / m); if (FAR) j++; }
-        if (j > 0 && j >= m * 0.25) { (gone = gone || new Uint8Array(n))[k] = 1; out.cut += L; }
-      }
+      for (k = first[p]; k < first[p] + count[p] - 1; k++) check(k);
+    }
+    // … and does it still stand too deep in a street?
+    function check(k) {
+      var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, L = Math.sqrt(ex * ex + ez * ez); if (!(L > 1e-3)) return;
+      if (VX[k] || VZ[k] || VX[k + 1] || VZ[k + 1]) out.moved += L;
+      if (!street(ax, az, P[k * 2 + 2], P[k * 2 + 3])) return; var m = Math.max(1, Math.ceil(L / STEP)), j = 0;
+      for (var i = 0; i <= m; i++) { depth(ax + ex * i / m, az + ez * i / m); if (FAR) j++; }
+      if (j > 0 && j >= m * 0.25) { (gone = gone || new Uint8Array(n))[k] = 1; out.cut += L; }
     }
     // a short piece between two that stay is no way through: it stays, too (an abutment is taken back at its ends only)
     if (gone) for (p = 0, i = null, l = 0; p < T.parts; p++) {
