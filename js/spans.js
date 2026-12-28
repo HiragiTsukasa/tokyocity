@@ -16,7 +16,7 @@
 //                              js/structures.js draws the mesh up to there when the camera is not near the cell), and where the
 //                              roofs over platforms lie at its head (mesh.roofs, mesh.roofEnd: js/platforms.js)
 // Decks of the class 'foot' (footbridges, pedestrian decks) with their stairs and lifts are drawn by js/stairs.js (struct-levels).
-import { seatOf, SEAT } from './waysteps.js?v=9';
+import { seatOf, SEAT, inside } from './waysteps.js?v=9';
 import { GB } from './meshwriter.js?v=9';
 import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=9';
 import { due } from './step.js?v=9';
@@ -554,6 +554,23 @@ function platformGap(S, a, b, s) {
   return bits;
 }
 // ---- the slab with its edges: side walls, noise barriers, kerbs with railings
+// Where a deck comes down to the ground, or lies on a low bank that the elevation data smoothed away, its side goes down into the ground: nobody passes
+// below less than DUCK m, one would only look under it. → how far below the line of the deck the side ends at the stations p and q (side s)
+const DUCK = 1.7, SOLE = [0, 0];
+function sole(cell, p, q, s, slab) {
+  SOLE[0] = SOLE[1] = -slab;
+  let lo = Infinity, open = false;
+  for (let i = 0; i < 4; i++) {
+    const f = i / 3, w = p.width / 2 + (q.width - p.width) / 2 * f + 0.1, x = p.x + (q.x - p.x) * f - (p.dz + (q.dz - p.dz) * f) * s * w, z = p.z + (q.z - p.z) * f + (p.dx + (q.dx - p.dx) * f) * s * w;
+    if (!inside(cell, x, z)) return SOLE;
+    const g = cell.lat.heightAt(x, z), d = p.y + (q.y - p.y) * f - slab - g;
+    if (!(d < DUCK) || (d > 0 && cell.water.some((r) => pointInRing(r, x, z)))) return SOLE;
+    if (d > 0.05) open = true;
+    lo = Math.min(lo, g);
+  }
+  if (open) { SOLE[0] = Math.min(-slab, lo - 0.3 - p.y); SOLE[1] = Math.min(-slab, lo - 0.3 - q.y); }
+  return SOLE;
+}
 function edges(pen, det, S, a, b, L, Sm) {
   const dk = L.dk, slab = dk.slab || 0.4, k = L.k, between = globalThis.TWShapes.mesh.between, len = Math.hypot(b.x - a.x, b.z - a.z), brick = a.kind === 'arch' && b.kind === 'arch' && a.material === 'brick';
   // top: what shows beside the carriageway or between the tracks
@@ -567,7 +584,7 @@ function edges(pen, det, S, a, b, L, Sm) {
         const p = Q[i], q = Q[i + 1], hp = p.width / 2, hq = q.width / 2, o = (g, h, d, y) => at(g, s * (h - d), y), up = (g) => upA + (upB - upA) * g.u;
         const nx = -p.dz * s, nz = p.dx * s, yp = up(p) + low, yq = up(q) + low;
         pen.ink(brick ? C.spBrick : C.spConc, k * (brick ? 1 : 1.03));
-        pen.face([o(p, hp, 0, -slab), o(q, hq, 0, -slab), o(q, hq, 0, yq), o(p, hp, 0, yp)], nx, 0, nz);                       // outside: the edge of the slab and the wall on it
+        const D = sole(S.cell, p, q, s, slab); pen.face([o(p, hp, 0, D[0]), o(q, hq, 0, D[1]), o(q, hq, 0, yq), o(p, hp, 0, yp)], nx, 0, nz);                       // outside: the edge of the slab and the wall on it
         pen.face([o(p, hp, th, -SINK), o(q, hq, th, -SINK), o(q, hq, th, yq), o(p, hp, th, yp)], -nx, 0, -nz);                   // towards the way
         if (hgt <= low + 0.01 || railing) { pen.ink(brick ? C.spStone : C.spConc, k * 1.08); pen.face([o(p, hp, 0, yp), o(q, hq, 0, yq), o(q, hq, th, yq), o(p, hp, th, yp)], 0, 1, 0); }
         if (hgt > low + 0.01 && !railing) {                    // a noise barrier on the wall: panels, the upper part clear on some lines
@@ -595,7 +612,7 @@ function edges(pen, det, S, a, b, L, Sm) {
       while (j < 8 && (gap >> j & 1) === open) j++;
       const u0 = i / 8, u1 = j / 8, n = Math.max(1, Math.ceil(len * (u1 - u0) / 14)), Q = [];
       for (let q = 0; q <= n; q++) { const u = u0 + (u1 - u0) * q / n, g = between(a, b, u); g.u = u; g.s = len * u; Q.push(g); }
-      if (open) { pen.ink(C.spConc, k); for (let q = 0; q < n; q++) { const p = Q[q], r = Q[q + 1]; pen.face([at(p, s * p.width / 2, -slab), at(r, s * r.width / 2, -slab), at(r, s * r.width / 2, -SINK), at(p, s * p.width / 2, -SINK)], -p.dz * s, 0, p.dx * s); } }
+      if (open) { pen.ink(C.spConc, k); for (let q = 0; q < n; q++) { const p = Q[q], r = Q[q + 1], D = sole(S.cell, p, r, s, slab); pen.face([at(p, s * p.width / 2, D[0]), at(r, s * r.width / 2, D[1]), at(r, s * r.width / 2, -SINK), at(p, s * p.width / 2, -SINK)], -p.dz * s, 0, p.dx * s); } }
       else face(Q, u0 > 0, u1 < 1);
       i = j;
     }
