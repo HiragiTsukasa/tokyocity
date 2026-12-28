@@ -229,6 +229,19 @@ function sliceLine(pts, cum, n, s0, s1) {
   out.push(p[0], p[1]);
   return out;
 }
+// A way, or a piece of one. Every one of them has all fields from the start, in this order (undefined: not set yet): the loops below read them
+// millions of times, and that is two to three times as fast when all have the same layout. A new field belongs in here.
+function Road(r) {
+  this.pts = r.pts; this.n = r.n; this.cum = r.cum; this.cls = r.cls; this.ci = r.ci; this.sub = r.sub;
+  this.width = r.width; this.hw = r.hw; this.sw = r.sw; this.swSide = r.swSide; this.bridge = r.bridge; this.tunnel = r.tunnel;
+  this.oneway = r.oneway; this.layer = r.layer; this.name = r.name; this.ys = r.ys; this.elevated = r.elevated; this.surf = r.surf;
+  this.veh = r.veh; this.cutL = r.cutL; this.cutR = r.cutR; this.line = r.line; this.sw0 = r.sw0; this.prof = r.prof;
+  this.kind = r.kind; this.onMap = r.onMap; this.from = r.from; this.src = r.src; this.deep = r.deep; this.under = r.under;
+  this.bb = r.bb; this.deck = r.deck; this.di = r.di; this.wet = r.wet; this.ends = r.ends; this.pid = r.pid;
+  this.na = r.na; this.nb = r.nb; this.over = r.over; this.deckAt0 = r.deckAt0; this.deckAt1 = r.deckAt1; this.e0 = r.e0;
+  this.e1 = r.e1;
+}
+function copyRoad(r) { return new Road(r); }
 function hash01(x, z) { // deterministic 0..1 from a world position (≈0.1 m lattice)
   var a = Math.round(x * 10) | 0, b = Math.round(z * 10) | 0;
   var h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
@@ -987,11 +1000,13 @@ function processTile(buf, tx, ty, known) {
     }
     if (f.type !== 2) continue;
     var rc = classifyRoad(p, rural);
-    var nr = [];                                   // (numbers of its lines among all of them)
-    if (known) for (j = 0; j < f.geom.length; j++) {
+    var nr = [], courses = [];                     // (numbers of its lines among all of them; their courses)
+    for (j = 0; j < f.geom.length; j++) {
       var kl = toWorld(f.geom[j], false);
       if (kl.length < 4) continue;
       if (+p.oneway === -1) { var kr = []; for (k = kl.length - 2; k >= 0; k -= 2) kr.push(kl[k], kl[k + 1]); kl = kr; }
+      courses[j] = kl;
+      if (!known) continue;
       lines.push({ pts: kl, 'class': p['class'], subclass: p.subclass, brunnel: p.brunnel, layer: p.layer, oneway: +p.oneway === 1 || +p.oneway === -1 ? 1 : 0, ramp: p.ramp });
       nr[j] = lines.length - 1;
     }
@@ -1001,20 +1016,19 @@ function processTile(buf, tx, ty, known) {
     if ((rc.cls === 'rail' || rc.cls === 'transit') && layer < 0) tunnel = true;
     var oneway = +p.oneway === 1 || +p.oneway === -1;
     for (j = 0; j < f.geom.length; j++) {
-      var lw = toWorld(f.geom[j], false);
-      if (lw.length < 4) continue;
-      if (+p.oneway === -1) { var rv = []; for (k = lw.length - 2; k >= 0; k -= 2) rv.push(lw[k], lw[k + 1]); lw = rv; }
+      var lw = courses[j];
+      if (!lw) continue;
       var ci = CLSI[rc.cls];
-      roads.push({
+      roads.push(new Road({
         pts: lw, n: lw.length >> 1, cum: null, cls: rc.cls, ci: ci, sub: rc.sub, width: rc.width, hw: rc.width / 2,
         sw: tunnel ? 0 : rc.sidewalk, swSide: rc.swSide, bridge: bridge, tunnel: tunnel, oneway: oneway, layer: layer,
         name: null, ys: null, elevated: ci === 0 && bridge, surf: p.surface === 'unpaved' ? 16 : p.surface === 'paved' ? 32 : 0,
-        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null, 
+        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null,
         line: known ? nr[j] : -1, sw0: rc.sidewalk, prof: null, kind: -1        // (prof: its measured heights { s, y } along it, kind: what the data says it is; js/waysplit.js)
-      });
+      }));
     }
   }
-  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine, box: [TX0, TZ0, TX1, TZ1] });
+  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine, copy: copyRoad, box: [TX0, TZ0, TX1, TZ1] });
   // Platforms of underground stations are often mapped without a layer. One that lies along a track in a tunnel, with none
   // on the surface beside it, belongs to that station and not on the street above it.
   if (platforms.length) (function () {
@@ -1128,8 +1142,7 @@ function processTile(buf, tx, ty, known) {
       if (at.length === 1) { out.push(R); continue; }
       at.push(L);
       for (q = 0; q < at.length - 1; q++) {
-        var P = {}, pts = sliceLine(R.pts, R.cum, R.n, at[q], at[q + 1]);
-        for (var key in R) P[key] = R[key];
+        var P = new Road(R), pts = sliceLine(R.pts, R.cum, R.n, at[q], at[q + 1]);
         P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
         if (R.prof) P.prof = self.TWWays.slice(R.prof, at[q], at[q + 1]);
         if (R.deep) P.deep = self.TWWays.slice(R.deep, at[q], at[q + 1]);
@@ -1150,8 +1163,7 @@ function processTile(buf, tx, ty, known) {
     var out = [], a, q, k, WETMIN = 0.6, BANK = 2, JOIN = 6;
     function num(x, y) { return x - y; }
     function part(R, s0, s1) {
-      var P = {}, pts = sliceLine(R.pts, R.cum, R.n, s0, s1);
-      for (var key in R) P[key] = R[key];
+      var P = new Road(R), pts = sliceLine(R.pts, R.cum, R.n, s0, s1);
       P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
       if (R.prof) P.prof = self.TWWays.slice(R.prof, s0, s1);
       if (R.deep) P.deep = self.TWWays.slice(R.deep, s0, s1);

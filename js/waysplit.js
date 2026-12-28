@@ -130,9 +130,8 @@
       var c = T.cumLen(q.pts, q.n), L = c[q.n - 1], at = 0, r = R[q.line];
       function put(a, b, up) {
         if (b - a < 0.05) return;
-        var o = {}, key;
-        for (key in q) o[key] = q[key];
-        o.bb = o.under = null; o.pts = Array.from(T.sliceLine(q.pts, c, q.n, a, b)); o.n = o.pts.length >> 1; o.from = q.from + a;
+        var o = T.copy(q);
+        o.bb = o.under = null; o.pts = T.sliceLine(q.pts, c, q.n, a, b); o.n = o.pts.length >> 1; o.from = q.from + a;
         o.prof = q.prof ? slice(q.prof, a, b) : null;
         if (up) {
           o.bridge = true; o.layer = Math.max(1, q.layer); o.kind = 2; o.veh = q.veh && q.ci !== 0;
@@ -172,9 +171,8 @@
       for (i = 0; a && i < u.length; i++) if (u[i] > a - RUN && u[i] < a + 20) a = u[i] + RUN;
       for (i = u.length - 1; b && i >= 0; i--) if (L - u[i] > b - RUN && L - u[i] < b + 20) b = L - u[i] + RUN;
       function put(s0, s1, ya, yb) {
-        var o = {}, f;
-        for (f in q) o[f] = q[f];
-        o.bb = o.under = null; o.pts = Array.from(T.sliceLine(q.pts, c, q.n, s0, s1)); o.n = o.pts.length >> 1; o.from = q.from + s0;
+        var o = T.copy(q);
+        o.bb = o.under = null; o.pts = T.sliceLine(q.pts, c, q.n, s0, s1); o.n = o.pts.length >> 1; o.from = q.from + s0;
         if (ya !== undefined) { o.kind = 5; o.prof = { s: [0, s1 - s0], y: [ya, yb], open: 0 }; }
         out.push(o);
       }
@@ -228,9 +226,8 @@
       if (a + b > L - 2) { a = ends[0] ? L : 0; b = L - a; }
       function put(s0, s1, w) {
         if (s1 - s0 < 0.05) return;
-        var o = {}, f;
-        for (f in q) o[f] = q[f];
-        o.bb = null; o.pts = Array.from(T.sliceLine(q.pts, c, q.n, s0, s1)); o.n = o.pts.length >> 1; o.from = q.from + s0;
+        var o = T.copy(q);
+        o.bb = null; o.pts = T.sliceLine(q.pts, c, q.n, s0, s1); o.n = o.pts.length >> 1; o.from = q.from + s0;
         if (q.prof) o.prof = slice(q.prof, s0, s1);
         if (w) { o.bridge = true; o.layer = w.layer; o.kind = 2; if (!o.prof) o.prof = { s: [0, s1 - s0], y: [w.y, w.y], open: 0 }; }
         out.push(o);
@@ -331,19 +328,18 @@
   }
   /**
    * known: a tile of the structure data; lines: all lines of the map tile as they are, { pts, class, subclass, brunnel, layer, oneway, ramp };
-   * roads: the records of js/tileworker.js made of them (line: number of the line); T: its { cumLen, sliceLine }. The records, cut.
+   * roads: the records of js/tileworker.js made of them (line: number of the line); T: its { cumLen, sliceLine, copy (of a record), box }. The records, cut.
    */
   function byData(known, lines, roads, T) {
-    var R = known.ways(lines), out = [];
+    var R = known.ways(lines, { brief: true }), out = [];
     for (var i = 0; i < roads.length; i++) {
       var rd = roads[i], r = R[rd.line];
       if (rd.ci >= 8 && rd.bridge && within(NOT_YET, rd.pts)) { rd.bridge = false; rd.layer = 0; out.push(rd); continue; }
       if (!r || !r.parts.length) { out.push(rd); continue; }
       var pts = r.pts || rd.pts, n = pts.length >> 1, cum = T.cumLen(pts, n), L = cum[n - 1], wide = rd.ci === 0 || rd.ci >= 8 ? 1 : rd.ci === 7 ? -1 : 0, P = pieces(r, L, wide);
       for (var k = 0; k < P.length; k++) {
-        var p = P[k], q = {}, key;
-        for (key in rd) q[key] = rd[key];
-        q.onMap = rd.bridge ? Math.max(1, rd.layer) : 0; q.from = p.a; q.pts = P.length === 1 ? pts : Array.from(T.sliceLine(pts, cum, n, p.a, p.b)); q.n = q.pts.length >> 1;
+        var p = P[k], q = T.copy(rd);
+        q.onMap = rd.bridge ? Math.max(1, rd.layer) : 0; q.from = p.a; q.pts = P.length === 1 ? pts : T.sliceLine(pts, cum, n, p.a, p.b); q.n = q.pts.length >> 1;
         if (p.m !== NONE) {
           q.kind = p.kind; q.src = p.src; q.bridge = p.m === UP; q.tunnel = p.m === DOWN; q.elevated = false;
           q.layer = p.m === UP ? Math.max(1, rd.layer) : p.m === DOWN ? Math.min(-1, rd.layer) : 0;
