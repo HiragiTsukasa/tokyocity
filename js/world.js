@@ -47,6 +47,7 @@ import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=9';
 const GATE_SLACK = 40;     // the walk gate only waits for neighbours this far inside the view radius (cells are built beyond it: js/grid.js: PREFETCH)
 const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS
 const WALL_R = 0.1;        // half thickness of an extra wall line (m)
+const CAP_U = 0.5, CAP_V = 5, BAY_H = 6, FENCE_TOP = 1.35, ARCH = 1.6, RAILS = 1.2;      // for the camera: how far the cross-beam of a pier reaches beyond it along and across the way; heights of the front of a room under a viaduct and of a fence; how far from its pier an arch rises, and the height of a railing
 const PARAPET = 1.3, PARA_OUT = 0.5, PARA_IN = 0.1;   // m that the side of a viaduct or a stair stands over its floor, and how far beside its edge it lies, for the camera
 const WA = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
@@ -1252,6 +1253,77 @@ export class World {
       }
     }
     return false;
+  }
+  /**
+   * For the camera: does something that is drawn stand within r of (x, z) at the height y, for a walker whose feet are at `floor` there? Besides the walls
+   * of houses and models and what wallAt() knows: the cross-beam on the piers of a viaduct, a deck beside the lens, a fence, the front of a room under a
+   * viaduct. high: the houses of the map beside a raised way count, too, where they reach up to y (isBlocked leaves them out for who walks up there).
+   * (The real models: js/camera.js looks at their faces.)
+   */
+  shuts(x, z, r, y, floor, high) {
+    if (this.isBlocked(x, z, r, false, floor) || this.wallAt(x, z, r, y)) return true;
+    const L = this._around(x, z), O = WA, below = this.isBelow(x, z, floor);
+    for (let q = 0; q < L.length; q++) {
+      const cell = L[q];
+      if (rectDist(cell, x, z) > CAP_V) continue;
+      const bb = cell._cbb;
+      if (bb && x + CAP_V > bb[0] && x - CAP_V < bb[2] && z + CAP_V > bb[1] && z - CAP_V < bb[3]) for (const c of cell.columns) {
+        if (!c.pier || y < c.y1 - ARCH || y > c.y1 + 3) continue;
+        const dx = x - c.x, dz = z - c.z, u = Math.abs(dx * c.ux + dz * c.uz) - c.a, v = Math.abs(dx * c.uz - dz * c.ux) - c.w;
+        // (from a pier as long as the way is wide an arch rises: the nearer to it the lower)
+        if (y > c.y1 - 0.15 ? u < CAP_U + r && v < CAP_V && this._decksAt(x, z, floor, 0).roof < c.y1 + 3 : c.w > 1.5 && u < ARCH && v < r && y > c.y1 - 0.15 - (ARCH - Math.max(0, u - r))) return true;
+      }
+      if (rectDist(cell, x, z) > r + 2) continue;
+      const fs = cell.barriers, fb = cell._fbb, S = fb ? fenceSquares(cell) : null, sq = S ? S.at(x, z) : -1;
+      if (sq >= 0 && !below) for (let j = S.start[sq], e = S.start[sq + 1]; j < e; j++) {
+        const i = S.items[j], F = fs[i], p = F.pts, Y = F.y;
+        if (F.top || x + r < fb[i * 4] || x - r > fb[i * 4 + 2] || z + r < fb[i * 4 + 1] || z - r > fb[i * 4 + 3]) continue;
+        for (let k = 0; k + 3 < p.length; k += 2) {
+          const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], l2 = ex * ex + ez * ez, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - p[k]) * ex + (z - p[k + 1]) * ez) / l2)) : 0, cx = p[k] + ex * t, cz = p[k + 1] + ez * t;
+          if ((x - cx) * (x - cx) + (z - cz) * (z - cz) >= r * r) continue;
+          const foot = Y ? Y[k >> 1] + (Y[(k >> 1) + 1] - Y[k >> 1]) * t : F.di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : this.terrainY(cx, cz);
+          if (y > foot - 0.3 && y < foot + (F.bay ? BAY_H : FENCE_TOP)) return true;
+        }
+      }
+      const D = cell.decks, SD = D.length ? deckSquares(cell) : null, qd = SD ? SD.at(x, z) : -1;
+      if (qd >= 0) for (let j = SD.start[qd], e = SD.start[qd + 1]; j < e; j++) {
+        const d = D[SD.items[j]];
+        if (!d.pts || d.lid || x < d.x0 - r || x > d.x1 + r || z < d.z0 - r || z > d.z1 + r) continue;
+        const h = deckAt(d.pts, d.ey, x, z, O);
+        const w = O.d >= 0 ? d.l : d.r;
+        if (O.e > w + r || (O.end && O.over > r)) continue;
+        if (h > floor + STEP_UP ? y > h - (d.th || 1) - 0.15 && y < h + 0.1 : !d.stair && !d.low && !O.end && O.e > w - r && y > h - (d.th || 1) && y < h + RAILS && h > floor - STEP_UP && h > this.terrainY(x, z) + 0.6) {
+          if (h > floor + STEP_UP) return true;
+          // (the railing of the deck he is on, where no other one goes on beside it)
+          const e = d.pts, i = O.i * 2, ex = e[i + 2] - e[i], ez = e[i + 3] - e[i + 1], l = Math.sqrt(ex * ex + ez * ez) || 1, g = (O.d >= 0 ? 1 : -1) * (w - O.e + 0.8) / l;
+          if (!this._sides(x, z, ez * g, -ex * g, h)) return true;
+        }
+      }
+    }
+    if (high && this._aloft(x, z, floor) && this._houseTop(x, z, r) > y) return true;
+    return false;
+  }
+  // does a deck or the ground go on at the height h beside the edge of a deck, (dx, dz) from (x, z) or the other way? (which side is left is the map's affair)
+  _sides(x, z, dx, dz, h) {
+    const on = (a, b) => Math.abs(this.floorY(a, b, h + 0.1) - h) < 0.5;
+    return on(x + dx, z + dz) && on(x - dx, z - dz);
+  }
+  // the highest roof (world y) of the houses of the map that are drawn within r of a place
+  _houseTop(x, z, r) {
+    let top = -Infinity;
+    const L = this._around(x, z);
+    for (let q = 0; q < L.length; q++) {
+      const col = L[q]._col;
+      if (!col || x < col.x0 || x > col.x1 || z < col.z0 || z > col.z1) continue;
+      const bi = Math.min(col.nz - 1, Math.floor((z - col.z0) / BUCKET)) * col.nx + Math.min(col.nx - 1, Math.floor((x - col.x0) / BUCKET));
+      for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
+        const b = L[q].buildings[col.items[k]];
+        if (b.pass || b.baseY + b.h <= top || x + r < b._x0 || x - r > b._x1 || z + r < b._z0 || z - r > b._z1) continue;
+        const s = this._probe(b, L[q].tileRect, x, z);
+        if (s.inside || s.d < r) top = b.baseY + b.h;
+      }
+    }
+    return top;
   }
   _fencePush(x, z, r, y) {
     const L = this._around(x, z), rr = r + FENCE_R, own = this._deep > rr ? this._cellAt(x, z) : null;      // (own: the only one of these cells he is near to)
