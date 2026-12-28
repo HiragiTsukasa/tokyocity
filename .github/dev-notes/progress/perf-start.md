@@ -89,17 +89,18 @@ Everywhere: scripts +361, tables +79, structure files +79 … +365, the second t
 - Checksums of the built cells: the same as 246ce21 (last after 0e20ee1 was merged). Openings of decks: 400 random cases, 0 different.
 - Pictures at the moment of the first step and 5 s later, 246ce21 against this: 東京駅, 新宿西口, 日本橋 0.00 – 0.07 % of the pixels differ, all of them in the figure of the player (it breathes);
   渋谷 0.0 / 0.08 % (taken with an earlier state). Place and direction of the arrow at 東京駅 are the same as in 246ce21.
-- Trips: travel list (渋谷, 立川, 奥多摩, 日本橋; earlier state), map (渋谷歩道橋, 立川デッキ, 新宿西口, 世田谷), a tap on a footbridge at 渋谷 (stands on the deck, 5.2 m above the street), a ride 銀座 → 表参道, saved place restored.
+- Trips: travel list (渋谷, 立川, 奥多摩, 日本橋), map (渋谷歩道橋, 立川デッキ, 新宿西口, 世田谷), a ride 銀座 → 表参道, saved place
+  restored (all repeated with the final state, 04:30 UTC). With 78c974f: a tap on a footbridge at 渋谷 (stands on the deck, 5.2 m above the street).
 - Map host 25 s late: begins when it answers. Structure files late or failing, models failing: begins after 5 – 8 s, nothing hangs.
 - Six places on 低 and on 中: no error in the console.
 
 ## What is left, and why
 
 - **Walkable: 新宿西口 +2.5 s (+27 %), 奥多摩 +3.2 s (+68 %).** The gate (own cell and its eight neighbours) opens later because the first tile and the nine cells are more work than they were: at 新宿西口 the first
-  tile takes 1.95 s of the tile worker and the nine cells 6.7 s of the cell worker, one after the other. At 奥多摩 walkable follows the last cell. The gate was left as it is, as agreed. To come under
+  tile takes 1.95 s of the tile worker and the nine cells 6.7 s of the cell worker, one after the other. At 奥多摩 walkable follows the last cell. The gate was left as it is, as told. To come under
   the bar without touching it: less work in js/cellbuilder.js and what it calls, or a second cell worker (cells ask their neighbours for surfaces and depend on the order they are built in; memory).
 - **Main thread until walkable: 渋谷 +56 %, 新宿西口 +84 %, 奥多摩 +45 %, 東京駅 低 +39 %** (東京駅 中 +17 %). It is spread: opening the models under decks and streets and finding their walls (js/plateau.js `_look`,
-  `_openStep`, `_shift`, about a fifth), more geometry handed to the graphics card, props. About a second of it is work the published version did after the first step: what stands within 250 m is
-  ready at the first picture. With SEE_R = SETTLE_R it is less, and houses change in front of the player at 新宿西口. That is a choice between the bar and "no visible jump"; the task said no jump.
+  `_openStep`, `_shift`, about a quarter in a profile of 新宿西口), more geometry handed to the graphics card, props. Part of it is work the published version did after the first step (see "until SETTLED" above): what stands
+  within 250 m is ready at the first picture. With 80 m only it was less (渋谷 3978, one run), and houses change in front of the player at 新宿西口. That is a choice between the bar and "no visible jump"; the task said no jump.
 - **Network 渋谷 +1.29 MB**: see above.
 - Memory from the same runs (published → new, MB): 東京駅 157.5 → 171.4 (+9 %), 渋谷 201.4 → 225.8 (+12 %), 新宿西口 185.9 → 227.3 (+22 %), 奥多摩 86.5 → 95.2 (+10 %), 東京駅 低 124.2 → 133.0 (+7 %).
