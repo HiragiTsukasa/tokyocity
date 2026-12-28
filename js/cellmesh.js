@@ -56,18 +56,20 @@ function* underDecks(cell, put) {
     for (let i = 0; i + 1 < m; i++) {
       const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez), y0 = d.ey[i], y1 = d.ey[i + 1];
       if (l < 1e-3) continue;
-      const ux = ex / l, uz = ez / l, sx = Math.abs(uz) * w, sz = Math.abs(ux) * w;
+      const ux = ex / l, uz = ez / l, sx = Math.abs(uz) * w, sz = Math.abs(ux) * w, from = at;
       const i0 = Math.max(0, Math.ceil((Math.min(ax, ax + ex) - sx - cell.x0) / hx)), i1 = Math.min(n, Math.floor((Math.max(ax, ax + ex) + sx - cell.x0) / hx));
       const j0 = Math.max(0, Math.ceil((Math.min(az, az + ez) - sz - cell.z0) / hz)), j1 = Math.min(n, Math.floor((Math.max(az, az + ez) + sz - cell.z0) / hz));
-      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+      // (a function of its own: a loop of this length runs much slower inside a generator)
+      const rows = () => { for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
         const x = cell.x0 + k * hx, z = cell.z0 + j * hz, t = (x - ax) * ux + (z - az) * uz, o = (x - ax) * uz - (z - az) * ux;
-        if (t < 0 || t > l || at + t < UNDER || at + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
+        if (t < 0 || t > l || from + t < UNDER || from + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
         const y = y0 + (y1 - y0) * t / l, g = lat.heightAt(x, z);
         // (at its ends, where the junction with the streets on the ground is drawn on the ground, only where that would stand above it)
-        if (g < y - (at + t < 3 || at + t > tot - 3 ? -0.005 : 0.06) || g > y + 0.5) continue;
-        if (!put) { yield true; return; }
+        if (g < y - (from + t < 3 || from + t > tot - 3 ? -0.005 : 0.06) || g > y + 0.5) continue;
+        if (!put) return true;
         put(k, j);
-      }
+      } return false; };
+      if (rows()) { yield true; return; }
       at += l;
       if (put && due()) yield;
     }
