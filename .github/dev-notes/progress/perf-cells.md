@@ -40,6 +40,15 @@ Texture sets of the helper, ms: 594-644 / 977-1073 / 807-868, same bytes as 246c
 Memory of the cell worker in the browser (heap + buffers, MB, medium): Tokyo 25.5 / 37.0 / 27.6; Shibuya 30.3 / 43.5 / 34.7;
   Shinjuku 33.5 / 46.2 / 37.5; Okutama 17.7 / 29.0 / 19.9 (published + 8 / 15 / 12 / 12 %).
 
+In the browser (run.js --start 1, medium, busy machine; medians of 3 runs in turn, 246ce21 / now, range; published: one run).
+"Now" holds the changes of the start and of the tile worker merged at 4958e29 as well, so times until walkable are not mine alone:
+  CPU of the cell worker, ms: Tokyo 2331 (2136-2483) / 1991 (1781-2175), published 1631; Shibuya 2342 (2285-2557) / 2425 (2024-2621), 1659;
+    Shinjuku 2791 (2534-2963) / 2750 (2197-2798), 1748; Okutama 1750 (1547-1899) / 1528 (1360-2010), 811.
+    The ranges overlap: at Shibuya and Shinjuku no gain can be shown here, the paired runs in node show it (15 %).
+  CPU of the helper, ms: 895 / 841, 997; 962 / 1007, 941; 1005 / 1083, 849; 623 / 566, 536 (runs before the texture change).
+  Until walkable, s: 14.4 / 11.0, 9.8; 15.1 / 11.8, 11.7; 16.4 / 13.1, 10.9; 9.8 / 8.9, 5.6. Okutama settled: 10.3 / 9.6, 6.4.
+Boots at the six places: 0 errors.
+
 ## What remains
 CPU of the cell worker is above + 15 % everywhere but at Akihabara. The profile is flat (no function above 2 % of the whole), so
 more would need one of: fewer modules at work for the first cells, or a second message for a cell (not done: the cell has to be the same in

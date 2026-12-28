@@ -58,3 +58,20 @@ Quirk kept on purpose: free-standing small structures are only looked at in squa
 - Node (STRUCT=late|fail|gone, 東京駅 and 奥多摩): the same messages as 246ce21, the late second one included.
 - Browser (東京駅, 中; 9 s late / 503 once / 503 always): walkable each time, no error of the game (the browser itself reports the 503). In the first two cases ground,
   roads, structures, houses and water end with exactly the numbers of vertices of a normal start; in the third the city stands there as the map alone gives it.
+
+## Browser (harness, 中, 4x, --start 1; median and range; now = 57e336b alone; v=7 = all runs of this night, also those of the other workers; the others alternate in pairs)
+| place | tile worker CPU v=7 | 246ce21 | now | first cell v=7 | 246ce21 | now | all branches together (1 run) |
+|---|---|---|---|---|---|---|---|
+| 東京駅 | 729 (672-850) | 1168 (1042-1175) | 881 (763-1028), +21 % | 3.62 s | 4.49 | 4.11 (3.78-4.84) | 3.75 |
+| 渋谷 | 1400 (1233-1573) | 2105 (1953-2456) | 1342 (1328-1384), -4 % | 3.57 | 4.79 | 3.86 (3.83-4.19) | 3.78 |
+| 新宿西口 | 1412 (1322-1648) | 1878 (1833-2007) | 1544 (1465-1582), +9 % | 3.85 | 5.49 | 5.00 (4.78-5.66) | 4.76 |
+| 奥多摩 | 142 (118-157) | 278 (264-313) | 217 (206-254), +53 % | 2.50 | 3.46 | 3.20 (2.98-3.48) | 3.24 |
+
+Three pairs per place (東京駅: four runs of now), v=7: 12, 6, 4 and 3 runs. No console or page error in any run, nor in the runs of all branches together at the six places
+(秋葉原 first cell 5.9 s, 世田谷 2.8 s).
+
+## What is left
+- CPU: 東京駅 is within +15 % in Node (+11 %) but not in the median of the four browser runs (+21 %). 奥多摩 is above it in both: the walls.
+- First cell not later than v=7 + 0.3 s: with all branches together kept at 東京駅 (+0.13) and 渋谷 (+0.21), not at 新宿西口 (+0.9) and 奥多摩 (+0.7); one run each.
+  At 新宿西口 the first tile takes 620-660 ms in Node against 477: the heights of the ways 120-130, the walls about 80, less what became cheaper. Four times that is most of the delay.
+- An idea not tried: work out the walls of the first tile in the second worker while the first one does the streets. It needs the fitted streets, so it is no simple cut.
