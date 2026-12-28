@@ -1731,10 +1731,10 @@ export class Props {
         if (ok) break;
       }
       if (!ok) return;
-      // (ten triangles: the earth, and stones that rise from the pavement to it all round)
+      // (four triangles: the frame, and the earth a finger's breadth over it)
       const v = (k, h) => S.v(X[k * 2], Y[k] + h, X[k * 2 + 1], 0, 1, 0);
+      S.c(0xb4b2ab); S.quad(v(0, 0.015), v(1, 0.015), v(2, 0.015), v(3, 0.015));
       S.c(0x5a4a38); S.quad(v(4, up), v(5, up), v(6, up), v(7, up));
-      S.c(0xb4b2ab); for (let k = 0; k < 4; k++) { const m = (k + 1) & 3; S.quad(v(k, -0.02), v(m, -0.02), v(m + 4, up), v(k + 4, up)); }
       this.stats.beds = (this.stats.beds | 0) + 1;
     };
     for (let i = 0; i < trees.length; i += 7) {
