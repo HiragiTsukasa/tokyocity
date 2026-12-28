@@ -507,6 +507,8 @@ export class Streets {
     const { X, Z, box } = this, p = W.p;
     const ax = p[s * 2], az = p[s * 2 + 1], bx = p[s * 2 + 2], bz = p[s * 2 + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
     if (L2 < 1e-6) return;
+    const far = R + RIM + 1, xe = X[n - 1], ze = Z[n - 1];      // (no point of the raster is near this piece)
+    if ((ax < bx ? bx : ax) + far < X[0] || (ax < bx ? ax : bx) - far > xe || (az < bz ? bz : az) + far < Z[0] || (az < bz ? az : bz) - far > ze) return;
     const L = Math.sqrt(L2), tx = dx / L, tz = dz / L, rim = this.side * Math.max(Math.abs(tx), Math.abs(tz)) + 0.02, end0 = s === 0 && (W.cap & 1), end1 = s + 2 === W.n && (W.cap & 2);
     const far0 = W.cum[s] + W.b0 + RIM, far1 = W.len - W.cum[s + 1] + W.b1 + RIM;       // (no footprint goes on beyond the end of a bridge, whichever piece of the street it belongs to)
     const high = W.pr !== null && W.rd.cls === 'motorway' && (this.level(W, W.cum[s]) - this._centre(W, W.cum[s]) > 1.2 || this.level(W, W.cum[s + 1]) - this._centre(W, W.cum[s + 1]) > 1.2);
