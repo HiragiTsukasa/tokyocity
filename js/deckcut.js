@@ -235,6 +235,34 @@ export function linesBeside(bands, sg, from, to, out) {
 export const lowWall = (bands, x, z) => bands.some((B) => { if (!B.low) return false; const s = along(B, x, z); return s > -JOINT - 0.1 && s < B.l + JOINT + 0.1 && Math.abs(Math.abs(beside(B, x, z)) - B.half) < 0.1; });
 
 // the platforms that lie in the model, and one ceiling for them and the tracks beside them
+// how far from the side sg of a band, at s along it, the next of the bands `by` begins (0: none within GAP_MOST). (A function of its own, like
+// lowest and topped: loops inside of a generator that is run once are never compiled.)
+function gapTo(by, B, sg, s) {
+  for (let g = 0.1; g <= GAP_MOST; g += 0.3) {
+    const e = sg ? B.b + g : B.a - g, x = B.x + B.ux * s + B.uz * e, z = B.z + B.uz * s - B.ux * e;
+    for (let i = 0; i < by.length; i++) {
+      const A = by[i], q = A.box;
+      if (x < q[0] || x > q[3] || z < q[2] || z > q[5]) continue;
+      const u = along(A, x, z), v = beside(A, x, z);
+      if (u > -JOINT && u < A.l + JOINT && v > A.a0 && v < A.b0) return g;
+    }
+  }
+  return 0;
+}
+// the lowest ceiling of those that band B touches at one level
+function lowest(beds, B, close, level) {
+  for (const A of beds) {
+    if (A === B || !(B.up > A.up) || B.up - A.up > 1.4 || !close(A, B, A.l + B.l + 2) || !level(A, B)) continue;
+    const m = [B.x + B.ux * B.l / 2, B.z + B.uz * B.l / 2], u = along(A, m[0], m[1]), v = beside(A, m[0], m[1]), wB = (B.b - B.a) / 2;
+    if (u > -B.l / 2 && u < A.l + B.l / 2 && v > A.a - wB - 1 && v < A.b + wB + 1) B.up = Math.max(A.up, B.hall ? B.hall + HALL_LEAST : ROOM_RAIL);
+  }
+}
+// which of the four places across a strip of the ceiling have something of the model above them: first + 8 × last (−1: none)
+function topped(at, B, e0, w, s, y) {
+  let g0 = 4, g1 = -1;
+  for (let f = 0; f < 4; f++) { const e = e0 + w * (f + 0.5) / 4; if (at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.005) { if (f < g0) g0 = f; g1 = f; } }
+  return g1 < 0 ? -1 : g0 + g1 * 8;
+}
 function* hallBands(out, halls, box, y0, y1, ox, oz, at) {
   const mine = [], rails = out.filter((B) => B.rail);
   for (const p of halls) {
@@ -264,11 +292,8 @@ function* hallBands(out, halls, box, y0, y1, ox, oz, at) {
       let hit = 0, most = 0;
       for (let q = 0; q <= n; q++) {
         if (due()) yield;
-        const s = B.l * (q + 0.5) / (n + 1);
-        for (let g = 0.1; g <= GAP_MOST; g += 0.3) {
-          const e = sg ? B.b + g : B.a - g, x = B.x + B.ux * s + B.uz * e, z = B.z + B.uz * s - B.ux * e;
-          if (by.some((A) => { if (x < A.box[0] || x > A.box[3] || z < A.box[2] || z > A.box[5]) return false; const u = along(A, x, z), v = beside(A, x, z); return u > -JOINT && u < A.l + JOINT && v > A.a0 && v < A.b0; })) { hit++; if (g > most) most = g; break; }
-        }
+        const g = by.length ? gapTo(by, B, sg, B.l * (q + 0.5) / (n + 1)) : 0;
+        if (g) { hit++; if (g > most) most = g; }
       }
       if (hit > n * 0.6) wide[sg] = most + 0.1;
     }
@@ -277,11 +302,7 @@ function* hallBands(out, halls, box, y0, y1, ox, oz, at) {
   for (const B of rails) if (B.w) { B.a -= B.w[0]; B.b += B.w[1]; }
   // one ceiling where they touch: the lowest that every one of them can have (js/plateau.js draws it), so the hall is not a row of tunnels
   for (const B of mine) out.push(B);
-  for (let pass = 0; pass < 3; pass++) for (const B of beds) for (const A of (due() && (yield), beds)) {
-    if (A === B || !(B.up > A.up) || B.up - A.up > 1.4 || !close(A, B, A.l + B.l + 2) || !level(A, B)) continue;
-    const m = [B.x + B.ux * B.l / 2, B.z + B.uz * B.l / 2], u = along(A, m[0], m[1]), v = beside(A, m[0], m[1]), wB = (B.b - B.a) / 2;
-    if (u > -B.l / 2 && u < A.l + B.l / 2 && v > A.a - wB - 1 && v < A.b + wB + 1) B.up = Math.max(A.up, B.hall ? B.hall + HALL_LEAST : ROOM_RAIL);
-  }
+  for (let pass = 0; pass < 3; pass++) for (const B of beds) { if (due()) yield; lowest(beds, B, close, level); }
   for (const B of beds) { if (mine.length) B.h = B.bed + B.up; B.box = boxOf(B); }
 }
 // how high over the bed the room of a band can be: up to the lower roofs of the model there
@@ -452,8 +473,7 @@ export function* liningStep(bands, at1, side0, lid, atLow) {
       let from = -1, f0 = 4, f1 = -1;
       for (let j = 0; j <= n; j++) {
         const s = (j + 0.5) * d, y = B.y0 + B.h + B.k * s;
-        let g0 = 4, g1 = -1;
-        if (j < n) for (let f = 0; f < 4; f++) { const e = e0 + w * (f + 0.5) / 4; if (at(B.x + B.ux * s + B.uz * e, B.z + B.uz * s - B.ux * e) > y + 0.005) { if (f < g0) g0 = f; g1 = f; } }
+        const g = j < n ? topped(at, B, e0, w, s, y) : -1, g0 = g < 0 ? 4 : g & 7, g1 = g < 0 ? -1 : g >> 3;
         const on = g1 >= 0;
         if (on && from < 0) { from = j; f0 = g0; f1 = g1; }
         else if (from >= 0 && (!on || Math.abs(g0 - f0) + Math.abs(g1 - f1) > 1 || (Math.abs(B.k) > 0.002 && j - from >= 4))) {

@@ -98,7 +98,7 @@ export class Skyline {
     if (!p || !w) return;
     if (!this.bodies) { if (!(w.status && w.status.loading)) this.load(); return; }
     const far = Math.hypot(p.x - this._x, p.z - this._z);
-    if (!(far < STEP)) this._make(p.x, p.z);
+    if (!(far < STEP * 1.5) || (far >= STEP && !(performance.now() - G.workT > 5))) this._make(p.x, p.z);      // (not in a frame that is busy with the map or the models, js/main.js)
     const U = this.U, fog = G.scene.fog, y = w.terrainY(p.x, p.z), k = far < STEP * 4 ? Math.min(1, dt * 0.6) : 1;
     if (y === y) U.uGround.value += (y - U.uGround.value) * k;
     U.uCity.value += (this._want - U.uCity.value) * k;

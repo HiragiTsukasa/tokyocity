@@ -539,6 +539,7 @@ function makeQueries(RD, ELV, blds, waters, world) {
   return { clear, deck, nearestRoad, buildingAt, bldNear, inWater, wallOnRing, orient, nearestWall, exitWall };
 }
 
+const BUSY_MS = 5;      // a frame in which the map and the models have worked for so long (G.workT) has no room for props as well
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 // The surface under the line a → b within one cell: [t, height, t, height, …] where it bends, no more points than are needed
@@ -667,7 +668,9 @@ export class Props {
     if (this.mats) this.mats.lamp.uniforms.uTime.value = (G.time || 0) % 3600;
     const fresh = this._fresh; this._fresh = false;        // the world delivered (and uploads) a new cell this frame
     if (this._seats.length) this._seatSome(2);
-    if (this._job) { this._step(fresh ? 2 : 4); return; }
+    // (a frame that has already opened models or taken a map cell in gets nothing more to do; at most two in a row)
+    if ((this._job || this.queue.length) && this._skips < 2 && G.workT && nowMs() - G.workT > BUSY_MS) { this._skips++; return; }
+    if (this._job) { this._skips = 0; this._step(fresh ? 2 : 4); return; }
     if (this.queue.length) {
       if (fresh && this._skips < 2) { this._skips++; return; }   // never start generating in the frame of a world upload
       this._skips = 0;
