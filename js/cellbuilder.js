@@ -1389,7 +1389,8 @@ export class CellBuilder {
 
   // ------------------------------------------------------------------ tiles / worker
   _pumpTiles() {
-    if (this.need.waiting && !this._more && this._mode !== 'here' && this.o.tiles && this._inflight + this._queue.length > 1) { this._more = 1; this._moreAt = now(); this.o.send({ type: 'more', on: true }); }
+    if (this.need.waiting && !this._more && this._inflight + this._queue.length > 1) this._ensureWorker();      // (the second one is told what the first one has been told)
+    if (this.need.waiting && !this._more && this._mode === 'worker' && this._inflight + this._queue.length > 1) { this._more = 1; this._moreAt = now(); this.o.send({ type: 'more', on: true }); }
     else if (this._more > 0 && !this.need.waiting && !this._queue.length && !this._wanted.length && !this._inflight) {
       let used = false;
       if (this._spare) this._tiles.forEach((t) => { if (t.w === this._spare && t.owed && t.state === 'ready') used = true; });
@@ -1489,6 +1490,7 @@ export class CellBuilder {
   }
   _onTile(m) {
     if (m && m.type === 'net') { this._netAt = now(); this.netBytes += m.bytes; }
+    if (m && m.type === 'lame' && this._mode === 'worker' && this._more >= 0) { this._spareHere(null); this.o.send({ type: 'more', on: false }); }      // (it works from the map alone: all tiles or none)
     if (!m || (m.type !== 'tile' && m.type !== 'here')) return;
     this._wake();
     const key = m.tx * KEYM + m.ty, tile = this._tiles.get(key);

@@ -2962,12 +2962,17 @@ function work() {
 
 self.onmessage = function (e) {
   var m = e.data;
+  if (lame) return;
+  // (this is the second worker, beside one that has everything: without its scripts it would send tiles that lack what those of the other one have.
+  // It says so, by failing, and is ended: js/celllink.js)
+  if (m.type === 'spare') { if (self.TWStruct && self.TWWays && self.TWWallFit) return; lame = true; throw new Error('scripts are missing'); }
   if (m.type === 'port') { peer = e.ports[0]; peer.onmessage = self.onmessage; return; }
   if (m.type === 'init') {
     var same = known && m.structBase === CFG.structBase;
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
     if (!same && CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=8', news: news });
+    if (!known && CFG.structBase && WS === 1) peer.postMessage({ type: 'lame' });      // (no second worker beside this one, for the same reason)
     return;
   }
   if (m.type === 'cancel') {
@@ -2980,8 +2985,10 @@ self.onmessage = function (e) {
   if (m.type === 'load') {
     var a = ahead;
     ahead = null; asked = true;
-    if (a && a.tx === m.tx && a.ty === m.ty) {
-      a.id = m.id;
+    var mine = a && a.tx === m.tx && a.ty === m.ty, last = a && a.held[a.held.length - 1];
+    if (mine && last && last[0].ok === false) a = null;                  // (it has failed: asked for anew, as if nobody had been before)
+    if (a && mine) {
+      a.id = m.id; a.since = Date.now();
       if (jobs[0]) { jobs[m.id] = jobs[0]; delete jobs[0]; }
       for (var h = 0; h < a.held.length; h++) tell(a, a.held[h][0], a.held[h][1]);
       a.held = null;
@@ -2995,6 +3002,7 @@ self.onmessage = function (e) {
 // The page asks for the tile the game begins in before the cell worker is there to do it (js/early.js, 'ahead'): its answers wait for the request
 // that names it.
 var ahead = null, asked = false;      // (asked: the cell worker was quicker)
+var lame = false;                     // a second worker without all of its scripts
 function tell(m, d, list) { d.id = m.id; if (m.id) peer.postMessage(d, list || []); else if (m === ahead) m.held.push([d, list]); }
 function load(m) {
   var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -3003,6 +3011,8 @@ function load(m) {
   fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
     return known ? known.ready(m.tx, m.ty, KNOW_WAIT).then(function (t) { return [buf, t]; }, function () { return [buf, null]; }) : [buf, null];
   }).then(function (r) {
+    // (cancelled while only the structure data was still missing: whoever wants the tile by now shares that with this request, and must find it untouched)
+    if (ctl && ctl.signal.aborted) throw new Error('cancelled');
     delete jobs[m.id];
     tell(m, { type: 'here', tx: m.tx, ty: m.ty });
     return new Promise(function (go) { come.push({ m: m, t: Date.now(), go: function () { go(r); } }); next(); });
@@ -3013,7 +3023,9 @@ function load(m) {
     tell(m, { type: 'tile', tx: m.tx, ty: m.ty, ok: true, owed: r[1] === undefined, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
     if (r[1] === undefined) { if (m.id) owe(m, r[0]); else m.buf = r[0]; }
   }).catch(function (err) {
-    delete jobs[m.id];
+    if (ctl && jobs[m.id] === ctl) delete jobs[m.id];
+    // (asked for by the page, and taken over by the cell worker during the last of its attempts: that one's own begin now)
+    if (m.since && Date.now() - m.since < 2500 && !(ctl && ctl.signal.aborted)) { m.since = 0; load(m); return; }
     tell(m, { type: 'tile', tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
   });
 }

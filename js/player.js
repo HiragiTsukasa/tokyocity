@@ -366,7 +366,7 @@ export class Player {
     if (!w || typeof w.floorY !== 'function' || !this._worldReady(x, z)) return null;
     // (looked at a moment ago: the search for a place to arrive at and the arrival itself ask the same)
     const L = this._openAt, now = performance.now();
-    if (L && L.x === x && L.z === z && L.y === y && L.area === area && now - L.t < 1000 && L.n === w.cells.size) return null;
+    if (L && L.x === x && L.z === z && L.y === y && L.area === area && now - L.t < 1000 && L.rev === w._rev && L.wrev === w._wrev) return null;      // (no cell and no wall has come or gone since)
     seen.add(key(0, 0, y));
     for (let k = 0; k < at.length; k += 5) for (let d = 0; d < 4; d++) {
       if (d === 0) yield;
@@ -383,7 +383,7 @@ export class Player {
       }
       if (Math.hypot(px - tx, pz - tz) > S * 0.6 || seen.has(key(i, j, fy))) continue;
       seen.add(key(i, j, fy)); at.push(px, pz, fy, i, j);
-      if (at.length / 5 * S * S > area) { this._openAt = { x, z, y, area, t: performance.now(), n: w.cells.size }; return null; }
+      if (at.length / 5 * S * S > area) { this._openAt = { x, z, y, area, t: performance.now(), rev: w._rev, wrev: w._wrev }; return null; }
     }
     const out = [];
     for (let k = 0; k < at.length; k += 5) out.push(at[k], at[k + 1]);

@@ -136,6 +136,7 @@ function frame(now) {
   // (js/plateau.js, js/props.js, js/skyline.js; nobody waits more than two frames)
   G.workT = performance.now();
   const f = G.focus, swaps = world.terrainStats.rebuilds;
+  if (G.still) { guard('ui', () => ui.update(dt)); return; }      // (somebody is just looking for his place in the city, in pieces: js/ui.js _still)
   world.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z);
   // a cell rebuilt on better elevation data replaces its ground in this step: the player stands on the new one at once, on the
   // bridge that carried him if it was one (World.beforeSwap → player.hold)
@@ -310,7 +311,8 @@ async function boot() {
   }
   G.focus = { x: start.x, z: start.z };
   ui.setBoot('東京の地図を読み込んでいます…', 0.7);
-  await ui.waitWorld(start.x, start.z, { trip });
+  const waited = { trip };
+  await ui.waitWorld(start.x, start.z, waited);
   clearInterval(progTimer);
   ui.setBoot('準備ができました', 1);
 
@@ -332,7 +334,7 @@ async function boot() {
     G.followCam.yaw = h; G.followCam.snap();
     await spread(G.traffic.resetSteps(), 40);
     if (tokyoSt) ui.setArrival(tokyoSt);
-  } else await ui.arriveNear(start.x, start.z, start.heading);   // no heading: it picks one with a free view
+  } else await ui.arriveNear(start.x, start.z, start.heading, await ui.startSpot(start.x, start.z, waited.trip.slow));   // no heading: it picks one with a free view
   G.focus = null;
   if (tokyoSt && !hasParam) save.visitStation(tokyoSt.id);
 

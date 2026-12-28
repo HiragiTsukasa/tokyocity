@@ -3,6 +3,7 @@
 import { CONFIG, QUALITY, setQuality } from './config.js?v=8';
 import { worldToLonLat } from './geo.js?v=8';
 import { Minimap } from './minimap.js?v=8';
+import { WALLS_R } from './plateau.js?v=8';
 import { TrainRide } from './trainride.js?v=8';
 import { due, run, spread } from './step.js?v=8';
 
@@ -629,11 +630,39 @@ export class UI {
    * Resolves {spot} (spot may be null: use the fallbacks; for a freely chosen point, null with none:true means that
    * there is nowhere to stand) or null when the user gave up.
    */
+  // Runs what looks at the city (where to stand, which way to face) in pieces while nobody sees anything. The city holds still meanwhile, as if it were
+  // done in one go: no cell, no model and no wall comes or goes between two pieces (js/main.js: G.still).
+  async _still(g) { const G = this.G; G.still = true; try { return await spread(g, 40); } finally { G.still = false; } }
+  /**
+   * What was waited for (waitWorld) lies around `at`. A place to stand that was found for `aim` but lies far from there has been chosen, and the way he
+   * will face would be, among houses whose walls are not all known yet: then those are waited for as well, and look() is asked again. Mostly nothing
+   * is to be done. → the place
+   */
+  async _firm(spot, aim, at, look, slow) {
+    const G = this.G, W = G.world, P = G.plateau, rev = () => W._rev + ' ' + W._wrev + ' ' + P._coverRev + ' ' + P._passRev;
+    for (let i = 0; i < 3 && spot && P && !slow; i++) {
+      // (every place nearer to `aim` than this one, and the 45 m that he looks along the streets from here)
+      const far = Math.max(Math.hypot(at.x - aim.x, at.z - aim.z) + Math.hypot(spot.x - aim.x, spot.z - aim.z), Math.hypot(spot.x - at.x, spot.z - at.z) + 50);
+      if (far <= WALLS_R) break;
+      const was = rev();
+      await P.whenSettled(at.x, at.z, 0, far);
+      if (rev() === was) break;
+      const s = await look();
+      if (!s || (s.x === spot.x && s.z === spot.z)) { spot = s || spot; break; }
+      spot = s;
+    }
+    return spot;
+  }
+  /** The place where the game begins that is asked to begin at (x, z), once waitWorld is through there; null: see _placeSteps. */
+  async startSpot(x, z, slow) {
+    const look = () => this._still(this._streetSpotSteps(x, z)), at = { x, z };
+    return this._firm(await look(), at, at, look, slow);
+  }
   async _settle(target, wopt) {
     const G = this.G, world = G.world, aim = target.alt || target;
     const look = async (known) => {
       if (target.point && this._deckSpot(aim.x, aim.z)) return this._pointSpot(aim.x, aim.z, known);
-      const s = await spread(this._streetSpotSteps(aim.x, aim.z, target.point ? (px, pz) => this._inTokyo(px, pz) : null, known), 40);
+      const s = await this._still(this._streetSpotSteps(aim.x, aim.z, target.point ? (px, pz) => this._inTokyo(px, pz) : null, known));
       return target.point ? this._pointSpot(aim.x, aim.z, known, s) : s;
     };
     // The ground close to the place mostly tells already where the trip ends: then only what lies around that spot is waited for.
@@ -643,14 +672,16 @@ export class UI {
     if (spot && spot.sure) {
       G.focus = { x: spot.x, z: spot.z };
       if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
-      spot = await look(LOOK - 35);                                               // (the real buildings are there now, one of them perhaps on that spot)
+      const at = spot;
+      spot = await this._firm(await look(LOOK - 35), aim, at, () => look(LOOK - 35), wopt.trip && wopt.trip.slow);      // (the real buildings are there now, one of them perhaps on that spot)
       if (spot && spot.sure && world.isReadyAt(spot.x, spot.z)) return { spot };
       G.focus = { x: aim.x, z: aim.z };
     }
     if (!(await this.waitWorld(aim.x, aim.z, wopt))) return null;
-    for (let i = 0; i < 3; i++) {
-      spot = await look();
+    for (let i = 0, at = aim; i < 3; i++) {
+      spot = await this._firm(await look(), aim, at, look, wopt.trip && wopt.trip.slow);
       if (!spot || world.isReadyAt(spot.x, spot.z)) break;
+      at = spot;
       // the spot lies towards the edge of what is loaded: load around it, then look again with the full picture
       G.focus = { x: spot.x, z: spot.z };
       if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
@@ -669,7 +700,7 @@ export class UI {
   /** Find a standing spot near (x,z) and put the player there, facing away from it. */
   placePlayerNear(x, z, heading, spot) { return run(this._placeSteps(x, z, heading, spot)); }
   /** The same in small pieces, while nobody sees anything yet. Resolves with the place. */
-  arriveNear(x, z, heading, spot) { return spread(this._placeSteps(x, z, heading, spot), 40); }
+  arriveNear(x, z, heading, spot) { return this._still(this._placeSteps(x, z, heading, spot)); }
   * _placeSteps(x, z, heading, spot) {
     const G = this.G, world = G.world;
     let p = spot || (yield* this._streetSpotSteps(x, z));
