@@ -12,7 +12,7 @@
 - On completion: read verify report, own checks (node --check, single ?v=5, screenshots), save reports to .github/dev-notes,
   commit, push work branch + main, wait for deploy, verify live (files, touch walk, root LOGIN), then write Workflow C (roadmap 5 structures).
 - User decisions: one review round per stage (12/23); no routine reports; answer in Japanese when asked; tell when ALL done.
-- 2026-12-24 04:41 UTC: wf_5edf7ab0-866 stopped by the the largest model usage limit during terrain-buildings (ground done). User switched to the standard model and said 再開して.
+- 2026-12-24 04:41 UTC: wf_5edf7ab0-866 stopped by the largest model usage limit during terrain-buildings (ground done). User switched to the standard model and said 再開して.
 - 2026-12-24 04:51 UTC: CONTINUATION launched. script wf/terrain-b2.js (copy .github/dev-notes/workflows/terrain-b2.js, commit 4ee92fa), run id wf_5320ee77-cb0, task w91jzdh2x.
   order: terrain-buildings (lean finish) -> terrain-water -> terrain-dependents -> 4 reviewers -> terrain-fix1 -> terrain-verify
   resume after a limit: Workflow({scriptPath:'.../wf/terrain-b2.js', resumeFromRunId:'wf_5320ee77-cb0'}) with the script UNCHANGED.
@@ -197,7 +197,7 @@
   the largest model = shape-critical building + fidelity review; the standard model = implementation, merges, reviews, final verification;
   the lighter model = narrow fixes, running fixed test suites and tabulating, tools, docs; the lightest model = bulk simple work (first reading of
   station material, pre-sorting wall photos) with the standard model spot checks; escalate to the stronger model when a check fails;
-  before each launch look at the allowance and move the largest model work to the standard model when the the largest model scope is short. Item 5 is not changed.
+  before each launch look at the allowance and move the largest model work to the standard model when the largest model scope is short. Item 5 is not changed.
   the lighter model/the lightest model are untested in this project's workflows: try in the first small jobs (opts.model 'the lighter model' / 'the lightest model').
 - TO DO when the three builders of item 5 have finished (struct-roofs running = one agent only): launch
   (a) wf/facade-prep.js (roadmap 6 preparation; add model:'the standard model' to every agent call),
@@ -521,7 +521,7 @@
   swap add a throw for a missing reviewer.
 - HOW: background watcher b9ztvwndo (bash, 2 h) ends when journal.jsonl of wf_8b2f859b-dd5 shows "label":"review:".
   Then: 1. ToolSearch select:TaskStop; TaskStop wl0n33oiu. 2. cp structures-c.js keep/structures-c.before-review.js;
-  edit ONLY the reviewers' call (the standard model for all; null reviewer -> throw). 3. dry check (node --check).
+  edit ONLY the reviewers' call (model: 'the standard model' for all; null reviewer -> throw). 3. dry check (node --check).
   4. Workflow({scriptPath: wf/structures-c.js, resumeFromRunId: 'wf_8b2f859b-dd5'}) (no args). 5. check the journal:
   no second start of struct-dependents, four review:* started, fidelity's meta.json names the standard model.
 - Told the owner at 09:30 JST (進捗報告): roofs done with numbers, remaining differences, forecast for item 5
@@ -667,3 +667,158 @@
 - Notes commit: decisions.md (Mapillary, fidelity review moved at 77 %, pictures, boarding at the platform, kept
   plates; time of the sign instruction corrected to 0:17), workflows/structures-c.js, facade-prep.js,
   no-station-signs.js, STATE.md.
+
+## 2026-12-27 21:30 UTC — item 5: release gate PASS (246ce21); my pre-publish checks; quiet-machine A/B of the load running
+
+- Fixers: levels:2 finished about 15:35, stations and other about 17:15 (all finished=true). struct-verify 17:20–21:25 UTC:
+  VERDICT PASS, commit 246ce21 (its own changes: js/railhouses.js — trains ran through generated houses under viaducts
+  at 中野, 北千住, 亀戸, found by the air sweep; js/cellmesh.js bridge slab; README item 5 done; test tools). Report:
+  wf/verify-report.txt; log: .github/dev-notes/progress/struct-verify.md. Workflow wabwkp2lx completed (25 agents).
+- Known faults left in (verifier): real buildings floating 30 cases (20 in the baseline); 上野 stair (825,-3496) gap to
+  the sky; 目白台 (-3997,-3539) wall end, drop of 1.8 m; 代田橋 cars 0.25–0.63 m off at the underpass mouth; cars jump at
+  three deck joints (お台場, 湾岸, 四面道); about 15 of 750 stair/deck walks end early; 大橋 ventilation building has a
+  guessed brick front; 蒲田 one train contact point (as in the baseline); no real phone measured.
+- Load (verifier, measured while four other lanes ran — noisy): triangles phone 東京 low 137k -> 200k, mid 219k -> 279k;
+  渋谷 low 222k -> 259k, mid 288k -> 332k; draw calls +2..+8; start 5.7 -> 8.2 s, 7.9 -> 10 s, 7.4 -> 8.3 s, 8.1 -> 11.2 s;
+  heap 86 -> 100, 108 -> 134, 99 -> 93, 134 -> 142 MB; tile worker CPU 1.4–1.5x (fixer's figure).
+- I TOLD THE OWNER (12/27 20:06 JST): performance is measured at the final verification; below the bar, no release but a
+  fix. So: workflow item5-perf-ab (task wsp2z9b81, run wf_1e063c57-4bc, one agent, standard model, scratch perfab/):
+  clean A/B published (74a3aff) against 246ce21 on phone settings, alone on the machine. BAR set before the numbers:
+  start (walkable, settled) median at most +15 % or +1.0 s; main thread while walking: tasks over 50 ms per minute at
+  most +20 % or +2, longest task +20 % or +30 ms; main thread during the start +20 %; frame time median and 95th +20 %
+  (software rendering); memory at 中 +15 %; network at a cold start +1.0 MB. DECISION AFTER IT RETURNS: all within ->
+  publish; outside -> fix round on the named causes, verify the fix, then publish. NO browser of mine while it runs.
+- My pre-publish checks on 246ce21 (21:28 UTC): tip = local HEAD = 246ce21, tree clean, main 74a3aff is an ancestor;
+  one version ?v=8 (301 places); .github/workflows and CLAUDE.md unchanged; 0 private strings in the diff; 0 model names
+  in shipped files; no placeholder text (one css ::placeholder rule); 89 js files parse; 出典 menu credits the point
+  cloud, the PLATEAU bridge model and data/struct; data/struct 588 files, data 15.9 MB; 674 shipped files changed.
+- Shape spot check with my own eyes (the fidelity review ran on the standard model): verifier's pictures of the findings
+  (sv/shots/find_*.png) and the 22 final pictures (shots/final-c): 万世橋, 錦糸町 tracks free; レインボーブリッジ plain
+  towers; 日暮里 hall with body and roof (a small black box on the tracks below it — minor); 大橋 ring with lawn, the
+  brick ventilation building remains (deferred); サザンテラス there. NOT judged from pictures (camera blocked):
+  新橋, 箱崎 T-CAT, 渋谷 国道246 (measured: largest step 0.13 m) -> look once more from the street after the A/B run.
+- Usage 21:29 UTC: five-hour 7 %, week 85 %, largest-model scope 81 % (over my 80 % line: TELL THE OWNER).
+- Disk 5.7 GB free.
+
+## 2026-12-28 00:43 UTC — item 5: A/B says NOT within the bar -> performance fix round started (no release yet)
+
+- item5-perf-ab (wsp2z9b81) finished 00:28 UTC after 3 h (asked: 80 min). Result: wf/perfab-result.json. bar_met = false,
+  41 of 84 rows outside. Start until walkable outside at all 9 measured place/preset pairs (中: 東京駅 9.7 -> 11.9 s,
+  渋谷 11.4 -> 15.6, 世田谷 7.6 -> 9.5, 新宿西口 11.3 -> 15.9, 秋葉原 11.1 -> 13.5, 奥多摩 4.7 -> 9.8); main thread until
+  walkable +24..+82 %; memory +16..+28 % at 東京駅, 渋谷, 新宿西口, 奥多摩; walking mostly within (東京駅 p95 frame +31 %,
+  0 -> 5 tasks over 50 ms per minute; 渋谷 longest task 100 ms); cold network 渋谷 +1.18 MB; settled within except 奥多摩.
+  Causes: CPU in the cell worker (+20..+150 %) and the tile worker (+18..+130 %), plateau.js fitting steps and
+  ui.placePlayerNear on the main thread. Four small trials gave no gain. Its GATE_SLACK trial says nothing: arrivals
+  use world._arrived, which ignores GATE_SLACK. Observation of mine: walkable comes with the LAST cell (first 4.3 s,
+  last 10.95 s, walkable 10.8 s, published, 東京駅 中) although the gate needs at most 9 of 16 cells -> order.
+- DECISION (as promised to the owner on 12/27 20:06 JST and 12/28 07:57 JST): no release; fix, measure again, then gate.
+- Workflow item5-perf-fix (task w2z2qxjh0, run wf_63fbaff9-a24, script copy wf/perf-fix.js), four fixers side by side,
+  standard model: perf-start (order, gate, main thread, loading), perf-cells (cell + helper worker, same output),
+  perf-tiles (tile worker, same output), perf-memory (page memory, triangles, per-frame). Checkouts wt/perf-*.
+  Shared rules: perffix/README.md (ONE browser at a time on the machine: flock perffix/browser.lock; harness
+  perfab/tools/run.js; checksums fo/tools/sums.mjs; COORD.md). Invariants: nothing the player sees or touches changes;
+  the arrival gate's promise stays; ?v=8 stays.
+- AFTER IT RETURNS (my steps): (1) mechanical checks of the merged tip (one version, node --check, sums, boots);
+  (2) the A/B batch myself in the background with the harness (fresh worktree perfab/fix at the tip; queue through
+  perfab/tools/drv.sh; rows.py copy for the table) — about 2 h, machine quiet, no agent; (3) if within the bar: a
+  functional gate workflow (one agent) on what changed, then publish; if not: another fix round on the misses.
+- Live host check (00:34 UTC): HTTP/2, brotli, cache-control max-age 7 days.
+- Usage 00:40 UTC: five-hour 0 %, week 86 %, largest-model scope 82 %. Disk 5.6 GB free.
+- Told the owner at 09:45 JST (進捗報告): result, the fix round, new forecast 12/28 night – 12/29 morning.
+
+## 2026-12-28 01:04 UTC — item 5 PUBLISHED at the owner's wish (heavy start known); performance fix goes on
+
+- Owner 10:1x JST: 「ずいぶん時間かかるなぁそんなものなのか」 -> I explained (size, slow checks, my faults: performance measured
+  only at the end, scheduling, optimistic forecasts; from item 6 on: measure per stage) and offered to publish the
+  verified code now. Owner: 「とりあえずみせて。裏で軽くする処理は続けてて」 -> published.
+- Commit 631be4d = 246ce21 (verified, release gate PASS) + README note of mine (measured load at release; README is not
+  deployed). git push origin 631be4d:main (74a3aff..631be4d, fast-forward) at 00:47 UTC; same commit pushed to the work
+  branch (246ce21..631be4d). Deploy run 52197450644: success, 00:47:23 – 00:55:11 UTC (FTP, 674 files).
+- Live checks: 674 of 674 changed deployable files identical on the live site, 0 different; index.html serves ?v=8 only;
+  top page http 200, 2,480 bytes, sha 3233e0c347936e30 (LOGIN intact); README.md, CLAUDE.md, .github/*, .git/HEAD -> 404.
+  Live walk under the browser lock: 東京駅 (title -> start -> touch walk 56 m; 16 cells; 0 errors; 0 http >= 400; versions
+  seen: 8); 渋谷 (autostart; 18 cells; 0 errors; the fixed walk direction ran into a pier: collision works).
+  Logs rel/pub5out/, pictures rel/next/shots/v8_*.png.
+- CONSEQUENCE FOR THE FIX ROUND: ?v=8 is live now. The fixers keep ?v=8 (told in perffix/COORD.md); the release gate
+  after them MUST raise the query to ?v=9 everywhere (cache life on the live host is 7 days). Baseline for the bar stays
+  perfab/pub = 74a3aff (the version before item 5).
+- Tasks: #19 completed (published); new task: make item 5 lighter and replace the published version.
+- Not yet looked at from the street by me: 新橋, 箱崎 T-CAT, 渋谷 国道246 (measured by the verifier; pictures blocked).
+
+## 2026-12-28 05:30 UTC — fix round finished (bar not met everywhere); my A/B and one review are running
+- Fix workflow item5-perf-fix (wf_63fbaff9-a24) ended 05:17 UTC: 6 agents (perf-tiles ran 3 times), 1.32 M tokens, 4.6 h. Full reports: S/wf/perffix-result.json (from the journal). Tip of the work branch = 99ce5d6 (all four merged; ?v=8 x350; 90 js files pass node --check). Main checkout fast-forwarded to it.
+- Fixers' own figures (busy machine; published v=7 -> new): walkable 東京駅 9.6 -> 9.1 s, 渋谷 10.5 -> 10.6, 新宿西口 9.3 -> 11.8 (+27 %, OUT), 奥多摩 4.6 -> 7.8 (+68 %, OUT), 東京駅 低 8.6 -> 9.2, 秋葉原 11.8 -> 10.2, 世田谷 6.5 -> 5.9. Settled: 東京駅 17.9 -> 11.9, 渋谷 24.9 -> 16.8, 新宿西口 18.0 -> 13.1, 奥多摩 5.2 -> 8.5. Main thread until walkable still over the bar (+39..+84 %) except 東京駅 中. Memory after arrival: 東京駅 +3 %, 渋谷 +8 %, 新宿西口 +14 %, 奥多摩 0 % (inside). Triangles 東京駅 248k -> 206k. Cell worker CPU 1.74x -> 1.49x of v=7 (node); tile worker inside +15 % in node except 奥多摩 (+89 %: measured walls). Network 渋谷 +1.29 MB (bar 1.0). Traffic per frame 1.5x, camera +22..28 %.
+- What is left according to them: the remaining seconds are item 5's own work in the cell worker (walls, spans, stairs, low ways) after the first cell; ideas not built: second cell worker during an arrival, a second message per cell, weaker gate (not wanted).
+- Behaviour changes to watch (asked in the review): the arrival now waits for models within 80 m / walls 130 m / models 250 m for 2 s at most (js/plateau.js whenSettled); cell arrays are released after upload (meshers.js letGo; context loss shows a reload message in both versions, so no regression there); parts beyond the fog hidden (structures.js _details); skyline ring by direction; world.js look-up squares with a manual counter (_bars); traffic rechecks; arrow on the small map at 東京駅 (reported changed, then reported restored); 渋谷 start point 11 m farther east than v=7.
+- Usage 05:18 UTC: week 91 %, largest-model scope 83 %, five-hour 37 %. Reset 12/29 20:00 UTC. Plan for the 9 points left: review (~1), fixes (~0.5-1), gate + release (~1-1.5), supervisor turns (~1-2). No second big fix round before the reset.
+- RUNNING: (1) my A/B queue, detached: S/perfab/tools/drv_fin.sh, queue_fin.txt (76 lines: pub against now --root fix, alternating; full runs --draws 15 --walk 30 at tokyo/shibuya/setagaya mid+low x3 pairs -> out/fin.ndjson; start-only at shinjuku/akihabara/okutama mid -> fin.ndjson and tokyo/shibuya/setagaya mid -> fin2.ndjson), log fin.log, started 05:22 UTC, about 105 min; stop with `touch S/perfab/tools/stop_fin`. Table: copy rows.py and read fin + fin2. (2) Review workflow item5-perf-review (task wuwc1wmoa, run wf_14143bb0-d5f): five readers by area (start, cell caches, near tests, page memory, tile worker), reading only, then one sceptic per area; result = confirmed findings.
+- NEXT: read A/B table and review verdicts -> one fixer for confirmed findings (if any; same-output checks) -> release gate (one agent alone on the machine: functional checks, raise to ?v=9 everywhere, README figures from my A/B) -> push main -> live checks -> tell the owner. The remaining misses (新宿西口, 奥多摩 walkable; main thread at start) go on after the reset, measured per stage with item 6.
+
+## 2026-12-28 05:50 UTC — review done (15 confirmed), two fixers running; owner got a progress report
+- Review workflow (wf_14143bb0-d5f, 10 agents, 2.55 M tokens, 10.5 min): result S/wf/perfreview-result.json; script copy S/wf/perf-review.js. Areas "cell caches" and "near tests": 0 findings (55 things listed as clean). Confirmed (sceptic followed the code): START A1 (rebuilt cell not waited for at an arrival: generated houses over models), A2 = TILE A3 (spare tile worker swallows a failed importScripts: flat tiles for good), A3 (3 s rest holds a second wait), A4 (place/heading timing-dependent far from the waited point), A5 (failed early tile request replayed), A6 (far buildings follow replaced ground some frames late), A7 (weaker wait: things change in view after the screen opens), A8 (1 s open-ground memory); PAGE A1 (near squares missing up to 0.25 s after a cell rebuild), A2 (pieces beyond the fog hidden: clouds/skyline show through), A3 (waiting car and late piers), A4 (skyline order; accepted unless pictures show it), A5 (_fencePush skips own cell; node check 756 of 7080 differ on made-up cells); TILE A1 (lift + stair footprint lost its roof record; real tile 14549/6448), A2 (ghost request empties structure data; older than the round), A4 (builder on the main thread: spare gets undefined). Refuted: START A9, TILE A5.
+- My decisions: fix all; A7 = sceptic's hint (walls/openings of shown tiles waited for within SEE_R during SEE_MS); A6 = same-frame move by estimate, else larger SEAT_HERE; PAGE A2 = exact picture or give the saving back; PAGE A4 accepted unless pictures show it; TILE A2 optional.
+- Fix workflow item5-perf-refix (task w6qfh1ebk, run wf_d20db254-f3a; script copy S/wf/perf-refix.js): perf-refix-start (S/wt/perf-refix-start; briefing S/perffix/refix/F1.md) and perf-refix-page (S/wt/perf-refix-page; briefing F2.md; also the wide same-output sweep: 60+ cached z14 tiles x 64 cells, 246ce21 against the merged tip, several build orders). No browser while drv_fin.sh runs.
+- Owner asked 進捗報告 at 05:38 UTC (14:38 JST): answered (fixers done; interim table of my A/B; concern 新宿西口 and 奥多摩 not back; 15 findings to fix first; lighter version 「12/28の夜遅く〜12/29の朝」; week 91 %, largest-model scope 83 %). NEXT REPORT: only changes after this.
+- Interim A/B rows (pub -> fix, one pair): 東京駅 中 8.59 -> 9.04 s (fin2: 8.47 -> 9.77), 新宿西口 10.60 -> 11.98, 渋谷 11.08 -> 10.87, 秋葉原 10.19 -> 10.17, 世田谷 6.31 -> 6.26, 奥多摩 4.50 -> 7.29, 東京駅 低 8.38 -> 9.07; memory 東京駅 157.5 -> 162.9, 新宿西口 185.9 -> 212.1, 渋谷 201.2 -> 217.3, 世田谷 138.4 -> 125.0, 奥多摩 86.6 -> 86.8.
+- AFTER the fixers: mechanical checks of the tip; start-only A/B again (pub against the new tip, 6 places 中 + 3 低, 3 pairs, ~30 min, machine quiet); then the gate workflow (one agent: functional checks, ?v=9 everywhere, README figures from my tables, skyline/haze pictures) -> push main -> live checks -> tell the owner.
+
+## 2026-12-28 06:27 UTC — my A/B stopped early (fixers' niced node jobs spoiled it from row 23 on); interim table from the 28 clean rows
+- Lesson: nice -n 19 does NOT protect a timing run (rows at load 5-9 were 15-50 % slower). The final A/B must run with NO agent on the machine: between the fix workflow and the gate.
+- Clean rows (load <= 2.6; out/fin.ndjson, fin2.ndjson), published 74a3aff -> 99ce5d6, medians (n = 1-3):
+  walkable s: 東京駅 中 8.6 -> 9.5, 渋谷 10.5 -> 10.4, 新宿西口 9.9 -> 12.1 (OUT), 秋葉原 10.2 -> 10.2, 世田谷 6.6 -> 6.7, 奥多摩 4.5 -> 7.3 (OUT); 低: 東京駅 8.4 -> 9.1, 渋谷 9.8 -> 10.1, 世田谷 6.5 -> 6.2.
+  settled s: 16.8 -> 11.6, 25.6 -> 17.2, 19.2 -> 13.3, 22.6 -> 15.5, 13.6 -> 9.3, 奥多摩 5.1 -> 7.9.
+  main thread until walkable s: 2.5 -> 3.3, 2.8 -> 4.2, 2.7 -> 4.6, 2.6 -> 4.0, 2.1 -> 3.1, 2.0 -> 3.1 (all over +20 %: work moved in front of the first picture).
+  memory after arrival MB: 157.6 -> 162.9, 201.2 -> 217.4, 185.9 -> 212.1 (+14 %), 208.4 -> 203.5, 138.4 -> 125.1, 86.6 -> 86.8; after walk 東京駅 181.9 -> 182.8, 渋谷 253.6 -> 259.7.
+  drawn walk frame ms p50/p95: 東京駅 中 166.6/183.4 -> 183.2/208.3, 渋谷 中 183.4/216.7 -> 216.6/266.6 (p95 +23 %, n = 2), 東京駅 低 100/116.7 -> 116.6/133.4. Tasks over 50 ms per minute, walk: 東京駅 中 0 -> 3, 渋谷 中 4 -> 0.
+  network MB: 東京駅 19.8 -> 20.4, 渋谷 29.5 -> 30.7 (+1.2, OUT), others +0.5..0.8.
+- Final A/B plan after the fixers: queue of ~76 min (start-only 9 configs x 3 pairs; full runs tokyo/shibuya mid+low and setagaya mid x 2 pairs), `--root` = a fresh worktree of the new tip; announce in COORD.md (MEASURING … MEASURING DONE).
+
+## 2026-12-28 08:55 UTC — review fixes done (tip ab09b99); final A/B running; gate script prepared
+- Fix workflow item5-perf-refix (wf_d20db254-f3a) ended 08:45 UTC: 2 agents, 468 k tokens, 3 h. Reports: S/wf/perfrefix-result.json. Tip ab09b99 (main checkout fast-forwarded; ?v=8 x351; 90 js files pass node --check; hints ok).
+  - perf-refix-start: all 12 changed; proven fail-then-pass: TILE A1 (all 832 cached z14 tiles give the messages of 246ce21), START A1 (map houses inside models at the first picture with a forced rebuild: 渋谷 0/46/0, 新宿 0/119/0 for 246ce21/99ce5d6/new), A2 = TILE A3, TILE A4, START A5, A6 (seat error in view 0 / 6.77 m / 0 at 渋谷), A7 (nearest tile shown or opened after the first picture: 新宿 167 -> 302 m, 渋谷 240 -> 271, 東京駅 151 -> 261), A8, TILE A2. A3 and A4 changed as hinted but the faults were not reproduced on 99ce5d6 (kept: harmless). The place search now sees one state of the city. Cost: about +0.7 s until walkable at 東京駅 and 新宿西口 against 99ce5d6 (busy machine).
+  - Open from it: facade photos missing in the first picture at 新宿西口 with the slow settings (there within 2 s; 246ce21 opens 2.6 s later and has them; no tree waits for photos) = accepted, to be told; 1 of 5 cold starts at 新宿御苑 with late building files hit the time limit with 25 map houses inside models (246ce21 0 of 5); pix, behave, cell sums not repeated after the last merge (gate does).
+  - perf-refix-page: PAGE A1 fixed (near parts in the first picture: 6 of 8 cells failing -> 0), A2: hiding beyond the haze removed altogether (no exact rule; +5 % triangles 中, +3 % 低), A3 fixed (traffic sums equal 246ce21 in 10 cases), A4 not visible (largest difference 16 pixels of 4/255), A5 fixed (lookups.mjs: 0 different in 400 x 5000; 99ce5d6: 196). Wide sweep: 95 tiles, 6080 cells all equal to 246ce21, 13183 mesh pieces 0 wrong; other build orders with rest(): 1280 cells, 2 differ only in an internal flag (settled). Small leftovers: 9 pixels at a platform strip at 渋谷 低 (depth tie), 8 pixels at 東京駅 中.
+- Usage 08:46 UTC: week 94 %, largest-model scope 85 %, five-hour 15 %. Six points left until the reset (12/29 20:00 UTC). Gate ~1-1.5. NOTE: an hourly check with a cold prompt cache costs about 0.1-0.15 point; after the release nothing runs until the reset -> then pause the hourly check (update_trigger enabled=false or a sparse cron) and set one wake-up for 12/29 20:10 UTC that turns it on again and starts the after-reset work (station reading, item 6 preparation).
+- RUNNING: final A/B, detached: S/perfab/tools/drv_end.sh, queue_end.txt (74 lines: start-only at 9 configs x 3 pairs -> out/end.ndjson; full runs --draws 15 --walk 30 at tokyo/shibuya mid+low x 2 pairs -> out/endw.ndjson; root end = worktree S/perfab/end at ab09b99), log end.log, started 08:47 UTC, about 70 min. Waiter task b5nq1i2lq. COORD.md has the line MEASURING.
+- PREPARED: gate script S/wf/perf-gate.js (one verifier alone: raise to ?v=9, checks a-j in the browser against 246ce21, PASS/FAIL, known faults). Launch with Workflow({scriptPath}) right after the A/B ends (write MEASURING DONE first). README figures: I write them from my table after the A/B (the gate does not touch README).
+- THEN: PASS -> my pre-publish checks (as at the last release) -> push <gate commit + README>:main -> deploy -> live checks (livefiles.sh /home/user/tokyocity 631be4d <new>; livewalk.js; top page sha 3233e0c347936e30; only ?v=9 served) -> tell the owner -> notes commit -> pause the hourly check until the reset.
+
+## 2026-12-28 09:50 UTC — final A/B done (quiet machine); gate launched
+- Final A/B (74 rows, load median 1.76, max 2.85, 0 failed, 0 errors): table S/perfab/out/end_table.txt (rows out/end.ndjson + endw.ndjson). Published 74a3aff -> ab09b99, medians (n 3-5):
+  walkable s 中: 東京駅 9.37 -> 10.26, 渋谷 10.67 -> 10.87, 新宿西口 10.60 -> 14.03 (OUT), 秋葉原 11.93 -> 10.94, 世田谷 7.10 -> 6.89, 奥多摩 5.00 -> 8.35 (OUT); 低: 東京駅 9.80 -> 10.35, 渋谷 10.33 -> 11.50, 世田谷 7.07 -> 6.57.
+  settled s 中: 17.94 -> 12.57, 25.92 -> 17.96, 20.77 -> 15.28, 25.09 -> 16.77, 14.84 -> 10.11, 奥多摩 5.62 -> 9.15 (OUT).
+  main until walkable: +32..+99 % (OUT everywhere; longest task at the start 275-320 -> 134-205 ms).
+  memory after arrival MB 中: 157.5 -> 163.3, 201.2 -> 217.2, 186.2 -> 210.9 (+13.3 %), 208.1 -> 203.1, 138.4 -> 125.7, 86.8 -> 86.8; after walk 東京駅 181.8 -> 182.5, 渋谷 253.8 -> 258.9. All inside.
+  walk: 渋谷 中 tasks over 50 ms 0 -> 3 per minute, longest 50 -> 105 ms (OUT, n 2; the interim batch had it the other way round: noise); 東京駅 中 frame p50 +15 %, p95 +22.7 % (OUT, n 2), triangles 192.9k -> 211.4k (低 147.0k -> 166.8k).
+  network MB: 東京駅 19.79 -> 20.40, 渋谷 29.48 -> 30.72 (+1.24, OUT), others +0.5..0.8.
+  16 of 83 rows outside my bar. Against the LIVE heavy version (earlier batch: +2.2, +4.2, +4.6, +2.4, +1.9, +5.1 s at 東京駅, 渋谷, 新宿西口, 秋葉原, 世田谷, 奥多摩) the new tip is +0.9, +0.2, +3.4, -1.0, -0.2, +3.4 s: lighter everywhere, 新宿西口 and 奥多摩 still about 3.4 s over the version before item 5.
+- DECISION (mine): release it as the lighter version (clear gain over live; memory back); 新宿西口 / 奥多摩 and the main-thread share stay open and go on after the reset together with item 6 (second cell worker during arrivals is the first idea to try).
+- Gate workflow launched 09:46 UTC: task w34q1m535, run wf_2e5b6fc6-ffd, script S/wf/perf-gate.js (args tip ab09b99), one verifier, about 2.5-3 h.
+- Prepared: S/rel/v9/readme_edit.py <README path> (rewrites the load bullet and the tail of roadmap item 5 with the final figures; asserts both passages exist once).
+
+## 2026-12-28 14:15 UTC — owner's feedback on fine detail (joints, railings); my proposal (NOT started: a question, no go-ahead yet)
+- Owner (23:05 JST): 「やっぱり細かいところ、手すりとかのつなぎ目系の出来が悪いな どうすればいいと思う？」 (seen in the live v=8; the lighter version has the same shapes, so it does not change this).
+- What the code does (read 14:10 UTC): railings are laid as separate straight pieces between two points (js/cellmesh.js railPiece: flat strips 7 cm wide, three zero-thickness rungs, thin posts every 2 m by rhythm; no end post, no end cap, no cut at a bend; js/spans.js railingBars: posts as axis-aligned squares at both ends of every segment, bars per segment). At least seven separate builders (cellmesh bank railing and fence, wallfaces posts, spans, stairs, terraces, footways, lowways, structshapes) with their own heights (1.05 / 1.15 m ...), colours (by district hash or by bridge) and bar patterns: where a stair meets a deck or a deck meets a wall, nothing is built for the meeting itself.
+- The checks of item 5 looked at heights, walking, floating, checksums: never at "eye level, close, where two parts meet" as a pass/fail point. That is the gap in the method.
+- PROPOSAL told to the owner: a stage of its own between items 5 and 6, "joints and railings": (1) census of all joints by kind from the structure files; (2) one railing system for all builders (continuous lines through bends with cut corners, end posts and caps, members with thickness near by, one height / colour / pattern per connected group, easing pieces between stair and landing / deck); (3) the joints as parts of their own (deck-deck plate, deck-stair landing, stair foot on the pavement, deck into a building, pier foot); (4) a joint inspector over ALL joints (gap, step, railing continuity, see-through, coplanar faces) + close-up pictures at eye level of a sample per kind judged by the reviewer; from now on in the gate of every exterior stage. Cost guess 1-2 days, 10-15 points of a week; start after the reset (12/30 05:00 JST), before item 6; performance measured in the stage.
+- Waiting for the owner's answer. If yes: add the stage to README roadmap + decisions.md, then launch after the reset.
+
+## 2026-12-28 14:16 UTC — gate PASS; lighter version pushed to main (33ae870, ?v=9)
+- Gate (wf_2e5b6fc6-ffd, one verifier, 4.5 h, 200 tool uses): PASS, commit 0a1cbec. Checks a-j all run on the v=9 tree against 246ce21; no game code repaired; log .github/dev-notes/progress/perf-gate.md; pictures S/perfgate/pic; run logs S/perfgate/out.
+  - a starts 38 pairs equal, 0 errors. b first picture: place equal 36 of 36; map houses inside real models at the first picture are NOT always 0 in 246ce21 either (up to 366 slow / 166 unslowed; tip 2 / 39). c arrivals (list, 5 map taps, 3 trains, double and early travel, reloads) equal. d walks equal to the thousandth with the clock held (立川 deck and 新宿 underpass flip between the same two values in BOTH trees: the search out of a closed pocket gets 2 ms of real time). e settings 43 of 48 pairs equal. f late and failing data: end states equal 246ce21 (秋葉原 once-failing: tip right, 246ce21 not; structure files 15 s late: neither tree fully recovers some openings). g memory flat over four rounds. h landmarks 45 of 48 pairs nothing above noise. i air sweep 80 places incl. all 30 known cases: equal to 246ce21 (tool corrected: it did not count meshes drawn in pieces). j sums equal (cells 189 of 189, tiles 32 of 32, queries, join, 2,000,000 lookups, traffic).
+  - NEW differences (accepted by me, to tell): (1) pale far silhouettes in the haze are drawn by direction (36 parts) instead of file order; being half clear and writing depth, where two overlap another one wins: 40-100 px of a picture, at most 32 of 255; with the file order put back the pixels equal 246ce21. Same artefact in both trees, another instance: accepted, repair (index in file order per view) left for later. (2) one model 54 m away at 勝鬨橋 中 appears up to 0.5 s (slow phone 1 s) later. (3) openings and near parts of cells 273 m or farther away come a little later.
+  - The gate's verifier made six outside read requests once (13:53:57 UTC, a sweep started by hand without its network guard) for two public building-model files (13112, data 722 and 763) to the building-data host; files stored in S/gate/cache. Nothing private sent; no result depends on them. (The same host the game itself reads; generic client.)
+  - Not compared: seven model files missing in the local cache (13103 data 15, 155, 157, 208, 296; 13113 data 624; 13101 data 152). No real phone.
+- My checks of 0a1cbec: only the address query differs from ab09b99 in game files (62 files, 341 lines; with v=8 put back the diff is empty), nothing changed after the v=9 commit 0537448, 351 x ?v=9 and no other, 90 js files parse, hints ok (42).
+- README: load bullet and the tail of roadmap item 5 rewritten with the final A/B (S/rel/v9/readme_edit.py) -> commit 33ae870 on top of 0a1cbec; pushed to the work branch and to main at 14:15:50 UTC (fast-forward from 631be4d). Deploy running.
+- NEXT: live checks (livefiles.sh /home/user/tokyocity 631be4d 33ae870; livewalk at 東京駅 and 渋谷; only ?v=9 served; top page sha 3233e0c347936e30) -> tell the owner -> notes commit to the work branch (this log, decisions, workflow scripts) -> hourly check made sparse until the reset.
+
+## 2026-12-28 14:22 UTC — lighter version LIVE (33ae870, ?v=9); live checks passed
+- Deploy run for 33ae870: completed, success (14:17 UTC). livefiles.sh: 73 changed deployable files identical, 0 different; live index.html names only ?v=9 (44); top page 200 / 2480 bytes / sha 3233e0c347936e30 / LOGIN; notes, README, CLAUDE.md, .git -> 404. livewalk (phone size): 東京駅 moved 55.0 m, 0 errors, 0 http >= 400, versions seen 9; 渋谷 0 errors, 0 http >= 400, versions seen 9 (logs S/rel/v9out/).
+- AFTER THE RESET (12/29 20:00 UTC = 12/30 05:00 JST), in this order unless the owner says otherwise:
+  0. If the owner has said yes to the "joints and railings" stage: add it to the README roadmap (between 5 and 6) and decisions.md, and run it FIRST (census of joints -> one railing system -> joints as parts -> joint inspector + close-up pictures; one review; performance measured in the stage). Without an answer: do NOT start it; go on with 1-3.
+  1. Lightening, rest: 新宿西口 and 奥多摩 (+3.4 s until walkable against the version before item 5), main thread before walkable, 渋谷 network +1.2 MB. First idea: second cell worker during an arrival; less item-5 work for the first cells. Measured per step on a quiet machine.
+  2. Station reading for all 650 stations (task #26; reader mix as decided; about 40 % of a week).
+  3. S/wf/facade-prep.js (preparation of item 6), then items 6-10.
+  Also small: look from the street at 新橋, 箱崎 T-CAT, 渋谷 国道246; clean the disk (3.9 GB free); remove finished worktrees (S/wt/perf-*, S/perfab/*, S/rel/v9/wt after the notes are pushed).
+- Hourly check: made sparse until the reset to save the allowance (cron for 12/29 20:23-23:23 UTC only); at its first firing after the reset put it back to hourly (23 * * * *).
