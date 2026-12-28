@@ -168,13 +168,24 @@ export const floorOf = (cell, b, top) => {      // (as js/cellmesh.js: buildingB
   for (let k = 0, r = b.ring, L = cell.lat; k < r.length; k += 2) if (r[k] >= L.x0 && r[k] <= L.x1 && r[k + 1] >= L.z0 && r[k + 1] <= L.z1) y = (top ? Math.max : Math.min)(y, L.heightAt(r[k], r[k + 1]));
   return y < Infinity && y > -Infinity ? y : cell.lat.heightAt(b.cx, b.cz);
 };
-const has = (b, x, z) => x > b.cx - b.rad && x < b.cx + b.rad && z > b.cz - b.rad && z < b.cz + b.rad && pointInRing(b.ring, x, z) && !b.holes.some((h) => pointInRing(h, x, z));
+const has = (b, x, z) => x > b.cx - b.rad && x < b.cx + b.rad && z > b.cz - b.rad && z < b.cz + b.rad && pointInRing(b.ring, x, z) && !inHole(b.holes, x, z);
+const inHole = (H, x, z) => { for (let i = 0; i < H.length; i++) if (pointInRing(H[i], x, z)) return true; return false; };
 
+// the points of the tracks in the squares that a rectangle touches, in their order (every house of a cell asks)
+const SQ = 16;
+function candidates(S, x0, z0, x1, z1) {
+  let M = S.by;
+  if (!M) { M = S.by = new Map(); for (let k = 0; k < S.length; k += 6) { const q = Math.floor(S[k] / SQ) * 1048576 + Math.floor(S[k + 1] / SQ), l = M.get(q); if (l) l.push(k); else M.set(q, [k]); } }
+  const out = [];
+  let n = 0;
+  for (let i = Math.floor(x0 / SQ), i1 = Math.floor(x1 / SQ); i <= i1; i++) for (let j = Math.floor(z0 / SQ), j1 = Math.floor(z1 / SQ); j <= j1; j++) { const l = M.get(i * 1048576 + j); if (l) { n++; for (let q = 0; q < l.length; q++) out.push(l[q]); } }
+  return n > 1 ? out.sort((a, b) => a - b) : out;
+}
 // the points of the tracks whose trains would touch the house
 function within(b, S, ground) {
-  const out = [], m = b.rad + CAR;
-  for (let k = 0; k < S.length; k += 6) {
-    const x = S[k], z = S[k + 1];
+  const out = [], m = b.rad + CAR, C = candidates(S, b.cx - m, b.cz - m, b.cx + m, b.cz + m);
+  for (let i = 0; i < C.length; i++) {
+    const k = C[i], x = S[k], z = S[k + 1];
     if (x < b.cx - m || x > b.cx + m || z < b.cz - m || z > b.cz + m) continue;
     const ox = -S[k + 5] * 1.5, oz = S[k + 4] * 1.5;
     if (has(b, x, z) || has(b, x + ox, z + oz) || has(b, x - ox, z - oz)) { if (S[k + 2] !== S[k + 2]) S[k + 2] = ground.at(x, z, 14); if (S[k + 2] === S[k + 2]) out.push(k); }

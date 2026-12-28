@@ -68,9 +68,10 @@ class Grid {
   at(x, z) { return this.m.get(Math.floor(x / G) * 1048576 + Math.floor(z / G)); }
   near(x0, z0, x1, z1, f) {
     const a0 = Math.floor(x0 / G), a1 = Math.floor(x1 / G), b0 = Math.floor(z0 / G), b1 = Math.floor(z1 / G), seen = a0 === a1 && b0 === b1 ? null : new Set();
+    if (!seen) { const l = this.m.get(a0 * 1048576 + b0); if (l) for (let i = 0; i < l.length; i++) f(l[i]); return; }
     for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) {
       const l = this.m.get(a * 1048576 + b);
-      if (l) for (const v of l) { if (seen) { if (seen.has(v)) continue; seen.add(v); } f(v); }
+      if (l) for (let i = 0; i < l.length; i++) { const v = l[i]; if (seen.has(v)) continue; seen.add(v); f(v); }
     }
   }
 }
@@ -670,11 +671,14 @@ function platform(ring, R, lat) {
   if (!near.length) return null;
   // the level at a place: that of the tracks around, the nearer the more
   let close = Infinity;
+  // (their pieces by eights with the bounds of each: what is further away than the nearest one yet, or than 30 m, is passed over)
+  const box = near.map((S) => { const m = Math.max(0, S.n - 1 + 7 >> 3), B = new Float64Array(m * 4); for (let q = 0; q < m; q++) { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let j = q * 8, e = Math.min(S.n - 1, j + 8); j <= e; j++) { a = Math.min(a, S.x[j]); b = Math.min(b, S.z[j]); c = Math.max(c, S.x[j]); d = Math.max(d, S.z[j]); } B[q * 4] = a; B[q * 4 + 1] = b; B[q * 4 + 2] = c; B[q * 4 + 3] = d; } return B; });
   const level = (x, z) => {
     let sw = 0, sy = 0;
-    for (const S of near) {
+    for (let k = 0; k < near.length; k++) {
+      const S = near[k], B = box[k];
       let bd = Infinity, y = 0;
-      for (let j = 0; j + 1 < S.n; j++) { const ax = S.x[j], az = S.z[j], ex = S.x[j + 1] - ax, ez = S.z[j + 1] - az, l2 = ex * ex + ez * ez || 1; let t = ((x - ax) * ex + (z - az) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t; const d = (ax + ex * t - x) ** 2 + (az + ez * t - z) ** 2; if (d < bd) { bd = d; y = S.y[j] + (S.y[j + 1] - S.y[j]) * t; } }
+      for (let q = 0, m = B.length >> 2; q < m; q++) { const u = Math.max(B[q * 4] - x, 0, x - B[q * 4 + 2]), v = Math.max(B[q * 4 + 1] - z, 0, z - B[q * 4 + 3]), w = u * u + v * v; if (w > 901 || w > bd + 1e-3) continue; for (let j = q * 8, e = Math.min(S.n - 1, j + 8); j < e; j++) { const ax = S.x[j], az = S.z[j], ex = S.x[j + 1] - ax, ez = S.z[j + 1] - az, l2 = ex * ex + ez * ez || 1; let t = ((x - ax) * ex + (z - az) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t; const d = (ax + ex * t - x) ** 2 + (az + ez * t - z) ** 2; if (d < bd) { bd = d; y = S.y[j] + (S.y[j + 1] - S.y[j]) * t; } } }
       if (bd < close) close = bd;
       if (bd > 900) continue;
       const w = 1 / (0.5 + bd * bd / 100); sw += w; sy += w * y;
