@@ -111,3 +111,19 @@ changed (perf/meshsame.mjs, 4 places). Join test 10,287 of 10,287.
 
 ATTENTION for the release: origin/main (631be4d) already serves ?v=8, the heavy version. The files of this round have the same query with other content: a browser that has kept the
 old ones would mix the two. The version has to be raised (?v=9 everywhere) when this round goes to main.
+
+## Third run (2026-12-28, 05:00-05:35): is another ORDER of the work worth it? No.
+Idea left open above: send the tile with only the walls around the player, all others with a second message. Looked at before building it:
+- Node, first tile, cold code: fitting the walls (standWalls) 76 ms of 548 at 新宿西口, 87 of 204 at 奥多摩, 32 of 364 at 東京駅 (about two thirds of it only because the code is cold: the third
+  time over the same walls takes 20-30). Of the walls of the tile 7 % stand within 430 m of the player at 新宿西口, 6 % at 東京駅, 3 % at 渋谷, but 41 % at 奥多摩.
+- Upper limit, measured in the browser with a throwaway copy that leaves the fitting out altogether (中, 4x, 4 pairs in turn, medians):
+  | | first cell | without fitting | walkable | without fitting |
+  |---|---|---|---|---|
+  | 新宿西口 | 4.00 s (3.95-4.04) | 3.89 (3.83-4.01) | 11.33 (11.29-11.51) | 11.34 (11.20-11.48) |
+  | 奥多摩 | 2.56 (2.53-2.59) | 2.38 (2.33-2.43) | 7.33 (7.14-7.43) | 7.09 (7.01-7.30) |
+  So the best that the new order could ever bring is 0.11 / 0.18 s for the first cell and 0.0 / 0.24 s until walkable, and a real one brings only a part of it.
+- Its price: a third state of a tile (cells that wait for walls), and js/water.js (_sampled) reads the walls too and keeps what it found for the whole tile. Not built. No game file changed in this run.
+
+Next to v=7 once more (3 pairs in turn): first cell 新宿西口 3.29 (3.08-3.48) -> 4.23 (4.18-4.34), +0.95 s; 奥多摩 2.13 (2.13-2.23) -> 2.63 (2.58-2.70), +0.50 s.
+Walkable 新宿西口 9.47 (8.97-9.95) -> 11.95 (11.93-12.04), +2.5 s; 奥多摩 4.60 (4.48-4.82) -> 7.74 (7.65-7.78), +3.1 s. Settled 新宿西口 18.3 -> 13.0, 奥多摩 5.1 -> 8.3.
+**The larger part of what is missing until walkable is lost AFTER the first cell** (新宿西口 about 1.5 of 2.5 s, 奥多摩 2.6 of 3.1 s): building the cells, not the tile stage. Whoever goes on should look there.
