@@ -81,18 +81,47 @@
     out[0].a = 0; out[out.length - 1].b = len;
     return out;
   }
+  function box(q) {
+    if (q.bb) return q.bb;
+    var P = q.pts, x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (var i = 0; i < P.length; i += 2) { var x = P[i], z = P[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    return q.bb = [x0, z0, x1, z1];
+  }
   // the boxes of a list of ways in one row: they are compared with thousands of others
-  function boxes(list, box) {
+  function boxes(list) {
     var F = new Float64Array(list.length * 4);
     for (var i = 0; i < list.length; i++) F.set(box(list[i]), i * 4);
     return F;
+  }
+  // the next way from number k on (below n) whose box touches the box b; n: none
+  function touching(F, k, n, b) {
+    var x0 = b[0], z0 = b[1], x1 = b[2], z1 = b[3];
+    for (var i = k * 4; k < n; k++, i += 4) if (!(F[i] > x1 || F[i + 2] < x0 || F[i + 1] > z1 || F[i + 3] < z0)) return k;
+    return n;
+  }
+  // where the ways U and W cross: [piece of U, piece of W, place on the one (0 … 1), on the other, sine of the angle, …]; null: nowhere
+  function crossings(U, W) {
+    var P = U.pts, Q = W.pts, B = box(W), x0 = B[0] - 0.01, z0 = B[1] - 0.01, x1 = B[2] + 0.01, z1 = B[3] + 0.01, out = null;
+    for (var a = 0; a + 1 < U.n; a++) {
+      var ax = P[a * 2], az = P[a * 2 + 1], cx = P[a * 2 + 2], cz = P[a * 2 + 3], ex = cx - ax, ez = cz - az;
+      if ((ax < x0 && cx < x0) || (ax > x1 && cx > x1) || (az < z0 && cz < z0) || (az > z1 && cz > z1)) continue;
+      for (var b = 0; b + 1 < W.n; b++) {
+        var bx = Q[b * 2], bz = Q[b * 2 + 1], fx = Q[b * 2 + 2] - bx, fz = Q[b * 2 + 3] - bz, den = ex * fz - ez * fx;
+        if (den > -1e-9 && den < 1e-9) continue;
+        var t = ((bx - ax) * fz - (bz - az) * fx) / den;
+        if (t < 0 || t > 1) continue;
+        var u = ((bx - ax) * ez - (bz - az) * ex) / den;
+        if (u < 0 || u > 1) continue;
+        (out || (out = [])).push(a, b, t, u, Math.abs(den) / Math.sqrt((ex * ex + ez * ez) * (fx * fx + fz * fz)));
+      }
+    }
+    return out;
   }
   // Two ways on the ground, and the data says that one of them lies APART or more below the other: a street under a railway that the map
   // takes for a level crossing. The upper one is a bridge there, as long as the lower one is wide.
   var APART = 2.2;
   function passOver(all, R, T) {
     var low = [], cuts = new Map(), i, k, a, b, flat = null;
-    function box(q) { if (q.bb) return q.bb; var B = [1e9, 1e9, -1e9, -1e9]; for (var i = 0; i < q.pts.length; i += 2) { B[0] = Math.min(B[0], q.pts[i]); B[2] = Math.max(B[2], q.pts[i]); B[1] = Math.min(B[1], q.pts[i + 1]); B[3] = Math.max(B[3], q.pts[i + 1]); } return q.bb = B; }
     for (i = 0; i < all.length; i++) if (all[i].prof && !all[i].bridge && !all[i].tunnel && all[i].kind >= 5) low.push(all[i]);
     // (a railway on a bank that the map has on a bridge there: streets nothing is known about pass below it, too)
     var plain = all.filter(function (q) { return !q.prof && !q.bridge && !q.tunnel && q.ci >= 1 && q.ci <= 6; }), nLow = low.length;
@@ -100,22 +129,18 @@
     for (i = 0; i < all.length; i++) {
       var U = all[i], r = R[U.line], marked = (U.ci >= 8 || (U.ci === 0 && U.bridge)) && U.onMap && U.prof;
       if ((U.bridge && !marked) || U.tunnel || U.sub === 'platform' || !r || (U.prof && U.kind >= 6)) continue;
-      var bu = box(U), cu = null, F = flat || (flat = boxes(low, box));
-      for (k = U.bridge ? nLow : 0; k < (marked ? low.length : nLow); k++) {
-        if (F[k * 4] > bu[2] || F[k * 4 + 2] < bu[0] || F[k * 4 + 1] > bu[3] || F[k * 4 + 3] < bu[1]) continue;
-        var W = low[k];
-        if (W === U || (k >= nLow && W.layer >= U.onMap)) continue;
+      var bu = box(U), cu = null, F = flat || (flat = boxes(low)), to = marked ? low.length : nLow;
+      for (k = touching(F, U.bridge ? nLow : 0, to, bu); k < to; k = touching(F, k + 1, to, bu)) {
+        var W = low[k], X = W === U || (k >= nLow && W.layer >= U.onMap) ? null : crossings(U, W);
+        if (!X) continue;
         var cw = T.cumLen(W.pts, W.n); cu = cu || T.cumLen(U.pts, U.n);
-        for (a = 0; a + 1 < U.n; a++) for (b = 0; b + 1 < W.n; b++) {
-          var ax = U.pts[a * 2], az = U.pts[a * 2 + 1], ex = U.pts[a * 2 + 2] - ax, ez = U.pts[a * 2 + 3] - az, bx = W.pts[b * 2], bz = W.pts[b * 2 + 1], fx = W.pts[b * 2 + 2] - bx, fz = W.pts[b * 2 + 3] - bz, den = ex * fz - ez * fx;
-          if (Math.abs(den) < 1e-9) continue;
-          var t = ((bx - ax) * fz - (bz - az) * fx) / den, u = ((bx - ax) * ez - (bz - az) * ex) / den;
-          if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-          var su = cu[a] + (cu[a + 1] - cu[a]) * t, y = U.prof ? heightAt(U.prof, su) : heightOf(r, U.from + su), yw = !W.prof ? -Infinity : heightAt(W.prof, cw[b] + (cw[b + 1] - cw[b]) * u);
+        for (var j = 0; j < X.length; j += 5) {
+          a = X[j]; b = X[j + 1];
+          var su = cu[a] + (cu[a + 1] - cu[a]) * X[j + 2], sw = cw[b] + (cw[b + 1] - cw[b]) * X[j + 3], y = U.prof ? heightAt(U.prof, su) : heightOf(r, U.from + su), yw = !W.prof ? -Infinity : heightAt(W.prof, sw);
           if (!(y - yw > APART)) continue;
-          if (k >= nLow) (W.under || (W.under = [])).push(cw[b] + (cw[b + 1] - cw[b]) * u);
+          if (k >= nLow) (W.under || (W.under = [])).push(sw);
           if (U.bridge) continue;
-          var sin = Math.abs(den) / Math.sqrt((ex * ex + ez * ez) * (fx * fx + fz * fz)), h = Math.min(30, (W.width / 2 + W.sw0 + 1.5) / Math.max(0.25, sin)), l = cuts.get(U);
+          var h = Math.min(30, (W.width / 2 + W.sw0 + 1.5) / Math.max(0.25, X[j + 4])), l = cuts.get(U);
           if (!l) cuts.set(U, l = []);
           l.push([su - h, su + h]);
         }
@@ -189,24 +214,20 @@
   function overStreets(all, T) {
     var want = new Map(), low = [], out = [], i, k, a, b, flat = null;
     function key(x, z) { return Math.round(x * 4) * 1e8 + Math.round(z * 4); }
-    function box(q) { if (q.bb) return q.bb; var B = [1e9, 1e9, -1e9, -1e9]; for (var i = 0; i < q.pts.length; i += 2) { B[0] = Math.min(B[0], q.pts[i]); B[2] = Math.max(B[2], q.pts[i]); B[1] = Math.min(B[1], q.pts[i + 1]); B[3] = Math.max(B[3], q.pts[i + 1]); } return q.bb = B; }
     all.forEach(function (q) { if (!q.bridge && !q.tunnel && q.ci !== 7 && q.sub !== 'platform') low.push(q); });
     all.forEach(function (U) {
       if (!U.bridge || !U.prof || U.ci === 7 || U.ci === 0) return;
-      var bu = box(U), cu = null, F = flat || (flat = boxes(low, box));
-      for (k = 0; k < low.length; k++) {
-        if (F[k * 4] > bu[2] || F[k * 4 + 2] < bu[0] || F[k * 4 + 1] > bu[3] || F[k * 4 + 3] < bu[1]) continue;
-        var W = low[k];
-        if (!W.prof && !(U.onMap > W.layer)) continue;
+      var bu = box(U), cu = null, F = flat || (flat = boxes(low));
+      for (k = touching(F, 0, low.length, bu); k < low.length; k = touching(F, k + 1, low.length, bu)) {
+        var W = low[k], X = !W.prof && !(U.onMap > W.layer) ? null : crossings(U, W);
+        if (!X) continue;
         cu = cu || T.cumLen(U.pts, U.n);
-        var cw = W.prof ? T.cumLen(W.pts, W.n) : null;
-        for (a = 0; a + 1 < U.n; a++) for (b = 0; b + 1 < W.n; b++) {
-          var ax = U.pts[a * 2], az = U.pts[a * 2 + 1], ex = U.pts[a * 2 + 2] - ax, ez = U.pts[a * 2 + 3] - az, bx = W.pts[b * 2], bz = W.pts[b * 2 + 1], fx = W.pts[b * 2 + 2] - bx, fz = W.pts[b * 2 + 3] - bz, den = ex * fz - ez * fx;
-          if (Math.abs(den) < 1e-9) continue;
-          var t = ((bx - ax) * fz - (bz - az) * fx) / den, u = ((bx - ax) * ez - (bz - az) * ex) / den, sin = Math.abs(den) / Math.sqrt((ex * ex + ez * ez) * (fx * fx + fz * fz));
-          if (t < 0 || t > 1 || u < 0 || u > 1 || sin < 0.35) continue;
-          var su = cu[a] + (cu[a + 1] - cu[a]) * t, L = cu[U.n - 1], h = (W.width / 2 + W.sw0 + 1.5) / sin;
-          if (cw && !(heightAt(U.prof, su) - heightAt(W.prof, cw[b] + (cw[b + 1] - cw[b]) * u) > APART)) continue;
+        var cw = W.prof ? T.cumLen(W.pts, W.n) : null, L = cu[U.n - 1];
+        for (i = 0; i < X.length; i += 5) {
+          a = X[i]; b = X[i + 1];
+          if (X[i + 4] < 0.35) continue;
+          var su = cu[a] + (cu[a + 1] - cu[a]) * X[i + 2], h = (W.width / 2 + W.sw0 + 1.5) / X[i + 4];
+          if (cw && !(heightAt(U.prof, su) - heightAt(W.prof, cw[b] + (cw[b + 1] - cw[b]) * X[i + 3]) > APART)) continue;
           for (var e = 0; e < 2; e++) {
             var need = h - (e ? L - su : su), at = e ? U.n * 2 - 2 : 0, in_ = e ? at - 2 : 2, id = key(U.pts[at], U.pts[at + 1]), was = want.get(id);
             if (need > 0.5 && (!was || need > was.len)) want.set(id, { len: Math.min(MOST, need), y: heightAt(U.prof, e ? L : 0), dx: U.pts[at] - U.pts[in_], dz: U.pts[at + 1] - U.pts[in_ + 1], ci: U.ci, layer: U.layer });

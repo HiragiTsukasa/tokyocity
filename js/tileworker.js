@@ -275,6 +275,24 @@ function hash01(x, z) { // deterministic 0..1 from a world position (≈0.1 m la
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
+// is (x, z) nearer than d to the line from corner k to corner j of the ring q?
+function nearSide(q, k, j, x, z, d) {
+  var ex = q[j] - q[k], ez = q[j + 1] - q[k + 1], l2 = ex * ex + ez * ez || 1, t = ((x - q[k]) * ex + (z - q[k + 1]) * ez) / l2;
+  t = t > 0 ? t < 1 ? t : 1 : 0;
+  ex = q[k] + ex * t - x; ez = q[k + 1] + ez * t - z;
+  return ex < d && ex > -d && ez < d && ez > -d && Math.hypot(ex, ez) < d;
+}
+// is it in the ring or nearer than d to its outline?
+function nearRing(q, x, z, d) {
+  if (pointInRing(q, q.length >> 1, x, z)) return true;
+  for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) if (nearSide(q, k, j, x, z, d)) return true;
+  return false;
+}
+// are all corners of p further than d from the outline of q?
+function gapOver(p, q, d) {
+  for (var i = 0; i < p.length; i += 2) for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) if (nearSide(q, k, j, p[i], p[i + 1], d)) return false;
+  return true;
+}
 function pointInRing(r, n, x, z) {
   var inside = false, j = n - 1;
   for (var i = 0; i < n; j = i++) {
@@ -917,7 +935,7 @@ function processTile(buf, tx, ty, known) {
         A += built[q]; S += C * C;
         if (hs[q]) for (var i = 0; i < hs[q].length; i++) L.push(hs[q][i]);
       }
-      L.sort(function (p, q) { return p - q; });
+      L = new Float64Array(L).sort();
       return { A: A, S: S, w: L.length / (L.length + 4), med: L.length ? L[L.length >> 1] : 9 };
     }
     for (a = 0; a < blds.length; a++) {
@@ -936,58 +954,53 @@ function processTile(buf, tx, ty, known) {
     }
     // A small footprint of unknown height beside a stair or a lift of a station is no house: it is the roof over the way down, or the shaft
     // (js/stairs.js draws both); another one that stands by itself is a hut, a kiosk or a vent, not a tower.
-    var S = known && known.shapes, doors = [], NONE = { lifts: [], stairs: [] };
+    var S = known && known.shapes, doors = [], lifts = [], stairs = [], gone = 0, squares = null;
     for (a = 0; a < P.length; a++) if (P[a].type === 1 && P[a].geom.length && P[a].props.subclass === 'subway_entrance') doors.push(X(P[a].geom[0][0]), Z(P[a].geom[0][1]));
-    if (!S || !S.inBox) S = null;
-    var gone = 0, squares = null;
-    // the buildings whose circle comes within 1.5 m of that of b (and a few more): those listed in the square of 50 m that holds its middle.
-    // Every building is listed in the squares that its circle reaches with the largest that is asked for here (below 45 m2) around it
-    var beside = function (b) {
-      var i, x, z, o, r, l;
-      if (!squares) {
-        squares = new Map(); var most = 0;
-        for (i = 0; i < blds.length; i++) if (blds[i].guess && blds[i].area * AREAL < 45) most = Math.max(most, blds[i].rad);
-        for (i = 0; i < blds.length; i++) {
-          o = blds[i]; r = o.rad + most + 1.5;
-          for (z = Math.floor((o.cz - r) / 50); z <= Math.floor((o.cz + r) / 50); z++) for (x = Math.floor((o.cx - r) / 50); x <= Math.floor((o.cx + r) / 50); x++) { l = squares.get(x + z * 65536); if (l) l.push(o); else squares.set(x + z * 65536, [o]); }
-        }
-      }
-      return squares.get(Math.floor(b.cx / 50) + Math.floor(b.cz / 50) * 65536);
-    };
-    for (a = 0; a < blds.length; a++) {
-      b = blds[a];
-      if (!b.guess || b.area * AREAL >= 45) continue;
-      var R = b.rad + 3, near = S ? S.inBox(b.cx - R, b.cz - R, b.cx + R, b.cz + R) : NONE, what = 0, D0 = 3;
-      var by = function (x, z) {
-        if (pointInRing(b.ring, b.ring.length >> 1, x, z)) return true;
-        for (var i = 0, n = b.ring.length, j = n - 2; i < n; j = i, i += 2) {
-          var ex = b.ring[i] - b.ring[j], ez = b.ring[i + 1] - b.ring[j + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - b.ring[j]) * ex + (z - b.ring[j + 1]) * ez) / l2));
-          if (Math.hypot(b.ring[j] + ex * t - x, b.ring[j + 1] + ez * t - z) < D0) return true;
-        }
-        return false;
-      };
-      for (u = 0; u < near.lifts.length && !what; u++) { m = S.lift(near.lifts[u]); if (by(m.x, m.z)) what = 1; }
-      for (u = 0; u < near.stairs.length && what < 2; u++) {
-        m = S.stair(near.stairs[u]);
-        if (!m || !m.path) continue;
-        for (v = 0; v < m.path.length; v++) if (by(m.path[v].x, m.path[v].z) || (v && by((m.path[v].x + m.path[v - 1].x) / 2, (m.path[v].z + m.path[v - 1].z) / 2))) { what = m.build === 'under' ? 2 : 1; break; }
-      }
-      if (what) { b.h = what === 2 ? -2 : -1; gone++; continue; }
-      var door = false, alone = true;
-      for (u = 0, D0 = 1; u < doors.length && !door; u += 2) door = Math.abs(doors[u] - b.cx) < R && Math.abs(doors[u + 1] - b.cz) < R && Math.hypot(doors[u] - b.cx, doors[u + 1] - b.cz) < R && by(doors[u], doors[u + 1]);
-      if (b.h <= 5.9 * HF && !door) continue;
-      for (u = 0, v = beside(b); u < v.length && alone; u++) { var o = v[u]; if (o !== b && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad + 1.5) alone = gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5); }
-      if (alone && door) { b.h = -2; gone++; continue; }     // (the entrance of an underground station on the pavement: js/entrances.js)
-      if (alone && b.h > 5.9 * HF) b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
+    if (S && S.inBox) {
+      m = S.inBox(-Infinity, -Infinity, Infinity, Infinity);
+      for (u = 0; u < m.lifts.length; u++) lifts.push(S.lift(m.lifts[u]));
+      for (u = 0; u < m.stairs.length; u++) { v = S.stair(m.stairs[u]); if (v && v.path && v.path.length) stairs.push(v); }
     }
-    if (gone) for (a = 0, u = 0; a <= blds.length; a++) if (a === blds.length) { blds.length = u; break; } else if (blds[a].h > 0) blds[u++] = blds[a]; else if (blds[a].h < -1) roofs.push(blds[a]);
-    function gapOver(p, q, d) {          // are all corners of p further than d from the outline of q?
-      for (var i = 0; i < p.length; i += 2) for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) {
-        var ex = q[j] - q[k], ez = q[j + 1] - q[k + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((p[i] - q[k]) * ex + (p[i + 1] - q[k + 1]) * ez) / l2));
-        if (Math.hypot(q[k] + ex * t - p[i], q[k + 1] + ez * t - p[i + 1]) < d) return false;
+    // 0: neither a lift nor a stair of the data there, 1: one of them, 2: the way down to something below the ground
+    function wayIn(b, R) {
+      var x0 = b.cx - R, z0 = b.cz - R, x1 = b.cx + R, z1 = b.cz + R, i, k, o;
+      for (i = 0; i < lifts.length; i++) { o = lifts[i]; if (o.x >= x0 && o.x < x1 && o.z >= z0 && o.z < z1 && nearRing(b.ring, o.x, o.z, 3)) return 1; }
+      for (i = 0, k = 0; i < stairs.length && k < 2; i++) { o = stairs[i].path[0]; if (o.x >= x0 && o.x < x1 && o.z >= z0 && o.z < z1 && onStair(b.ring, stairs[i].path)) k = stairs[i].build === 'under' ? 2 : 1; }
+      return k;
+    }
+    function onStair(ring, L) {
+      for (var i = 0; i < L.length; i++) if (nearRing(ring, L[i].x, L[i].z, 3) || (i && nearRing(ring, (L[i].x + L[i - 1].x) / 2, (L[i].z + L[i - 1].z) / 2, 3))) return true;
+      return false;
+    }
+    function doorAt(b, R) {
+      for (var i = 0; i < doors.length; i += 2) if (Math.abs(doors[i] - b.cx) < R && Math.abs(doors[i + 1] - b.cz) < R && Math.hypot(doors[i] - b.cx, doors[i + 1] - b.cz) < R && nearRing(b.ring, doors[i], doors[i + 1], 1)) return true;
+      return false;
+    }
+    // Does b stand by itself? The buildings whose circle comes within 1.5 m of that of b are listed in the square of 50 m that holds its middle:
+    // every building is listed in the squares that its circle reaches with the largest that is asked for here (below 45 m2) around it
+    function alone(b) {
+      var i, o, r, most = 0;
+      if (!squares) {
+        squares = new Squares(50, BOX);
+        for (i = 0; i < blds.length; i++) if (blds[i].guess && blds[i].area * AREAL < 45) most = Math.max(most, blds[i].rad);
+        for (i = 0; i < blds.length; i++) { o = blds[i]; r = o.rad + most + 1.5; squares.span(o.cx - r, o.cz - r, o.cx + r, o.cz + r, i); }
+      }
+      for (i = squares.first(Math.floor(b.cx / 50), Math.floor(b.cz / 50)); i >= 0; i = squares.next[i]) {
+        o = blds[squares.what[i]]; r = o.rad + b.rad + 1.5;
+        if (o !== b && Math.abs(o.cx - b.cx) < r && Math.abs(o.cz - b.cz) < r && Math.hypot(o.cx - b.cx, o.cz - b.cz) < r && !(gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5))) return false;
       }
       return true;
     }
+    function small(b) {
+      var what = wayIn(b, b.rad + 3);
+      if (what) { b.h = what === 2 ? -2 : -1; gone++; return; }
+      var door = doorAt(b, b.rad + 3);
+      if ((b.h <= 5.9 * HF && !door) || !alone(b)) return;
+      if (door) { b.h = -2; gone++; }     // (the entrance of an underground station on the pavement: js/entrances.js)
+      else b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
+    }
+    for (a = 0; a < blds.length; a++) if (blds[a].guess && blds[a].area * AREAL < 45) small(blds[a]);
+    if (gone) for (a = 0, u = 0; a <= blds.length; a++) if (a === blds.length) { blds.length = u; break; } else if (blds[a].h > 0) blds[u++] = blds[a]; else if (blds[a].h < -1) roofs.push(blds[a]);
   })();
   // Mountain valleys (奥多摩, 檜原 …): hardly any buildings, mostly forest. Undivided national and prefectural roads
   // there are plain two-lane roads and the lanes between the houses are single-track, unlike the streets of the city.
