@@ -1643,9 +1643,16 @@ function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, beam) {
 
 // track-side fence: a thin 1.25 m panel wall along an absolute polyline (y: heights of its foot)
 function buildFence(g, pts, cell, y) {
-  const n = pts.length >> 1, foot = y ? -0.15 : 0;
+  const n = pts.length >> 1; let foot = y ? -0.15 : 0;
   if (n < 2) return;
   prep(pts, n, cell.ox, cell.oz);
+  // (beside tracks that lie higher than the ground there: its panels go down to the ground, up to 3 m, or one looks under it)
+  let low = 0;
+  if (y) for (let i = 0; i + 1 < n; i++) for (let k = 0, m = Math.max(1, Math.ceil((CUM[i + 1] - CUM[i]) / 2)); k <= m; k++) {
+    const t = k / m, x = pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * t, z = pts[i * 2 + 1] + (pts[i * 2 + 3] - pts[i * 2 + 1]) * t;
+    if (x > cell.x0 && x < cell.x1 && z > cell.z0 && z < cell.z1) { const d = cell.lat.heightAt(x, z) - 0.2 - y[i] - (y[i + 1] - y[i]) * t; if (d < low && d > -3) low = d; }
+  }
+  if (low < foot) foot = low;
   DECK = y || null;
   wallStrip(g, n, 0.04, foot, FENCE_H, 1, C.fence);
   wallStrip(g, n, -0.04, foot, FENCE_H, -1, C.fence);

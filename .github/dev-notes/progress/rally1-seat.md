@@ -1,0 +1,5 @@
+# rally1-seat: round 1, finding 1 (things that do not sit on the ground)
+Scratch: `<scratchpad>/rally/seat` (pab = PERFAB, pics.sh = a browser run through sess.js, node.sh = seat.mjs over tiles.txt, agg.py = sums, near.mjs = triangles at a place, page.js = seatcore + seatpage for ["eval"], keep.js = keeps the arrays in the page: eval it first, then travel).
+- 15:25 inspector: `perf/seat.mjs` (cells in Node, about 20 s a tile of 2 km), `perf/seatcore.mjs` (the search), `perf/seatpage.js` (the same over all that is drawn in the page, with real models and props). Kinds: open = lower edge of an upright face 6 cm to 2.5 m above what is below; lip = higher than that (edges of roofs and decks, mostly right); adrift = whole piece that touches nothing that stands; foot/head = end of a stair without floor beyond it.
+- 渋谷 桜丘側, cells alone: columns and piers of viaducts and of the expressway all go into the ground (0 open edges at columns). What hangs there: outer strings of open stairs are open below (14 cm strip of sky between string and plate), pieces of cut real models.
+- Trees have no pit at all (js/props.js), trunks go 0.5 m down, posts and poles 0.4 m (FOOT).

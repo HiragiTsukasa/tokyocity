@@ -39,3 +39,14 @@ export function strip(g, c, a, b, w, h) {
 }
 /** A railing of steel between two foot points; sa, sb: its place along the whole railing (posts every 2 m). plain: a handrail on posts only. */
 export function railing(g, c, ax, ay, az, bx, by, bz, sa, sb, H, plain) { railPiece(g, ax, ay, az, bx, by, bz, sa, sb, H, c, plain); }
+/** The ground under a footprint (x, z of its corners, …) as the game draws it: SEAT[0] the lowest, SEAT[1] the highest of its corners and the middles of its sides. */
+export const SEAT = [0, 0];
+export function seatOf(cell, P) {
+  const lat = cell.lat; let lo = Infinity, hi = -Infinity;
+  for (let i = 0, n = P.length, j = n - 1; i < n; j = i++) for (let k = 0; k < 2; k++) {
+    const x = k ? (P[i][0] + P[j][0]) / 2 : P[i][0], z = k ? (P[i][1] + P[j][1]) / 2 : P[i][1], y = inside(cell, x, z) ? lat.heightAt(x, z) : cell.demY ? cell.demY(x, z) : NaN;
+    if (y < lo) lo = y; if (y > hi) hi = y;
+  }
+  SEAT[0] = lo; SEAT[1] = hi;
+  return lo;
+}
