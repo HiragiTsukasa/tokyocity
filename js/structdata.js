@@ -284,7 +284,17 @@
   function worker(o) {
     var s = new Store(Object.assign({ keep: 8 }, o)); return {
       store: s,
-      begin: function (tx, ty) { s.load(tx, ty); },
+      /** asks for the tile. It is here before its map tile as a rule: what the worker will need of it is unpacked in that time, one part after the other, unless there is other work (busy) */
+      begin: function (tx, ty, busy) {
+        s.load(tx, ty).then(function (t) {
+          var l = Object.keys(READER);
+          if (t) (function next() {
+            if (!l.length || s.peek(tx, ty) !== t || busy && busy()) return;
+            var n = l.shift(), v = t[n]; if (n === 'levels' && v) try { v.prepare(); } catch (e) { /* (so does the first question) */ }
+            setTimeout(next, 0);
+          })();
+        });
+      },
       ready: function (tx, ty, ms) { return s.within(tx, ty, ms === undefined ? 2500 : ms); },
       /** a tile that ready() had no answer for: the request that is still under way, or, where that one has failed, a new one now. Promise as of ready() */
       retry: function (tx, ty) { var e = s.tiles.get(tx + '_' + ty), f = s.files.get(fileOf(tx, ty)); if (e && e.bad) e.t = -1e15; if (f && f.bad) f.t = -1e15; return s.load(tx, ty); },

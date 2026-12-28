@@ -2949,6 +2949,7 @@ self.__processTile = processTile; // exposed for the main-thread fallback / tool
 // Tiles that are here are worked out in the order in which they were asked for (the first one is where somebody waits), one at a time, and between
 // two of them the messages are heard. One that was asked for earlier and is still on its way is waited for no longer than FIRST ms.
 var FIRST = 300, come = [], turn = 0;
+function waits() { return come.length > 0; }
 function next() { if (!turn && come.length) turn = setTimeout(work, 0); }
 function work() {
   turn = 0;
@@ -2998,7 +2999,7 @@ function tell(m, d, list) { d.id = m.id; if (m.id) peer.postMessage(d, list || [
 function load(m) {
   var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   if (ctl) jobs[m.id] = ctl;
-  if (known) known.begin(m.tx, m.ty);
+  if (known) known.begin(m.tx, m.ty, waits);
   fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
     return known ? known.ready(m.tx, m.ty, KNOW_WAIT).then(function (t) { return [buf, t]; }, function () { return [buf, null]; }) : [buf, null];
   }).then(function (r) {
