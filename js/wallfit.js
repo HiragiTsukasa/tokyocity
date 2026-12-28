@@ -136,22 +136,30 @@
   }
   // takes pieces out of the parts: what is left of a part are parts of their own, with free ends at the gap
   function cut(T, gone) {
-    var K = [], p, k, a, e, c = -1, was = -1, open = false, V = 0, i, q;       // K: part, from, to (vertices), chain, end0, end1
+    var most = T.parts, n = 0, c = -1, was = -1, open = false, V = 0, p, k, a, e, i, q, no = gone.length, next = gone.indexOf(1); for (i = next; i >= 0; i = gone.indexOf(1, i + 1)) most++; if (next < 0) next = no;
+    var of = new Int32Array(most), from = new Int32Array(most), to = new Int32Array(most), ch = new Int32Array(most), e0 = new Uint8Array(most), e1 = new Uint8Array(most), first_ = T.first, count_ = T.count, chain_ = T.chain, end0 = T.end0, end1 = T.end1;       // part, from, to (vertices), chain, end0, end1
     for (p = 0; p < T.parts; p++) {
-      a = T.first[p]; e = a + T.count[p] - 1; if (T.chain[p] !== was) { was = T.chain[p]; open = false; }
+      a = first_[p]; e = a + count_[p] - 1; if (chain_[p] !== was) { was = chain_[p]; open = false; }
       for (k = a; k < e;) {
-        if (gone[k]) { if (open) K[K.length - 1][5] = 0; open = false; k++; continue; }
-        i = k; while (k < e && !gone[k]) k++; var on = open && i === a; if (!on) c++; K.push([p, i, k, c, on ? 7 : i === a && T.end0[p] !== 7 ? T.end0[p] : 0, k === e ? T.end1[p] : 0]); V += k - i + 1; open = k === e;
+        if (next < k) { next = gone.indexOf(1, k); if (next < 0) next = no; }
+        if (next === k) { if (open) e1[n - 1] = 0; open = false; k++; continue; }
+        i = k; k = next < e ? next : e; var on = open && i === a; if (!on) c++;
+        of[n] = p; from[n] = i; to[n] = k; ch[n] = c; e0[n] = on ? 7 : i === a && end0[p] !== 7 ? end0[p] : 0; e1[n++] = k === e ? end1[p] : 0; V += k - i + 1; open = k === e;
       }
-      if (open && T.end1[p] !== 7) open = false;
+      if (open && end1[p] !== 7) open = false;
     }
-    if (K.length && K[K.length - 1][5] === 7) K[K.length - 1][5] = 0;
-    var P = new Float32Array(V * 2), F = new Float32Array(V), H = new Float32Array(V), n = K.length, first = new Int32Array(n + 1), count = new Uint16Array(n), chain = new Int32Array(n), names = ['kind', 'mark', 'run', 'top', 'ev', 'end0', 'end1'], N = {}, TP = T.P, TF = T.F, TH = T.H, of = new Int32Array(n);
-    for (V = 0, q = 0; q < n; q++) { of[q] = K[q][0]; a = K[q][1]; e = K[q][2] + 1; first[q] = V; count[q] = e - a; chain[q] = K[q][3]; for (k = a; k < e; k++, V++) { P[V * 2] = TP[k * 2]; P[V * 2 + 1] = TP[k * 2 + 1]; F[V] = TF[k]; H[V] = TH[k]; } }
-    names.forEach(function (s) { var a = T[s], b = N[s] = new a.constructor(n); for (var q = 0; q < n; q++) b[q] = a[of[q]]; });
-    for (q = 0; q < n; q++) { N.end0[q] = K[q][4]; N.end1[q] = q + 1 < n && K[q + 1][3] === K[q][3] ? 7 : K[q][5] === 7 ? 0 : K[q][5]; }
-    first[n] = V; T.P = P; T.F = F; T.H = H; T.first = first; T.count = count; T.chain = chain; names.forEach(function (s) { T[s] = N[s]; }); T.parts = n; T.vertices = V; T.chains = c + 1;
+    if (n && e1[n - 1] === 7) e1[n - 1] = 0;
+    var P = new Float32Array(V * 2), F = new Float32Array(V), H = new Float32Array(V), first = new Int32Array(n + 1), count = new Uint16Array(n);
+    // (in runs: most parts stay as they are)
+    for (V = 0, q = 0; q < n; q = i) {
+      a = from[q]; e = a; k = V; for (i = q; i < n && (i === q || from[i] === e); i++) { first[i] = V; count[i] = to[i] - from[i] + 1; V += count[i]; e = to[i] + 1; }
+      P.set(T.P.subarray(a * 2, e * 2), k * 2); F.set(T.F.subarray(a, e), k); H.set(T.H.subarray(a, e), k);
+    }
+    ['kind', 'mark', 'run', 'top', 'ev'].forEach(function (s) { T[s] = picked(T[s], of, n); });
+    for (q = 0; q + 1 < n; q++) if (ch[q + 1] === ch[q]) e1[q] = 7; else if (e1[q] === 7) e1[q] = 0;
+    first[n] = V; T.P = P; T.F = F; T.H = H; T.first = first; T.count = count; T.chain = ch.slice(0, n); T.end0 = e0.slice(0, n); T.end1 = e1.slice(0, n); T.parts = n; T.vertices = V; T.chains = c + 1;
   }
+  function picked(a, of, n) { var b = new a.constructor(n); for (var q = 0; q < n; q++) b[q] = a[of[q]]; return b; }
   // Where a mapped way goes through a wall there is a way through: the wall is open there, a little wider than the way (few are left, most
   // openings are in the data). ways: [{ pts, n, width, skip }]
   function gaps(T, ways) {
@@ -190,11 +198,13 @@
     var P = T.P, p, k, j, l;
     // the pieces are divided at the ends of the openings, then the middle is taken out
     var by = new Map(); at.forEach(function (a) { l = by.get(a[0]); if (l) l.push(a); else by.set(a[0], [a]); });
-    var most = T.vertices + at.length * 2, Q = new Float32Array(most * 2), F = new Float32Array(most), H = new Float32Array(most), gone = new Uint8Array(most), first = new Int32Array(T.parts + 1), count = new Uint16Array(T.parts), TF = T.F, TH = T.H, V = 0;
+    var most = T.vertices + at.length * 2, Q = new Float32Array(most * 2), F = new Float32Array(most), H = new Float32Array(most), gone = new Uint8Array(most), first = new Int32Array(T.parts + 1), count = new Uint16Array(T.parts), TF = T.F, TH = T.H, V = 0, done = 0;
+    function same(to) { if (to > done) { Q.set(P.subarray(done * 2, to * 2), V * 2); F.set(TF.subarray(done, to), V); H.set(TH.subarray(done, to), V); V += to - done; } done = to; }
+    var list = Int32Array.from(by.keys()).sort(), i = 0;
     for (p = 0; p < T.parts; p++) {
-      first[p] = V; var z = T.first[p] + T.count[p] - 1;
-      for (k = T.first[p]; k <= z; k++) {
-        l = k < z && by.get(k); if (!l) { Q[V * 2] = P[k * 2]; Q[V * 2 + 1] = P[k * 2 + 1]; F[V] = TF[k]; H[V] = TH[k]; V++; continue; }
+      var a0 = T.first[p], z = a0 + T.count[p] - 1; first[p] = V + a0 - done; while (i < list.length && list[i] < a0) i++;
+      for (; i < list.length && list[i] < z; i++) {
+        k = list[i]; l = by.get(k); same(k); done = k + 1;
         var c = [0, 1]; l.forEach(function (a) { c.push(a[1], a[2]); }); c.sort(function (a, b) { return a - b; });
         for (j = 0; j + 1 < c.length; j++) {
           if (c[j + 1] - c[j] < 1e-4) continue; var mid = (c[j] + c[j + 1]) / 2, t = c[j];
@@ -202,8 +212,9 @@
           gone[V++] = l.some(function (a) { return mid > a[1] && mid < a[2]; }) ? 1 : 0;
         }
       }
-      count[p] = V - first[p];
+      count[p] = V + z + 1 - done - first[p];
     }
+    same(T.vertices);
     first[T.parts] = V; T.P = Q; T.F = F; T.H = H; T.first = first; T.count = count; T.vertices = V;
     cut(T, gone); T._idx = null; T._bank = null;
   }
