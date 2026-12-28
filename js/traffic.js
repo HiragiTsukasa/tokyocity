@@ -427,7 +427,7 @@ export class Traffic {
       v: 0, vf: 1, scale: 0, stuck: 0, r: 0, g: 0, b: 0, nPicked: false, nSeg: null, nDir: 1, nVi: 0, nDot: 1,
       pSeg: null, pDir: 1, pS: 0, ent: 0,       // the way it came from, where it left that one and where it entered this one
       jx: 0, jz: 0,                             // what is left of the distance by which the two do not meet
-      pit: 0, rol: 0, ty: NaN, res: 0,          // tilt (rise per metre); height of the road under it, what is left of a step in the road
+      pit: 0, rol: 0, ty: NaN, res: 0, on: { x: 0, z: 0, hx: 0, hz: 0, fl: 0, fr: 0, rl: 0, rr: 0, rev: -1 },          // tilt (rise per metre); height of the road under it, what is left of a step in the road
     });
     this.peds = []; for (let i = 0; i < this.capPeds; i++) this.peds.push({
       id: i, st: S_OFF, seg: null, dir: 1, s: 0, i: 0, off: 0, rnd: 0, x: 0, z: 0, hx: 0, hz: 1, v: 1.3, ph: 0, amp: 0, H: 1, wide: 1, scale: 0,
@@ -632,7 +632,7 @@ export class Traffic {
     if (kind === K_RAIL && road.line) { const C = railCourse(road.line); ds = C.p; dh = C.h; }
     const ow = road.oneway === -1 || road.oneway === '-1' ? -1 : (road.oneway ? 1 : 0);
     return {
-      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false, pRev: -1, plats: null,
+      road, cell, cls, sub, kind, pedW, width, sidewalk, ow, by, on, n, px, pz, cum, dx, dz, len, alive: true, stops: null, ri: -1, to: undefined, rev: -1, dk: false, pRev: -1, plats: null, bars: null, bRev: -1,
       ds, dh, lay: cls === 'path' ? Y_PATH : ROAD_Y[cls] || 0.03,          // … and how high its surface lies on the ground or on a bridge
       dark: road.dark || 0, endRev: -1, known: 0, blind: 0,           // is the way a dead end for cars (_deadEnd)
       swSide: sidewalk > 0 && (road.swSide | 0) === 1 ? 1 : 0,   // 1: divided-road half, sidewalk on the left of the polyline only
@@ -901,7 +901,7 @@ export class Traffic {
     c.hx = seg.dx[i] * c.dir; c.hz = seg.dz[i] * c.dir;
     c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = c.dir > 0 ? 0 : seg.len; c.jx = c.jz = 0;
     c.vf = (type === T_BUS ? 0.8 : type === T_TRUCK ? 0.88 : 0.9 + Math.random() * 0.2);
-    c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.nPicked = false; c.nSeg = null;
+    c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.seen = -1; c.nPicked = false; c.nSeg = null;
     c.ty = NaN; this._pose(c, 0, 0);
     if (!burst) { this._looks--; if (this._seenCar(c)) { this._off(c); return false; } }
     this._into = !this._into; this._vainCar = 0;
@@ -922,13 +922,25 @@ export class Traffic {
     c.type = type; c.len = CAR_LEN[type]; c.hw = CAR_HALF_W[type]; c.r = col[0]; c.g = col[1]; c.b = col[2];
     c.seg = seg; c.dir = d; c.s = s; c.i = i; c.lane = Math.random() < 0.5 ? 0 : 1; c.laneSign = Math.random() < 0.5 ? -1 : 1; c.off = this._carLane(c, seg);
     c.hx = seg.dx[i] * d; c.hz = seg.dz[i] * d; c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = d > 0 ? 0 : seg.len; c.jx = c.jz = 0;
-    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
+    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.seen = -1; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
     return true;
+  }
+
+  // does anything stand near the piece i of a way that could bar it to a car (as far as the breadth of the way to both sides, and the car itself)?
+  _narrow(seg, i) {
+    const W = this.G.world;
+    if (seg.bRev !== W._bars) { seg.bRev = W._bars; if (seg.bars) seg.bars.fill(0); else seg.bars = new Uint8Array(seg.n); }
+    if (seg.bars[i] === 0) {
+      const m = seg.width + 2, ax = seg.px[i], az = seg.pz[i], bx = seg.px[i + 1], bz = seg.pz[i + 1];
+      seg.bars[i] = W.anyBar(Math.min(ax, bx) - m, Math.min(az, bz) - m, Math.max(ax, bx) + m, Math.max(az, bz) + m) ? 1 : 2;
+    }
+    return seg.bars[i] === 1;
   }
 
   // By how much a car keeps off its lane, to the left or (negative) to the right, because a pier or a wall stands in it: as little as
   // will do for its whole length and some way ahead.
   _dodge(c, seg) {
+    // (where no pier and no wall stands anywhere near his lane there is nothing to look for)
     const W = this.G.world, lane = this._carLane(c, seg), near = -c.len * 0.45, far = c.len * 0.5 + 2 + c.v * 1.1;
     // how much of the way is barred at the offset o, what is near counting more; given up as soon as it is no better than `most`
     const bad = (o, most) => {
@@ -939,8 +951,8 @@ export class Traffic {
           const on = c.dir > 0 ? s - seg.len : -s; if (a < 0 || on < 0 || c.nSeg === null || !c.nSeg.alive) continue;
           g = c.nSeg; d = c.nDir; s = g.cum[c.nVi] + d * on; if (s < 0 || s > g.len) continue;
         }
-        const i = this._pieceAt(g, s); this._sample(g, i, s);
-        const q = d * o; if (W.barred(this._sx + g.dz[i] * q, this._sz - g.dx[i] * q, c.hw + 0.12, c.y)) n += a < c.len * 0.5 + 2 ? 3 : 1;
+        const i = this._pieceAt(g, s); if (o <= g.width && o >= -g.width && !this._narrow(g, i)) continue;
+        this._sample(g, i, s); const q = d * o; if (W.barred(this._sx + g.dz[i] * q, this._sz - g.dx[i] * q, c.hw + 0.12, c.y)) n += a < c.len * 0.5 + 2 ? 3 : 1;
       }
       return n;
     };
@@ -975,8 +987,14 @@ export class Traffic {
   // (the end of a bridge lies a little above the ground beside it) is taken within a tenth of a second.
   _pose(c, dt, way) {
     const f = AXLE_F[c.type], r = AXLE_R[c.type], w = TRACK[c.type];
-    this._axle(c, f, w); const fl = this._hl, fr = this._hr;
-    this._axle(c, -r, w); const rl = this._hl, rr = this._hr;
+    // (the ground under a car that waits is looked at now and then only: it may be built anew, or its bridge)
+    const on = c.on;
+    if (way > 0 || c.ty !== c.ty || on.rev !== this._rev || ((this._tick + c.id) & 15) === 0 || Math.abs(c.x - on.x) + Math.abs(c.z - on.z) > 0.004 || Math.abs(c.hx - on.hx) + Math.abs(c.hz - on.hz) > 0.001) {
+      this._axle(c, f, w); on.fl = this._hl; on.fr = this._hr;
+      this._axle(c, -r, w); on.rl = this._hl; on.rr = this._hr;
+      on.x = c.x; on.z = c.z; on.hx = c.hx; on.hz = c.hz; on.rev = this._rev;
+    }
+    const fl = on.fl, fr = on.fr, rl = on.rl, rr = on.rr;
     const pit = (fl + fr - rl - rr) / (2 * (f + r)), rol = (fl + rl - fr - rr) / (4 * w), y = (rl + rr) / 2 + pit * r;
     if (c.ty === c.ty) {
       const step = y - c.ty - way * c.pit;
@@ -1103,7 +1121,7 @@ export class Traffic {
       const k = Math.min(1, dt * (0.6 + c.v * 0.55));
       let hx = c.hx + (tx - c.hx) * k, hz = c.hz + (tz - c.hz) * k; const hl = len2(hx, hz);
       if (hl > 1e-5) { c.hx = hx / hl; c.hz = hz / hl; } else { c.hx = tx; c.hz = tz; }
-      if (((this._tick + n) & 3) === 0) c.shy = this._dodge(c, seg);
+      if (((this._tick + n) & 3) === 0 && (way > 0 || c.seen !== this._rev)) { c.shy = this._dodge(c, seg); c.seen = this._rev; }      // (nothing new for a car that waits)
       c.off += (this._carLane(c, seg) + c.shy - c.off) * Math.min(1, dt * (c.shy ? 2.5 : 1.5));
       this._sample(seg, c.i, c.s);
       const l = Math.max(0, 1 - way / 5); c.jx *= l; c.jz *= l;      // (on the move: a waiting car does not slide)
@@ -1259,7 +1277,7 @@ export class Traffic {
       if (p.idle > 0) {                                                  // standing around
         p.idle -= dt; p.amp += (0 - p.amp) * Math.min(1, dt * 6);
         if (p.idle <= 0) { p.phone = false; p.off = this._pedOff(seg, p.rnd, p.off >= 0 ? 1 : -1); }
-        this._stand(p, dt, 0);
+        if (((this._tick + p.id) & 7) === 0 || p.fy !== p.fy || Math.abs(p.res) > 0.001 || Math.abs(p.kT - p.k) > 0.001 || p.st !== S_ON) this._stand(p, dt, 0);      // (where he stands nothing moves)
         continue;
       }
       // ---- player avoidance: slow down, sidestep, never walk through

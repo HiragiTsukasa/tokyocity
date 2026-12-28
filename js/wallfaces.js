@@ -49,7 +49,7 @@ export function append(g, fine) {
   g.rk = 0;
 }
 // What is seen from near by only is drawn for the squares of a cell (QUADS along its side) that the camera is near to: m, the mesh that
-// holds it at its end (the last n indices), has it sorted by square; m.quads: how many indices each has, [x0, z0, side x, side z] of a square.
+// holds it at its end (the last n indices), has it sorted by square; m.quads: how many indices each has, m.quadB: the sphere around each.
 export const QUADS = 4;
 export function byQuads(m, n, cell) {
   const I = m.a.index, P = m.a.position || m.a.p, from = I.length - n, sx = (cell.x1 - cell.x0) / QUADS, sz = (cell.z1 - cell.z0) / QUADS, num = new Uint32Array(QUADS * QUADS), at = new Uint32Array(QUADS * QUADS), of = new Uint8Array(n / 3), lim = (v) => Math.max(0, Math.min(QUADS - 1, Math.floor(v)));
@@ -57,7 +57,18 @@ export function byQuads(m, n, cell) {
   for (let q = 1; q < num.length; q++) at[q] = at[q - 1] + num[q - 1];
   const old = I.slice(from);
   for (let t = 0; t < of.length; t++) { const o = from + at[of[t]]; at[of[t]] += 3; I[o] = old[t * 3]; I[o + 1] = old[t * 3 + 1]; I[o + 2] = old[t * 3 + 2]; }
-  m.quads = num;
+  m.quads = num; m.quadB = new Float32Array(num.length * 4);
+  for (let q = 0, k = from; q < num.length; k += num[q++]) if (num[q]) m.quadB.set(ballOf(I, P, k, k + num[q]), q * 4);
+}
+/** A sphere around the triangles of the indices from … to: [x, y, z, radius]; BALL_BOX: the box around them, [x0, z0, x1, z1, the highest y] */
+export const BALL_BOX = [0, 0, 0, 0, 0];
+export function ballOf(I, P, from, to) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, r = 0;
+  for (let k = from; k < to; k++) { const o = I[k] * 3, x = P[o], y = P[o + 1], z = P[o + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  for (let k = from; k < to; k++) { const o = I[k] * 3, x = P[o] - cx, y = P[o + 1] - cy, z = P[o + 2] - cz, d = x * x + y * y + z * z; if (d > r) r = d; }
+  BALL_BOX[0] = x0; BALL_BOX[1] = z0; BALL_BOX[2] = x1; BALL_BOX[3] = z1; BALL_BOX[4] = y1;
+  return [cx, cy, cz, Math.sqrt(r) + 0.01];
 }
 /** Draws the walls of a cell into g, and into `fine` what is seen from near by only (rails, posts, plants). walls: those of its map tile. A generator (one step per some walls); → number of triangles */
 export function* buildWalls(g, fine, cell, walls) {
