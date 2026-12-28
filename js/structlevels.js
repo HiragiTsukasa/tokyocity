@@ -25,7 +25,7 @@
   var RAILS = { subway: 1, light_rail: 2, monorail: 3, tram: 4, funicular: 5 };
   /** class and subclass of the map tile -> code; -1: not a way */
   function classCode(cls, sub, ramp) {
-    cls = String(cls || '').replace(/_construction$/, '');
+    cls = String(cls || ''); if (cls.length > 13 && cls.slice(-13) === '_construction') cls = cls.slice(0, -13);
     if (cls === 'rail' || cls === 'transit') return RAILS[sub] || 0;
     if (cls === 'path') return PATH[sub] || 41;
     var c = CLASS[cls];
@@ -149,68 +149,125 @@
     for (var i = c; i <= d; i++) for (var j = a; j <= b; j++) for (var k = g.head[i * g.w + j]; k >= 0; k = g.next[k]) f(g.seg[k]);
   };
 
+  // While all lines of a map tile are looked up (matchAll) most of them run where the data has only ways of another bridge mark and another
+  // layer, and those are never taken (their cost is above NIL + 0.5). So for each pair of marks there is a map of the squares with a way that can
+  // be taken, made like grid.bit. The squares next to one count, too: 16 m, more than the 11 m between a place looked at and a way it can reach
+  var USE = null;
+  function usable(T, at) {
+    var k = at.br * 512 + at.lay, b = USE.get(k); if (b) return b;
+    var G = T.grid, w = G.w, h = G.h, head = G.head, next = G.next, seg = G.seg, lin = G.line, grp = G.grp, br = T.br, lay = T.lay; b = new Uint8Array(w * h); USE.set(k, b);
+    for (var i = 0, c = 0; i < h; i++) for (var j = 0; j < w; j++, c++) {
+      var v = 0, e, l; for (e = head[c]; e >= 0; e = next[e]) { l = lin[seg[e]]; if (br[l] === at.br || lay[l] === at.lay) v |= 1 << grp[seg[e]]; }
+      if (v) for (var r = i ? i - 1 : 0, r1 = i + 1 < h ? i + 1 : i; r <= r1; r++) for (var q = j ? j - 1 : 0, q1 = j + 1 < w ? j + 1 : j; q <= q1; q++) b[r * w + q] |= v;
+    }
+    return b;
+  }
   // cost of one place of the map line (every 5 m): distance, other class, other bridge or layer mark; NIL = not found
-  var STEP = 5, NIL = 6, BEST = 6, NEXT = 3.6, B = { n: 0, m: 0 }, TI = new Int32Array(64), TS = new Float64Array(64), TW = new Float64Array(64), TD = new Int8Array(64);
-  // work space, kept from line to line: places (x, z, direction, metres along the line, length of its piece) and for every place up to 6 lines and "nothing" (-1): line, chainage, cost, direction, sum, where from
-  function space(n) { if (B.n >= n) return; n *= 2; var m = n * (BEST + 1); B.n = n; B.q = new Float64Array(n * 6); B.off = new Int32Array(n + 1); B.i = new Int32Array(m); B.s = new Float64Array(m); B.w = new Float64Array(m); B.d = new Int8Array(m); B.sum = new Float64Array(m); B.from = new Int8Array(m); }
-  /** path of the line p (x z …) through the lines of the tile: list of { i line, dir, q0 q1 along p, a b: chainage of the line = a + b * q } */
-  Tile.prototype.trace = function (p, at, sigma, taken) {
-    var X = this.xz, Sg = this.s, n = p.length >> 1, g = groupOf(at.code), i, j, k, reach = sigma * 2.5, far = reach + 1e-6, G = this.grid || this.index(), hit = false, len = 0, count = 0;
-    for (i = 0; i + 1 < n; i++) { // most lines run where nothing is known: out at once
-      var ex = p[i * 2 + 2] - p[i * 2], ez = p[i * 2 + 3] - p[i * 2 + 1], l = Math.sqrt(ex * ex + ez * ez), c = Math.ceil(l / CELL) || 1; if (l >= 1e-6) count += Math.ceil(l / STEP);
-      for (k = 0; k <= c && !hit; k++) { var a = Math.floor((p[i * 2] + ex * k / c - G.x) / CELL), b = Math.floor((p[i * 2 + 1] + ez * k / c - G.z) / CELL); if (a >= 0 && b >= 0 && a < G.w && b < G.h && G.bit[b * G.w + a] >> g & 1) hit = true; }
+  var STEP = 5, NIL = 6, BEST = 6, NEXT = 3.6, B = null, TI = new Int32Array(64), TS = new Float64Array(64), TW = new Float64Array(64), TD = new Int8Array(64);
+  // work space, kept from line to line: places (x, z, direction, metres along the line, length of its piece) and for every place up to 6 lines and "nothing" (-1): line, chainage, cost, direction, sum, where from.
+  // (large enough from the start: the engine throws its fast code away when these change)
+  function Space(n) { var m = n * (BEST + 1); this.n = n; this.on = new Int32Array(n); this.q = new Float64Array(n * 6); this.off = new Int32Array(n + 1); this.i = new Int32Array(m); this.s = new Float64Array(m); this.w = new Float64Array(m); this.d = new Int8Array(m); this.sum = new Float64Array(m); this.from = new Int8Array(m); }
+  var NOWHERE = [];           // (no way of the data is near: a looser round finds none either)
+  // The search in small steps, each a function of its own: a tile is looked through once, while the engine still runs most code slowly, and it
+  // makes small functions fast much sooner than one large one.
+  // does a line come through the squares marked in bit? (most run where nothing is known: out at once)
+  function passes(p, G, bit, g) {
+    var gx = G.x, gz = G.z, w = G.w, h = G.h;
+    for (var i = 0, n = p.length - 2; i < n; i += 2) {
+      var ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, c = Math.ceil(Math.sqrt(ex * ex + ez * ez) / CELL) || 1;
+      for (var k = 0; k <= c; k++) { var a = Math.floor((ax + ex * k / c - gx) / CELL), b = Math.floor((az + ez * k / c - gz) / CELL); if (a >= 0 && b >= 0 && a < w && b < h && bit[b * w + a] >> g & 1) return true; }
     }
-    if (!hit) return [];
-    space(count + 1); var Q = B.q, N = 0, off = B.off, CI = B.i, CS = B.s, CW = B.w, CD = B.d, sum = B.sum, from = B.from, any = false, m = 0, sig2 = sigma * sigma, grp = G.grp, lin = G.line, mark = G.mark;
-    for (i = 0; i + 1 < n; i++) { ex = p[i * 2 + 2] - p[i * 2]; ez = p[i * 2 + 3] - p[i * 2 + 1]; l = Math.sqrt(ex * ex + ez * ez); if (l < 1e-6) continue; c = Math.ceil(l / STEP); for (k = 0; k < c; k++) { var t = (k + 0.5) / c, h = N++ * 6; Q[h] = p[i * 2] + ex * t; Q[h + 1] = p[i * 2 + 1] + ez * t; Q[h + 2] = ex / l; Q[h + 3] = ez / l; Q[h + 4] = len + l * t; Q[h + 5] = l; } len += l; }
-    for (i = 0; i < N; i++) {
-      off[i] = m; var o = i * 6, px = Q[o], pz = Q[o + 1], ox = Q[o + 2], oz = Q[o + 3], ol = Q[o + 5], gx = Math.floor((px - G.x) / CELL), gz = Math.floor((pz - G.z) / CELL), got = 0;
-      if (gx >= 0 && gz >= 0 && gx < G.w && gz < G.h && G.bit[gz * G.w + gx] >> g & 1) {
-        var qa = Math.max(0, Math.floor((px - reach - G.x) / CELL)), qb = Math.min(G.w - 1, Math.floor((px + reach - G.x) / CELL)), ra0 = Math.max(0, Math.floor((pz - reach - G.z) / CELL)), ra1 = Math.min(G.h - 1, Math.floor((pz + reach - G.z) / CELL)), now = ++G.now;
-        for (var r = ra0; r <= ra1; r++) for (var q = qa; q <= qb; q++) for (k = G.head[r * G.w + q]; k >= 0; k = G.next[k]) {
-          j = G.seg[k]; if (grp[j] !== g || mark[j] === now) continue; mark[j] = now;
-          var ax = X[j * 2], az = X[j * 2 + 1], bx = X[j * 2 + 2], bz = X[j * 2 + 3];
-          if (ax > px + far && bx > px + far || ax < px - far && bx < px - far || az > pz + far && bz > pz + far || az < pz - far && bz < pz - far) continue; // most of a square is too far away
-          ex = bx - ax; ez = bz - az; var L = Math.sqrt(ex * ex + ez * ez); if (!L) continue;
-          var co = (ex * ox + ez * oz) / L; if ((co < 0 ? -co : co) < ((L < ol ? L : ol) > 4 ? 0.9 : 0.6)) continue;
-          var u = ((px - ax) * ex + (pz - az) * ez) / L, v = u < 0 ? 0 : u > L ? L : u, dx = px - ax - ex / L * v, dz = pz - az - ez / L * v, d = Math.sqrt(dx * dx + dz * dz); if (d > reach) continue;
-          var li = lin[j]; if (u < -0.6 && j === this.p0[li] || u > L + 0.6 && j + 2 === this.p0[li + 1]) continue; // beyond the end of the line
-          var w = d * d / sig2, cl = this.cls[li], ow = this.ow[li]; if (this.br[li] !== at.br) w += 5; if (this.lay[li] !== at.lay) w += 4; if (cl !== at.code) w += (cl ^ 1) === at.code ? 0.5 : 1.5; if (at.ow && ow) { if ((at.ow === ow) !== co > 0) w += 5; } else if (at.ow || ow) w += 0.7; // the tiles keep the direction of one-way lines
-          var sq = Sg[j] + v; if (taken && taken(li, sq)) w += 4;
-          if (w >= NIL + 0.5) continue; for (var e = 0; e < got; e++) if (TI[e] === li) break; if (e < got) { if (TW[e] <= w) continue; } else { if (got >= 64) continue; got++; }
-          TI[e] = li; TS[e] = sq; TW[e] = w; TD[e] = co > 0 ? 1 : -1;
-        }
-        // in the order of the lines; of more than 6 the cheapest
-        for (e = 0; e < got && e < BEST; e++) { var f = -1; for (k = 0; k < got; k++) if (TI[k] >= 0 && (f < 0 || (got > BEST ? TW[k] < TW[f] || TW[k] === TW[f] && TI[k] < TI[f] : TI[k] < TI[f]))) f = k; CI[m] = TI[f]; CS[m] = TS[f]; CW[m] = TW[f]; CD[m] = TD[f]; m++; TI[f] = -1; any = true; }
-      }
-      CI[m] = -1; CW[m] = NIL; m++;
+    return false;
+  }
+  function placesOn(p) { var m = 0; for (var i = 0, n = p.length - 2; i < n; i += 2) { var ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez); if (l >= 1e-6) m += Math.ceil(l / STEP); } return m; }
+  // the places into Q; the length of the line
+  function places(p, Q) {
+    var h = 0, len = 0;
+    for (var i = 0, n = p.length - 2; i < n; i += 2) {
+      var ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l = Math.sqrt(ex * ex + ez * ez); if (l < 1e-6) continue;
+      for (var k = 0, c = Math.ceil(l / STEP); k < c; k++, h += 6) { var t = (k + 0.5) / c; Q[h] = ax + ex * t; Q[h + 1] = az + ez * t; Q[h + 2] = ex / l; Q[h + 3] = ez / l; Q[h + 4] = len + l * t; Q[h + 5] = l; } len += l;
     }
-    off[N] = m; if (!any) return [];
-    // cheapest path
-    for (i = 0; i < N; i++) {
+    return len;
+  }
+  // the ways that a place (number o in Q) can lie on: into TI, TS, TW, TD; how many
+  function reachable(T, at, g, Q, o, reach, sig2, taken) {
+    var G = T.grid, X = T.xz, Sg = T.s, p0 = T.p0, cls = T.cls, brs = T.br, lays = T.lay, ows = T.ow, grp = G.grp, lin = G.line, mark = G.mark, seg = G.seg, next = G.next, head = G.head, w_ = G.w, far = reach + 1e-6, got = 0;
+    var px = Q[o], pz = Q[o + 1], ox = Q[o + 2], oz = Q[o + 3], ol = Q[o + 5], qa = Math.max(0, Math.floor((px - reach - G.x) / CELL)), qb = Math.min(w_ - 1, Math.floor((px + reach - G.x) / CELL)), ra0 = Math.max(0, Math.floor((pz - reach - G.z) / CELL)), ra1 = Math.min(G.h - 1, Math.floor((pz + reach - G.z) / CELL)), now = ++G.now;
+    for (var r = ra0; r <= ra1; r++) for (var q = qa; q <= qb; q++) for (var k = head[r * w_ + q]; k >= 0; k = next[k]) {
+      var j = seg[k]; if (grp[j] !== g || mark[j] === now) continue; mark[j] = now;
+      var li = lin[j], cl = cls[li], sure = (brs[li] !== at.br ? 5 : 0) + (lays[li] !== at.lay ? 4 : 0) + (cl === at.code ? 0 : (cl ^ 1) === at.code ? 0.5 : 1.5); if (sure >= NIL + 0.5) continue; // what the marks alone cost
+      var ax = X[j * 2], az = X[j * 2 + 1], bx = X[j * 2 + 2], bz = X[j * 2 + 3];
+      if (ax > px + far && bx > px + far || ax < px - far && bx < px - far || az > pz + far && bz > pz + far || az < pz - far && bz < pz - far) continue; // most of a square is too far away
+      var ex = bx - ax, ez = bz - az, L = Math.sqrt(ex * ex + ez * ez); if (!L) continue;
+      var co = (ex * ox + ez * oz) / L; if ((co < 0 ? -co : co) < ((L < ol ? L : ol) > 4 ? 0.9 : 0.6)) continue;
+      var u = ((px - ax) * ex + (pz - az) * ez) / L, v = u < 0 ? 0 : u > L ? L : u, dx = px - ax - ex / L * v, dz = pz - az - ez / L * v, d = Math.sqrt(dx * dx + dz * dz); if (d > reach) continue;
+      if (u < -0.6 && j === p0[li] || u > L + 0.6 && j + 2 === p0[li + 1]) continue; // beyond the end of the line
+      var w = d * d / sig2, ow = ows[li]; if (brs[li] !== at.br) w += 5; if (lays[li] !== at.lay) w += 4; if (cl !== at.code) w += (cl ^ 1) === at.code ? 0.5 : 1.5; if (at.ow && ow) { if ((at.ow === ow) !== co > 0) w += 5; } else if (at.ow || ow) w += 0.7; // the tiles keep the direction of one-way lines
+      var sq = Sg[j] + v; if (w < NIL + 0.5 && taken && taken(li, sq)) w += 4;
+      if (w >= NIL + 0.5) continue; for (var e = 0; e < got; e++) if (TI[e] === li) break; if (e < got) { if (TW[e] <= w) continue; } else { if (got >= 64) continue; got++; }
+      TI[e] = li; TS[e] = sq; TW[e] = w; TD[e] = co > 0 ? 1 : -1;
+    }
+    return got;
+  }
+  // … in the order of the lines, of more than 6 the cheapest, to number m and on in the work space; where it goes on
+  function keep(W, got, m) {
+    for (var e = 0; e < got && e < BEST; e++) { var f = -1; for (var k = 0; k < got; k++) if (TI[k] >= 0 && (f < 0 || (got > BEST ? TW[k] < TW[f] || TW[k] === TW[f] && TI[k] < TI[f] : TI[k] < TI[f]))) f = k; W.i[m] = TI[f]; W.s[m] = TS[f]; W.w[m] = TW[f]; W.d[m] = TD[f]; m++; TI[f] = -1; }
+    return m;
+  }
+  // the cheapest way through the N places: number of the last one
+  function cheapest(T, W, N) {
+    var Q = W.q, off = W.off, CI = W.i, CS = W.s, CW = W.w, CD = W.d, sum = W.sum, from = W.from, S = T.s, p0 = T.p0;
+    for (var i = 0; i < N; i++) {
       var dq = i ? Q[i * 6 + 4] - Q[i * 6 - 2] : 0, b0 = i ? off[i - 1] : 0, b1 = off[i];
-      for (j = off[i]; j < off[i + 1]; j++) {
+      for (var j = off[i]; j < off[i + 1]; j++) {
         var own = CW[j], bi = CI[j], bestc = i ? 1e18 : own, bf = 0;
-        for (k = b0; k < b1; k++) {
+        for (var k = b0; k < b1; k++) {
           var ai = CI[k], tr;
           if (ai < 0 || bi < 0) tr = ai === bi ? 0 : 1.5;
           else if (ai === bi && CD[k] === CD[j]) { var er = (CS[j] - CS[k]) * CD[j] - dq; if (er < 0) er = -er; tr = er < 1.5 + 0.3 * dq ? 0 : 6; }
-          else { var ra = CD[k] > 0 ? this.lengthOf(ai) - CS[k] : CS[k], rb = CD[j] > 0 ? CS[j] : this.lengthOf(bi) - CS[j]; tr = Math.abs(ra + rb - dq) < 3 ? 0.4 : 4; }
+          else { var ra = CD[k] > 0 ? S[p0[ai + 1] - 1] - CS[k] : CS[k], rb = CD[j] > 0 ? CS[j] : S[p0[bi + 1] - 1] - CS[j]; tr = Math.abs(ra + rb - dq) < 3 ? 0.4 : 4; }
           var v2 = sum[k] + tr + own; if (v2 < bestc) { bestc = v2; bf = k - b0; }
         }
         sum[j] = bestc; from[j] = bf;
       }
     }
     var at_ = off[N - 1]; for (j = at_ + 1; j < off[N]; j++) if (sum[j] < sum[at_]) at_ = j;
-    var path = new Array(N); for (i = N - 1; i >= 0; i--) { path[i] = CI[at_] < 0 ? null : { i: CI[at_], s: CS[at_], w: CW[at_], dir: CD[at_] }; if (i) at_ = off[i - 1] + from[at_]; }
-    // parts: places on one line in a row; their ends are the ends of the lines
-    var out = [], cur = null;
-    for (i = 0; i < path.length; i++) {
-      var h = path[i], z = Q[i * 6 + 4];
-      if (h && cur && cur.i === h.i && cur.dir === h.dir && Math.abs((h.s - cur.s[cur.s.length - 1]) * h.dir - (z - cur.q[cur.q.length - 1])) < 4 + 0.3 * (z - cur.q[cur.q.length - 1])) { cur.q.push(z); cur.s.push(h.s); cur.w += h.w; }
-      else if (h) { cur = { i: h.i, dir: h.dir, q: [z], s: [h.s], w: h.w, first: i, last: i }; out.push(cur); }
-      if (h) cur.last = i; else cur = null;
+    return at_;
+  }
+  // what every place of the line can lie on, into the work space; false: nothing anywhere
+  function look(T, at, g, bit, N, reach, sig2, taken) {
+    var W = B, Q = W.q, off = W.off, CI = W.i, G = T.grid, m = 0, any = false, X = G.x, Z = G.z, w = G.w, h = G.h;
+    for (var i = 0; i < N; i++) {
+      off[i] = m; var gx = Math.floor((Q[i * 6] - X) / CELL), gz = Math.floor((Q[i * 6 + 1] - Z) / CELL);
+      if (gx >= 0 && gz >= 0 && gx < w && gz < h && bit[gz * w + gx] >> g & 1) { var got = reachable(T, at, g, Q, i * 6, reach, sig2, taken); if (got) { any = true; m = keep(W, got, m); } }
+      CI[m] = -1; W.w[m] = NIL; m++;
     }
+    off[N] = m; return any;
+  }
+  // parts: places on one line in a row (last: number of the last place on the cheapest way)
+  function partsOf(W, N, last) {
+    var on = W.on, off = W.off, from = W.from, Q = W.q, CI = W.i, CS = W.s, CW = W.w, CD = W.d, out = [], cur = null, i;
+    for (i = N - 1; i >= 0; i--) { on[i] = last; if (i) last = off[i - 1] + from[last]; }
+    for (i = 0; i < N; i++) {
+      var h = on[i], l = CI[h]; if (l < 0) { cur = null; continue; }
+      var z = Q[i * 6 + 4], s = CS[h], d = CD[h], n = cur ? cur.q.length - 1 : 0;
+      if (cur && cur.i === l && cur.dir === d && Math.abs((s - cur.s[n]) * d - (z - cur.q[n])) < 4 + 0.3 * (z - cur.q[n])) { cur.q.push(z); cur.s.push(s); cur.w += CW[h]; cur.last = i; }
+      else { cur = { i: l, dir: d, q: [z], s: [s], w: CW[h], first: i, last: i, q0: 0, q1: 0 }; out.push(cur); }
+    }
+    return out;
+  }
+  /** path of the line p (x z …) through the lines of the tile: list of { i line, dir, q0 q1 along p, a b: chainage of the line = a + b * q } */
+  Tile.prototype.trace = function (p, at, sigma, taken) {
+    var g = groupOf(at.code), G = this.grid || this.index(), bit = USE ? usable(this, at) : G.bit;
+    if (!passes(p, G, bit, g)) return USE ? NOWHERE : [];
+    var N = placesOn(p); if (!B || B.n < N) B = new Space(Math.max(1024, N * 2));
+    var len = places(p, B.q); if (!look(this, at, g, bit, N, sigma * 2.5, sigma * sigma, taken)) return [];
+    var out = partsOf(B, N, cheapest(this, B, N)); if (out.length) this.ends(p, at, out, N, len);
+    return out;
+  };
+  // the ends of the parts are the ends of the lines
+  Tile.prototype.ends = function (p, at, out, N, len) {
+    var Q = B.q, n = p.length >> 1, i;
     for (i = 0; i < out.length; i++) {
       var c0 = out[i], L0 = this.lengthOf(c0.i), nq = c0.q.length, before = c0.dir > 0 ? c0.s[0] : L0 - c0.s[0], after = c0.dir > 0 ? L0 - c0.s[nq - 1] : c0.s[nq - 1];
       var lo = c0.first ? Q[c0.first * 6 - 2] : -1e-9, hi = c0.last + 1 < N ? Q[c0.last * 6 + 10] : len + 1e-9;
@@ -220,7 +277,6 @@
       if (c0.last === N - 1 && c0.q1 < len && (len - c0.q1 < 1.2 || len - c0.q1 < NEXT && (at.code < 20 || this.goesOn(p[n * 2 - 2], p[n * 2 - 1], c0, len)))) c0.q1 = len;
     }
     for (i = 0; i + 1 < out.length; i++) if (out[i + 1].first === out[i].last + 1 || out[i + 1].q0 - out[i].q1 < 6 && Math.abs(this.height(out[i].i, along(out[i], out[i].q1)) - this.height(out[i + 1].i, along(out[i + 1], out[i + 1].q0))) < 0.6) { var mid = Math.max(out[i].q[out[i].q.length - 1], Math.min(out[i + 1].q[0], (out[i].q1 + out[i + 1].q0) / 2)); out[i].q1 = out[i + 1].q0 = mid; }
-    return out;
   };
   /** does another line of the same group pass the end of a map line at the height of the part c? */
   Tile.prototype.goesOn = function (x, z, c, q) {
@@ -247,19 +303,20 @@
   /** All lines of a tile at once: list of { pts, class, … } -> list of results. A second, looser round (lines moved by up to 2.5 m)
    *  only looks at lines that found nothing and gives them only what no other line has taken. */
   Tile.prototype.matchAll = function (list, opt) {
-    var self = this, res = [], tr = [], got = [], i, k;
-    for (i = 0; i < this.n; i++) got.push([]);
-    function take(P, o) { for (var k = 0; k < P.length; k++) { var c = P[k], u = along(c, c.q0), v = along(c, c.q1); got[c.i].push(Math.min(u, v), Math.max(u, v), o); } }
-    function taken(li, s) { var g = got[li]; for (var k = 0; k < g.length; k += 3) if (g[k + 2] !== me && s > g[k] + 0.5 && s < g[k + 1] - 0.5) return true; return false; }
+    var res = [], tr = [], got = new Array(this.n), i, k;
+    function take(P, o) { for (var k = 0; k < P.length; k++) { var c = P[k], u = along(c, c.q0), v = along(c, c.q1); (got[c.i] || (got[c.i] = [])).push(Math.min(u, v), Math.max(u, v), o); } }
+    function taken(li, s) { var g = got[li]; if (g) for (var k = 0; k < g.length; k += 3) if (g[k + 2] !== me && s > g[k] + 0.5 && s < g[k + 1] - 0.5) return true; return false; }
     function found(P) { var m = 0; for (var k = 0; k < P.length; k++) m += P[k].q1 - P[k].q0; return m; }
-    var me = -1, A = [];
+    var me = -1, A = []; if (this.n) { if (!this.grid) this.index(); USE = new Map(); }
+    try {
     for (i = 0; i < list.length; i++) { var at = attrs(list[i]); A.push(at); tr.push(at.code < 0 || !this.n ? [] : this.trace(list[i].pts, at, 0.6)); take(tr[i], i); }
     for (i = 0; i < list.length; i++) {
-      at = A[i]; if (at.code < 0 || !this.n) continue;
-      var L = 0, p = list[i].pts, all = found(tr[i]), marked = at.br || at.lay || at.code < 20; for (k = 2; k < p.length; k += 2) L += Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]);
+      at = A[i]; if (at.code < 0 || !this.n || tr[i] === NOWHERE) continue;
+      var L = 0, p = list[i].pts, all = found(tr[i]), marked = at.br || at.lay || at.code < 20; if (marked) for (k = 2; k < p.length; k += 2) L += Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]);
       if (marked ? all > 0.97 * L : tr[i].length) continue;
       me = i; var P = this.trace(p, at, marked ? 1.2 : 0.9, taken); if (found(P) > all + 1) { tr[i] = P; take(P, i); }
     }
+    } finally { USE = null; }
     for (i = 0; i < list.length; i++) res.push(tr[i].length ? this.build(list[i].pts, tr[i], opt) : null);
     return res;
   };
@@ -269,7 +326,7 @@
    *  line[k], kind[k], src[k], conf[k] (0 … 3) belong to the piece from point k to k + 1: line = index of the data line or -1 when nothing
    *  is known about that piece (it lies on the ground); s[k] is the chainage of the point on the data line;
    *  parts: { q0, q1, a, b (first and last point), kind, src, conf, line } in order, without the pieces on which nothing is known;
-   *  cover: metres of the line that were found. Straight lines between the points stay within opt.tol (0.03 m) of the smooth height. */
+   *  cover: metres of the line that were found. opt.brief: only n, q, y and parts. Straight lines between the points stay within opt.tol (0.03 m) of the smooth height. */
   Tile.prototype.build = function (p, P, opt) {
     var tol = opt && opt.tol || 0.03, n = p.length >> 1, V = [0], i, j, k, self = this, out = [], parts = [], cover = 0; // V: chainage of the points of the map line
     for (i = 1; i < n; i++) V.push(V[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1])); var len = V[n - 1];
@@ -300,6 +357,7 @@
       if (bad <= tol) return; m = qa + (qb - qa) * w; var ym = self.height(c.i, along(c, m)); split(qa, ya, m, ym, d + 1); put(m, c, ym, rv); split(m, ym, qb, yb, d + 1);
     }
     if (end < len - 0.05) ground(end, len);
+    if (opt && opt.brief) { var B_ = { n: out.length, q: new Float32Array(out.length), y: new Float32Array(out.length), parts: parts }; for (i = 0; i < out.length; i++) { B_.q[i] = out[i].q; B_.y[i] = out[i].y; } return B_; }
     var m = out.length, R = { n: m, len: len, cover: cover, q: new Float32Array(m), x: new Float64Array(m), z: new Float64Array(m), y: new Float32Array(m), s: new Float32Array(m), line: new Int32Array(m), kind: new Uint8Array(m), src: new Uint8Array(m), conf: new Uint8Array(m), l: new Float32Array(m), r: new Float32Array(m), wl: new Float32Array(m), wr: new Float32Array(m), cs: new Float32Array(m), share: new Uint8Array(m), bare: new Uint8Array(m), down: new Float32Array(m), dir: new Int8Array(m), parts: parts, mouths: MO }, two = [0, 0];
     for (i = 0; i < m; i++) { var o = out[i], w = pos(o.q); R.q[i] = o.q; R.x[i] = w[0]; R.z[i] = w[1]; R.y[i] = o.y; R.line[i] = o.r >= 0 ? o.c.i : -1; R.s[i] = o.c ? along(o.c, o.q) : 0; if (o.r >= 0) { R.kind[i] = o.r & 15; R.src[i] = o.r >> 4 & 3; R.conf[i] = o.r >> 6; } this.side(R, i, o.c, two); if (opt && opt.edges && o.r >= 0 && i + 1 < m) { var mark = strip(this.edge, o.c.i, Math.max(0, Math.min(this.lengthOf(o.c.i), along(o.c, (o.q + out[i + 1].q) / 2))), two); R.bare[i] = mark & 32 ? 1 : mark >> 6 ? 2 : 0; R.down[i] = mark & 32 ? 0 : DOWN[mark >> 6]; } }
     return R;
