@@ -47,8 +47,12 @@ export function* buildSkirts(g, cell, c) {
       if (!w || w === 4) continue;
       // where the rim crosses the sides of this square
       let n = 0;
-      const put = (p, q, x0, z0, x1, z1) => { if ((p < ISO) !== (q < ISO)) { const t = (ISO - p) / (q - p); P[n++] = cell.x0 + (i + x0 + (x1 - x0) * t) * hx; P[n++] = cell.z0 + (j + z0 + (z1 - z0) * t) * hz; } };
-      put(a, b, 0, 0, 1, 0); put(b, u, 1, 0, 1, 1); put(u, v, 1, 1, 0, 1); put(v, a, 0, 1, 0, 0);
+      for (let s = 0; s < 4; s++) {      // (north, east, south, west)
+        const p = s === 0 ? a : s === 1 ? b : s === 2 ? u : v, q = s === 0 ? b : s === 1 ? u : s === 2 ? v : a;
+        if ((p < ISO) === (q < ISO)) continue;
+        const t = (ISO - p) / (q - p), x0 = s === 1 || s === 2 ? 1 : 0, z0 = s > 1 ? 1 : 0, x1 = s < 2 ? 1 : 0, z1 = s === 1 || s === 2 ? 1 : 0;
+        P[n++] = cell.x0 + (i + x0 + (x1 - x0) * t) * hx; P[n++] = cell.z0 + (j + z0 + (z1 - z0) * t) * hz;
+      }
       for (let s = 0; s + 3 < n; s += 4) {
         let x0 = P[s], z0 = P[s + 1], x1 = P[s + 2], z1 = P[s + 3];
         const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, l = Math.hypot(x1 - x0, z1 - z0);

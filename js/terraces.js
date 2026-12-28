@@ -50,10 +50,17 @@ export function terraceY(x, z) {
 export const terraceAt = (x, z, y) => Math.abs(terraceY(x, z) - y) < 0.7;
 
 // does a street, a path or a track pass below the edge at a place?
+const BOX = new WeakMap();      // the bounds of the lines of ways
+function boxOf(p) {
+  let B = BOX.get(p);
+  if (!B) { B = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i + 1 < p.length; i += 2) { B[0] = Math.min(B[0], p[i]); B[1] = Math.min(B[1], p[i + 1]); B[2] = Math.max(B[2], p[i]); B[3] = Math.max(B[3], p[i + 1]); } BOX.set(p, B); }
+  return B;
+}
 function passes(cell, x, z, y) {
   for (const rd of cell.roads) {
     if (rd.tunnel) continue;
-    const p = rd.pts, m = rd.width / 2 + rd.sidewalk + BELOW, far = m + 0.01;
+    const p = rd.pts, m = rd.width / 2 + rd.sidewalk + BELOW, far = m + 0.01, Q = boxOf(p);
+    if (x < Q[0] - far || x > Q[2] + far || z < Q[1] - far || z > Q[3] + far) continue;
     for (let i = 0; i + 3 < p.length; i += 2) {
       if ((p[i] < x - far && p[i + 2] < x - far) || (p[i] > x + far && p[i + 2] > x + far) || (p[i + 1] < z - far && p[i + 3] < z - far) || (p[i + 1] > z + far && p[i + 3] > z + far)) continue;
       if (rd.on && rd.on[i >> 1] && rd.ey && Math.min(rd.ey[i >> 1], rd.ey[(i >> 1) + 1]) > y - 2) continue;      // (it leads on to the terrace, or over it)

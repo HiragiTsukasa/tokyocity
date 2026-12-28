@@ -101,10 +101,13 @@ export function keepOff(builder, cell) {
       if (!near.length) continue;
       const p = rd.pts, off = Math.max(0, R - EDGE);
       let s = rd.s0 || 0;
+      if (!w.deck(rd.di).final) w.open = true;
       for (let i = 0; i + 3 < p.length; i += 2) {
         const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), n = Math.max(1, Math.ceil(l / 2));
         for (let k = 0; k <= n && l > 0.01; k++) {
-          const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n, y = w.lifted(rd.di, s + l * k / n);
+          const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;
+          if (!near.some((b) => Math.abs(x - b.cx) <= b.rad + off + 0.01 && Math.abs(z - b.cz) <= b.rad + off + 0.01)) continue;
+          const y = w.lifted(rd.di, s + l * k / n);
           if (y !== y) continue;
           for (const b of near) for (let o = -1; o <= 1; o++) {
             const px = x - ez / l * off * o, pz = z + ex / l * off * o;
