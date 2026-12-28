@@ -31,6 +31,20 @@ Started 2026-12-28 00:40 UTC. Checkout: scratchpad/wt/perf-cells (branch wt-perf
   second round in the same process takes a bit over half. Object shapes made alike (all fields of a way named at the start) did not
   help: 298 -> 284 deoptimisations, no time won; not kept. V8 flags, fewer steps: no gain either.
 
+## Numbers of the end
+Cells of an arrival in node, ms of CPU, medians of 5 rounds in turn (published 74a3aff / 246ce21 / now; now against published):
+  Tokyo 1739 / 2474 / 2191 (1.26); Shibuya 1397 / 2539 / 2152 (1.54); Setagaya 724 / 1105 / 953 (1.32);
+  Shinjuku 1432 / 3109 / 2649 (1.85); Akihabara 1735 / 2427 / 1951 (1.12); Okutama 727 / 1843 / 1664 (2.29);
+  sum 7754 / 13497 / 11560 (1.74 -> 1.49).
+Texture sets of the helper, ms: 594-644 / 977-1073 / 807-868, same bytes as 246ce21. (The rest: more layers.)
+Memory of the cell worker in the browser (heap + buffers, MB, medium): Tokyo 25.5 / 37.0 / 27.6; Shibuya 30.3 / 43.5 / 34.7;
+  Shinjuku 33.5 / 46.2 / 37.5; Okutama 17.7 / 29.0 / 19.9 (published + 8 / 15 / 12 / 12 %).
+
+## What remains
+CPU of the cell worker is above + 15 % everywhere but at Akihabara. The profile is flat (no function above 2 % of the whole), so
+more would need one of: fewer modules at work for the first cells, or a second message for a cell (not done: the cell has to be the same in
+the end, and the gate promises the finished one).
+
 ## Tools
 .github/dev-tools/perf/cells/ (paths of the scratchpad inside): cells.mjs (cpu / sum / prof / mem), chk.sh, ab.sh (paired CPU),
 prof.sh + agg.py / self.py / lines.py / sub.py / inc.py / need.py, alloc2.mjs (bytes per function), held2.mjs (who holds memory),
