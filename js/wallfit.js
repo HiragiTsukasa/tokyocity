@@ -71,10 +71,15 @@
         FAR = false; MID = true; D = t; return;
       }
     }
-    // is there a street in the squares of the piece k … k + 1 of a wall?
+    // is there a street in the squares of the piece k … k + 1 of a wall, and does it come near?
     function street(ax, az, bx, bz) {
       var u0 = Math.max(0, Math.floor((ax < bx ? ax : bx) / CELL - 1e-9) - gu), u1 = Math.min(gw - 1, Math.floor((ax < bx ? bx : ax) / CELL + 1e-9) - gu), v0 = Math.max(0, Math.floor((az < bz ? az : bz) / CELL - 1e-9) - gv), v1 = Math.min(gh - 1, Math.floor((az < bz ? bz : az) / CELL + 1e-9) - gv);
-      for (var v = v0; v <= v1; v++) for (var u = u0; u <= u1; u++) if (head[v * gw + u]) return true;
+      for (var v = v0; v <= v1; v++) for (var u = u0; u <= u1; u++) for (var e = head[v * gw + u] - 1; e >= 0; e = next[e]) {
+        // (both ends more than its half width and a metre beside the same side of its line, or both before or behind it: no place between them is looked at)
+        var s = what[e], x = S[s + 2], z = S[s + 3], w = S[s + 5] + 1, a = (ax - S[s]) * z - (az - S[s + 1]) * x, b = (bx - S[s]) * z - (bz - S[s + 1]) * x; if (a > w && b > w || a < -w && b < -w) continue;
+        a = (ax - S[s]) * x + (az - S[s + 1]) * z; b = (bx - S[s]) * x + (bz - S[s + 1]) * z; if (a < -0.1 && b < -0.1 || a > S[s + 4] + 0.1 && b > S[s + 4] + 0.1) continue;
+        return true;
+      }
       return false;
     }
     var P = T.P, first = T.first, count = T.count, n = T.vertices, VX = new Float32Array(n), VZ = new Float32Array(n), gone = null, need = function (k, x, z, d) { if (d * d > VX[k] * VX[k] + VZ[k] * VZ[k]) { VX[k] = x * d; VZ[k] = z * d; } };
@@ -249,18 +254,22 @@
   var BACK = 0.8, AHEAD = 7, UNDER = 10, SIDEWAYS = 6.5, SHORT = 14;
   function heads(T, list) {
     if (!list.length) { T.heads = list; return 0; }
-    var P = T.P, C = 16, G = new Map(), ask = new Set(), new_ = [], done = [], num = 0, p, k, i, j, key = function (a, b) { return a * 65537 + b; }, at = [];
+    var P = T.P, C = CELL, G = new Squares(T, 0), at_ = G.at, gu = G.u0, gv = G.v0, gw = G.w, gh = G.h, of = [], new_ = [], done = [], num = 0, p, k, i, j, at = [];
     // (only the walls in the squares around the ends of the decks)
-    list.forEach(function (h) { var R = AHEAD + h.w + 0.4 + 4; for (var a = Math.floor((h.x - R) / C); a <= Math.floor((h.x + R) / C); a++) for (var b = Math.floor((h.z - R) / C); b <= Math.floor((h.z + R) / C); b++) ask.add(key(a, b)); });
-    for (p = 0; p < T.parts; p++) if (walls(T, p)) for (k = T.first[p]; k < T.first[p] + T.count[p] - 1; k++) {
-      var gx0 = Math.floor(Math.min(P[k * 2], P[k * 2 + 2]) / C), gx1 = Math.floor(Math.max(P[k * 2], P[k * 2 + 2]) / C), gz0 = Math.floor(Math.min(P[k * 2 + 1], P[k * 2 + 3]) / C), gz1 = Math.floor(Math.max(P[k * 2 + 1], P[k * 2 + 3]) / C);
-      for (var u = gx0; u <= gx1; u++) for (var v = gz0; v <= gz1; v++) { var g = key(u, v); if (!ask.has(g)) continue; var l = G.get(g); if (!l) G.set(g, l = []); l.push([p, k]); }
+    list.forEach(function (h) { var R = AHEAD + h.w + 0.4 + 4, a1 = Math.min(gw - 1, Math.floor((h.x + R) / C) - gu), b1 = Math.min(gh - 1, Math.floor((h.z + R) / C) - gv); for (var a = Math.max(0, Math.floor((h.x - R) / C) - gu); a <= a1; a++) for (var b = Math.max(0, Math.floor((h.z - R) / C) - gv); b <= b1; b++) at_[b * gw + a] = 1; });
+    function enter(p) {
+      for (var k = T.first[p], z = k + T.count[p] - 1; k < z; k++) {
+        var ax = P[k * 2], az = P[k * 2 + 1], bx = P[k * 2 + 2], bz = P[k * 2 + 3], u0 = Math.floor((ax < bx ? ax : bx) / C) - gu, u1 = Math.floor((ax < bx ? bx : ax) / C) - gu, v0 = Math.floor((az < bz ? az : bz) / C) - gv, v1 = Math.floor((az < bz ? bz : az) / C) - gv;
+        for (var u = u0; u <= u1; u++) for (var v = v0; v <= v1; v++) if (at_[v * gw + u]) { G.put(v * gw + u, of.length); of.push(p, k); }
+      }
     }
+    for (p = 0; p < T.parts; p++) if (walls(T, p)) enter(p);
+    var stamp = new Int32Array(T.vertices);
     T.heads = list; list = list.slice().sort(function (a, b) { return b.w - a.w || a.x - b.x || a.z - b.z; });
     for (i = 0; i < list.length; i++) {
-      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, seen = new Set(), across = [], side = null, best = SIDEWAYS, ends = [null, null], on = [0, 0], wing = [null, null], met = -1, a0, a1, b1, reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + h.w + 0.4 + 4, a, b, c0 = Math.floor((h.x - R) / C), c1 = Math.floor((h.x + R) / C), r0 = Math.floor((h.z - R) / C), r1 = Math.floor((h.z + R) / C);
-      for (a = c0; a <= c1; a++) for (b = r0; b <= r1; b++) { var L = G.get(key(a, b)); if (L) for (k = 0; k < L.length; k++) {
-        p = L[k][0]; var q = L[k][1]; if (seen.has(q)) continue; seen.add(q);
+      var h = list[i], back = Math.min(BACK, h.long / 3), W = h.w + 0.4, dx = -h.uz, dz = h.ux, across = [], side = null, best = SIDEWAYS, ends = [null, null], on = [0, 0], wing = [null, null], met = -1, a0, a1, b1, reach = [W, W], lo = W, hi = -W, under = 0, R = AHEAD + h.w + 0.4 + 4, a, b, c0 = Math.max(0, Math.floor((h.x - R) / C) - gu), c1 = Math.min(gw - 1, Math.floor((h.x + R) / C) - gu), r0 = Math.max(0, Math.floor((h.z - R) / C) - gv), r1 = Math.min(gh - 1, Math.floor((h.z + R) / C) - gv);
+      for (a = c0; a <= c1; a++) for (b = r0; b <= r1; b++) for (var en = G.head[b * gw + a] - 1; en >= 0; en = G.next[en]) {
+        p = of[G.what[en]]; var q = of[G.what[en] + 1]; if (stamp[q] === i + 1) continue; stamp[q] = i + 1;
         var ax = P[q * 2] - h.x, az = P[q * 2 + 1] - h.z, bx = P[q * 2 + 2] - h.x, bz = P[q * 2 + 3] - h.z, s0 = ax * h.ux + az * h.uz, s1 = bx * h.ux + bz * h.uz, t0 = ax * dx + az * dz, t1 = bx * dx + bz * dz, e = Math.sqrt((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)); if (e < 0.02) continue;
         var up = (T.H[q] + T.H[q + 1]) / 2, low = (T.F[q] + T.F[q + 1]) / 2; if (Math.abs(up - h.y) > 1.3 || low > h.y - 0.6) continue;
         // the piece of it that lies within the width of the street
@@ -277,7 +286,7 @@
         }
         // … and how far it is along the end of the deck to a wall beside the street
         if ((s0 + back) * (s1 + back) <= 0 && s0 !== s1) { w = (-back - s0) / (s1 - s0); d = t0 + (t1 - t0) * w; j = d < 0 ? 0 : 1; if (Math.abs(d) >= W - 0.4 && Math.abs(d) < Math.max(W, h.w + 3)) reach[j] = Math.abs(d); }
-      } }
+      }
       for (j = 0; j < 2 && !side; j++) if (wing[j]) side = [wing[j][2], wing[j][6]];
       // (the measured one stands below the deck, across most of the street: the ground goes on up to it)
       if (under > 1.2 * h.w) continue;
