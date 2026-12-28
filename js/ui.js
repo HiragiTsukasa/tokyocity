@@ -633,7 +633,7 @@ export class UI {
     const G = this.G, world = G.world, aim = target.alt || target;
     const look = async (known) => {
       if (target.point && this._deckSpot(aim.x, aim.z)) return this._pointSpot(aim.x, aim.z, known);
-      const s = await spread(this._streetSpotSteps(aim.x, aim.z, target.point ? (px, pz) => this._inTokyo(px, pz) : null, known));
+      const s = await spread(this._streetSpotSteps(aim.x, aim.z, target.point ? (px, pz) => this._inTokyo(px, pz) : null, known), 40);
       return target.point ? this._pointSpot(aim.x, aim.z, known, s) : s;
     };
     // The ground close to the place mostly tells already where the trip ends: then only what lies around that spot is waited for.
@@ -669,7 +669,7 @@ export class UI {
   /** Find a standing spot near (x,z) and put the player there, facing away from it. */
   placePlayerNear(x, z, heading, spot) { return run(this._placeSteps(x, z, heading, spot)); }
   /** The same in small pieces, while nobody sees anything yet. Resolves with the place. */
-  arriveNear(x, z, heading, spot) { return spread(this._placeSteps(x, z, heading, spot)); }
+  arriveNear(x, z, heading, spot) { return spread(this._placeSteps(x, z, heading, spot), 40); }
   * _placeSteps(x, z, heading, spot) {
     const G = this.G, world = G.world;
     let p = spot || (yield* this._streetSpotSteps(x, z));

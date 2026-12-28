@@ -164,7 +164,7 @@ async function drawable() {
   const end = performance.now() + READY_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await Promise.race([texturesReady(), sleep(READY_MS)]);
   prepare(G, Infinity, coming);
-  while (performance.now() < end && !prepared(G, 12)) await sleep(8);
+  while (performance.now() < end && !prepared(G, 32)) await sleep(4);
 }
 function startLoop() { if (running) return; running = true; last = performance.now(); rafId = requestAnimationFrame(frame); }
 function stopLoop() { running = false; cancelAnimationFrame(rafId); }
@@ -322,7 +322,7 @@ async function boot() {
     && (floor > G.world.terrainY(start.x, start.z) + 0.5 || ui._offTracks(start.x, start.z, 2.2))) {      // (not between rails: they are fenced in now)
     G.player.teleport(start.x, start.z, start.heading, low);
     G.followCam.yaw = G.player.heading; G.followCam.snap();
-    await spread(G.traffic.resetSteps());
+    await spread(G.traffic.resetSteps(), 40);
   } else if (start.away) {
     // stand on the street in front of the station, looking away from it
     const p = G.world.nearestWalkable(start.x, start.z) || G.world.collide(start.x, start.z, CONFIG.PLAYER_RADIUS) || start;
@@ -330,7 +330,7 @@ async function boot() {
     const h = dx * dx + dz * dz > 4 ? Math.atan2(dx, -dz) : Math.PI * 1.5;
     G.player.teleport(p.x, p.z, h); G.player._free();
     G.followCam.yaw = h; G.followCam.snap();
-    await spread(G.traffic.resetSteps());
+    await spread(G.traffic.resetSteps(), 40);
     if (tokyoSt) ui.setArrival(tokyoSt);
   } else await ui.arriveNear(start.x, start.z, start.heading);   // no heading: it picks one with a free view
   G.focus = null;
