@@ -335,7 +335,10 @@ function lastFlight(cell, lanes, path, e, half, ground, ux, uz) {
 function clearOf(lanes, path, half, ground) {
   const top = path.filter((p) => ground(p.x, p.z) - p.y < LID);
   if (!top.length || path.every((p) => ground(p.x, p.z) - p.y > 1.5)) return true;
-  let mx = 0, mz = 0;
+  let mx = 0, mz = 0, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const p of path) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+  // (it is moved by 6 m at most)
+  lanes = lanes.filter((r) => { const R = r.width / 2 + half + 6.5; return !(x1 < r.x0 - R || x0 > r.x1 + R || z1 < r.z0 - R || z0 > r.z1 + R); });
   const worst = () => {
     let w = 0, ux = 0, uz = 0;
     for (let i = 0; i < path.length; i++) for (let k = 0, m = i + 1 < path.length ? Math.max(3, Math.ceil(Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z))) : 1; k < m; k++) {
