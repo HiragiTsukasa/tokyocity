@@ -5,6 +5,7 @@
 //   --lame 3          the n-th request for js/waysplit.js and all later ones get 503 (1: the page, 2: the first tile worker, 3: the second one), nothing is kept by the browser
 //   --noworker 1      the cell worker cannot be started: the builder runs on the page
 //   --trip lat,lon    then a trip to there by the map (point), told in `trip`
+//   --unsure 1        … whose second look at the place is made to say that it is not sure (then the models are waited for twice)
 //   --cpu 4           the main thread 4 times and each worker thread a quarter of a core, as run.js does; --pics <dir>: pictures 0, 2, 5 s after the first step
 //   --frames 20       after the first step: so many seconds of frames, and how far the houses in view stand from where they belong (with --dem hold)
 // Told: place and direction of the first step; left: at the end of each wait for the models (whenSettled), map cells within 250 m not yet compared that show houses under
@@ -29,7 +30,7 @@ const INIT = (O) => {
   const iv = setInterval(() => {
     const G = window.__tw, P = G && G.plateau; if (!P) return; clearInterval(iv);
     const begun = () => G.ui.started && !G.paused && !G.noRender, here = () => G.focus || G.player.pos, t = () => Math.round(performance.now());
-    const ws = P.whenSettled.bind(P); P.whenSettled = (x, z, ...a) => { const t0 = t(); return ws(x, z, ...a).then(() => { let cells = 0, houses = 0; for (const k of P._cellDirty) { const c = G.world.cells.get(k); if (!c || rect(x, z, c) > 250) continue; let n = 0; for (const b of c.buildings) if (!b.hidden && P._covers(b.src || b) > 0) n++; if (n) { cells++; houses += n; } } T.left.push({ x: Math.round(x), z: Math.round(z), far: a[1], ms: t() - t0, cells, houses, dirty: P._cellDirty.size, walls: P._wallDirty.size }); }); };
+    const ws = P.whenSettled.bind(P); P.whenSettled = (x, z, ...a) => { const t0 = t(), was = P.stats.loaded; T.half = 0; setTimeout(() => { T.half = P.stats.loaded - was; }, 1500); return ws(x, z, ...a).then(() => { let cells = 0, houses = 0; for (const k of P._cellDirty) { const c = G.world.cells.get(k); if (!c || rect(x, z, c) > 250) continue; let n = 0; for (const b of c.buildings) if (!b.hidden && P._covers(b.src || b) > 0) n++; if (n) { cells++; houses += n; } } T.left.push({ x: Math.round(x), z: Math.round(z), far: a[1], ms: t() - t0, loaded: [T.half, P.stats.loaded - was], cells, houses, dirty: P._cellDirty.size, walls: P._wallDirty.size }); }); };
     const mc = P._markCells.bind(P); P._markCells = (r, soon) => { if (begun()) T.after.push([t(), P._shown.length && P._shown[P._shown.length - 1].hm === r && !P._shown[P._shown.length - 1].__told ? (P._shown[P._shown.length - 1].__told = 'shown') : 'opened', Math.round(rect(G.player.pos.x, G.player.pos.z, r))]); else if (P._shown.length) P._shown[P._shown.length - 1].__told = 'shown'; return mc(r, soon); };
     const tp = G.player.teleport.bind(G.player); G.player.teleport = (x, z, h, y) => { T.at = { x, z, h, walls: [...P._wallDirty].map((w) => Math.round(rect(x, z, w.leaf))).filter((d) => d < 60).length }; return tp(x, z, h, y); };
     const up = P.update.bind(P); let first = 0;
@@ -68,7 +69,7 @@ const INIT = (O) => {
     await pic(0); if (opt('pics')) { await sleep(2000 - 0); await pic(2); await sleep(3000); await pic(5); }
     if (dem === 'hold') { await sleep(2000); await pg.evaluate(() => { window.__ar.watch = true; window.__ar.gap.length = 0; }); open(); }
     if (opt('frames')) await sleep(+opt('frames') * 1000);
-    if (opt('trip')) { const [la, lo] = opt('trip').split(',').map(Number); row.trip = await pg.evaluate(async ([la, lo]) => { const g = await import('./js/geo.js?v=8'), p = g.lonLatToWorld(lo, la), G = window.__tw, t = performance.now(), ok = await G.ui.travel({ x: p.x, z: p.z, point: true }); return { ok, ms: Math.round(performance.now() - t), x: G.player.pos.x, z: G.player.pos.z, h: G.player.heading }; }, [la, lo]); }
+    if (opt('trip')) { const [la, lo] = opt('trip').split(',').map(Number); row.trip = await pg.evaluate(async ([la, lo, unsure]) => { if (unsure) { const U = window.__tw.ui, f = U._streetSpotSteps; let k = 0; U._streetSpotSteps = function* (...a) { const v = yield* f.apply(this, a); if (++k === 2 && v) v.sure = false; return v; }; } const g = await import('./js/geo.js?v=8'), p = g.lonLatToWorld(lo, la), G = window.__tw, t = performance.now(), ok = await G.ui.travel({ x: p.x, z: p.z, point: true }); return { ok, ms: Math.round(performance.now() - t), x: G.player.pos.x, z: G.player.pos.z, h: G.player.heading }; }, [la, lo, +opt('unsure', 0)]); }
     Object.assign(row, await pg.evaluate(() => { const T = window.__ar, G = window.__tw; return { play: T.play, start: T.start, left: T.left, after: T.after.map((a) => [a[0] - T.play, a[1], a[2]]), gap: T.gap, undef: T.undef || 0, tiles: T.tiles, heading: G.player.heading, pos: { x: G.player.pos.x, z: G.player.pos.z }, rebuilds: G.world.terrainStats.rebuilds, longest: Math.round(G.plateau.stats.msSeatNow) }; }));
   } catch (e) { row.FAILED = e.message.slice(0, 300); }
   if (poll) clearInterval(poll);
