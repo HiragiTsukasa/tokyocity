@@ -15,7 +15,7 @@ import { lowKind } from './lowways.js?v=9';
 import { railRun, inWay } from './footways.js?v=9';
 import { due } from './step.js?v=9';
 import { RAIL_COL, paint } from './surfaces.js?v=9';
-import { inside, face, box, tint, strip, railing, KEYM, K } from './waysteps.js?v=9';
+import { inside, face, box, tint, strip, railing, KEYM, K, seatOf } from './waysteps.js?v=9';
 
 const REACH = 70;             // stairs that begin this far outside of a cell may reach into it (m)
 const RISE = 0.166, TREAD = 0.3;    // steps that the data does not know
@@ -186,9 +186,11 @@ export function* stairSteps(B, cell, tile) {
       let far = 0, y = p.y;
       const down = p.y > g ? -1 : 1, slope = RISE / TREAD;
       while (far < FAR) { far += TREAD; y += down * RISE; const v = ground(p.x + ux * far, p.z + uz * far); if ((v - y) * down <= 0) { y = v; break; } }
-      if (far >= FAR || inHouse(cell, p.x + ux * far, p.z + uz * far)) { st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
+      // (it ends a metre or two over the ground and cannot go on, before a house or in one: a landing on a base of its own)
+      const block = () => { if (under || !(p.y - g > 0.3 && p.y - g < 2.3)) return; const v = { x: p.x + ux * 1.2, z: p.z + uz * 1.2, y: p.y, steps: 0 }; if (e) path.push(v); else { path.unshift(v); path[1].steps = 0; } (st.base = st.base || []).push([p.x + ux * 0.6, p.z + uz * 0.6, ux, uz, p.y]); };
+      if (far >= FAR || inHouse(cell, p.x + ux * far, p.z + uz * far)) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       const c = Math.max(1, Math.round(Math.abs(y - p.y) / RISE)), w = { x: p.x + ux * far, z: p.z + uz * far, y, steps: c };
-      if (Math.abs(y - p.y) / far > slope * 1.4) { st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
+      if (Math.abs(y - p.y) / far > slope * 1.4) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       if (e) path.push(w); else { path.unshift(w); path[1].steps = c; w.steps = 0; }
     }
     if (inner || (under && !clearOf(lanes, path, half, ground))) continue;
@@ -633,7 +635,7 @@ function body(g, cell, st, fine) {
         if (!mine((u0 + u1) / 2)) continue;
         loc(at(L, u0, w, a)); loc(at(L, u1, w, b)); loc(at(L, u1, -w, c)); loc(at(L, u0, -w, d));
         face(g, tint(tc, deep(u0)), a, b, c, d, 0, 1, 0);
-        if (!solid) { for (const v of [a, b, c, d]) v[1] -= 0.22; face(g, side, a, b, c, d, 0, -1, 0); }
+        if (!solid) { loc(at(L, u0, half + HALF, a)); loc(at(L, u1, half + HALF, b)); loc(at(L, u1, -half - HALF, c)); loc(at(L, u0, -half - HALF, d)); for (const v of [a, b, c, d]) v[1] -= 0.3; face(g, side, a, b, c, d, 0, -1, 0); }
       }
       continue;
     }
@@ -660,7 +662,7 @@ function body(g, cell, st, fine) {
     if (!solid) for (let i = i0; i < i1; i++) {                                 // the plate below the steps
       const u0 = L.c[i], u1 = L.c[i + 1];
       if (!mine((u0 + u1) / 2)) continue;
-      loc(at(L, u0, half, a)); loc(at(L, u1, half, b)); loc(at(L, u1, -half, c)); loc(at(L, u0, -half, d));
+      loc(at(L, u0, half + HALF, a)); loc(at(L, u1, half + HALF, b)); loc(at(L, u1, -half - HALF, c)); loc(at(L, u0, -half - HALF, d));      // (as wide as the strings: they are closed below)
       for (const v of [a, b, c, d]) v[1] -= 0.3;
       face(g, side, a, b, c, d, 0, -1, 0);
     }
@@ -705,11 +707,24 @@ function body(g, cell, st, fine) {
       face(g, side, [a[0], y - 0.4, a[2]], [c[0], y - 0.4, c[2]], [c[0], y + (moving ? 0.9 : 0.14), c[2]], [a[0], y + (moving ? 0.9 : 0.14), a[2]], dx, 0, dz);
     }
   }
+  // … and of an open stair the plate between them (or one looks into the hollow under the steps)
+  if (!solid) for (const e of [0, 1]) {
+    const v = e ? L.c[L.n - 1] : 0, i = e ? L.n - 1 : 0, o = e ? 1 : -1;
+    if (!mine(Math.max(0.01, Math.min(L.c[L.n - 1] - 0.01, v)))) continue;
+    loc(at(L, v, half, a)); loc(at(L, v, -half, b));
+    face(g, side, [a[0], a[1] - 0.3, a[2]], [b[0], b[1] - 0.3, b[2]], [b[0], b[1] - 0.01, b[2]], [a[0], a[1] - 0.01, a[2]], -L.mz[i] * o, 0, L.mx[i] * o);
+  }
   // a handrail in the middle of a wide stair
   if (!moving && (st.center || half > 2.4)) for (const [i0, i1, k] of L.run) if (k > 2) for (let i = i0; i < i1; i++) {
     if (!mine((L.c[i] + L.c[i + 1]) / 2)) continue;
     loc(at(L, L.c[i], 0, a)); loc(at(L, L.c[i + 1], 0, b));
     railing(fine, METAL, a[0], a[1], a[2], b[0], b[1], b[2], L.c[i], L.c[i + 1], 0.85, true);
+  }
+  // the base under an end that stands above the ground: down into the lowest ground under its corners
+  for (const [x, z, ux, uz, y] of st.base || []) if (inside(cell, x, z)) {
+    const w = half + HALF - 0.02, l = 0.59, K = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([s, t]) => [x + ux * l * s - uz * w * t, z + uz * l * s + ux * w * t]), y0 = Math.min(y - 0.5, seatOf(cell, K) - 0.4);
+    box(g, WALLC, x - ox, z - oz, l, w, ux, uz, y0, y - 0.05);
+    cell.columns.push({ x, z, ux, uz, a: l, w, y1: y - 0.25 });
   }
   // posts below a landing that hangs free (the data has the columns of the bridge, not those of its stairs)
   if (!solid) for (const [i0, i1, k] of L.run) {
@@ -769,12 +784,14 @@ function entrance(g, cell, st, fine) {
 }
 // A lift: a shaft of glass in a steel frame, closed; doors at each level it serves
 function lift(g, cell, l, fine) {
-  const x = l.x - cell.ox, z = l.z - cell.oz, ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y0 = Math.min(l.y0, l.y1) - 0.3, y1 = Math.max(l.y0, l.y1) + 2.8;
+  const x = l.x - cell.ox, z = l.z - cell.oz, ux = Math.cos(l.ang), uz = Math.sin(l.ang), a = l.l / 2, w = l.w / 2, y1 = Math.max(l.y0, l.y1) + 2.8, foot = Math.min(l.y0, l.y1);
+  // (the shaft goes down into the lowest ground under its corners)
+  const gy = seatOf(cell, [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([s, t]) => [l.x + ux * a * s - uz * w * t, l.z + uz * a * s + ux * w * t])), y0 = (gy < foot && gy > foot - 5 ? gy : foot) - 0.4;
   box(g, GLASS, x, z, a - 0.04, w - 0.04, ux, uz, y0, y1 - 0.15);
-  box(g, FRAME, x, z, a + 0.05, w + 0.05, ux, uz, y1 - 0.2, y1);
+  box(g, FRAME, x, z, a + 0.05, w + 0.05, ux, uz, y1 - 0.2, y1, true);
   for (const s of [1, -1]) for (const t of [1, -1]) box(g, FRAME, x + ux * a * s - uz * w * t, z + uz * a * s + ux * w * t, 0.07, 0.07, ux, uz, y0, y1 - 0.2);
   for (const y of [l.y0, l.y1]) {
-    box(fine, FRAME, x, z, a + 0.03, w + 0.03, ux, uz, y + 2.25, y + 2.4);
+    box(fine, FRAME, x, z, a + 0.03, w + 0.03, ux, uz, y + 2.25, y + 2.4, true);
     for (const s of [1, -1]) { const e = a + 0.02; for (const t of [0.24, -0.24]) box(fine, METAL, x + ux * e * s - uz * t * 2 * w * 0.45, z + uz * e * s + ux * t * 2 * w * 0.45, 0.02, w * 0.24, ux, uz, y, y + 2.1); }
   }
 }

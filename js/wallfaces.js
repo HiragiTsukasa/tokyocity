@@ -83,7 +83,7 @@ export function* buildWalls(g, fine, cell, walls) {
     const L = walls.look(p), k = walls.first[p], e = walls.end1[p] > 2 && walls.end1[p] < 7 ? k + walls.count[p] - 1 : k, sx = walls.P[e * 2], sz = walls.P[e * 2 + 1];
     // (a chain of parts is one wall: it keeps the look of its place)
     const r = hash2(sx * 7.31, sz * 3.17), r2 = hash2(sz * 5.77, sx * 2.39), S = skin(walls.mark[p] === 5 || walls.mark[p] === 3 ? 0 : L.material, r);
-    walls.strip(p, x0, z0, x1, z1, (s) => { for (const q of openFor(cell, plain(s))) { face(g, fine, cell, walls, p, q, L, S, r, r2, mouths); if (walls.mark[p] !== 5 && !abutted(cell, walls, p)) stop(cell, walls, p, q); } });
+    walls.strip(p, x0, z0, x1, z1, (s) => { for (const q of openFor(cell, plain(s))) { face(g, fine, cell, walls, p, rooted(cell, q, walls.run[p] < 0.5 ? 0.5 : 1), L, S, r, r2, mouths); if (walls.mark[p] !== 5 && !abutted(cell, walls, p)) stop(cell, walls, p, q); } });
   }
   return (g.ni - n0) / 3;
 }
@@ -141,6 +141,22 @@ function abutted(cell, W, p) {
   return false;
 }
 
+// The foot of a wall follows the measured line of the wall; where the ground in front of it, as the game draws it, lies lower than that
+// (a bank between two walls, a bend of the coarse surface), the face goes on down into it. (Drawn only: who runs against it meets the same line as before.)
+const REACH = 5;
+function rooted(cell, S, D) {
+  const n = S.length / 9, lat = cell.lat; let o = null;
+  for (let i = 0; i + 1 < n; i++) {
+    const a = i * 9, b = a + 9, ex = S[b] - S[a], ez = S[b + 2] - S[a + 2], l = Math.sqrt(ex * ex + ez * ez);
+    if (l < 0.02 || (S[a + 4] - S[a + 1] < 0.52 && S[b + 4] - S[b + 1] < 0.52)) continue;
+    const m = Math.max(1, Math.ceil(l / 1.5)), nx = -ez / l * 0.2, nz = ex / l * 0.2; let d = 0;
+    for (let k = 0; k <= m; k++) { const t = k / m, h = lat.heightAt(S[a] + ex * t + nx, S[a + 2] + ez * t + nz) - 0.4 - D * 0.6 - S[a + 1] - (S[b + 1] - S[a + 1]) * t; if (h < d) d = h; }
+    if (!(d < -0.02 - 0.4) || d < -REACH) continue;
+    if (!o) o = S.slice();
+    for (const q of [a, b]) o[q + 1] = Math.min(o[q + 1], S[q + 1] + d);
+  }
+  return o || S;
+}
 function face(g, fine, cell, W, p, S, L, skn, r, r2, mouths) {
   const n = S.length / 9, ox = cell.ox, oz = cell.oz, [c, layer, size] = skn, inside = W.mark[p] === 5, H = L.height, m = L.material;
   const lift = W.mark[p] === 4 ? -0.05 : inside ? 0.03 : LIFT[m], deep = COPE[m], P = layer >= 0 ? GROUND_PERIOD[layer] * size : 1;
@@ -191,12 +207,17 @@ function face(g, fine, cell, W, p, S, L, skn, r, r2, mouths) {
   }
 }
 // a board standing between two places: front, top and back. w: how thick, in: how far behind the edge
-function board(g, cell, S, a, b, y0, y1, w, back, c, f, dx, dz, uv, fine) {      // (fine: where its top goes)
+// (root: it stands on the ground behind the wall, which may lie lower than the head of the wall: it goes down into it, 2.5 m at most)
+const LOWEST = 2.5;
+function behind(cell, x, z, y, y0) { const h = cell.lat.heightAt(x, z) - 0.12; return h < y + y0 && h > y + y0 - LOWEST ? h - y : y0; }
+function board(g, cell, S, a, b, y0, y1, w, back, c, f, dx, dz, uv, fine, root) {      // (fine: where its top goes)
   const ox = cell.ox, oz = cell.oz, hx = dz, hz = -dx, K = (q) => [clamp(c[0] * f * q), clamp(c[1] * f * q), clamp(c[2] * f * q)];       // (hx, hz): towards the high side
   const X = (o, d) => S[o + 3] - ox + hx * d, Z = (o, d) => S[o + 5] - oz + hz * d;
   g.use(c);
+  let ya = y0, yb = y0;
+  if (root) { const m = back + w / 2, at = (o) => behind(cell, S[o + 3] + hx * m, S[o + 5] + hz * m, S[o + 4], y0); ya = at(a); yb = at(b); const h = behind(cell, (S[a + 3] + S[b + 3]) / 2 + hx * m, (S[a + 5] + S[b + 5]) / 2 + hz * m, (S[a + 4] + S[b + 4]) / 2, y0); if (h < (ya + yb) / 2) { const d = (ya + yb) / 2 - h; ya -= d; yb -= d; } }
   const wall = (d, nx, nz, q, turned) => {
-    const k = K(q), v = [[a, y0], [b, y0], [b, y1], [a, y1]].map(([o, h]) => { const i = g.v(X(o, d), S[o + 4] + h, Z(o, d), nx, 0, nz, k[0], k[1], k[2]); if (uv) g.uv(i, S[o + 8] / uv % 64 + (o === b && S[b + 8] / uv % 64 < S[a + 8] / uv % 64 ? 64 : 0), (y1 - h) / uv); return i; });
+    const k = K(q), v = [[a, ya], [b, yb], [b, y1], [a, y1]].map(([o, h]) => { const i = g.v(X(o, d), S[o + 4] + h, Z(o, d), nx, 0, nz, k[0], k[1], k[2]); if (uv) g.uv(i, S[o + 8] / uv % 64 + (o === b && S[b + 8] / uv % 64 < S[a + 8] / uv % 64 ? 64 : 0), (y1 - h) / uv); return i; });
     if (turned) { g.tri(v[0], v[2], v[1]); g.tri(v[0], v[3], v[2]); } else { g.tri(v[0], v[1], v[2]); g.tri(v[0], v[2], v[3]); }
   };
   wall(back, -hx, -hz, 1, false); wall(back + w, hx, hz, 0.94, true);
@@ -216,7 +237,8 @@ function posts(g, cell, S, a, b, gap, h, w, back, c, f, dx, dz) {
     const t = (q * gap - s0) / (s1 - s0), x = S[a + 3] + (S[b + 3] - S[a + 3]) * t + dz * back - cell.ox, z = S[a + 5] + (S[b + 5] - S[a + 5]) * t - dx * back - cell.oz, y = S[a + 4] + (S[b + 4] - S[a + 4]) * t;
     // (a blade at an angle to the wall: from the street, along it and from behind it is a post)
     const mx = (dx + dz) * 0.7, mz = (dz - dx) * 0.7, v = [];
-    for (const [d, yy] of [[-w, y], [w, y], [w, y + h], [-w, y + h]]) v.push(g.v(x + mx * d, yy, z + mz * d, -mz, 0, mx, k0, k1, k2));
+    const y0 = y + behind(cell, x + cell.ox, z + cell.oz, y, 0);
+    for (const [d, yy] of [[-w, y0], [w, y0], [w, y + h], [-w, y + h]]) v.push(g.v(x + mx * d, yy, z + mz * d, -mz, 0, mx, k0, k1, k2));
     g.tri(v[0], v[1], v[2]); g.tri(v[0], v[2], v[3]); g.tri(v[0], v[2], v[1]); g.tri(v[0], v[3], v[2]);
   }
 }
@@ -226,11 +248,11 @@ function above(g, fine, cell, S, a, b, L, lift, f, r, dx, dz) {
   // (that there is a fence or a rail is an assumption, unless the map has it: below 1.5 m most lots have none)
   if (L.onTop !== 2 && L.onTop !== 6 && !(L.given & 2) && L.height < 1.5 && r > 0.35) return;
   switch (L.onTop) {
-    case 2: board(g, cell, S, a, b, y - 0.02, y + Math.round(h / 0.2) * 0.2, 0.12, 0.06, C.hollow, 0.9 + 0.2 * r, dx, dz, GROUND_PERIOD[GROUND.BLOCK], fine); break;
+    case 2: board(g, cell, S, a, b, y - 0.02, y + Math.round(h / 0.2) * 0.2, 0.12, 0.06, C.hollow, 0.9 + 0.2 * r, dx, dz, GROUND_PERIOD[GROUND.BLOCK], fine, true); break;
     case 3: { const c = r < 0.5 ? C.mesh : C.railingDark; for (const q of [0.12, 0.97]) board(fine, cell, S, a, b, y + h * q - 0.02, y + h * q + 0.02, 0.02, 0.1, c, 1, dx, dz, 0); posts(fine, cell, S, a, b, 3, y + h, 0.025, 0.11, c, 0.95, dx, dz); break; }
     case 4: board(fine, cell, S, a, b, y + h - 0.35, y + h, 0.04, 0.12, C.railing, 1, dx, dz, 0); posts(fine, cell, S, a, b, 2, y + h - 0.05, 0.05, 0.18, C.railing, 0.9, dx, dz); break;
     case 5: for (const q of [0.55, 0.97]) board(fine, cell, S, a, b, y + h * q - 0.025, y + h * q + 0.025, 0.02, 0.12, C.railing, 1, dx, dz, 0); posts(fine, cell, S, a, b, 2, y + h, 0.03, 0.13, C.railing, 0.92, dx, dz); break;
-    case 6: board(g, cell, S, a, b, 0, h, 0.45 + 0.2 * r, 0.18, C.hedge, 0.85 + 0.3 * r, dx, dz, 0); break;
+    case 6: board(g, cell, S, a, b, 0, h, 0.45 + 0.2 * r, 0.18, C.hedge, 0.85 + 0.3 * r, dx, dz, 0, undefined, true); break;
     case 7: for (const q of [0.02, 0.5, 0.99]) board(fine, cell, S, a, b, y + h * q - 0.02, y + h * q + 0.02, 0.02, 0.3, C.mesh, 0.9, dx, dz, 0); posts(fine, cell, S, a, b, 3, y + h, 0.05, 0.31, C.mesh, 0.85, dx, dz); break;
     case 8: board(fine, cell, S, a, b, y + h - 0.18, y + h, 0.14, 0.05, C.coping, 0.95, dx, dz, 0); posts(fine, cell, S, a, b, 0.9, y + h - 0.1, 0.08, 0.12, C.coping, 0.9, dx, dz); break;
     default: break;

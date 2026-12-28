@@ -1293,6 +1293,33 @@ export class Props {
       yield;
     }
 
+    // wires: from pole to pole at the height they have on each (list: first vertex, the props at both ends or -1)
+    // … but none through a viaduct or a footbridge, nor over one
+    const passes = (x0, y0, z0, x1, y1, z1, sag, drop) => {
+      if (!w0._nDecks) return true;
+      const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2.5));
+      for (let k = 1; k < n + (drop ? 1 : 0); k++) { const t = k / n, X = x0 + (x1 - x0) * t, Z = z0 + (z1 - z0) * t; const y = y0 + (y1 - y0) * t; if (w0.roofY(X, Z, Math.max(w0.terrainY(X, Z), y - 7.6)) < y - sag * 4 * t * (1 - t) + 0.5) return false;
+        // (… a railway or an expressway close above the ground, too, which counts as the floor for who asks from the height of the poles)
+        const D = w0._decksAt(X, Z, w0.terrainY(X, Z) + 1.2, 0); if (D.over !== null && (D.over.rail || D.over.motor) && D.roof < y + 0.5) return false; }
+      return true;
+    };
+    const line = (me, to, x0, y0, z0, x1, y1, z1, sag) => { if (!passes(x0, y0, z0, x1, y1, z1, sag, to < 0)) return; wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
+    // the wires between two poles (a: of this cell; b: of this one or, far, of the next). false: none has room there
+    const poles = [], ties = [];
+    const join = (a, b, far) => {
+      const d = Math.hypot(a.x - b.x, a.z - b.z), py = a.y, qy = b.y, n0 = wires.length, to = far ? -1 : b.i;
+      if (d >= 48 || d < 1) return false;
+      const sag = 0.12 + d * 0.016, ux = b.x - a.x, uz = b.z - a.z, at = (t) => py + (qy - py) * t - w0.floorY(a.x + ux * t, a.z + uz * t), g1 = at(0.25), g2 = at(0.5), g3 = at(0.75);
+      const room = (h, s) => h + Math.min(g1 - 0.75 * s, g2 - s, g3 - 0.75 * s) > 3.2;      // (over a rise in the ground or a bridge some would hang too low)
+      const s = far !== undefined && a.nx * b.nx + a.nz * b.nz < 0 ? -1 : 1;                 // (cross arms that look the other way: the wires do not cross each other)
+      if (room(8.58, sag)) for (let m = -1; m <= 1; m++) line(a.i, to, a.x + a.nx * 0.8 * m, py + 8.58, a.z + a.nz * 0.8 * m, b.x + b.nx * 0.8 * m * s, qy + 8.58, b.z + b.nz * 0.8 * m * s, sag);
+      if (room(7.78, sag * 1.15)) for (let m = -1; m <= 1; m += 2) line(a.i, to, a.x + a.nx * 0.55 * m, py + 7.78, a.z + a.nz * 0.55 * m, b.x + b.nx * 0.55 * m * s, qy + 7.78, b.z + b.nz * 0.55 * m * s, sag * 1.15);
+      if (room(5.9, sag * 1.5)) line(a.i, to, a.x, py + 5.9, a.z, b.x, qy + 5.9, b.z, sag * 1.5);
+      if (wires.length === n0) return false;
+      a.to.push(ux / d, uz / d); if (!far) b.to.push(-ux / d, -uz / d);
+      return true;
+    };
+
     // ================= along-road furniture: utility poles + wires, lamps, guard rails, vending machines
     const trees = [];                                  // collected first, emitted last (lowest priority for the triangle budget)
     const vend = [], maxVend = Math.round(12 * dens);
@@ -1309,7 +1336,7 @@ export class Props {
         walk(r, 5 + rh * 6, step, (x, z, tx, tz, k) => {
           const s = k % 2 ? -1 : 1, px = x + tz * s * off, pz = z - tx * s * off, h = hash(px, pz, 22);
           if (h > keep || nearNode(px, pz, 5) || !clear(px, pz, 0.35) || buildingAt(px, pz)) return;
-          trees.push(px, pz, rh < 0.45 ? 0 : rh < 0.85 ? 1 : 2, 0.85 + h * 0.35);
+          trees.push(px, pz, rh < 0.45 ? 0 : rh < 0.85 ? 1 : 2, 0.85 + h * 0.35, Math.min(0.5, off - hw - 0.12), tx, tz);      // (… and how far its bed may reach towards the kerb)
         });
       }
       if (big) {
@@ -1391,35 +1418,17 @@ export class Props {
               S.c(0xf4f0dc); S.box(px + ix / il * 1.3, 5.42, pz + iz / il * 1.3, ix / il * 0.28, 0, iz / il * 0.28, 0, 0.05, 0, tx * 0.1, 0, tz * 0.1);
             }
             stood();
-            // wires: from pole to pole at the height they have on each (list: first vertex, the props at both ends or -1)
-            // … but none through a viaduct or a footbridge, nor over one
-            const passes = (x0, y0, z0, x1, y1, z1, sag, drop) => {
-              if (!w0._nDecks) return true;
-              const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2.5));
-              for (let k = 1; k < n + (drop ? 1 : 0); k++) { const t = k / n, X = x0 + (x1 - x0) * t, Z = z0 + (z1 - z0) * t; const y = y0 + (y1 - y0) * t; if (w0.roofY(X, Z, Math.max(w0.terrainY(X, Z), y - 7.6)) < y - sag * 4 * t * (1 - t) + 0.5) return false;
-                // (… a railway or an expressway close above the ground, too, which counts as the floor for who asks from the height of the poles)
-                const D = w0._decksAt(X, Z, w0.terrainY(X, Z) + 1.2, 0); if (D.over !== null && (D.over.rail || D.over.motor) && D.roof < y + 0.5) return false; }
-              return true;
-            };
-            const line = (to, x0, y0, z0, x1, y1, z1, sag) => { if (!passes(x0, y0, z0, x1, y1, z1, sag, to < 0)) return; wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
-            if (prev) {
-              const d = Math.hypot(px - prev.x, pz - prev.z), qy = prev.y;
-              if (d < 48) {
-                const sag = 0.12 + d * 0.016, ux = prev.x - px, uz = prev.z - pz, at = (t) => py + (qy - py) * t - w0.floorY(px + ux * t, pz + uz * t), g1 = at(0.25), g2 = at(0.5), g3 = at(0.75);
-                const room = (h, s) => h + Math.min(g1 - 0.75 * s, g2 - s, g3 - 0.75 * s) > 3.2;      // (over a rise in the ground or a bridge some would hang too low)
-                if (room(8.58, sag)) for (let m = -1; m <= 1; m++) line(prev.i, px + nx * 0.8 * m, py + 8.58, pz + nz * 0.8 * m, prev.x + prev.nx * 0.8 * m, qy + 8.58, prev.z + prev.nz * 0.8 * m, sag);
-                if (room(7.78, sag * 1.15)) for (let m = -1; m <= 1; m += 2) line(prev.i, px + nx * 0.55 * m, py + 7.78, pz + nz * 0.55 * m, prev.x + prev.nx * 0.55 * m, qy + 7.78, prev.z + prev.nz * 0.55 * m, sag * 1.15);
-                if (room(5.9, sag * 1.5)) line(prev.i, px, py + 5.9, pz, prev.x, qy + 5.9, prev.z, sag * 1.5);
-              }
-            }
+            const pole = { x: px, z: pz, y: py, i: me, nx, nz, to: [] };
+            poles.push(pole);
+            if (prev) join(pole, prev);
             if (h < 0.62) {                             // service drop to the nearest house: under its eaves, but well above the ground there
               const wl = nearestWall(px, pz, 13);
               if (wl && wl.d > 1 && (!wl.b.hidden || this._realWall(wl))) {
                 const R = this._wallRoom(wl, 0.4), y = R ? Math.min(R.hi - 0.2, Math.max(R.g + 4, Math.min(R.g, py) + 6.2)) : 0;
-                if (R && y > R.g + 2.5 && y > R.lo + R.min + 0.2 && y < py + 8) line(-1, px, py + 7.2, pz, wl.x, y, wl.z, 0.25);
+                if (R && y > R.g + 2.5 && y > R.lo + R.min + 0.2 && y < py + 8) line(me, -1, px, py + 7.2, pz, wl.x, y, wl.z, 0.25);
               }
             }
-            prev = prev || {}; prev.x = px; prev.z = pz; prev.y = py; prev.i = me; prev.nx = nx; prev.nz = nz;
+            prev = pole;
           });
         }
         // vending machines against walls that face this street
@@ -1643,6 +1652,42 @@ export class Props {
     }
     yield;
 
+    // The row of poles of a street ends at each junction and at the border of the cell, because the map cuts the street there. The line goes on in
+    // truth: every pole at the end of a row is joined to the nearest pole ahead of it that is no farther than two poles of a row are, over the
+    // street, not over houses nor over a main road (its lines lie in the ground). (Of two cells the one that is made later draws the wires between them.)
+    if (poles.length) {
+      const near = [];
+      this.recs.forEach((o) => {
+        const c = o.cell; if (c.key === cell.key || !o.poles || !o.poles.length || c.x0 > cell.x1 + 1 || c.x1 < cell.x0 - 1 || c.z0 > cell.z1 + 1 || c.z1 < cell.z0 - 1) return;
+        for (const q of o.poles) if (q.x > cell.x0 - 48 && q.x < cell.x1 + 48 && q.z > cell.z0 - 48 && q.z < cell.z1 + 48) near.push(q);
+        // (joined already from over there)
+        for (let k = 0; k < o.ties.length; k += 4) for (const p of poles) if (Math.abs(p.x - o.ties[k + 2]) + Math.abs(p.z - o.ties[k + 3]) < 0.02) { const d = Math.hypot(o.ties[k] - p.x, o.ties[k + 1] - p.z) || 1; p.to.push((o.ties[k] - p.x) / d, (o.ties[k + 1] - p.z) / d); }
+      });
+      const main = Q.RD.filter((e) => e.kind === 0 && (e.r.cls === 'trunk' || e.r.cls === 'primary' || e.r.cls === 'secondary'));
+      const over = (a, b, d) => { for (let t = 2; t < d - 1; t += 2) { const x = a.x + (b.x - a.x) * t / d, z = a.z + (b.z - a.z) * t / d; if (segHit(main, x, z, 0, 1) || bldNear(x, z, 0.7)) return false; } return true; };
+      const free = (p, x, z, c) => { for (let k = 0; k < p.to.length; k += 2) if (p.to[k] * x + p.to[k + 1] * z > c) return false; return true; };
+      const ends = poles.filter((p) => p.to.length < 4);
+      for (let e = 0; e < ends.length; e++) {
+        if ((e & 7) === 7) yield;
+        const p = ends[e], C = [];
+        if (p.to.length >= 4) continue;
+        for (const L of [poles, near]) for (const q of L) {
+          const x = q.x - p.x, z = q.z - p.z, d = Math.hypot(x, z);
+          if (q !== p && d < 36 && d > 5 && q.to.length < 6 && free(p, x / d, z / d, 0.35) && free(q, -x / d, -z / d, 0.7)) C.push([d, q, L === near]);
+        }
+        C.sort((a, b) => a[0] - b[0]);
+        for (let k = 0, n = 0; k < C.length && k < 6 && n < (p.to.length ? 1 : 2); k++) {
+          const [d, q, far] = C[k];
+          if (k && !free(p, (q.x - p.x) / d, (q.z - p.z) / d, 0.35)) continue;
+          if (!over(p, q, d) || !join(p, q, far)) continue;
+          n++; if (far) ties.push(p.x, p.z, q.x, q.z);
+          if (p.to.length >= 4) break;
+        }
+      }
+    }
+    rec.poles = poles; rec.ties = ties;
+    yield;
+
     // ================= park / woodland trees
     const maxPark = Math.round(90 * dens);
     if (greens.length && maxPark > 0) {
@@ -1665,12 +1710,34 @@ export class Props {
         yield;
       }
       if (pc.length > maxPark) { pc.sort((a, b) => a.h - b.h); pc.length = maxPark; }
-      for (const t of pc) trees.push(t.x, t.z, t.wood ? (t.h * 97 % 1 < 0.6 ? 2 : 1) : Math.floor(t.h * 97 % 1 * 3), 0.8 + (t.h * 31 % 1) * 0.55);
+      for (const t of pc) trees.push(t.x, t.z, t.wood ? (t.h * 97 % 1 < 0.6 ? 2 : 1) : Math.floor(t.h * 97 % 1 * 3), 0.8 + (t.h * 31 % 1) * 0.55, 0, 0, 0);
     }
 
     // ================= emit trees (within the triangle budget): clear of every post, sized to the room they have
     const TT = treeTemplates();
-    for (let i = 0; i < trees.length; i += 4) {
+    // The bed of a street tree: earth level with the pavement, in a frame of kerb stones that follows its slope. (a: half its width across.) It lies on one
+    // surface altogether, never on a carriageway or over a kerb: smaller where there is less room, none where there is none.
+    const bed = (x, z, y, a, tx, tz) => {
+      const w = 0.09, up = 0.035, kerb = y - w0.terrainY(x, z), Y = [], X = [];
+      let ok = false;
+      for (const f of [1, 0.75, 0.55]) {
+        if (a * f < 0.2) break;
+        X.length = Y.length = 0; ok = true;
+        for (const e of [0, w]) for (let k = 0; k < 4 && ok; k++) {
+          const p = (k === 1 || k === 2 ? 1 : -1) * (0.6 * f - e), q = (k > 1 ? 1 : -1) * (a * f - e), px = x + tx * p - tz * q, pz = z + tz * p + tx * q, g = w0.terrainY(px, pz) + kerb;
+          if (!e && (segHit(Q.RD, px, pz, 0.04, 13) || !(Math.abs(this._foot(px, pz, NaN) - g) < 0.03) || !(Math.abs(g - y) < 0.3))) ok = false;
+          X.push(px, pz); Y.push(g - y);
+        }
+        if (ok) break;
+      }
+      if (!ok) return;
+      // (four triangles: the frame, and the earth a finger's breadth over it)
+      const v = (k, h) => S.v(X[k * 2], Y[k] + h, X[k * 2 + 1], 0, 1, 0);
+      S.c(0xb4b2ab); S.quad(v(0, 0.015), v(1, 0.015), v(2, 0.015), v(3, 0.015));
+      S.c(0x5a4a38); S.quad(v(4, up), v(5, up), v(6, up), v(7, up));
+      this.stats.beds = (this.stats.beds | 0) + 1;
+    };
+    for (let i = 0; i < trees.length; i += 7) {
       if (S.ni / 3 > TRI_SOFT_CAP) break;
       if ((i & 31) === 28) yield;
       const x = trees[i], z = trees[i + 1], sc = trees[i + 3], h = hash(x, z, 71);
@@ -1683,7 +1750,8 @@ export class Props {
         if (TREE_R[tp] * s > room) { s = room / TREE_R[tp]; if (s < 0.5) continue; sy = Math.max(s, Math.min(sy, s * 1.5)); }
       }
       occ.push(x, z, 0.6, P_TREE);
-      stand(P_TREE, x, z);
+      const ty = stand(P_TREE, x, z);
+      if (trees[i + 4] > 0) bed(x, z, ty, trees[i + 4], trees[i + 5], trees[i + 6]);
       S.tpl(TT[tp], x, 0, z, s, sy, h * 6.283, 0.86 + hash(x, z, 72) * 0.26);
       stood();
     }
