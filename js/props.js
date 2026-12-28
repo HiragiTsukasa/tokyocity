@@ -1336,9 +1336,7 @@ export class Props {
         walk(r, 5 + rh * 6, step, (x, z, tx, tz, k) => {
           const s = k % 2 ? -1 : 1, px = x + tz * s * off, pz = z - tx * s * off, h = hash(px, pz, 22);
           if (h > keep || nearNode(px, pz, 5) || !clear(px, pz, 0.35) || buildingAt(px, pz)) return;
-          // (the bed it stands in: on a pavement only, a hand's breadth inside its kerb and not beyond its other side)
-          const d = off - hw, half = sw > 0 && !(s < 0 && r.swSide === 1) ? Math.min(0.5, d - 0.12, sw - d) : 0;
-          trees.push(px, pz, rh < 0.45 ? 0 : rh < 0.85 ? 1 : 2, 0.85 + h * 0.35, half > 0.25 ? half : 0, tx, tz);
+          trees.push(px, pz, rh < 0.45 ? 0 : rh < 0.85 ? 1 : 2, 0.85 + h * 0.35, Math.min(0.5, off - hw - 0.12), tx, tz);      // (… and how far its bed may reach towards the kerb)
         });
       }
       if (big) {
@@ -1716,24 +1714,31 @@ export class Props {
 
     // ================= emit trees (within the triangle budget): clear of every post, sized to the room they have
     const TT = treeTemplates();
-    // the bed of a street tree: earth level with the pavement, in a frame of kerb stones that follows its slope. (a: half its width across; along the street 0.6 m)
+    // The bed of a street tree: earth level with the pavement, in a frame of kerb stones that follows its slope. (a: half its width across.) It lies on one
+    // surface altogether, never on a carriageway or over a kerb: smaller where there is less room, none where there is none.
     const bed = (x, z, y, a, tx, tz) => {
-      const Y = [], X = [], b = 0.6, w = 0.09, up = 0.035, K = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-      const kerb = y - w0.terrainY(x, z);
-      for (const e of [0, w]) for (const [p, q] of K) {
-        const px = x + tx * p * (b - e) - tz * q * (a - e), pz = z + tz * p * (b - e) + tx * q * (a - e);
-        if (!e && !clear(px, pz, 0.06)) return;      // (a side street opens there)
-        X.push(px, pz); Y.push(w0.terrainY(px, pz) + kerb - y);
+      const w = 0.09, up = 0.035, kerb = y - w0.terrainY(x, z), Y = [], X = [];
+      let ok = false;
+      for (const f of [1, 0.75, 0.55]) {
+        if (a * f < 0.2) break;
+        X.length = Y.length = 0; ok = true;
+        for (const e of [0, w]) for (let k = 0; k < 4 && ok; k++) {
+          const p = (k === 1 || k === 2 ? 1 : -1) * (0.6 * f - e), q = (k > 1 ? 1 : -1) * (a * f - e), px = x + tx * p - tz * q, pz = z + tz * p + tx * q, g = w0.terrainY(px, pz) + kerb;
+          if (!e && (segHit(Q.RD, px, pz, 0.04, 13) || !(Math.abs(this._foot(px, pz, NaN) - g) < 0.03) || !(Math.abs(g - y) < 0.3))) ok = false;
+          X.push(px, pz); Y.push(g - y);
+        }
+        if (ok) break;
       }
-      for (const h of Y) if (!(Math.abs(h) < 0.3)) return;
-      const v = (k, h, nx, ny, nz) => S.v(X[k * 2], Y[k] + h, X[k * 2 + 1], nx, ny, nz);
-      S.c(0x5a4a38); S.quad(v(4, 0.02, 0, 1, 0), v(5, 0.02, 0, 1, 0), v(6, 0.02, 0, 1, 0), v(7, 0.02, 0, 1, 0));
+      if (!ok) return;
+      const v = (k, h, nx, ny, nz) => S.v(X[k * 2], Y[k] + h, X[k * 2 + 1], nx, ny, nz), up4 = (a, b, c, d, h, e) => S.quad(v(a, h, 0, 1, 0), v(b, h, 0, 1, 0), v(c, e, 0, 1, 0), v(d, e, 0, 1, 0));
+      S.c(0x5a4a38); up4(4, 5, 6, 7, 0.02, 0.02);
       S.c(0xb4b2ab);
       for (let k = 0; k < 4; k++) {
         const m = (k + 1) & 3, c = k === 0 ? [tz, -tx] : k === 1 ? [tx, tz] : k === 2 ? [-tz, tx] : [-tx, -tz];
-        S.quad(v(k, up, 0, 1, 0), v(m, up, 0, 1, 0), v(m + 4, up, 0, 1, 0), v(k + 4, up, 0, 1, 0));
+        up4(k, m, m + 4, k + 4, up, up);
         S.quad(v(k, -0.1, c[0], 0, c[1]), v(m, -0.1, c[0], 0, c[1]), v(m, up, c[0], 0, c[1]), v(k, up, c[0], 0, c[1]));
       }
+      this.stats.beds = (this.stats.beds | 0) + 1;
     };
     for (let i = 0; i < trees.length; i += 7) {
       if (S.ni / 3 > TRI_SOFT_CAP) break;
@@ -1749,7 +1754,7 @@ export class Props {
       }
       occ.push(x, z, 0.6, P_TREE);
       const ty = stand(P_TREE, x, z);
-      if (trees[i + 4]) bed(x, z, ty, trees[i + 4], trees[i + 5], trees[i + 6]);
+      if (trees[i + 4] > 0) bed(x, z, ty, trees[i + 4], trees[i + 5], trees[i + 6]);
       S.tpl(TT[tp], x, 0, z, s, sy, h * 6.283, 0.86 + hash(x, z, 72) * 0.26);
       stood();
     }
