@@ -311,6 +311,7 @@ export class Plateau {
     this._wallsR = WALLS_R;           // what an arrival waits for in any case: farther than WALLS_R where its place lies far away (see whenSettled)
     this._passRev = 0;                // counts what stopped or began to block of the map's own houses (_refreshCell)
     this._waits = 0;                  // arrivals that wait (whenSettled)
+    this._spent = 0;                  // … and how long (ms) the last one did
     this._tail = false;               // somebody has arrived, and models farther away than he waited for still have to be opened
     this._byNear = false;             // nobody sees anything yet, and models right at the place of an arrival still have to be opened
     this._rest = 0;                   // performance.now() until which only what an arrival still waits for goes on (see whenSettled)
@@ -1021,7 +1022,8 @@ export class Plateau {
    */
   whenSettled(x, z, ms, far = 0) {
     if (!this.enabled || !this.ready || !this.worker) return Promise.resolve();
-    const t0 = performance.now(), limit = ms || this.q.settleMs;
+    // (a second wait for what lies farther away only has what the first one has left of the time: an arrival takes no longer than settleMs)
+    const t0 = performance.now(), spent = far ? this._spent : 0, limit = ms || Math.max(0, this.q.settleMs - spent);
     let near = 0;
     far = Math.min(far, this.q.radius);
     this._rest = 0; this._waits++;
@@ -1032,7 +1034,7 @@ export class Plateau {
     return new Promise((resolve) => {
       const iv = setInterval(() => {
         if (this.enabled && this.worker && performance.now() - t0 <= limit && !done()) return;
-        clearInterval(iv); this._waits--; this._tail = true; if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve();
+        clearInterval(iv); this._spent = spent + performance.now() - t0; this._waits--; this._tail = true; if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve();
       }, 120);
     });
   }
