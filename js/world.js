@@ -170,7 +170,7 @@ export class World {
     this._solid = null; this._escape = null;   // real building models (see setSolid)
     this._lastCell = null;             // most recent answer of _cellAt
     this._nDecks = 0;                  // decks in all standing cells
-    this._rev = 0; this._deep = 0; this._wrev = 0; this._nbAt = { x: NaN, z: NaN, list: null };     // counts up with every cell that comes or goes; see _around
+    this._rev = 0; this._bars = 0; this._deep = 0; this._wrev = 0; this._nbAt = { x: NaN, z: NaN, list: null };     // counts up with every cell that comes or goes; see _around
     this._dk = { top: 0, deck: null, street: 0, roof: 0, slab: 0, over: null };   // answer of _decksAt
     this._da = new Float64Array(5).fill(NaN);   // what it was asked
     this._do = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };   // scratch of deckAt
@@ -605,6 +605,16 @@ export class World {
     const out = this._cp || (this._cp = { x: 0, z: 0 });
     out.x = px; out.z = pz;
     return out;
+  }
+
+  /** Is there a pier, a column, a wall or a railing whose box reaches into this one? If not, barred() says no everywhere in it. (_bars: counts up whenever that may change) */
+  anyBar(x0, z0, x1, z1) {
+    for (const cell of this.cells.values()) {
+      const cb = cell._cbb, fb = cell._fbb;
+      if (cb && x1 >= cb[0] && x0 <= cb[2] && z1 >= cb[1] && z0 <= cb[3]) for (const c of cell.columns) { const e = c.a + c.w; if (c.x + e >= x0 && c.x - e <= x1 && c.z + e >= z0 && c.z - e <= z1) return true; }
+      if (fb && x1 >= cell.x0 - 4 && x0 <= cell.x1 + 4 && z1 >= cell.z0 - 4 && z0 <= cell.z1 + 4) for (let o = 0; o < fb.length; o += 4) if (x1 >= fb[o] && x0 <= fb[o + 2] && z1 >= fb[o + 1] && z0 <= fb[o + 3]) return true;
+    }
+    return false;
   }
 
   /** Nearest free point on a walkable road/path of the loaded cells (kerb side where the road has a sidewalk). */
@@ -1098,7 +1108,7 @@ export class World {
     mountCell(cell, this.G.renderer);
     // (next: what stands or moves on it can tell from that that its cell goes on: js/props.js, js/traffic.js)
     if (old) { if (this.beforeSwap) this.beforeSwap(cell); old.next = cell; this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
-    this.cells.set(cell.key, cell); this._rev++;
+    this.cells.set(cell.key, cell); this._rev++; this._bars++;
     this._nDecks += cell.decks.length;
     const scene = this.G.scene, st = this.stats;
     if (scene) scene.add(cell.group);
@@ -1110,7 +1120,7 @@ export class World {
   }
   _disposeCell(cell) {
     if (this.cells.get(cell.key) === cell) { this._nDecks -= cell.decks.length; if (!cell.next) this._gone.push(cell.key, cell.id); }
-    this.cells.delete(cell.key); this._rev++;
+    this.cells.delete(cell.key); this._rev++; this._bars++;
     cell._look = null; this._nbAt.list = null; for (const c of this.cells.values()) look(c).nb = null;      // (nobody holds on to it)
     if (this._lastCell === cell) this._lastCell = null;
     for (const fn of this._disposedCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellDisposed handler failed', e); } }

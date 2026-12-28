@@ -191,6 +191,7 @@ export class Structures {
     let any = false;
     for (const b of boxes) if (b.x >= cell.x0 && b.x < cell.x1 && b.z >= cell.z0 && b.z < cell.z1 && !cell.columns.includes(b) && !this._wayThrough(cell, b)) { cell.columns.push(b); any = true; }
     if (!any) return;
+    this.G.world._bars++;
     const cb = cell._cbb || (cell._cbb = [Infinity, Infinity, -Infinity, -Infinity]);
     for (const c of cell.columns) { const e = c.a + c.w; cb[0] = Math.min(cb[0], c.x - e); cb[1] = Math.min(cb[1], c.z - e); cb[2] = Math.max(cb[2], c.x + e); cb[3] = Math.max(cb[3], c.z + e); }
   }
@@ -245,6 +246,7 @@ export class Structures {
   }
   _drop(key, e) {
     if (e.mesh) { this.group.remove(e.mesh); e.mesh.geometry.dispose(); e.mesh.material.dispose(); }
+    this.G.world._bars++;
     if (e.boxes) for (const c of this.G.world.cells.values()) { const n = c.columns.length; c.columns = c.columns.filter((b) => !e.boxes.includes(b)); if (c.columns.length !== n && !c.columns.length) c._cbb = null; }
     this.items.delete(key);
   }
