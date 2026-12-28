@@ -617,11 +617,24 @@ export class UI {
       };
       const judge = (c) => {
         const n = how === 2 ? 0 : crossed(c.x, c.z);
-        if ((!how && n) || !inside(c) || !fits(c.x, c.z, c.edge, false)) return Infinity;
+        if ((!how && n) || !fits(c.x, c.z, c.edge, false) || !inside(c)) return Infinity;
         const foot = this._footing(c.x, c.z, true), away = c.kind === 4 ? 0 : street - STREET;
         if (foot > 90 || (!how && c.kind === 0 && away > 0)) return Infinity;      // (a slope, an edge; a square that no street leads to)
         // (rather with room for the camera behind him, and not right beside the tracks)
         return foot + (n ? far + 5 * Math.min(n, 8) : 0) + (how && away > 0 ? Math.min(150, 3 * away) : 0) + (world.isBlocked(c.x, c.z, 2.6) ? (how ? 12 : 4) : 0) + (track < 196 ? (how ? 15 : 4) : 0);
+      };
+      // The street rule has just found (x, z) not to be shut in (js/player.js _pennedSteps). Can he walk straight there from c? Then c is not shut in either.
+      const joined = (c) => {
+        const L = pl._openAt, y = world.terrainY(c.x, c.z);
+        if (how || !L || L.x !== x || L.z !== z || L.rev !== world._rev || L.wrev !== world._wrev) return false;
+        for (let px = c.x, pz = c.z, fy = y, l = Math.hypot(x - px, z - pz); ;) {
+          if (l < 0.15) { if (Math.abs(fy - L.y) > 0.5) return false; break; }
+          const s = Math.min(1, 0.1 / l), q = pl._hop(px, pz, (x - px) * s, (z - pz) * s, fy), d = q ? Math.hypot(x - q.x, z - q.z) : l;
+          if (d > l - 0.02) return false;
+          px = q.x; pz = q.z; l = d; fy = +world.floorY(px, pz, fy) || 0;
+        }
+        pl._openAt = Object.assign({}, L, { x: c.x, z: c.z, y, t: performance.now() });
+        return true;
       };
       const shut = [], isShut = (c) => { for (let k = 0; k < shut.length; k += 2) if (Math.abs(shut[k] - c.x) < 0.8 && Math.abs(shut[k + 1] - c.z) < 0.8) return true; return false; };
       for (let turn = 0; turn < 12; turn++) {
@@ -633,7 +646,7 @@ export class UI {
           if (c.f < Infinity && !isShut(c) && (!best || c.s + c.f < best.s + best.f)) best = c;
         }
         if (!best || (how === 1 && R < 280 && best.s + best.f > R + 60)) break;      // (what lies further away may be better)
-        const pen = pl && pl._pennedSteps ? yield* pl._pennedSteps(best.x, best.z, world.terrainY(best.x, best.z)) : null;
+        const pen = pl && pl._pennedSteps && !joined(best) ? yield* pl._pennedSteps(best.x, best.z, world.terrainY(best.x, best.z)) : null;
         if (!pen) return { x: best.x, z: best.z, low: true, kind: best.kind, how };
         shut.push(...pen);
       }
@@ -858,12 +871,17 @@ export class UI {
     // The ground close to the place mostly tells already where the trip ends: then only what lies around that spot is waited for.
     if (!(await this.waitWorld(aim.x, aim.z, Object.assign(wopt, { reach: LOOK })))) return null;
     wopt.reach = undefined;
-    let spot = await look(LOOK - 35);                                             // (a spot is judged by what lies up to 35 m around it)
+    // (a station: what is waited for lies around the place beside which he will stand, _stationSteps)
+    let spot = await (target.station ? this._still(this._streetSpotSteps(aim.x, aim.z, null, LOOK - 35)) : look(LOOK - 35));      // (a spot is judged by what lies up to 35 m around it)
     if (spot && spot.sure) {
       G.focus = { x: spot.x, z: spot.z };
       if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
       const at = spot;
       spot = await this._firm(await look(LOOK - 35), aim, at, () => look(LOOK - 35), wopt.trip && wopt.trip.slow);      // (the real buildings are there now, one of them perhaps on that spot)
+      if (spot && spot.sure && target.station && !world.isReadyAt(spot.x, spot.z)) {      // (moved aside: the edge of what he will see from there)
+        G.focus = { x: spot.x, z: spot.z };
+        if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
+      }
       if (spot && spot.sure && world.isReadyAt(spot.x, spot.z)) return { spot };
       G.focus = { x: aim.x, z: aim.z };
     }
