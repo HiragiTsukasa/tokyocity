@@ -214,14 +214,14 @@
    * Neighbouring cells need the same sub.
    */
   function surface(F, lat, quads, adjust, sub) { var g = steps(F, lat, quads, adjust, sub), r; do r = g.next(); while (!r.done); return r.value; }
-  function* steps(F, lat, quads, adjust, sub) {
+  function* steps(F, lat, quads, adjust, sub, rims) {      // rims: the marks of the cells to the north, east, south and west, where they are known
     var SUB = sub || 1, n = lat.n, N1 = n + 1, h = lat.h, ox = lat.x0, oz = lat.z0, W = lat.x1 - lat.x0, D = lat.z1 - lat.z0, m = n * SUB, X = new Float64Array(m + 1), Z = new Float64Array(m + 1), quad = new Int32Array(n * n + 1).fill(-1), i, j, a, b, k, q, OT = new Float32Array(9216), nt = 0, first = new Int32Array(m * m), cnt = new Uint16Array(m * m), y = new Float32Array((m + 1) * (m + 1)).fill(NaN);
     for (i = 0; i <= m; i++) { X[i] = lat.x0 + W * (i / m); Z[i] = lat.z0 + D * (i / m); } var G = yield* graphSteps(F, lat.x0 - 2, lat.z0 - 2, lat.x1 + 2, lat.z1 + 2, X, Z, adjust), B = G.pieces; yield 1;
     // pieces by small square
     var by = new Map(); for (q = 0; q < B.length; q++) { var s = B[q], i0 = Math.max(0, Math.floor((Math.min(s.ax, s.bx) - lat.x0) / W * m - 1e-6)), i1 = Math.min(m - 1, Math.floor((Math.max(s.ax, s.bx) - lat.x0) / W * m + 1e-6)), j0 = Math.max(0, Math.floor((Math.min(s.az, s.bz) - lat.z0) / D * m - 1e-6)), j1 = Math.min(m - 1, Math.floor((Math.max(s.az, s.bz) - lat.z0) / D * m + 1e-6)); for (j = j0; j <= j1; j++) for (i = i0; i <= i1; i++) if (inBox(s.ax, s.az, s.bx, s.bz, X[i], Z[j], X[i + 1], Z[j + 1])) { k = j * m + i; var l = by.get(k); if (!l) by.set(k, l = []); l.push(q); } }
     var isQuad = function (i, j, e) { return i < 0 || j < 0 || i >= n || j >= n ? e : quads[j * n + i] === 1; };
     // border squares: the neighbour cell marks its squares by the same rule
-    var rim = [], side; for (side = 0; side < 4; side++) { yield 1; rim.push(touch(F, side === 0 ? { x0: lat.x0, x1: lat.x1, z0: lat.z0 - D, z1: lat.z0 } : side === 1 ? { x0: lat.x1, x1: lat.x1 + W, z0: lat.z0, z1: lat.z1 } : side === 2 ? { x0: lat.x0, x1: lat.x1, z0: lat.z1, z1: lat.z1 + D } : { x0: lat.x0 - W, x1: lat.x0, z0: lat.z0, z1: lat.z1 }, n)); } yield 1;
+    var rim = rims || [], side; for (side = 0; side < 4 && !rims; side++) { yield 1; rim.push(touch(F, side === 0 ? { x0: lat.x0, x1: lat.x1, z0: lat.z0 - D, z1: lat.z0 } : side === 1 ? { x0: lat.x1, x1: lat.x1 + W, z0: lat.z0, z1: lat.z1 } : side === 2 ? { x0: lat.x0, x1: lat.x1, z0: lat.z1, z1: lat.z1 + D } : { x0: lat.x0 - W, x1: lat.x0, z0: lat.z0, z1: lat.z1 }, n)); } yield 1;
     var both = function (i, j, i2, j2) { var o = i2 < 0 ? rim[3][j2 * n + n - 1] : i2 >= n ? rim[1][j2 * n] : j2 < 0 ? rim[0][(n - 1) * n + i2] : j2 >= n ? rim[2][i2] : quads[j2 * n + i2]; return isQuad(i, j, false) && o === 1; };
     /** height of point (a, b) of the fine grid; on an edge between a square with walls and one without it lies on the straight line between the nodes */
     function node(a, b) {
