@@ -19,6 +19,7 @@ import { Save } from './save.js?v=8';
 import { Plateau, meteredConnection } from './plateau.js?v=8';
 import { Structures } from './structures.js?v=8';
 import { texturesReady, cellMaterials } from './meshers.js?v=8';
+import { spread } from './step.js?v=8';
 import { prepare, prepared } from './programs.js?v=8';
 
 const qs = new URLSearchParams(location.search);
@@ -146,7 +147,7 @@ function frame(now) {
     guard('sky', () => { G.sky.update(dt); G.skyline.update(dt); });
   } else {
     if (G.props) guard('props', () => G.props.work(f ? f.x : player.pos.x, f ? f.z : player.pos.z, ui.asking));
-    if (world.hurry) guard('programs', () => prepare(G, now, coming));
+    if (world.hurry) guard('programs', () => { prepare(G, now, coming); prepared(G, 3, 2000); });
   }
   guard('ui', () => ui.update(dt));
   if (!G.noRender) G.renderer.render(G.scene, G.camera);
@@ -160,12 +161,14 @@ async function drawable() {
   const end = performance.now() + READY_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await Promise.race([texturesReady(), sleep(READY_MS)]);
   prepare(G, Infinity, coming);
-  while (performance.now() < end && !prepared(G)) await sleep(20);
+  while (performance.now() < end && !prepared(G, 12)) await sleep(8);
 }
 function startLoop() { if (running) return; running = true; last = performance.now(); rafId = requestAnimationFrame(frame); }
 function stopLoop() { running = false; cancelAnimationFrame(rafId); }
 
 // ---------------------------------------------------------------- boot
+// (between two pieces of the start this thread is free for a moment: what has been touched or typed meanwhile is heard)
+const breath = () => document.hidden ? null : new Promise((go) => setTimeout(go));
 async function boot() {
   const ui = G.ui = new UI(G);
   ui.setBoot('起動しています…', 0.05);
@@ -179,6 +182,7 @@ async function boot() {
   }
 
   // --- saved settings
+  await breath();
   const save = G.save = new Save(G);
   const qParam = qs.get('q');
   setQuality(QUALITY[qParam] ? qParam : (save.quality || defaultQuality()));
@@ -198,6 +202,7 @@ async function boot() {
     return;
   }
   G.renderer = renderer;
+  await breath();
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -216,6 +221,7 @@ async function boot() {
   });
 
   // --- modules
+  await breath();
   ui.setBoot('データを読み込んでいます…', 0.15);
   G.places = new Places(G);
   G.rail = new Rail(G);
@@ -226,11 +232,14 @@ async function boot() {
   G.world = new World(G, link);
   G.world.start();
   G.world.hurry = true;
+  await breath();
   G.sky = new Sky(G);
   G.skyline = new Skyline(G);
+  await breath();
   G.player = new Player(G);
   G.world.beforeSwap = () => G.player.hold();
   G.followCam = new FollowCamera(G);
+  await breath();
   G.props = new Props(G);
   G.traffic = new Traffic(G);
   G.structures = new Structures(G);                         // landmark bridges, and what of the viaducts is only seen from near by
@@ -310,6 +319,7 @@ async function boot() {
     && (floor > G.world.terrainY(start.x, start.z) + 0.5 || ui._offTracks(start.x, start.z, 2.2))) {      // (not between rails: they are fenced in now)
     G.player.teleport(start.x, start.z, start.heading, low);
     G.followCam.yaw = G.player.heading; G.followCam.snap();
+    await spread(G.traffic.resetSteps());
   } else if (start.away) {
     // stand on the street in front of the station, looking away from it
     const p = G.world.nearestWalkable(start.x, start.z) || G.world.collide(start.x, start.z, CONFIG.PLAYER_RADIUS) || start;
@@ -317,9 +327,9 @@ async function boot() {
     const h = dx * dx + dz * dz > 4 ? Math.atan2(dx, -dz) : Math.PI * 1.5;
     G.player.teleport(p.x, p.z, h); G.player._free();
     G.followCam.yaw = h; G.followCam.snap();
+    await spread(G.traffic.resetSteps());
     if (tokyoSt) ui.setArrival(tokyoSt);
-  } else ui.placePlayerNear(start.x, start.z, start.heading);   // no heading: placePlayerNear picks one with a free view
-  if (G.traffic.reset) G.traffic.reset();
+  } else await ui.arriveNear(start.x, start.z, start.heading);   // no heading: it picks one with a free view
   G.focus = null;
   if (tokyoSt && !hasParam) save.visitStation(tokyoSt.id);
 
