@@ -168,7 +168,8 @@ export function* trackBeds(cell, o) {
   // ---- how wide the beds are, what lies beside them, and where the ground does not fit
   for (let i = 0; i < R.length; i++) {
     const S = R[i], { n, x, z, y, vx, vz, r } = S;
-    for (let j = 0; j < n; j++) {
+    // (as a function of its own: inside the generator the engine would not make it fast)
+    const measure = (j) => {
       for (let e = 0; e < 2; e++) {
         const g = e ? -1 : 1, rx = vx[j] * g, rz = vz[j] * g, qx = x[j] + rx * BESIDE, qz = z[j] + rz * BESIDE;
         let w = BESIDE, o = -1, yo = 0, so = 0;
@@ -216,9 +217,9 @@ export function* trackBeds(cell, o) {
           if (a < 1 || (kind === 2 && r.rd.sub === 'tram')) { S.way[j] = kind; if (a > 0.04) (S.ease || (S.ease = [])).push(j, d); } else if (d > 0) S.shut[j] = 1; else S.air[j] = 1;
         }
       }
-      if ((++count & 31) === 0) yield;
-    }
-    if (S.ease) for (let j = 0; j < n; j++) {
+    };
+    for (let j = 0; j < n; j++) { measure(j); if ((++count & 31) === 0) yield; }
+    if (S.ease) (() => { for (let j = 0; j < n; j++) {
       if (S.way[j]) continue;
       let w = 0, d = 0, b = Infinity, o = Infinity;
       for (let k = 0; k < n; k++) { const v = Math.abs(S.s[k] - S.s[j]); if (S.up[k] && v < b) b = v; if (S.out[k] && v < o) o = v; }
@@ -228,7 +229,7 @@ export function* trackBeds(cell, o) {
       w *= Math.min(1, b / SKEW, S.s[j] / SKEW, (S.s[n - 1] - S.s[j]) / SKEW);          // (the next cell, or the bridge, knows nothing of it)
       y[j] += w * w * (3 - 2 * w) * d;
       if (Math.abs(w * d) > 0.03 && !S.shut[j] && !S.air[j]) S.need[j] = 1;
-    }
+    } })();
     // stretches between two sections; short gaps are closed
     const on = S.on;
     for (let j = 0; j + 1 < n; j++) on[j] = S.way[j] || S.way[j + 1] || S.air[j] || S.air[j + 1] || (S.shut[j] && S.shut[j + 1]) ? 0 : S.up[j] && S.up[j + 1] ? S.need[j] & S.need[j + 1] : S.need[j] | S.need[j + 1];

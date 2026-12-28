@@ -82,6 +82,7 @@ export class Hydro {
     this.levels = new Map();     // map tile → levels found so far; they outlive the decoded tile, so cells built later agree with the ones that stand
     this.serial = 0;             // counts the elevation and map tiles that arrived: results marked "not final" are worked out again after that
     this.stats = { cooks: 0, cookMs: 0, decks: 0, deckMs: 0, levelMs: 0, levels: 0 };
+    this.forget();
   }
   get terrain() { return this.w.G && this.w.G.terrain; }
   /** The water of a decoded map tile (null while the tile is not there). */
@@ -99,9 +100,13 @@ export class Hydro {
   at(tx, ty) { return this.of(this.w._tiles.get(tx * KEYM + ty)); }
   /** Elevation pixels of a cell with the banks put in, or null where the plain data holds: { d, v, e, full } (P + 2M)² */
   cook(gx, gy) {
-    const tx = Math.floor(gx / K), ty = Math.floor(gy / K), tw = this.at(tx, ty);
-    return tw ? tw.cook(gx - tx * K, gy - ty * K) : null;
+    const L = this.last;      // (nearly always the cell asked for the time before; forget() when a map tile goes)
+    if (L.gx === gx && L.gy === gy && L.serial === this.serial) return L.c;
+    const tx = Math.floor(gx / K), ty = Math.floor(gy / K), tw = this.at(tx, ty), c = tw ? tw.cook(gx - tx * K, gy - ty * K) : null;
+    L.gx = gx; L.gy = gy; L.serial = this.serial; L.c = c;
+    return c;
   }
+  forget() { this.last = { gx: NaN, gy: NaN, serial: NaN, c: null }; }
   /** Ground height (world y) at a place, banks included: the same for everyone who asks. */
   groundAt(x, z) {
     const t = this.terrain, P = t.pixelsPerCell(K), u = t._u(x, z), v = t._v(x, z), i = Math.floor(u), j = Math.floor(v);
@@ -110,8 +115,13 @@ export class Hydro {
     if (same && !c0) return t.heightAt(x, z);
     const fu = u - i, fv = v - j;
     let s = 0;
+    if (same) {
+      const N = P + 2 * M, d = c0.d, k = (j - Math.floor(j / P) * P + M) * N + i - Math.floor(i / P) * P + M;
+      s += d[k] * (1 - fu) * (1 - fv); s += d[k + 1] * fu * (1 - fv); s += d[k + N] * (1 - fu) * fv; s += d[k + N + 1] * fu * fv;
+      return s === s ? s * t.vs : t.heightAt(x, z);
+    }
     for (let q = 0; q < 4; q++) {
-      const a = i + (q & 1), b = j + (q >> 1), gx = Math.floor(a / P), gy = Math.floor(b / P), ck = same ? c0 : this.cook(gx, gy);
+      const a = i + (q & 1), b = j + (q >> 1), gx = Math.floor(a / P), gy = Math.floor(b / P), ck = this.cook(gx, gy);
       let h = ck ? ck.d[(b - gy * P + M) * (P + 2 * M) + a - gx * P + M] : t._pix(a, b);
       if (h !== h) return t.heightAt(x, z);
       s += h * ((q & 1) ? fu : 1 - fu) * ((q >> 1) ? fv : 1 - fv);

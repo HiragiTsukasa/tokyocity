@@ -121,6 +121,8 @@ function withoutBands(ring, L) {
 }
 
 
+// does the piece i of a line lie altogether beside a rectangle?
+const aside = (p, i, b) => { const m = 1e-3, u = p[i], v = p[i + 2], w = p[i + 1], t = p[i + 3]; return (u < b.x0 - m && v < b.x0 - m) || (u > b.x1 + m && v > b.x1 + m) || (w < b.z0 - m && t < b.z0 - m) || (w > b.z1 + m && t > b.z1 + m); };
 export class CellBuilder {
   /**
    * o: { send(message), wake() or null (see startBuilder), terrain: a Terrain (js/terrain.js), tiles: the tile worker or a port to it
@@ -317,7 +319,7 @@ export class CellBuilder {
       const list = [];
       this._tiles.forEach((tile) => { if (tile.state === 'ready' && !needTiles.has(tile.key)) list.push(tile); });
       list.sort((a, b) => a.used - b.used);
-      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }); this._tiles.delete(list[i].key); this.o.send({ type: 'places', key: list[i].key, list: null }); }
+      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }); this._tiles.delete(list[i].key); this.hydro.forget(); this.o.send({ type: 'places', key: list[i].key, list: null }); }
     }
   }
 
@@ -970,6 +972,7 @@ export class CellBuilder {
       for (const R of recs) for (const r of R.ground) {
         if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
         for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
+          if (aside(p, i, b)) continue;
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], n = Math.ceil(Math.sqrt(ex * ex + ez * ez) / 2);
           for (let k = 0; k <= n; k++) {
             const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;
@@ -987,6 +990,7 @@ export class CellBuilder {
       for (const R of recs) for (const r of R.ground) {
         if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
         for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
+          if (aside(p, i, b)) continue;
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), n = Math.ceil(l / 2);
           for (let k = 0; k <= n && l > 0.1; k++) {
             const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;

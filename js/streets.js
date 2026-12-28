@@ -672,9 +672,7 @@ export class Streets {
   /** See latticeSteps(): gives the independent nodes their height. */
   * adjust(lat) {
     const N1 = lat.n + 1, q = this.F / lat.n, h = lat.h, free = lat.free;
-    for (let j = 0; j < N1; j++) {
-      if ((j & 7) === 0 && due()) yield;
-      for (let i = 0; i < N1; i++) { const k = j * N1 + i; if (free[k]) h[k] = this._ground((j * q + RING) * A + i * q + RING); }
-    }
+    const row = (j) => { for (let i = 0; i < N1; i++) { const k = j * N1 + i; if (free[k]) h[k] = this._ground((j * q + RING) * A + i * q + RING); } };
+    for (let j = 0; j < N1; j++) { if ((j & 7) === 0 && due()) yield; row(j); }
   }
 }
