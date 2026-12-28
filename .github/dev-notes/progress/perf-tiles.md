@@ -103,3 +103,11 @@ CPU = BOTH tile workers added up (the harness's own wcpu knows only the one that
   above v=7 (four times that = 0.5 s): heights of the ways 110, walls 110, less what became cheaper.
 - What would really help is another order of the work, not faster code: only the walls near the player before the first message, the others with a second one. That changes what
   the cell worker is told (cells must not be built without their walls) and saves nothing in sum. Not begun.
+
+## The merged state (931ef2c, with the memory branch), one run per place
+0 console and page errors at all six places. First cell / walkable (s) / CPU of both tile workers (ms): 東京駅 3.71 / 9.8 / 957, 新宿西口 4.59 / 13.6 / 1918, 奥多摩 2.78 / 7.6 / 226,
+渋谷 3.48 / 10.2 / 1662, 秋葉原 5.23 / 10.4 / 1883, 世田谷 2.90 / 6.4 / 906. Tile messages: 31 of 31 as 246ce21. Cells: as 246ce21 but for the order of the triangles that the memory branch
+changed (perf/meshsame.mjs, 4 places). Join test 10,287 of 10,287.
+
+ATTENTION for the release: origin/main (631be4d) already serves ?v=8, the heavy version. The files of this round have the same query with other content: a browser that has kept the
+old ones would mix the two. The version has to be raised (?v=9 everywhere) when this round goes to main.
