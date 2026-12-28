@@ -20,7 +20,7 @@
 import { CONFIG } from './config.js?v=8';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=8';
 import { maskSteps, openBlocks } from './opening.js?v=8';
-import { buildWalls, append, byQuads } from './wallfaces.js?v=8';
+import { buildWalls, append, byQuads, ballOf } from './wallfaces.js?v=8';
 import { fillArea, takenSquares } from './fill.js?v=8';
 import { due } from './step.js?v=8';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=8';
@@ -1787,7 +1787,7 @@ function stopLine(g, st, i, ox, oz) {
 }
 
 // A large mesh of rigid things (a station, an expressway) is drawn by the quarters of its cell, those in view only: its triangles between the
-// roofs at its head and what is for near by at its end are sorted by quarter. m.parts = [first index, how many, sphere (x, y, z, radius)] × parts
+// roofs at its head and what is for near by at its end are sorted by quarter. m.parts = [first index, how many, sphere (x, y, z, radius)] × parts; m.roofB: the sphere of those roofs
 const LARGE = 2500;
 function byQuarters(m) {
   const I = m.a.index, P = m.a.position, from = m.roofEnd || 0, to = m.near === undefined ? I.length : m.near, n = (to - from) / 3;
@@ -1797,13 +1797,8 @@ function byQuarters(m) {
   for (let q = 1; q < 4; q++) at[q] = at[q - 1] + num[q - 1];
   for (let q = 0; q < 4; q++) if (num[q]) out.push(at[q], num[q], 0, 0, 0, 0);
   for (let t = 0, k = 0; t < n; t++, k += 3) { const o = at[of[t]]; at[of[t]] += 3; I[o] = old[k]; I[o + 1] = old[k + 1]; I[o + 2] = old[k + 2]; }
-  for (let q = 0; q < out.length; q += 6) {
-    const e = out[q] + out[q + 1]; let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, r = 0;
-    for (let k = out[q]; k < e; k++) { const o = I[k] * 3, x = P[o], y = P[o + 1], z = P[o + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
-    for (let k = out[q]; k < e; k++) { const o = I[k] * 3, x = P[o] - cx, y = P[o + 1] - cy, z = P[o + 2] - cz, d = x * x + y * y + z * z; if (d > r) r = d; }
-    out[q + 2] = cx; out[q + 3] = cy; out[q + 4] = cz; out[q + 5] = Math.sqrt(r);
-  }
+  for (let q = 0; q < out.length; q += 6) { const b = ballOf(I, P, out[q], out[q] + out[q + 1]); for (let k = 0; k < 4; k++) out[q + 2 + k] = b[k]; }
+  if (from) m.roofB = ballOf(I, P, 0, from);
   m.parts = out;
 }
 

@@ -370,22 +370,17 @@ const ATTRS = { position: [3, false], normal: [3, true], color: [3, true], fuv: 
 // for the first time its arrays are here, afterwards they are there: once in memory, not twice.
 const NOTHING = new Map();
 function letGo() { const T = this.array.constructor; if (!NOTHING.has(T)) NOTHING.set(T, new T(0)); this.array = NOTHING.get(T); }
-// A large mesh (js/cellmesh.js: byQuarters) is several to the renderer, one for each quarter of the cell, so that it leaves out those that are not
-// in view: they share all arrays. The mesh itself draws what is for near by only, one more the roofs at its head (js/structures.js: _details)
-function quarters(m, o, group) {
-  const G = m.geometry, piece = (from, n, x, y, z, r) => {
-    const g = new THREE.BufferGeometry();
-    for (const k in G.attributes) g.setAttribute(k, G.attributes[k]);
-    g.setIndex(G.index); g.setDrawRange(from, n); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r);
-    const p = new THREE.Mesh(g, m.material);
-    p.matrixAutoUpdate = false; p.receiveShadow = m.receiveShadow; p.castShadow = m.castShadow; p.renderOrder = m.renderOrder; p.name = m.name;
-    group.add(p);
-    return p;
-  }, P = o.parts, S = o.a.sphere, all = o.a.index.length, out = { body: [], roofs: o.roofEnd ? piece(0, o.roofEnd, S[0], S[1], S[2], S[3]) : null };
-  for (let q = 0; q < P.length; q += 6) out.body.push(piece(P[q], P[q + 1], P[q + 2], P[q + 3], P[q + 4], P[q + 5]));
-  const from = o.near === undefined ? all : o.near;
-  G.setDrawRange(from, all - from); m.visible = from < all;
-  return out;
+// A large mesh (js/cellmesh.js: byQuarters) is several to the renderer, one for each quarter of the cell and one for the roofs at its head, and so
+// is what is for near by only, square by square (js/wallfaces.js: byQuads): what is not in view is left out. They share all arrays.
+// → a mesh that draws n indices of m from `from` on, B[o…]: the sphere around them
+export function piece(m, from, n, B, o, what = '') {
+  const G = m.geometry, g = new THREE.BufferGeometry();
+  for (const k in G.attributes) g.setAttribute(k, G.attributes[k]);
+  g.setIndex(G.index); g.setDrawRange(from, n); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(B[o], B[o + 1], B[o + 2]), B[o + 3]);
+  const p = new THREE.Mesh(g, m.material), u = m.userData;
+  p.matrixAutoUpdate = false; p.receiveShadow = m.receiveShadow; p.castShadow = m.castShadow; p.renderOrder = m.renderOrder; p.name = m.name + what;
+  p.matrixWorld.copy(m.matrixWorld); m.parent.add(p); (u.pieces || (u.pieces = [])).push(p);
+  return p;
 }
 /** Makes the meshes of a finished cell of cell.meshes = [{ name, mat, receive, cast, order, a: arrays }] and cell.mask, in cell.group. */
 export function mountCell(cell, renderer) {
@@ -400,16 +395,20 @@ export function mountCell(cell, renderer) {
     const g = new THREE.BufferGeometry(), a = o.a;
     for (const k in ATTRS) if (a[k]) g.setAttribute(k, new THREE.BufferAttribute(a[k], ATTRS[k][0], ATTRS[k][1]).onUpload(letGo));
     g.setIndex(new THREE.BufferAttribute(a.index, 1));
-    if (!o.near && !o.quads && !o.roofEnd && o.name !== 'buildings') g.index.onUpload(letGo);      // (the order of the others changes: js/structures.js, applyHiddenBuildings)
+    if (!o.roofEnd && o.name !== 'buildings') g.index.onUpload(letGo);      // (the order of the others changes: js/structures.js, applyHiddenBuildings)
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(a.sphere[0], a.sphere[1], a.sphere[2]), a.sphere[3]);
     const m = new THREE.Mesh(g, MATS[o.mat]);
     m.matrixAutoUpdate = false;
     m.receiveShadow = o.receive; m.castShadow = o.cast; m.renderOrder = o.order; m.name = o.name;
     if (o.near) m.userData.near = o.near;          // (from there on: what is drawn from near by only, js/structures.js)
-    if (o.quads) m.userData.quads = o.quads;       // (its last part square by square: js/wallfaces.js)
+    if (o.quads) { m.userData.quads = o.quads; m.userData.quadB = o.quadB; }       // (its last part square by square: js/wallfaces.js)
     if (o.roofEnd) { m.userData.roofs = o.roofs; m.userData.roofEnd = o.roofEnd; }      // (at its head: roofs over platforms, left out where a real model holds one)
     group.add(m);
-    if (o.parts) m.userData.parts = quarters(m, o, group);
+    if (o.parts) {
+      const P = o.parts; m.visible = false;       // (nothing is left for the mesh itself to draw)
+      for (let q = 0; q < P.length; q += 6) piece(m, P[q], P[q + 1], P, q + 2);
+      if (o.roofEnd) m.userData.roofMesh = piece(m, 0, o.roofEnd, o.roofB, 0, ' roofs');
+    } else if (o.near) g.setDrawRange(0, o.near);
     return m;
   });
   cell.bldMesh = cell.meshes.find((m) => m.name === 'buildings') || null;
@@ -451,8 +450,7 @@ export function disposeCellMeshes(cell) {
   for (let i = 0; i < meshes.length; i++) {
     const m = meshes[i];
     if (m.parent) m.parent.remove(m);
-    const Q = m.userData.parts;
-    if (Q) for (const p of Q.roofs ? [Q.roofs, ...Q.body] : Q.body) { if (p.parent) p.parent.remove(p); p.geometry.dispose(); }
+    for (const p of m.userData.pieces || []) { if (p.parent) p.parent.remove(p); p.geometry.dispose(); }
     m.geometry.dispose();
   }
   cell.meshes = null; cell.bldMesh = null; cell._bIdx = null;

@@ -11,6 +11,7 @@ import * as THREE from '../lib/three.module.min.js';
 import './structdata.js?v=8';
 import './structshapes.js?v=8';
 import { pointInRing } from './grid.js?v=8';
+import { piece } from './meshers.js?v=8';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
 const LAY_UNDER = 0.05, LAY_OVER = 0.3;         // m: how far the slab of a bridge goes below the ground at its ends, and where it lies no higher than this above it
@@ -376,48 +377,33 @@ export class Structures {
     let n = 0;
     const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
     for (const cell of this.G.world.cells.values()) {
-      const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd || o.userData.parts))) || null) : cell.elevMesh;
+      const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
       const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < R * R;
-      if (w) { const all = here ? this._quads(w, cell, x, z, R) : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
+      if (w) this._quads(w, cell, x, z, here ? R : 0);
       if (!m) continue;
-      const u = m.userData, on = !u.near || here;
-      if (u.roofEnd) this._roofs(m, cell);
-      if (u.parts) {                                         // (its body is drawn by quarters: js/meshers.js)
-        const h = u.parts.roofs, s = u.start || 0, near = u.near && on ? this._quads(m, cell, x, z, R) - u.near : 0;
-        if (h && (h.geometry.drawRange.start !== s || h.visible !== s < u.roofEnd)) { h.geometry.setDrawRange(s, u.roofEnd - s); h.visible = s < u.roofEnd; }
-        if (m.visible !== near > 0) m.visible = near > 0;
-        if (near && m.geometry.drawRange.count !== near) m.geometry.setDrawRange(u.near, near);
-        if (near) n++;
-        continue;
-      }
-      const start = u.start || 0, count = (on ? this._quads(m, cell, x, z, R) : u.near) - start, r = m.geometry.drawRange;
-      if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
-      if (on && u.near) n++;
+      const u = m.userData;
+      if (u.near) { this._quads(m, cell, x, z, here ? R : 0); if (here) n++; }
+      if (!u.roofEnd) continue;
+      this._roofs(m, cell);
+      const h = u.roofMesh || m, s = u.start || 0, e = u.roofMesh ? u.roofEnd : u.near || m.geometry.index.count;      // (a small mesh draws its roofs and its body in one)
+      if (h.geometry.drawRange.start !== s || h.geometry.drawRange.count !== e - s) { h.geometry.setDrawRange(s, e - s); h.visible = e > s; }
     }
     this.stats.details = n;
   }
-  // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads). Those the camera is near to are
-  // moved to the front of it (when it comes to another square: up to some 100 KB in a large station), so one range draws them. → where the drawing ends
+  // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads): a mesh of its own for each square that the
+  // camera is nearer to than R (made when it first is)
   _quads(m, cell, x, z, R) {
-    const u = m.userData, Q = u.quads, ix = m.geometry.index;
-    if (!Q) return ix.count;
-    const n = Math.round(Math.sqrt(Q.length)), sx = (cell.x1 - cell.x0) / n, sz = (cell.z1 - cell.z0) / n;
-    let mask = 0, all = 0, sum = 0;
-    for (let q = 0; q < Q.length; q++) {
-      all += Q[q];
+    const u = m.userData, Q = u.quads; if (!Q || (!R && !u.shown)) return;
+    const n = Math.round(Math.sqrt(Q.length)), sx = (cell.x1 - cell.x0) / n, sz = (cell.z1 - cell.z0) / n, S = u.squares || (u.squares = []);
+    u.shown = false;
+    for (let q = 0, from = u.near; q < Q.length; from += Q[q++]) {
       if (!Q[q]) continue;
-      const x0 = cell.x0 + (q % n) * sx, z0 = cell.z0 + Math.floor(q / n) * sz, dx = Math.max(x0 - x, 0, x - x0 - sx), dz = Math.max(z0 - z, 0, z - z0 - sz);
-      if (dx * dx + dz * dz < R * R) { mask |= 1 << q; sum += Q[q]; }
+      const x0 = cell.x0 + (q % n) * sx, z0 = cell.z0 + Math.floor(q / n) * sz, dx = Math.max(x0 - x, 0, x - x0 - sx), dz = Math.max(z0 - z, 0, z - z0 - sz), on = dx * dx + dz * dz < R * R;
+      if (on) { if (!S[q]) S[q] = piece(m, from, Q[q], u.quadB, q * 4, ' near'); u.shown = true; }
+      if (S[q]) S[q].visible = on;
     }
-    const from = ix.count - all;
-    if (u.mask !== mask) {
-      const next = []; for (let pass = 0; pass < 2; pass++) for (let q = 0; q < Q.length; q++) if ((mask >> q & 1) !== pass) next.push(q);
-      u.order = reorder(ix.array, from, u.order || Array.from(Q, (n, q) => q), next, (q) => Q[q]);
-      ix.addUpdateRange(from, all); ix.needsUpdate = true; u.mask = mask;
-    }
-    return from + sum;
   }
   // rails, posts and plants of retaining walls, in a cell without any rigid thing: at the end of its mesh of the streets (js/wallfaces.js)
   _wallMesh(cell) {

@@ -899,7 +899,7 @@ export class Traffic {
     c.hx = seg.dx[i] * c.dir; c.hz = seg.dz[i] * c.dir;
     c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = c.dir > 0 ? 0 : seg.len; c.jx = c.jz = 0;
     c.vf = (type === T_BUS ? 0.8 : type === T_TRUCK ? 0.88 : 0.9 + Math.random() * 0.2);
-    c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.nPicked = false; c.nSeg = null;
+    c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.seen = -1; c.nPicked = false; c.nSeg = null;
     c.ty = NaN; this._pose(c, 0, 0);
     if (!burst) { this._looks--; if (this._seenCar(c)) { this._off(c); return false; } }
     this._into = !this._into; this._vainCar = 0;
@@ -920,7 +920,7 @@ export class Traffic {
     c.type = type; c.len = CAR_LEN[type]; c.hw = CAR_HALF_W[type]; c.r = col[0]; c.g = col[1]; c.b = col[2];
     c.seg = seg; c.dir = d; c.s = s; c.i = i; c.lane = Math.random() < 0.5 ? 0 : 1; c.laneSign = Math.random() < 0.5 ? -1 : 1; c.off = this._carLane(c, seg);
     c.hx = seg.dx[i] * d; c.hz = seg.dz[i] * d; c.x = x + c.hz * c.off; c.z = z - c.hx * c.off; c.pSeg = null; c.ent = d > 0 ? 0 : seg.len; c.jx = c.jz = 0;
-    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
+    c.vf = 0.9 + Math.random() * 0.2; c.v = seg.speed * c.vf * 0.8; c.stuck = 0; c.shy = 0; c.seen = -1; c.nPicked = false; c.nSeg = null; c.ty = NaN; c.st = S_ON; c.scale = 1; this._pose(c, 0, 0);
     return true;
   }
 
@@ -1101,7 +1101,7 @@ export class Traffic {
       const k = Math.min(1, dt * (0.6 + c.v * 0.55));
       let hx = c.hx + (tx - c.hx) * k, hz = c.hz + (tz - c.hz) * k; const hl = len2(hx, hz);
       if (hl > 1e-5) { c.hx = hx / hl; c.hz = hz / hl; } else { c.hx = tx; c.hz = tz; }
-      if (((this._tick + n) & 3) === 0) c.shy = this._dodge(c, seg);
+      if (((this._tick + n) & 3) === 0 && (way > 0 || c.seen !== this._rev)) { c.shy = this._dodge(c, seg); c.seen = this._rev; }      // (nothing new for a car that waits)
       c.off += (this._carLane(c, seg) + c.shy - c.off) * Math.min(1, dt * (c.shy ? 2.5 : 1.5));
       this._sample(seg, c.i, c.s);
       const l = Math.max(0, 1 - way / 5); c.jx *= l; c.jz *= l;      // (on the move: a waiting car does not slide)

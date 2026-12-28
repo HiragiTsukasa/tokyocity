@@ -59,6 +59,9 @@ const FACE_H = 1.8, FACE_D = 0.35;   // sheer(): a face in the ground of this he
 const EDGE = 0.3;           // nobody comes nearer than this to the edge of a bank or of a deck (m)
 const now = () => performance.now();
 
+// What is kept with a cell for the questions below, made when it is first asked (all in one object that looks the same for every cell)
+class Look { constructor() { this.dsq = this.fsq = this.csq = this.shb = this.shut = this.ssq = this.nb = null; } }
+const look = (cell) => cell._look || (cell._look = new Look());
 // What a cell is asked most often, how it is looked through fastest: the boxes [x0, z0, x1, z1] of its decks, after one around all of them, …
 function deckBoxes(cell) {
   const D = cell.decks, B = cell._dbx = new Float64Array(D.length * 4 + 4);
@@ -75,6 +78,7 @@ function deckBoxes(cell) {
 class Squares {
   /** n things; box(i, put): calls put(x0, z0, x1, z1) for each piece of thing i, as far out as it may matter */
   constructor(n, box) {
+    this.of = null; this.n = n;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, i = 0;
     const each = (put) => { for (i = 0; i < n; i++) box(i, put); };
     each((a, b, c, d) => { if (a < x0) x0 = a; if (b < z0) z0 = b; if (c > x1) x1 = c; if (d > z1) z1 = d; });
@@ -91,13 +95,23 @@ class Squares {
 }
 const SQUARE = 8, REACH = 1.8;     // m; things are listed this far around them: whoever asks for more looks through all
 const line = (p, m, put) => { for (let k = 0; k + 3 < p.length; k += 2) put(Math.min(p[k], p[k + 2]) - m, Math.min(p[k + 1], p[k + 3]) - m, Math.max(p[k], p[k + 2]) + m, Math.max(p[k + 1], p[k + 3]) + m); };
-const deckSquares = (cell) => cell._dsq || (cell._dsq = new Squares(cell.decks.length, (i, put) => { const d = cell.decks[i]; if (d.ring) put(d.x0 - REACH, d.z0 - REACH, d.x1 + REACH, d.z1 + REACH); else line(d.pts, Math.max(d.l, d.r) + REACH, put); }));
-const fenceSquares = (cell) => cell._fsq || (cell._fsq = new Squares(cell.barriers.length, (i, put) => { const f = cell.barriers[i]; line(f.pts, (f.top ? f.run : 0) + REACH, put); }));
+const deckSquares = (cell) => look(cell).dsq || (look(cell).dsq = new Squares(cell.decks.length, (i, put) => { const d = cell.decks[i]; if (d.ring) put(d.x0 - REACH, d.z0 - REACH, d.x1 + REACH, d.z1 + REACH); else line(d.pts, Math.max(d.l, d.r) + REACH, put); }));
+const fenceSquares = (cell) => look(cell).fsq || (look(cell).fsq = new Squares(cell.barriers.length, (i, put) => { const f = cell.barriers[i]; line(f.pts, (f.top ? f.run : 0) + REACH, put); }));
+const wallSquares = (w) => w.sq || (w.sq = new Squares(w.items.length / 6, (i, put) => { const o = i * 6, I = w.items; put(I[o] - REACH, I[o + 1] - REACH, I[o + 2] + REACH, I[o + 3] + REACH); }));
 // (the piers of a landmark come and go: js/structures.js)
 function columnSquares(cell) {
-  const C = cell.columns; let S = cell._csq;
-  if (!S || S.of !== C || S.n !== C.length) { S = cell._csq = new Squares(C.length, (i, put) => { const c = C[i], a = c.a + REACH, w = c.w + REACH, ex = Math.abs(c.ux) * a + Math.abs(c.uz) * w, ez = Math.abs(c.uz) * a + Math.abs(c.ux) * w; put(c.x - ex, c.z - ez, c.x + ex, c.z + ez); }); S.of = C; S.n = C.length; }
+  const C = cell.columns; let S = look(cell).csq;
+  if (!S || S.of !== C || S.n !== C.length) { S = look(cell).csq = new Squares(C.length, (i, put) => { const c = C[i], a = c.a + REACH, w = c.w + REACH, ex = Math.abs(c.ux) * a + Math.abs(c.uz) * w, ez = Math.abs(c.uz) * a + Math.abs(c.ux) * w; put(c.x - ex, c.z - ez, c.x + ex, c.z + ez); }); S.of = C; }
   return S;
+}
+// the closed rooms under its viaducts (outlines, each once), and the box around all of them
+const ringBox = (r, put) => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < r.length; i += 2) { const x = r[i], z = r[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; } put(x0, z0, x1, z1); };
+function shutBox(cell) {
+  const B = look(cell).shb = [Infinity, Infinity, -Infinity, -Infinity], S = new Set();
+  for (const f of cell.barriers || []) if (f.shut) S.add(f.shut);
+  look(cell).shut = [...S];
+  for (const r of S) ringBox(r, (a, b, c, d) => { B[0] = Math.min(B[0], a); B[1] = Math.min(B[1], b); B[2] = Math.max(B[2], c); B[3] = Math.max(B[3], d); });
+  return B;
 }
 // … and of its kerb corners (outlines of six points; pt: cell.patches or cell.patchesUp)
 function patchBoxes(cell, pt) {
@@ -153,8 +167,9 @@ export class World {
     this._solid = null; this._escape = null;   // real building models (see setSolid)
     this._lastCell = null;             // most recent answer of _cellAt
     this._nDecks = 0;                  // decks in all standing cells
-    this._rev = 0; this._deep = 0; this._sr = null;     // counts up with every cell that comes or goes; see _around, _inShut
+    this._rev = 0; this._deep = 0;     // counts up with every cell that comes or goes; see _around
     this._dk = { top: 0, deck: null, street: 0, roof: 0, slab: 0, over: null };   // answer of _decksAt
+    this._da = new Float64Array(5).fill(NaN);   // what it was asked
     this._do = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };   // scratch of deckAt
     this.terrainStats = { fallbackBuilds: 0, rebuilds: 0, latticeMs: 0, lattices: 0 };
     // the builder (js/cellbuilder.js) and what it has said last about how things stand (_updateStatus there)
@@ -181,7 +196,7 @@ export class World {
   onCellDisposed(fn) { this._disposedCbs.push(fn); }
 
   update(px, pz) {
-    this._px = px; this._pz = pz; this._hasPos = true;
+    this._px = px; this._pz = pz; this._hasPos = true; this._da[0] = NaN;
     this._lastUpdate = now();
     this._tick(this.hurry ? 3 * this.buildBudgetMs : this.buildBudgetMs);
   }
@@ -501,9 +516,30 @@ export class World {
     }
     return Math.sqrt(m);
   }
+  // does a circle touch one of the extra walls?
+  _wallHit(x, z, rr) {
+    for (const w of this._walls.values()) {
+      if (x + rr < w.x0 || x - rr > w.x1 || z + rr < w.z0 || z - rr > w.z1) continue;
+      const it = w.items, sg = w.segs, S = wallSquares(w), sq = S.at(x, z);
+      if (sq < 0) continue;
+      const qx = x - w.ox, qz = z - w.oz;
+      for (let j = S.start[sq], je = S.start[sq + 1]; j < je; j++) {
+        const i = S.items[j] * 6;
+        if (x + rr < it[i] || x - rr > it[i + 2] || z + rr < it[i + 1] || z - rr > it[i + 3]) continue;
+        for (let k = it[i + 4] * 4, e = k + it[i + 5] * 4; k < e; k += 4) {
+          const ax = sg[k], az = sg[k + 1], ex = sg[k + 2] - ax, ez = sg[k + 3] - az, l2 = ex * ex + ez * ez;
+          let t = l2 > 0 ? ((qx - ax) * ex + (qz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const ox = qx - ax - ex * t, oz = qz - az - ez * t;
+          if (Math.sqrt(ox * ox + oz * oz) < rr) return true;
+        }
+      }
+    }
+    return false;
+  }
   // pushes a circle off the extra walls it overlaps; returns the corrected point or null (test = only report a hit)
   _wallPush(x, z, r, test) {
     const rr = r + WALL_R;
+    if (rr <= REACH) { const on = this._wallHit(x, z, rr); if (test || !on) return on || null; }
     let hit = false, px = x, pz = z;
     for (const w of this._walls.values()) {
       if (px + rr < w.x0 || px - rr > w.x1 || pz + rr < w.z0 || pz - rr > w.z1) continue;
@@ -936,11 +972,12 @@ export class World {
   // The standing cells around a place, its own among them, row by row; _deep: how far the place is from the border of its own cell (0: it has none).
   _around(x, z) {
     const c = this._cellAt(x, z);
-    if (c && c._nb && c._nb.rev === this._rev) { this._deep = Math.min(x - c.x0, c.x1 - x, z - c.z0, c.z1 - z); return c._nb; }
+    const l = c && look(c), was = l && l.nb;
+    if (was && was.rev === this._rev) { this._deep = Math.min(x - c.x0, c.x1 - x, z - c.z0, c.z1 - z); return was; }
     const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, L = [];
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const o = this.cells.get((gx + dx) * KEYM + gy + dy); if (o) L.push(o); }
     this._deep = 0; L.rev = this._rev;
-    if (c) c._nb = L;
+    if (l) l.nb = L;
     return L;
   }
   _cellRect(gx, gy) { return cellRect(gx, gy); }
@@ -1059,7 +1096,7 @@ export class World {
   _disposeCell(cell) {
     if (this.cells.get(cell.key) === cell) { this._nDecks -= cell.decks.length; if (!cell.next) this._gone.push(cell.key, cell.id); }
     this.cells.delete(cell.key); this._rev++;
-    this._sr = null; cell._nb = null; for (const c of this.cells.values()) c._nb = null;      // (nobody holds on to it)
+    cell._look = null; for (const c of this.cells.values()) look(c).nb = null;      // (nobody holds on to it)
     if (this._lastCell === cell) this._lastCell = null;
     for (const fn of this._disposedCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellDisposed handler failed', e); } }
     disposeCellMeshes(cell);
@@ -1142,18 +1179,12 @@ export class World {
   // Is the place inside a room under a viaduct that is closed (js/spans.js: the front of a brick arch, the wall or the fence of a bay)?
   // Its lines stop who comes from outside; who is inside (he started there) may leave. Not for somebody 2 m above or below its ground.
   _inShut(x, z, y) {
-    let L = this._sr;                  // (all of them in the standing cells, each with its box and its cell)
-    if (!L || L.rev !== this._rev) {
-      L = this._sr = []; L.rev = this._rev;
-      for (const cell of this.cells.values()) {
-        const S = new Set(); for (const f of cell.barriers || []) if (f.shut) S.add(f.shut);
-        for (const ring of S) { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]); } L.push({ ring, cell, x0, z0, x1, z1 }); }
-      }
-    }
-    for (let i = 0; i < L.length; i++) {
-      const s = L[i];
-      if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1 || rectDist(s.cell, x, z) > 20) continue;
-      if (pointInRing(s.ring, x, z)) return y === undefined || Math.abs(this.terrainY(x, z) - y) <= 2;
+    const L = this._around(x, z);
+    for (let q = 0; q < L.length; q++) {
+      const cell = L[q], B = look(cell).shb || shutBox(cell);
+      if (x < B[0] || x > B[2] || z < B[1] || z > B[3] || rectDist(cell, x, z) > 20) continue;
+      const S = look(cell).ssq || (look(cell).ssq = new Squares(look(cell).shut.length, (i, put) => ringBox(look(cell).shut[i], put))), sq = S.at(x, z);
+      for (let j = sq < 0 ? 1 : S.start[sq], e = sq < 0 ? 0 : S.start[sq + 1]; j < e; j++) if (pointInRing(look(cell).shut[S.items[j]], x, z)) return y === undefined || Math.abs(this.terrainY(x, z) - y) <= 2;
     }
     return false;
   }
@@ -1268,7 +1299,11 @@ export class World {
   // (a footway beside it may lie a little higher), roof = the lowest underside above him, slab = the bed of
   // a railway bridge at the height of his feet or below (rails: such a one carries, too).
   _decksAt(x, z, y, inset, rails) {
-    const R = this._dk, O = this._do;
+    const R = this._dk, O = this._do, A = this._da;
+    // (one question of somebody's asks this several times over for the same place)
+    const how = (y === undefined ? 1 : 0) + (rails ? 2 : 0) + this._rev * 4, yy = y === undefined ? 0 : y;
+    if (A[0] === x && A[1] === z && A[2] === yy && A[3] === inset && A[4] === how) return R;
+    A[0] = x; A[1] = z; A[2] = yy; A[3] = inset; A[4] = how;
     R.top = R.street = R.slab = R.low = -Infinity; R.open = false; R.roof = Infinity; R.deck = R.over = null;
     const L = this._around(x, z);
     for (let q = 0; q < L.length; q++) {
