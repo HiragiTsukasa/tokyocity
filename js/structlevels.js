@@ -166,7 +166,7 @@
   var STEP = 5, NIL = 6, BEST = 6, NEXT = 3.6, B = null, TI = new Int32Array(64), TS = new Float64Array(64), TW = new Float64Array(64), TD = new Int8Array(64);
   // work space, kept from line to line: places (x, z, direction, metres along the line, length of its piece) and for every place up to 6 lines and "nothing" (-1): line, chainage, cost, direction, sum, where from.
   // (large enough from the start: the engine throws its fast code away when these change)
-  function Space(n) { var m = n * (BEST + 1); this.n = n; this.q = new Float64Array(n * 6); this.off = new Int32Array(n + 1); this.i = new Int32Array(m); this.s = new Float64Array(m); this.w = new Float64Array(m); this.d = new Int8Array(m); this.sum = new Float64Array(m); this.from = new Int8Array(m); }
+  function Space(n) { var m = n * (BEST + 1); this.n = n; this.on = new Int32Array(n); this.q = new Float64Array(n * 6); this.off = new Int32Array(n + 1); this.i = new Int32Array(m); this.s = new Float64Array(m); this.w = new Float64Array(m); this.d = new Int8Array(m); this.sum = new Float64Array(m); this.from = new Int8Array(m); }
   var NOWHERE = [];           // (no way of the data is near: a looser round finds none either)
   // The search in small steps, each a function of its own: a tile is looked through once, while the engine still runs most code slowly, and it
   // makes small functions fast much sooner than one large one.
@@ -234,26 +234,40 @@
     var at_ = off[N - 1]; for (j = at_ + 1; j < off[N]; j++) if (sum[j] < sum[at_]) at_ = j;
     return at_;
   }
-  /** path of the line p (x z …) through the lines of the tile: list of { i line, dir, q0 q1 along p, a b: chainage of the line = a + b * q } */
-  Tile.prototype.trace = function (p, at, sigma, taken) {
-    var n = p.length >> 1, g = groupOf(at.code), i, reach = sigma * 2.5, sig2 = sigma * sigma, G = this.grid || this.index(), bit = USE ? usable(this, at) : G.bit, N, m = 0, any = false;
-    if (!passes(p, G, bit, g)) return USE ? NOWHERE : [];
-    N = placesOn(p); if (!B || B.n < N) B = new Space(Math.max(1024, N * 2)); var W = B, Q = W.q, off = W.off, CI = W.i, len = places(p, Q);
-    for (i = 0; i < N; i++) {
-      off[i] = m; var gx = Math.floor((Q[i * 6] - G.x) / CELL), gz = Math.floor((Q[i * 6 + 1] - G.z) / CELL);
-      if (gx >= 0 && gz >= 0 && gx < G.w && gz < G.h && bit[gz * G.w + gx] >> g & 1) { var got = reachable(this, at, g, Q, i * 6, reach, sig2, taken); if (got) { any = true; m = keep(W, got, m); } }
+  // what every place of the line can lie on, into the work space; false: nothing anywhere
+  function look(T, at, g, bit, N, reach, sig2, taken) {
+    var W = B, Q = W.q, off = W.off, CI = W.i, G = T.grid, m = 0, any = false, X = G.x, Z = G.z, w = G.w, h = G.h;
+    for (var i = 0; i < N; i++) {
+      off[i] = m; var gx = Math.floor((Q[i * 6] - X) / CELL), gz = Math.floor((Q[i * 6 + 1] - Z) / CELL);
+      if (gx >= 0 && gz >= 0 && gx < w && gz < h && bit[gz * w + gx] >> g & 1) { var got = reachable(T, at, g, Q, i * 6, reach, sig2, taken); if (got) { any = true; m = keep(W, got, m); } }
       CI[m] = -1; W.w[m] = NIL; m++;
     }
-    off[N] = m; if (!any) return [];
-    var at_ = cheapest(this, W, N), path = new Array(N); for (i = N - 1; i >= 0; i--) { path[i] = CI[at_] < 0 ? null : { i: CI[at_], s: W.s[at_], w: W.w[at_], dir: W.d[at_] }; if (i) at_ = off[i - 1] + W.from[at_]; }
-    // parts: places on one line in a row; their ends are the ends of the lines
-    var out = [], cur = null;
-    for (i = 0; i < path.length; i++) {
-      var h = path[i], z = Q[i * 6 + 4];
-      if (h && cur && cur.i === h.i && cur.dir === h.dir && Math.abs((h.s - cur.s[cur.s.length - 1]) * h.dir - (z - cur.q[cur.q.length - 1])) < 4 + 0.3 * (z - cur.q[cur.q.length - 1])) { cur.q.push(z); cur.s.push(h.s); cur.w += h.w; }
-      else if (h) { cur = { i: h.i, dir: h.dir, q: [z], s: [h.s], w: h.w, first: i, last: i }; out.push(cur); }
-      if (h) cur.last = i; else cur = null;
+    off[N] = m; return any;
+  }
+  // parts: places on one line in a row (last: number of the last place on the cheapest way)
+  function partsOf(W, N, last) {
+    var on = W.on, off = W.off, from = W.from, Q = W.q, CI = W.i, CS = W.s, CW = W.w, CD = W.d, out = [], cur = null, i;
+    for (i = N - 1; i >= 0; i--) { on[i] = last; if (i) last = off[i - 1] + from[last]; }
+    for (i = 0; i < N; i++) {
+      var h = on[i], l = CI[h]; if (l < 0) { cur = null; continue; }
+      var z = Q[i * 6 + 4], s = CS[h], d = CD[h], n = cur ? cur.q.length - 1 : 0;
+      if (cur && cur.i === l && cur.dir === d && Math.abs((s - cur.s[n]) * d - (z - cur.q[n])) < 4 + 0.3 * (z - cur.q[n])) { cur.q.push(z); cur.s.push(s); cur.w += CW[h]; cur.last = i; }
+      else { cur = { i: l, dir: d, q: [z], s: [s], w: CW[h], first: i, last: i, q0: 0, q1: 0 }; out.push(cur); }
     }
+    return out;
+  }
+  /** path of the line p (x z …) through the lines of the tile: list of { i line, dir, q0 q1 along p, a b: chainage of the line = a + b * q } */
+  Tile.prototype.trace = function (p, at, sigma, taken) {
+    var g = groupOf(at.code), G = this.grid || this.index(), bit = USE ? usable(this, at) : G.bit;
+    if (!passes(p, G, bit, g)) return USE ? NOWHERE : [];
+    var N = placesOn(p); if (!B || B.n < N) B = new Space(Math.max(1024, N * 2));
+    var len = places(p, B.q); if (!look(this, at, g, bit, N, sigma * 2.5, sigma * sigma, taken)) return [];
+    var out = partsOf(B, N, cheapest(this, B, N)); if (out.length) this.ends(p, at, out, N, len);
+    return out;
+  };
+  // the ends of the parts are the ends of the lines
+  Tile.prototype.ends = function (p, at, out, N, len) {
+    var Q = B.q, n = p.length >> 1, i;
     for (i = 0; i < out.length; i++) {
       var c0 = out[i], L0 = this.lengthOf(c0.i), nq = c0.q.length, before = c0.dir > 0 ? c0.s[0] : L0 - c0.s[0], after = c0.dir > 0 ? L0 - c0.s[nq - 1] : c0.s[nq - 1];
       var lo = c0.first ? Q[c0.first * 6 - 2] : -1e-9, hi = c0.last + 1 < N ? Q[c0.last * 6 + 10] : len + 1e-9;
@@ -263,7 +277,6 @@
       if (c0.last === N - 1 && c0.q1 < len && (len - c0.q1 < 1.2 || len - c0.q1 < NEXT && (at.code < 20 || this.goesOn(p[n * 2 - 2], p[n * 2 - 1], c0, len)))) c0.q1 = len;
     }
     for (i = 0; i + 1 < out.length; i++) if (out[i + 1].first === out[i].last + 1 || out[i + 1].q0 - out[i].q1 < 6 && Math.abs(this.height(out[i].i, along(out[i], out[i].q1)) - this.height(out[i + 1].i, along(out[i + 1], out[i + 1].q0))) < 0.6) { var mid = Math.max(out[i].q[out[i].q.length - 1], Math.min(out[i + 1].q[0], (out[i].q1 + out[i + 1].q0) / 2)); out[i].q1 = out[i + 1].q0 = mid; }
-    return out;
   };
   /** does another line of the same group pass the end of a map line at the height of the part c? */
   Tile.prototype.goesOn = function (x, z, c, q) {
