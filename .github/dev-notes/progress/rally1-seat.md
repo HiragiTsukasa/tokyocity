@@ -10,3 +10,7 @@ Scratch: `<scratchpad>/rally/seat` (pab = PERFAB, pics.sh = a browser run throug
   - rooms under viaducts: `railhouses.js: closeUp` (after keepOff) up to the slab that is really there; before 1.4 m below the rail or 1.6 m below the road.
   - street trees: `props.js: bed`. Poles: wires were made per record of a street, and the map cuts streets at junctions and cell borders: `join`, `ties`. Poles without a line to another pole 渋谷 180 of 606 -> 32, 恵比寿 141 of 567 -> 18, 祖師ヶ谷大蔵 157 of 716 -> 17.
 - Checks so far: stw.mjs six places: ok 308 -> 313, wrong level 13 -> 8, blocked 7+4 the same. sweep.mjs three tiles (192 cells): ground, surface, water, houses the same; CPU 39.4 s against 39.4 s; elevated +0.08 % triangles at 渋谷 (R 700 m).
+- 16:40 box shops (渋谷 スクランブル, kiosk at (-6040,2384)): the wall reached the ground, but below the ground floor the facade picture began again from its top, so the sign band showed under the shop: `meshers.js` facade shader, the foot of the wall goes on instead.
+- Low decks (`spans.js: sole`, less than 1.7 m of air) and platforms with less than 2.3 m under their box (`platforms.js: footOf`) go down into the ground at their sides.
+- Bed of a tree now 10 triangles (18 were +3.3 % in view at 東京駅 中).
+- behave.js 東京駅/渋谷: ways 90 of 98, 246 of 266 as before, camera the same sums. near.js 渋谷: 0 cells without details. air.mjs 7 places: 1 before, 1 after. xpass.mjs 7 places: blocked 12, jump 8 as before. join test 10,287.

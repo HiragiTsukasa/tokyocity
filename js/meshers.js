@@ -134,6 +134,7 @@ function patchBuilding(mat, tex) {
           float st = max(code, 0.0);
           float layer = mix(${FACADE.PLAIN - 1}.0 - code, st * 2.0 + step(uv.y, 0.9999), isSt);
           vec2 guv = vec2(uv.x, -uv.y);
+          uv.y = mix(uv.y, max(uv.y, 0.02), isSt);      // (below the ground floor the wall goes on as its foot does, or the sign over the shop windows would come again there)
           vec4 ft = textureGrad(twFacade, vec3(uv.x, 1.0 - fract(uv.y), layer), dFdx(guv), dFdy(guv));
           vec4 fx = twFx[int(st)];
           float gk = clamp(ft.a * 2.0 - 1.0, 0.0, 1.0) * isSt;

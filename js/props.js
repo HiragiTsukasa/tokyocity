@@ -1654,7 +1654,7 @@ export class Props {
 
     // The row of poles of a street ends at each junction and at the border of the cell, because the map cuts the street there. The line goes on in
     // truth: every pole at the end of a row is joined to the nearest pole ahead of it that is no farther than two poles of a row are, over the
-    // street, not over houses. (Of two cells the one that is made later draws the wires between them.)
+    // street, not over houses nor over a main road (its lines lie in the ground). (Of two cells the one that is made later draws the wires between them.)
     if (poles.length) {
       const near = [];
       this.recs.forEach((o) => {
@@ -1663,7 +1663,8 @@ export class Props {
         // (joined already from over there)
         for (let k = 0; k < o.ties.length; k += 4) for (const p of poles) if (Math.abs(p.x - o.ties[k + 2]) + Math.abs(p.z - o.ties[k + 3]) < 0.02) { const d = Math.hypot(o.ties[k] - p.x, o.ties[k + 1] - p.z) || 1; p.to.push((o.ties[k] - p.x) / d, (o.ties[k + 1] - p.z) / d); }
       });
-      const over = (a, b, d) => { for (let t = 2; t < d - 1; t += 2) if (bldNear(a.x + (b.x - a.x) * t / d, a.z + (b.z - a.z) * t / d, 0.7)) return false; return true; };
+      const main = Q.RD.filter((e) => e.kind === 0 && (e.r.cls === 'trunk' || e.r.cls === 'primary' || e.r.cls === 'secondary'));
+      const over = (a, b, d) => { for (let t = 2; t < d - 1; t += 2) { const x = a.x + (b.x - a.x) * t / d, z = a.z + (b.z - a.z) * t / d; if (segHit(main, x, z, 0, 1) || bldNear(x, z, 0.7)) return false; } return true; };
       const free = (p, x, z, c) => { for (let k = 0; k < p.to.length; k += 2) if (p.to[k] * x + p.to[k + 1] * z > c) return false; return true; };
       const ends = poles.filter((p) => p.to.length < 4);
       for (let e = 0; e < ends.length; e++) {
@@ -1730,14 +1731,10 @@ export class Props {
         if (ok) break;
       }
       if (!ok) return;
-      const v = (k, h, nx, ny, nz) => S.v(X[k * 2], Y[k] + h, X[k * 2 + 1], nx, ny, nz), up4 = (a, b, c, d, h, e) => S.quad(v(a, h, 0, 1, 0), v(b, h, 0, 1, 0), v(c, e, 0, 1, 0), v(d, e, 0, 1, 0));
-      S.c(0x5a4a38); up4(4, 5, 6, 7, 0.02, 0.02);
-      S.c(0xb4b2ab);
-      for (let k = 0; k < 4; k++) {
-        const m = (k + 1) & 3, c = k === 0 ? [tz, -tx] : k === 1 ? [tx, tz] : k === 2 ? [-tz, tx] : [-tx, -tz];
-        up4(k, m, m + 4, k + 4, up, up);
-        S.quad(v(k, -0.1, c[0], 0, c[1]), v(m, -0.1, c[0], 0, c[1]), v(m, up, c[0], 0, c[1]), v(k, up, c[0], 0, c[1]));
-      }
+      // (ten triangles: the earth, and stones that rise from the pavement to it all round)
+      const v = (k, h) => S.v(X[k * 2], Y[k] + h, X[k * 2 + 1], 0, 1, 0);
+      S.c(0x5a4a38); S.quad(v(4, up), v(5, up), v(6, up), v(7, up));
+      S.c(0xb4b2ab); for (let k = 0; k < 4; k++) { const m = (k + 1) & 3; S.quad(v(k, -0.02), v(m, -0.02), v(m + 4, up), v(k + 4, up)); }
       this.stats.beds = (this.stats.beds | 0) + 1;
     };
     for (let i = 0; i < trees.length; i += 7) {
