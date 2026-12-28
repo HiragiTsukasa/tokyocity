@@ -44,6 +44,8 @@ window.__measure = async function (opt) {
     }
   };
   const vis = (m) => { let a = m; while (a) { if (!a.visible) return false; if (a === G.scene) return true; a = a.parent; } return false; };
+  // (a large mesh is drawn in pieces, meshes of their own that share its arrays: js/meshers.js piece)
+  const parts = (m) => [m, ...(m.userData.pieces || [])].filter(vis);
   const mesh = (m, objOf, mask, from, to) => {   // objOf(vertex index, triangle start) -> object number or -1
     const g = m.geometry, P = g.attributes.position.array, I = g.index ? g.index.array : null, e = m.matrixWorld.elements, dr = g.drawRange;
     const n = I ? I.length : P.length / 3; let a0 = Math.max(from || 0, dr.start), a1 = Math.min(to === undefined ? n : to, dr.count === Infinity ? n : dr.start + dr.count);
@@ -67,14 +69,14 @@ window.__measure = async function (opt) {
   for (const cell of cellsIn) {
     const mask = maskOf(cell), id = {};
     for (const m of cell.meshes || []) {
-      if (m === cell.bldMesh || !vis(m)) continue;
+      const D = m === cell.bldMesh ? [] : parts(m); if (!D.length) continue;
       const o = id[m.name] = add({ k: m.name, cell });
-      mesh(m, () => o, m.name === 'ground' || m.name === 'roads' ? mask : null);
+      for (const d of D) mesh(d, () => o, m.name === 'ground' || m.name === 'roads' ? mask : null);
     }
     cellNo.set(cell, id);
     if (cell.bldMesh) for (const b of cell.buildings) {
       if (b.hidden || b._i1 === b._i0 || b.cx + b.rad < X0 || b.cx - b.rad > X0 + 2 * R || b.cz + b.rad < Z0 || b.cz - b.rad > Z0 + 2 * R) continue;
-      const o = add({ k: 'gen', b }); mesh(cell.bldMesh, () => o, null, b._i0, b._i1);
+      const o = add({ k: 'gen', b }); for (const d of parts(cell.bldMesh)) mesh(d, () => o, null, b._i0, b._i1);
     }
   }
   const tGround = performance.now();
@@ -94,7 +96,7 @@ window.__measure = async function (opt) {
   }
   const tReal = performance.now();
   // the landmark bridges are meshes of their own, outside the cells
-  if (G.structures) for (const e of G.structures.items.values()) { const m = e.mesh; if (!m || !vis(m)) continue; const o = add({ k: 'landmark', lm: e.item.key }); mesh(m, () => o); }
+  if (G.structures) for (const e of G.structures.items.values()) { const m = e.mesh; const D = m ? parts(m) : []; if (!D.length) continue; const o = add({ k: 'landmark', lm: e.item.key }); for (const d of D) mesh(d, () => o); }
   // ---- props: one object per thing
   const KN = ['', 'signal', 'lamp', 'pole', 'vending', 'sign', 'tree', 'pylon', 'rail', 'hedge', 'wall'];
   const props = [];
