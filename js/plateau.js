@@ -311,6 +311,7 @@ export class Plateau {
     this._wallsR = WALLS_R;           // what an arrival waits for in any case: farther than WALLS_R where its place lies far away (see whenSettled)
     this._passRev = 0;                // counts what stopped or began to block of the map's own houses (_refreshCell)
     this._waits = 0;                  // arrivals that wait (whenSettled)
+    this._tail = false;               // somebody has arrived, and models farther away than he waited for still have to be opened
     this._byNear = false;             // nobody sees anything yet, and models right at the place of an arrival still have to be opened
     this._rest = 0;                   // performance.now() until which only what an arrival still waits for goes on (see whenSettled)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
@@ -336,7 +337,7 @@ export class Plateau {
     if (G.world && !this._hooked) {
       this._hooked = true;
       // (a cell that comes under models that are there already, or takes the place of one: its houses are compared with them before the first picture)
-      G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) { t.came = (t.came | 0) + 1; this._wallDirty.add(t); if (G.noRender) this._cellSoon.add(cell.key); } this._groundChanged(cell); });
+      G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) { t.came = (t.came | 0) + 1; this._wallDirty.add(t); if (G.noRender || this._tail) this._cellSoon.add(cell.key); } this._groundChanged(cell); });
       G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); this._cellSoon.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
       if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z));
     }
@@ -1031,7 +1032,7 @@ export class Plateau {
     return new Promise((resolve) => {
       const iv = setInterval(() => {
         if (this.enabled && this.worker && performance.now() - t0 <= limit && !done()) return;
-        clearInterval(iv); this._waits--; if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve();
+        clearInterval(iv); this._waits--; this._tail = true; if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve();
       }, 120);
     });
   }
@@ -1460,7 +1461,7 @@ export class Plateau {
     const world = this.G.world;
     this._coverRev = (this._coverRev | 0) + 1;
     if (!world || !r) return;
-    for (const c of world.cells.values()) if (overlap(r, c, 2)) { this._cellDirty.add(c.key); if (this.G.noRender && (soon || rectDist(this._px, this._pz, r) <= this._wallsR)) this._cellSoon.add(c.key); }
+    for (const c of world.cells.values()) if (overlap(r, c, 2)) { this._cellDirty.add(c.key); if ((this.G.noRender || this._tail) && (soon || rectDist(this._px, this._pz, r) <= this._wallsR)) this._cellSoon.add(c.key); }
   }
   _housekeeping(t0) {
     const world = this.G.world;
@@ -1478,7 +1479,8 @@ export class Plateau {
         if (cell && cell.meshes && !this._refreshCell(cell, early, this.G.noRender || this.G.paused ? Infinity : end)) S.add(key);
       }
     };
-    // (at an arrival as soon as the models right there are done, and once more when all are)
+    // (at an arrival, and until what he did not wait for is done, as soon as the models right there are; once more when all are)
+    if (!this.G.noRender) this._wallsR = WALLS_R;
     if (this._cellSoon.size && this._wallDirty.size && !this._nearWalls(this._px, this._pz)) cells(this._cellSoon, until);
     // (the nearest first: an arrival waits for those, the walk begins among them)
     const walls = this._wallDirty.size > 1 ? [...this._wallDirty].sort((a, b) => a.d - b.d) : this._wallDirty;
@@ -1487,7 +1489,7 @@ export class Plateau {
       if (t.state === SHOWN && this._groundToCome(t.hm)) continue;
       if (t.state !== SHOWN || !this._refreshWalls(t, until)) this._wallDirty.delete(t);
     }
-    if (!this._wallDirty.size) cells(this._cellDirty, t0 + 3);
+    if (!this._wallDirty.size) { this._tail = false; cells(this._cellDirty, t0 + 3); }
     // wall-mounted props (shop signs, service wires) near the player are re-placed once the buildings they hang on have settled
     const tn = now();
     if (tn - this._propT > 0.7 && !this._cellDirty.size && !this._queue.length) {
