@@ -522,12 +522,12 @@ export class UI {
         }
         return n;
       };
-      // Ground with carriageways all around it before there is a house or 14 m of open ground: a traffic island. (`ring`: the carriageways close by.)
+      // Ground with carriageways all around it before there is a house or 7 m of open ground: a traffic island. (`ring`: the carriageways close by.)
       const island = (px, pz) => {
         if (ring.length < 2) return false;
         next: for (let a = 0; a < 12; a++) {
           const ux = Math.sin(a * Math.PI / 6), uz = Math.cos(a * Math.PI / 6);
-          for (let d = 1; d <= 14; d += 1.5) {
+          for (let d = 1; d <= 7; d += 1.2) {
             const qx = px + ux * d, qz = pz + uz * d;
             for (const j of ring) if (near(lanes, j * 4, qx, qz) < hw[j] * hw[j]) continue next;
             if (world.isBlocked(qx, qz, 0.2)) return false;
@@ -558,7 +558,7 @@ export class UI {
           if (e < edge) return false;
           if (over[j]) continue;
           if (e < street) street = e;
-          if (e < 15) ring.push(j);
+          if (e < 8) ring.push(j);
           if (e > 7) continue;
           // (a strip between two carriageways: one close on this side, another on the opposite one)
           const ux = to.x / l, uz = to.z / l, back = BACK[road[j].cls] ? 1 : 0;
