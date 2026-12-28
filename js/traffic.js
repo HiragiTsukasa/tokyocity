@@ -427,7 +427,7 @@ export class Traffic {
       v: 0, vf: 1, scale: 0, stuck: 0, r: 0, g: 0, b: 0, nPicked: false, nSeg: null, nDir: 1, nVi: 0, nDot: 1,
       pSeg: null, pDir: 1, pS: 0, ent: 0,       // the way it came from, where it left that one and where it entered this one
       jx: 0, jz: 0,                             // what is left of the distance by which the two do not meet
-      pit: 0, rol: 0, ty: NaN, res: 0, on: { x: 0, z: 0, hx: 0, hz: 0, fl: 0, fr: 0, rl: 0, rr: 0, rev: -1 },          // tilt (rise per metre); height of the road under it, what is left of a step in the road
+      pit: 0, rol: 0, ty: NaN, res: 0, seen: -1, seenY: 0, on: { x: 0, z: 0, hx: 0, hz: 0, fl: 0, fr: 0, rl: 0, rr: 0, rev: -1 },          // tilt (rise per metre); height of the road under it, what is left of a step in the road
     });
     this.peds = []; for (let i = 0; i < this.capPeds; i++) this.peds.push({
       id: i, st: S_OFF, seg: null, dir: 1, s: 0, i: 0, off: 0, rnd: 0, x: 0, z: 0, hx: 0, hz: 1, v: 1.3, ph: 0, amp: 0, H: 1, wide: 1, scale: 0,
@@ -1121,7 +1121,8 @@ export class Traffic {
       const k = Math.min(1, dt * (0.6 + c.v * 0.55));
       let hx = c.hx + (tx - c.hx) * k, hz = c.hz + (tz - c.hz) * k; const hl = len2(hx, hz);
       if (hl > 1e-5) { c.hx = hx / hl; c.hz = hz / hl; } else { c.hx = tx; c.hz = tz; }
-      if (((this._tick + n) & 3) === 0 && (way > 0 || c.seen !== this._rev)) { c.shy = this._dodge(c, seg); c.seen = this._rev; }      // (nothing new for a car that waits)
+      // (nothing new for a car that waits, unless a pier or a wall comes or goes or it settles at another height; one that stops looks once more, now that it does not move)
+      if (((this._tick + n) & 3) === 0 && (way > 0 || c.seen !== this.G.world._bars || c.seenY !== c.y)) { c.shy = this._dodge(c, seg); c.seen = way > 0 ? -1 : this.G.world._bars; c.seenY = c.y; }
       c.off += (this._carLane(c, seg) + c.shy - c.off) * Math.min(1, dt * (c.shy ? 2.5 : 1.5));
       this._sample(seg, c.i, c.s);
       const l = Math.max(0, 1 - way / 5); c.jx *= l; c.jz *= l;      // (on the move: a waiting car does not slide)

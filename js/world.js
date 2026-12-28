@@ -1259,7 +1259,7 @@ export class World {
     for (let q = own ? L.at : 0; q < L.length; q++) {
       const cell = L[q];
       if (own && !hit && q !== L.at) break;
-      if (!cell._fbb || (own && !hit ? cell !== own : rectDist(cell, px, pz) > rr)) continue;
+      if (!cell._fbb || (own && !hit ? cell !== own : cell !== L.own && rectDist(cell, px, pz) > rr)) continue;      // (his own cell counts wherever he has been pushed to)
       const fs = cell.barriers, fb = cell._fbb, S = rr <= REACH && !hit ? fenceSquares(cell) : null, sq = S ? S.at(px, pz) : 0;
       if (sq < 0) continue;
       for (let j = S ? S.start[sq] : 0, e = S ? S.start[sq + 1] : fs.length, all = !S; j < e; j++) {

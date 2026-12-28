@@ -10,7 +10,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import './structdata.js?v=8';
 import './structshapes.js?v=8';
-import { pointInRing, rectDist } from './grid.js?v=8';
+import { pointInRing } from './grid.js?v=8';
 import { piece } from './meshers.js?v=8';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
@@ -169,6 +169,7 @@ export class Structures {
     return out;
   }
   _cellBuilt(cell) {
+    this._dx = NaN;                                        // (its details are looked at in this very frame: the railings beside the walker are there in its first picture)
     for (const e of this.items.values()) if (e.boxes) {
       this._collide(cell, e.boxes);
       const it = e.item; if (it.x + it.r > cell.x0 && it.x - it.r < cell.x1 && it.z + it.r > cell.z0 && it.z - it.r < cell.z1) e.lay = true;
@@ -379,10 +380,7 @@ export class Structures {
     const x = cam.position.x, z = cam.position.z;
     let n = 0;
     const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
-    // (a piece that lies wholly beyond the end of the haze is nothing but sky, unless it is high: js/sky.js twFar. 6 m: more than the camera moves until it is looked at again)
-    const F = this.G.scene.fog, end = F ? F.far + 6 : Infinity, high = F ? F.color.g + 28 : 0;
     for (const cell of this.G.world.cells.values()) {
-      if (cell.pieces) for (const p of cell.pieces) { const on = p.top > high || rectDist(p, x, z) < end; if (p.mesh.visible !== on) p.mesh.visible = on; }
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
