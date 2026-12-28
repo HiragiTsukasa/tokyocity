@@ -103,13 +103,28 @@ function side(A, na, au, av, bu, bv, OUT) {
   }
   return n;
 }
+// The triangles of the squares with walls in lattice units, with their bounds: au, av, bu, bv, cu, cv, least and largest u, least and largest v
+let GOF = null, GIX = 0, GT = null;
+function onLattice(lat) {
+  if (GOF === lat.wt && GIX === lat.ix) return GT;
+  const T = lat.wt, n = T.length / 9, ix = lat.ix, iz = lat.iz;
+  if (!GT || GT.length < n * 10) GT = new Float64Array(n * 10);
+  for (let t = 0; t < n; t++) {
+    const o = t * 9, k = t * 10, au = onGrid(T[o] * ix), av = onGrid(T[o + 2] * iz), bu = onGrid(T[o + 3] * ix), bv = onGrid(T[o + 5] * iz), cu = onGrid(T[o + 6] * ix), cv = onGrid(T[o + 8] * iz);
+    GT[k] = au; GT[k + 1] = av; GT[k + 2] = bu; GT[k + 3] = bv; GT[k + 4] = cu; GT[k + 5] = cv;
+    GT[k + 6] = Math.min(au, bu, cu); GT[k + 7] = Math.max(au, bu, cu); GT[k + 8] = Math.min(av, bv, cv); GT[k + 9] = Math.max(av, bv, cv);
+  }
+  GOF = lat.wt; GIX = lat.ix;
+  return GT;
+}
 function cutSquare(A, m, q) {
-  const lat = CLAT, T = lat.wt, ix = lat.ix, iz = lat.iz;
+  const lat = CLAT, G = onLattice(lat);
   let umin = Infinity, umax = -Infinity, vmin = Infinity, vmax = -Infinity;
   for (let k = 0; k < m; k++) { const p = A[k], u = PU[p], v = PV[p]; if (u < umin) umin = u; if (u > umax) umax = u; if (v < vmin) vmin = v; if (v > vmax) vmax = v; }
   for (let t = lat.wf[q], e = t + lat.wc[q]; t < e; t++) {
-    const o = t * 9, au = onGrid(T[o] * ix), av = onGrid(T[o + 2] * iz), bu = onGrid(T[o + 3] * ix), bv = onGrid(T[o + 5] * iz), cu = onGrid(T[o + 6] * ix), cv = onGrid(T[o + 8] * iz);
-    if (Math.max(au, bu, cu) < umin + EPS || Math.min(au, bu, cu) > umax - EPS || Math.max(av, bv, cv) < vmin + EPS || Math.min(av, bv, cv) > vmax - EPS) continue;
+    const o = t * 10;
+    if (G[o + 7] < umin + EPS || G[o + 6] > umax - EPS || G[o + 9] < vmin + EPS || G[o + 8] > vmax - EPS) continue;
+    const au = G[o], av = G[o + 1], bu = G[o + 2], bv = G[o + 3], cu = G[o + 4], cv = G[o + 5];
     // (counter-clockwise from above is clockwise in (u, v), v pointing south: the inside is on the left of a → b as side() counts it)
     let n = side(A, m, au, av, bu, bv, LW0);
     if (n >= 3) n = side(LW0, n, bu, bv, cu, cv, LW1);
@@ -565,6 +580,11 @@ export function footLine(lat, ax, az, bx, bz) {
 
 // vertex cache of emitGround(): (surface slot, node) → output vertex
 let NODEV = new Int32Array(0);
+/** Nothing is being built: the room that has grown is given back (it grows again with the next cell). */
+export function restDrape() {
+  if (CAP > 1024) { CAP = 1024; PX = new Float64Array(CAP); PZ = new Float64Array(CAP); PU = new Float64Array(CAP); PV = new Float64Array(CAP); PA = new Float64Array(CAP * NA); PD = new Int32Array(CAP); PS = new Int32Array(CAP); }
+  NODEV = new Int32Array(0); GOF = GT = CLAT = CLV = CDG = CEMIT = CWALL = null;
+}
 const SLOTS = 24;
 
 /**

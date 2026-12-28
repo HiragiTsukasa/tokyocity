@@ -263,13 +263,15 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust, divide) {
   // hanging nodes: the largest block edge that has the node in its interior (hz = its length, ha = where it starts, hd = 1: it runs north-south)
   const nn = N1 * N1, hz = new Uint8Array(nn), ha = new Uint8Array(nn), hd = new Uint8Array(nn), free = lat.free = new Uint8Array(nn);
   const mark = (i, j, dir, start, z) => { const k = j * N1 + i; if (z > hz[k]) { hz[k] = z; ha[k] = start; hd[k] = dir; } };
+  // (loops over all nodes stand in functions of their own: inside a generator the engine never makes them fast)
   let blocks = 0;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+  const hang = () => { for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const z = lv[j * n + i];
     if ((i & (z - 1)) || (j & (z - 1))) continue;
     blocks++;
     for (let r = 1; r < z; r++) { mark(i + r, j, 0, i, z); mark(i + r, j + z, 0, i, z); mark(i, j + r, 1, j, z); mark(i + z, j + r, 1, j, z); }
-  }
+  } };
+  hang();
   lat.blocks = blocks;
   for (let e = 0; e < 4; e++) {
     const E = eb[e];
@@ -285,11 +287,12 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust, divide) {
   // independent nodes: block corners that hang on nothing
   h.fill(NaN);
   const corner = (i, j) => { const k = j * N1 + i; if (hz[k] === 0 && h[k] !== h[k]) { h[k] = fround(nodeBetween(win, I0 + i * sp, J0 + j * sp, NODE_WINDOW) * vs); free[k] = 1; } };
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+  const corners = () => { for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const z = lv[j * n + i];
     if ((i & (z - 1)) || (j & (z - 1))) continue;
     corner(i, j); corner(i + z, j); corner(i, j + z); corner(i + z, j + z);
-  }
+  } };
+  corners();
   if (due()) yield;
   if (adjust) {
     const g = adjust(lat);
@@ -297,19 +300,19 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust, divide) {
     for (let k = 0; k < nn; k++) if (free[k]) h[k] = fround(h[k]);
   }
   // hanging nodes, longest edge first (the ends of an edge hang, if at all, on longer ones)
-  for (let z = n; z >= 2; z >>= 1) {
+  const straight = (z) => {
     for (let k = 0; k < nn; k++) {
       if (hz[k] !== z) continue;
       const i = k % N1, j = (k - i) / N1, s0 = ha[k];
       if (hd[k]) h[k] = fround(edgePoint(h[s0 * N1 + i], h[(s0 + z) * N1 + i], j - s0, z));
       else h[k] = fround(edgePoint(h[j * N1 + s0], h[j * N1 + s0 + z], i - s0, z));
     }
-  }
+  };
+  for (let z = n; z >= 2; z >>= 1) straight(z);
   if (due()) yield;
   // the diagonal of every block, and the nodes inside it on its two triangles
   const dg = lat.dg, W = win.w, o0 = (J0 - win.j0) * W + I0 - win.i0;
-  for (let j = 0; j < n; j++) {
-    if ((j & 15) === 0 && due()) yield;
+  const row = (j) => {
     for (let i = 0; i < n; i++) {
       const z = lv[j * n + i];
       if ((i & (z - 1)) || (j & (z - 1))) continue;
@@ -334,7 +337,8 @@ export function* latticeSteps(win, gx, gy, PX, mapOf, rect, adjust, divide) {
         h[k + b * N1 + a] = fround(t ? (u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)) : u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + v * (h01 - h00) + u * (h11 - h01));
       }
     }
-  }
+  };
+  for (let j = 0; j < n; j++) { if ((j & 15) === 0 && due()) yield; row(j); }
   if (due()) yield;
   finishLattice(lat, win, I0, J0, PX, NB);
   return lat;
