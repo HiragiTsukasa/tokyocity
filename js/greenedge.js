@@ -4,7 +4,7 @@
 // The outlines themselves are simplified as well, to straight lines of up to a hundred metres: no wood ends like that. Long sides are
 // made uneven, by at most WAVE metres, less than the simplification has moved them.
 // In the cell worker; no three.js.
-import { pointInRing } from './grid.js?v=8';
+import { pointInRing } from './grid.js?v=9';
 
 const STEP = 3, LEAST = 8, EPS = 0.02;
 // how far back at the place s (metres along the border, the same for the cells on both sides of a corner)

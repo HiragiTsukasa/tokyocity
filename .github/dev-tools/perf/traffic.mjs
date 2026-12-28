@@ -1,15 +1,16 @@
 // What the cars and walkers of a frame cost, without a browser: node traffic.mjs <checkout> <place> [seconds] (chance is seeded, the clock driven by hand)
 // PIERS=1: signals (20 s green, 20 s red by turns), and every 4 s a pier of a landmark bridge comes where a car waits (js/structures.js _collide) and goes again 9 s later (_drop)
 //   → ms per frame, and a sum of all places they were at (two versions that do the same have the same sum); exact: the same with offsets, heights and tilt, no rounding
+import { V } from './ver.mjs';
 const [root, place = 'tokyo', secs = '60'] = process.argv.slice(2);
-const H = await import('/home/user/tokyocity/.github/dev-tools/structures/levels/game/h.mjs'), { World } = await import(root + '/js/world.js?v=8'), { Traffic } = await import(root + '/js/traffic.js?v=8'), { CONFIG } = await import(root + '/js/config.js?v=8');
+const H = await import('../structures/levels/game/h.mjs'), { World } = await import(root + '/js/world.js?v=' + V(root)), { Traffic } = await import(root + '/js/traffic.js?v=' + V(root)), { CONFIG } = await import(root + '/js/config.js?v=' + V(root));
 const { cells, w } = await H.place(place, 330), q = { viewRadius: 380, fogNear: 225, fogFar: 425, cars: 18, peds: 22 };
 let s = 11; Math.random = () => (s = s * 16807 % 2147483647) / 2147483647;
 const M = new Float64Array(16); M[0] = M[5] = M[10] = M[15] = 1; M[12] = w.x; M[13] = 3; M[14] = w.z;
 const P = new Float64Array(16); P[0] = 2.4; P[5] = 1.4;
 const G = { config: Object.assign({}, CONFIG, { q }), time: 0, scene: { add() {}, fog: { near: 225, far: 425 } }, player: { pos: { x: w.x, z: w.z }, groundY: 0 }, camera: { updateMatrixWorld() {}, matrixWorld: { elements: M }, projectionMatrix: { elements: P }, position: { x: w.x, y: 3, z: w.z } }, terrain: { heightAt: () => 0 } };
 const W = G.world = new World(G, {}); for (const c of cells) { W.cells.set(c.key, c); W._nDecks += c.decks.length; if (W._rev !== undefined) W._rev++; }
-const PIERS = !!process.env.PIERS, { Structures } = PIERS ? await import(root + '/js/structures.js?v=8') : {}, up = []; let came = 0, waits = 0;
+const PIERS = !!process.env.PIERS, { Structures } = PIERS ? await import(root + '/js/structures.js?v=' + V(root)) : {}, up = []; let came = 0, waits = 0;
 if (PIERS) G.props = { isRed: (x, z, hx, hz) => (Math.floor(G.time / 20) + (Math.abs(hx) > Math.abs(hz) ? 1 : 0)) % 2 === 0 };
 W.isReadyAt = () => true; W._px = w.x; W._pz = w.z; W._hasPos = true;
 const T = new Traffic(G); T.init(); T.applyQuality(); T.reset();

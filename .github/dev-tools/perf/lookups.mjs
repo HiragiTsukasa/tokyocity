@@ -3,9 +3,10 @@
 // Cells with two to all of their neighbours (now and then the walker's own is missing), and in a small area across their borders fences, retaining walls, closed rooms,
 // decks, stairs, plates, tunnels, columns and walls of real models, some longer than one square or than a cell; far and negative places, too. Between the questions
 // piers come and go and cells are built again or taken away, counted as js/structures.js and World._take / _disposeCell count them.
+import { V } from './ver.mjs';
 const { BASE, ROOT } = process.env, [layouts = 200, places = 5000, seed0 = 1] = process.argv.slice(2).map(Number);
-const { cellCoord, cellRect, KEYM } = await import(ROOT + '/js/grid.js?v=8'), { Traffic } = await import(ROOT + '/js/traffic.js?v=8');
-const mk = async (root) => (await import(root + '/js/world.js?v=8')).World, WA = await mk(BASE), WB = await mk(ROOT);
+const { cellCoord, cellRect, KEYM } = await import(ROOT + '/js/grid.js?v=' + V(ROOT)), { Traffic } = await import(ROOT + '/js/traffic.js?v=' + V(ROOT));
+const mk = async (root) => (await import(root + '/js/world.js?v=' + V(root))).World, WA = await mk(BASE), WB = await mk(ROOT);
 let s = seed0 * 7919 + 13; const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647, R = (a, b) => a + rnd() * (b - a), one = (...l) => l[Math.floor(rnd() * l.length)], yes = (p) => rnd() < p;
 const line = (cx, cz, n, step) => { const p = []; let x = cx, z = cz, a = R(0, 6.283); for (let i = 0; i < n; i++) { p.push(x, z); a += R(-0.7, 0.7); x += Math.cos(a) * step * R(0.3, 1.5); z += Math.sin(a) * step * R(0.3, 1.5); } if (yes(0.1)) p.push(p[p.length - 2], p[p.length - 1]); return p; };
 const box = (p, m = 0) => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let k = 0; k < p.length; k += 2) { x0 = Math.min(x0, p[k]); x1 = Math.max(x1, p[k]); z0 = Math.min(z0, p[k + 1]); z1 = Math.max(z1, p[k + 1]); } return { x0: x0 - m, z0: z0 - m, x1: x1 + m, z1: z1 + m }; };

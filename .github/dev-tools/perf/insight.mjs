@@ -1,6 +1,7 @@
 // Is every house that the camera can show also "in sight" for js/plateau.js (_inSight: it follows new ground in the same picture)? Random houses and cameras,
 // also when the camera turns by up to 15° and moves by up to 1 m before the picture:   node insight.mjs      (no browser)
-const R = new URL('../../../', import.meta.url), T = await import(R + 'lib/three.module.min.js'), { Plateau } = await import(R + 'js/plateau.js?v=8');
+import { V } from './ver.mjs';
+const R = new URL('../../../', import.meta.url), T = await import(R + 'lib/three.module.min.js'), { Plateau } = await import(R + 'js/plateau.js?v=' + V(R.pathname.replace(/\/$/, '')));
 const P = Object.create(Plateau.prototype), rnd = Math.random; let n = 0, seen = 0, ours = 0, missed = 0;
 const cam = new T.PerspectiveCamera(60, 390 / 844, 0.3, 2000); cam.rotation.order = 'YXZ'; P.G = { camera: cam, scene: { fog: { far: 425 } } };
 for (let k = 0; k < 400; k++) {

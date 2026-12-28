@@ -1,9 +1,9 @@
 // Names on structures: the plate on the girder of a footbridge over a street, the sign over the stairs of a station. Runs in the cell worker
 // after the stairs (js/cellbuilder.js) and only says what stands where; the letters are set and painted with all other signs (js/props.js).
 //   cell.plates [{ text, x, y, z (its middle), nx, nz (it looks that way), w (at most), h, kind: 'bridge' | 'exit' }]
-import { deckAt } from './levels.js?v=8';
-import { inside } from './waysteps.js?v=8';
-import { footDeck } from './footways.js?v=8';
+import { deckAt } from './levels.js?v=9';
+import { inside } from './waysteps.js?v=9';
+import { footDeck } from './footways.js?v=9';
 
 const O = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 const clean = (s) => s.replace(/（.*?）|\(.*?\)/g, '').trim();

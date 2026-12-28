@@ -6,8 +6,8 @@
 // Both are returned as raw RGBA layer stacks (for a 2D array texture). No three.js dependency.
 // Facade alpha:  0 = wall that takes the building's colour,  0.5 = fixed-colour detail (frames, doors, railings),  1 = glass.
 
-import { GROUND, TRACK_ACROSS, STYLE, FACADE } from './surfaces.js?v=8';
-import { wallLayers } from './walltextures.js?v=8';
+import { GROUND, TRACK_ACROSS, STYLE, FACADE } from './surfaces.js?v=9';
+import { wallLayers } from './walltextures.js?v=9';
 
 const GN = 512, FN = 256;
 

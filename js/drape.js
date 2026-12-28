@@ -13,8 +13,8 @@
 //
 // The same cutter serves the main thread (drapePolygon: crosswalk paint, decals, …).
 
-import { forEachTriangle } from './lattice.js?v=8';
-import { triAt, heightIn, normalIn, edgesOn } from './wallsquares.js?v=8';
+import { forEachTriangle } from './lattice.js?v=9';
+import { triAt, heightIn, normalIn, edgesOn } from './wallsquares.js?v=9';
 
 const EPS = 1e-5;          // lattice units: a vertex this close to a lattice line counts as lying on it
 const NA = 9;              // per-vertex payload: layer offset y, r, g, b, tu, tv, nx, ny, nz

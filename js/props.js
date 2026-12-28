@@ -13,12 +13,12 @@
 //  - every prop is listed in rec.items with its foot. When the ground there changes afterwards (a neighbouring cell arrives,
 //    a cell is built again on better elevation data) it is moved up or down by the difference
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=8';
-import { footLine } from './drape.js?v=8';
-import { deckAt } from './levels.js?v=8';
-import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=8';
-import { ask } from './helper.js?v=8';
-import { layerBias } from './meshers.js?v=8';
+import { CONFIG } from './config.js?v=9';
+import { footLine } from './drape.js?v=9';
+import { deckAt } from './levels.js?v=9';
+import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=9';
+import { ask } from './helper.js?v=9';
+import { layerBias } from './meshers.js?v=9';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);

@@ -2,7 +2,7 @@
 //   ROOT=<checkout> node meshsame.mjs [places]   → one line per place (compare the lines of two checkouts); checks also that m.split cover the body, each
 //   sphere holds its triangles, and that the roofs at the head lie one behind the other
 import crypto from 'crypto';
-const H = await import('/home/user/tokyocity/.github/dev-tools/structures/levels/game/h.mjs');
+const H = await import('../structures/levels/game/h.mjs');
 for (const p of process.argv.length > 2 ? process.argv.slice(2) : ['tokyo', 'shibuya', '35.6905,139.6985', '35.8090,139.0960', '35.6984,139.7731', '35.6460,139.6530', '35.7295,139.7109', '35.6980,139.4137']) {
   const { cells } = await H.place(p, 250), h = crypto.createHash('md5'); let bad = 0, parts = 0, tris = 0, roofs = 0;
   for (const c of cells.slice().sort((a, b) => a.x0 - b.x0 || a.z0 - b.z0)) for (const m of c.meshes) {

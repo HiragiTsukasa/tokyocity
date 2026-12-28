@@ -1,7 +1,8 @@
 // Is a place that was open a moment ago seen to be shut in once walls stand round it? (js/player.js _pennedSteps remembers open places for a second)
 //   ROOT=<checkout> node open.mjs      (no browser)
-const H = await import('/home/user/tokyocity/.github/dev-tools/structures/levels/game/h.mjs'), R = process.env.ROOT;
-const { World } = await import(R + '/js/world.js?v=8'), { Player } = await import(R + '/js/player.js?v=8');
+import { V } from './ver.mjs';
+const H = await import('../structures/levels/game/h.mjs'), R = process.env.ROOT;
+const { World } = await import(R + '/js/world.js?v=' + V(R)), { Player } = await import(R + '/js/player.js?v=' + V(R));
 const { cells, w } = await H.place('tokyo', 300), W = new World({ config: { q: { viewRadius: 280 } }, terrain: { heightAt: () => 0 } }, {});
 for (const c of cells) { W.cells.set(c.key, c); W._rev++; W._nDecks += c.decks.length; }
 const P = Object.create(Player.prototype); P.G = { world: W }; P.radius = 0.32; P._worldReady = () => true;

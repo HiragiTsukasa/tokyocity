@@ -1,7 +1,8 @@
 // Do the questions about walls, decks, columns and floors (js/world.js) get the same answers in two checkouts, and how long do they take?
 //   BASE=<checkout> ROOT=<checkout> node queries.mjs [place …]        (no browser; the cells are built by ROOT)
-const H = await import('/home/user/tokyocity/.github/dev-tools/structures/levels/game/h.mjs'), P = process.argv.slice(2);
-const mk = async (root) => { const { World } = await import(root + '/js/world.js?v=8'); return (cells) => { const W = new World({ config: { q: { viewRadius: 280 } }, terrain: { heightAt: () => 0 } }, {}); for (const c of cells) { W.cells.set(c.key, c); W._nDecks += c.decks.length; if (W._rev !== undefined) W._rev++; } return W; }; };
+import { V } from './ver.mjs';
+const H = await import('../structures/levels/game/h.mjs'), P = process.argv.slice(2);
+const mk = async (root) => { const { World } = await import(root + '/js/world.js?v=' + V(root)); return (cells) => { const W = new World({ config: { q: { viewRadius: 280 } }, terrain: { heightAt: () => 0 } }, {}); for (const c of cells) { W.cells.set(c.key, c); W._nDecks += c.decks.length; if (W._rev !== undefined) W._rev++; } return W; }; };
 const A = await mk(process.env.BASE), B = await mk(process.env.ROOT), R = 260;
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 let bad = 0, total = 0;

@@ -1,0 +1,3 @@
+# perf-gate: release gate of the lighter version of roadmap item 5 (hand-over log)
+Trees: `now` = 246ce21 (what it must equal), `tip` = this checkout with `?v=9`. Scratch: `<scratchpad>/perfgate` (perfab/{now,tip,tools} = links, so `PERFAB=<scratchpad>/perfgate/perfab/`; out/ = one log per job, pic/ = pictures, q.sh + jobs_*.txt = queue; nonet.cjs refuses and notes every request that the local cache cannot answer, out/misses.txt).
+- 09:47 step 1: 351 x ?v=9 in index.html, js, css, no other; hints.mjs ok (42 hints); 90 js files parse. The perf tools and levels/game/h.mjs read the version from the tree now (perf/ver.mjs).
