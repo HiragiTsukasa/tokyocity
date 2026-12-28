@@ -78,6 +78,8 @@ export function meteredConnection() {
 let phoneDefault = false;   // the last answer was yes only because the browser of this phone / tablet does not say how it is connected
 const TEX_BYTES = 4 * 1.34;            // RGBA8 with mipmaps, bytes per pixel
 const SETTLE_R = 80;                   // tiles this near an arrival point are waited for
+const WALLS_R = 130;                   // … and until those on screen have been opened and have their walls (he may end up beside the point, and looks for a free view)
+const SEE_R = 250, SEE_MS = 2000;      // … and those that would be seen to appear, but no longer than this once the others stand
 const CLOSE_MS = 24;                   // … a frame, for opening those and finding their walls (nobody sees anything yet)
 const REST_MS = 3000;                  // … and for so long the others are left alone after that, until the first picture is there
 const COVER = 0.35;                    // a generated building is hidden when this share of its footprint is under real roofs
@@ -304,7 +306,7 @@ export class Plateau {
     this._gc = null; this._geoid = false;
     this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _seat)
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
-    this._byNear = false;              // nobody sees anything yet, and models right at the place of an arrival still have to be opened
+    this._byNear = false;             // nobody sees anything yet, and models right at the place of an arrival still have to be opened
     this._rest = 0;                   // performance.now() until which only what an arrival still waits for goes on (see whenSettled)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0; this._waited = this._upkeepFirst = false;   // tiles dissolving in
@@ -665,7 +667,7 @@ export class Plateau {
   _apply(t0) {
     if (this.G.noRender && this._queue.length > 1) this._queue.sort((a, b) => a.t.d - b.t.d);      // (the nearest first)
     // (what an arrival waits for goes before tiles that only stand farther away)
-    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._byNear && this._queue.length && this._queue[0].t.d > SETTLE_R ? 3 : DARK_MS);
+    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._byNear && this._queue.length && this._queue[0].t.d > SEE_R ? 3 : DARK_MS);
     for (let k = 0; k < this._queue.length; ) {
       if (!this._applyStep(this._queue[k])) k++;       // (its ground is still to come: the next one)
       if (performance.now() >= this._applyEnd) break;
@@ -1010,9 +1012,10 @@ export class Plateau {
   whenSettled(x, z, ms) {
     if (!this.enabled || !this.ready || !this.worker) return Promise.resolve();
     const t0 = performance.now(), limit = ms || this.q.settleMs;
+    let near = 0;
     return new Promise((resolve) => {
       const iv = setInterval(() => {
-        if (!this.enabled || !this.worker || performance.now() - t0 > limit || this._settledAt(x, z)) { clearInterval(iv); if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve(); }
+        if (!this.enabled || !this.worker || performance.now() - t0 > limit || (this._settledAt(x, z, SETTLE_R) && (performance.now() - (near || (near = performance.now())) > SEE_MS || this._settledAt(x, z, SEE_R)))) { clearInterval(iv); if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve(); }
       }, 120);
     });
   }
@@ -1025,25 +1028,26 @@ export class Plateau {
     for (const lf of this._want) { const t = this.tiles.get(lf.key); if ((!t || t.state !== SHOWN) && overlap(lf, cell, 2)) return true; }
     return false;
   }
-  _settledAt(x, z) {
+  _settledAt(x, z, R) {
     const t = now();
     for (const s of this.sets) {
-      if (rectDist(x, z, s) > SETTLE_R) continue;
+      if (rectDist(x, z, s) > R) continue;
       if (s.state === 3) continue;
       if (s.state !== 2) return false;
       for (const lf of s.leaves) {
-        if (rectDist(x, z, lf) > SETTLE_R || t < lf.retryAt) continue;
+        if (rectDist(x, z, lf) > R || t < lf.retryAt) continue;
         const tile = this.tiles.get(lf.key);
+        if (R > SETTLE_R && !tile && !this._want.includes(lf)) continue;      // (beyond a cap of this quality)
         if (!tile || tile.state !== SHOWN) return false;
       }
     }
     // (tiles farther away go on being opened and seated after the arrival, as they do while one walks; what they hide of the map has been hidden)
-    for (const d of this._seatDirty) if (rectDist(x, z, d.leaf) <= SETTLE_R) return false;
+    for (const d of this._seatDirty) if (rectDist(x, z, d.leaf) <= WALLS_R) return false;
     return this._cellSoon.size === 0 && !this._nearWalls(x, z);
   }
   // do models of a tile right around (x, z) still have to be opened, or their walls be found?
   _nearWalls(x, z) {
-    for (const t of this._wallDirty) if (t.state === SHOWN && rectDist(x, z, t.leaf) <= SETTLE_R) return true;
+    for (const t of this._wallDirty) if (t.state === SHOWN && rectDist(x, z, t.leaf) <= WALLS_R) return true;
     return false;
   }
 
@@ -1417,7 +1421,7 @@ export class Plateau {
     const world = this.G.world;
     this._coverRev = (this._coverRev | 0) + 1;
     if (!world || !r) return;
-    for (const c of world.cells.values()) if (overlap(r, c, 2)) { this._cellDirty.add(c.key); if (this.G.noRender && (soon || rectDist(this._px, this._pz, r) <= SETTLE_R)) this._cellSoon.add(c.key); }
+    for (const c of world.cells.values()) if (overlap(r, c, 2)) { this._cellDirty.add(c.key); if (this.G.noRender && (soon || rectDist(this._px, this._pz, r) <= WALLS_R)) this._cellSoon.add(c.key); }
   }
   _housekeeping(t0) {
     const world = this.G.world;
@@ -1458,7 +1462,7 @@ export class Plateau {
       }
     }
   }
-  // early: only the models within SETTLE_R of the player have their walls yet; farther away the footprints of the map go on blocking
+  // early: only the models within WALLS_R of the player have their walls yet; farther away the footprints of the map go on blocking
   // → false when `until` came first (it goes on where it was if nothing about the models has changed, all is put to use at the end)
   _refreshCell(cell, early, until) {
     const bs = cell.buildings, on = this.enabled && this._shown.length > 0;
@@ -1471,7 +1475,7 @@ export class Plateau {
     }
     for (let i = 0; i < bs.length; i++) {
       const b = bs[i], c = J.c[i], hide = c > 0;
-      b.pass = c >= 2 && !(early && Math.hypot(b.cx - this._px, b.cz - this._pz) > SETTLE_R);   // the real model brings its own collision here (2), or is a roof opened below with nothing drawn under it (3); under any other roof the map's footprint keeps blocking
+      b.pass = c >= 2 && !(early && Math.hypot(b.cx - this._px, b.cz - this._pz) > WALLS_R);   // the real model brings its own collision here (2), or is a roof opened below with nothing drawn under it (3); under any other roof the map's footprint keeps blocking
       if (hide !== !!b.hidden) { b.hidden = hide; any = true; this.stats.hidden += hide ? 1 : -1; }
     }
     if (any || cell._bIdx) applyHiddenBuildings(cell);
@@ -1578,7 +1582,7 @@ export class Plateau {
     if (!L) {
       let busy = 0;
       for (const o of this._shown) if (o.look && o.look.slip && !o.look.slip.done) busy++;
-      if (busy >= SURVEYS || (busy && this.G.noRender && rectDist(this._px, this._pz, t.leaf) > SETTLE_R && this._nearWalls(this._px, this._pz))) return true;      // (at an arrival those right there do not queue behind others)
+      if (busy >= SURVEYS || (busy && this.G.noRender && rectDist(this._px, this._pz, t.leaf) > WALLS_R && this._nearWalls(this._px, this._pz))) return true;      // (at an arrival those right there do not queue behind others)
       const B = t.bld, ask = [], small = [];
       for (let i = 0; i < t.cv.length; i++) {
         if (t.seen[i] === ALL) continue;
