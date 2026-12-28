@@ -1300,7 +1300,8 @@ export class World {
       cell.facesY = Math.round(lat.heightAt(mx, mz));
       s.lo = Infinity; s.hi = -Infinity;      // (about how high the ground lies in the cell: only near its limits every place is looked up)
       for (let a = -8; a <= 8; a++) for (let b = -8; b <= 8; b++) { const h = lat.heightAt(mx + hx * a / 8, mz + hz * b / 8); if (h < s.lo) s.lo = h; if (h > s.hi) s.hi = h; }
-      s.up = cell.decks.filter((d) => !d.rail && !d.motor && !d.low);      // (somebody may walk up there: what is above these counts, too)
+      const L = cell.lat; s.up = [];
+      for (const c of this.cells.values()) for (const d of c.decks) if (!d.rail && !d.motor && !d.low && d.x1 + FACES_TOP > L.x0 && d.x0 - FACES_TOP < L.x1 && d.z1 + FACES_TOP > L.z0 && d.z0 - FACES_TOP < L.z1) s.up.push(d);      // (somebody may walk up there: what is above these counts, too)
     }
     const e = Math.min(s.n, s.at + most * 3), y0 = cell.facesY, B = new Int16Array(Math.max(0, e - s.at) * 4);
     const put = (o) => { B[k++] = Math.round(P[o] * 64); B[k++] = Math.round((P[o + 1] - y0) * 64); B[k++] = Math.round(P[o + 2] * 64); };
