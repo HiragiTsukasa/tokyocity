@@ -1,5 +1,5 @@
 // Are the meshes of the cells the same but for the order of the triangles of 'elevated' within each of its sections?
-//   ROOT=<checkout> node meshsame.mjs [places]   → one line per place (compare the lines of two checkouts); checks also that m.parts cover the body, each
+//   ROOT=<checkout> node meshsame.mjs [places]   → one line per place (compare the lines of two checkouts); checks also that m.split cover the body, each
 //   sphere holds its triangles, and that the roofs at the head lie one behind the other
 import crypto from 'crypto';
 const H = await import('/home/user/tokyocity/.github/dev-tools/structures/levels/game/h.mjs');
@@ -12,7 +12,7 @@ for (const p of process.argv.length > 2 ? process.argv.slice(2) : ['tokyo', 'shi
     h.update(Array.from(I.subarray(0, from)).join()); h.update(m.name === 'elevated' || m.name === 'roads' ? body.sort().join(';') : body.join(';')); h.update(Array.from(I.subarray(to)).join());
     h.update(JSON.stringify([m.near, m.quads, m.roofEnd, m.roofs])); tris += I.length / 3;
     if (m.roofs) { let at = 0; for (let k = 0; k < m.roofs.length; k += 6) { roofs++; if (m.roofs[k + 2] !== at) bad++; at = m.roofs[k + 3]; } if (at !== m.roofEnd) bad++; }
-    if (m.parts) { let at = from; for (let q = 0; q < m.parts.length; q += 11) { const [f, n, x, y, z, r] = m.parts.slice(q, q + 6); parts++; if (f !== at) bad++; at += n; for (let k = f; k < f + n; k++) if (Math.hypot(P[I[k] * 3] - x, P[I[k] * 3 + 1] - y, P[I[k] * 3 + 2] - z) > r + 0.01) bad++; } if (at !== to) bad++; }
+    if (m.split) { let at = from; for (let q = 0; q < m.split.length; q += 11) { const [f, n, x, y, z, r] = m.split.slice(q, q + 6); parts++; if (f !== at) bad++; at += n; for (let k = f; k < f + n; k++) if (Math.hypot(P[I[k] * 3] - x, P[I[k] * 3 + 1] - y, P[I[k] * 3 + 2] - z) > r + 0.01) bad++; } if (at !== to) bad++; }
   }
   console.log(p, h.digest('hex'), 'tris', tris, parts ? `(parts ${parts}, roofs ${roofs}, wrong ${bad})` : `(roofs ${roofs}, wrong ${bad})`);
 }

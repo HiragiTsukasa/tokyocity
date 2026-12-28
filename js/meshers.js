@@ -404,8 +404,8 @@ export function mountCell(cell, renderer) {
     if (o.quads) { m.userData.quads = o.quads; m.userData.quadB = o.quadB; }       // (its last part square by square: js/wallfaces.js)
     if (o.roofEnd) { m.userData.roofs = o.roofs; m.userData.roofEnd = o.roofEnd; }      // (at its head: roofs over platforms, left out where a real model holds one)
     group.add(m);
-    if (o.parts) {
-      const P = o.parts; m.visible = false;       // (nothing is left for the mesh itself to draw)
+    if (o.split) {
+      const P = o.split; m.visible = false;       // (nothing is left for the mesh itself to draw)
       const L = cell.pieces || (cell.pieces = []);
       for (let q = 0; q < P.length; q += 11) L.push({ mesh: piece(m, P[q], P[q + 1], P, q + 2), x0: group.position.x + P[q + 6], z0: group.position.z + P[q + 7], x1: group.position.x + P[q + 8], z1: group.position.z + P[q + 9], top: P[q + 10] });
       if (o.roofEnd) m.userData.roofMesh = piece(m, 0, o.roofEnd, o.roofB, 0, ' roofs');

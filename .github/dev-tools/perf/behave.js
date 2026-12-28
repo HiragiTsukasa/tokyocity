@@ -12,7 +12,8 @@ const PL = { tokyo: [35.6812, 139.7671], shibuya: [35.6590, 139.7016], shinjuku:
   const out = await pg.evaluate(() => {
     const G = window.__tw, W = G.world, T = G.traffic, C = G.followCam, P = G.player, o = {}; let s = 11; const chance = Math.random, rnd = () => (s = s * 16807 % 2147483647) / 2147483647; Math.random = rnd;
     const X = P.pos.x, Z = P.pos.z, up = T.update.bind(T);
-    // three minutes of traffic
+    // three minutes of traffic, from empty streets
+    for (const c of T.cars) T._off(c); for (const p of T.peds) p.st = 0; T._tick = T._time = 0; T._burst = true; up(1 / 30); T._burst = false;
     const cars = { seen: 0, inColumn: 0, onBarrier: 0, moved: 0 }, peds = { seen: 0, inColumn: 0, onBarrier: 0, inHouse: 0 };
     for (let i = 0; i < 5400; i++) { up(1 / 30); if (i % 10 || i < 300) continue;
       for (const c of T.cars) { if (!c.seg || !(c.scale > 0.9)) continue; cars.seen++; cars.moved += c.v; let col = 0, bar = 0; for (let a = -0.4; a < 0.5; a += 0.2) { const x = c.x + c.hx * c.len * a, z = c.z + c.hz * c.len * a; if (W._columnPush(x, z, c.hw * 0.9, c.y, true)) col = 1; if (W._fencePush(x, z, c.hw * 0.9, c.y)) bar = 1; } cars.inColumn += col; cars.onBarrier += bar; }

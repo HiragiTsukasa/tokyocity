@@ -1788,7 +1788,7 @@ function stopLine(g, st, i, ox, oz) {
 
 // A large mesh (a station, an expressway, a dense net of streets) is drawn in pieces, those in view only: the triangles between the roofs at its
 // head and what is for near by at its end are sorted by the quarters of the cell, those of a heavy quarter by its quarters again.
-// m.parts = [first index, how many, sphere (x, y, z, radius), box (x0, z0, x1, z1), top] × pieces; m.roofB: the sphere of those roofs
+// m.split = [first index, how many, sphere (x, y, z, radius), box (x0, z0, x1, z1), top] × pieces; m.roofB: the sphere of those roofs
 const LARGE = 2500, HEAVY = 5000;
 function byQuarters(m, cell) {
   const I = m.a.index, P = m.a.position, from = m.roofEnd || 0, to = m.near === undefined ? I.length : m.near, n = (to - from) / 3;
@@ -1799,7 +1799,7 @@ function byQuarters(m, cell) {
     num[of[t] = v * 8 + u * 4 + (x > (u ? hx : -hx) ? 1 : 0) + (z > (v ? hz : -hz) ? 2 : 0)] += 3;
   }
   // (a quarter that stays in one piece keeps the order it was written in)
-  const out = m.parts = [];
+  const out = m.split = [];
   for (let q = 0; q < 16; q += 4) if (num[q] + num[q + 1] + num[q + 2] + num[q + 3] < HEAVY * 3) { num[q] += num[q + 1] + num[q + 2] + num[q + 3]; num[q + 1] = num[q + 2] = num[q + 3] = 0; at[q + 1] = 1; }
   const one = [at[1], at[5], at[9], at[13]]; at[0] = from;
   for (let q = 0; q < 16; q++) at[q + 1] = at[q] + num[q];
