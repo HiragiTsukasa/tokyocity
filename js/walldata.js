@@ -102,12 +102,14 @@
      */
     nearest: function (x, z, r, ok) {
       var P = this.P, F = this.F, H = this.H, T = this, best = null, r2 = r * r, bd = r2, bg = 1e18, ba = 0, bk = -1, bt = 0, bp = 0;
-      this.pieces(x - r, z - r, x + r, z + r, function (k, p) {
-        if (ok && !ok(p)) return; var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, l = ex * ex + ez * ez; if (!(l > 0)) return; var t = ((x - ax) * ex + (z - az) * ez) / l; t = t < 0 ? 0 : t > 1 ? 1 : t;
-        var dx = x - ax - ex * t, dz = z - az - ez * t, d = dx * dx + dz * dz, g = d; if (d > r2 || d > bg + 1e-3) return;
-        if ((t === 0 && T.end0[p] === 1 && k === T.first[p]) || (t === 1 && T.end1[p] === 1 && k === T.first[p] + T.count[p] - 2)) { g = Math.sqrt(d) + 0.7; g *= g; if (g > bg + 1e-3) return; }
-        var a = ((x - ax) * ez - (z - az) * ex) / Math.sqrt(l); if (g > bg - 1e-3 && bk >= 0 && Math.abs(a) <= Math.abs(ba)) return; if (g < bg) { bg = g; bd = d; } bk = k; ba = a; bt = t; bp = p;       // at a corner two pieces are equally near: the one seen more from the side knows the side
-      });
+      var I = this._index(), C = I.C, M = this._mark, S = I.start, G = I.seg, of = I.of, q = ++this._q, c0 = Math.max(0, Math.floor((x - r - this.x0) / C)), c1 = Math.min(I.w - 1, Math.floor((x + r - this.x0) / C)), r0 = Math.max(0, Math.floor((z - r - this.z0) / C)), r1 = Math.min(I.h - 1, Math.floor((z + r - this.z0) / C)), row, c, i, e;      // (the loop of pieces(): asked for tens of thousands of times per cell)
+      for (row = r0; row <= r1; row++) for (c = c0; c <= c1; c++) for (i = S[row * I.w + c], e = S[row * I.w + c + 1]; i < e; i++) {
+        var k = G[i]; if (M[k] === q) continue; M[k] = q;
+        var ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, l = ex * ex + ez * ez; if (!(l > 0)) continue; var t = ((x - ax) * ex + (z - az) * ez) / l; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        var dx = x - ax - ex * t, dz = z - az - ez * t, d = dx * dx + dz * dz, g = d; if (d > r2 || d > bg + 1e-3) continue; var p = of[k]; if (ok && !ok(p)) continue;
+        if ((t === 0 && T.end0[p] === 1 && k === T.first[p]) || (t === 1 && T.end1[p] === 1 && k === T.first[p] + T.count[p] - 2)) { g = Math.sqrt(d) + 0.7; g *= g; if (g > bg + 1e-3) continue; }
+        var a = ((x - ax) * ez - (z - az) * ex) / Math.sqrt(l); if (g > bg - 1e-3 && bk >= 0 && Math.abs(a) <= Math.abs(ba)) continue; if (g < bg) { bg = g; bd = d; } bk = k; ba = a; bt = t; bp = p;       // at a corner two pieces are equally near: the one seen more from the side knows the side
+      }
       if (bk >= 0) best = { part: bp, k: bk, t: bt, d: Math.sqrt(bd), side: ba >= 0 ? 1 : -1, across: ba, x: P[bk * 2] + (P[bk * 2 + 2] - P[bk * 2]) * bt, z: P[bk * 2 + 1] + (P[bk * 2 + 3] - P[bk * 2 + 1]) * bt, foot: F[bk] + (F[bk + 1] - F[bk]) * bt, head: H[bk] + (H[bk + 1] - H[bk]) * bt }; return best;
     },
     /**
@@ -115,7 +117,11 @@
      * y (optional): level of somebody's feet: walls are no obstacle where a mouth (opening type 8) lies at that level
      */
     cross: function (ax, az, bx, bz, ok, y) {
-      var P = this.P, F = this.F, H = this.H, self = this, bt = 2, bk = -1, bu = 0, bp = 0; this.pieces(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), function (k, p) { if (ok && !ok(p)) return; var u = cut(ax, az, bx, bz, P, k), t = T_; if (u >= 0 && t < bt && !(y !== undefined && self.mouth(ax + (bx - ax) * t, az + (bz - az) * t, y, P[k * 2 + 3] - P[k * 2 + 1], P[k * 2] - P[k * 2 + 2]) >= 0)) { bt = t; bk = k; bu = u; bp = p; } });
+      var P = this.P, F = this.F, H = this.H, bt = 2, bk = -1, bu = 0, bp = 0, I = this._index(), C = I.C, M = this._mark, S = I.start, G = I.seg, of = I.of, q = ++this._q, c0 = Math.max(0, Math.floor((Math.min(ax, bx) - this.x0) / C)), c1 = Math.min(I.w - 1, Math.floor((Math.max(ax, bx) - this.x0) / C)), r0 = Math.max(0, Math.floor((Math.min(az, bz) - this.z0) / C)), r1 = Math.min(I.h - 1, Math.floor((Math.max(az, bz) - this.z0) / C)), r, c, i, e;
+      for (r = r0; r <= r1; r++) for (c = c0; c <= c1; c++) for (i = S[r * I.w + c], e = S[r * I.w + c + 1]; i < e; i++) {
+        var k = G[i]; if (M[k] === q) continue; M[k] = q; var u = cut(ax, az, bx, bz, P, k), t = T_; if (!(u >= 0) || !(t < bt)) continue; var p = of[k]; if (ok && !ok(p)) continue;
+        if (!(y !== undefined && this.mouth(ax + (bx - ax) * t, az + (bz - az) * t, y, P[k * 2 + 3] - P[k * 2 + 1], P[k * 2] - P[k * 2 + 2]) >= 0)) { bt = t; bk = k; bu = u; bp = p; }
+      }
       if (bk < 0) return null; var ex = P[bk * 2 + 2] - P[bk * 2], ez = P[bk * 2 + 3] - P[bk * 2 + 1]; return { part: bp, k: bk, t: bt, up: (bx - ax) * ez - (bz - az) * ex > 0, x: ax + (bx - ax) * bt, z: az + (bz - az) * bt, foot: F[bk] + (F[bk + 1] - F[bk]) * bu, head: H[bk] + (H[bk + 1] - H[bk]) * bu };
     },
     /** the mouth (opening type 8) at a place on a wall, for feet at level y (left out: at any level): its number j in open[8j …], or -1. nx, nz (optional): direction across the wall that is asked about: a side wall that runs along the tunnel is no mouth */
@@ -202,20 +208,22 @@
   function field(tiles, R, ok) { return new Field(tiles, R, ok); }
   function Field(tiles, R, ok) {
     this.tiles = tiles.filter(function (t) { return !!t; }); this.R = R; this.ok = this.tiles.map(function (t) { return function (p) { return ok ? ok(t, p) : t.mark[p] < 1 || t.mark[p] > 3; }; }); var n = R.w * R.h, i; this.c = new Float32Array(n); this.done = new Uint8Array(n); this.X = new Float64Array(R.w); this.Z = new Float64Array(R.h);
-    for (i = 0; i < R.w; i++) this.X[i] = xOf((R.i0 + i + 0.5) / 512, 14); for (i = 0; i < R.h; i++) this.Z[i] = zOf((R.j0 + i + 0.5) / 512, 14); this.hx = R.w > 1 ? (this.X[1] - this.X[0]) / 2 : 1.93; this.hz = R.h > 1 ? (this.Z[1] - this.Z[0]) / 2 : 1.93; this.list = []; this.n = 0;
+    for (i = 0; i < R.w; i++) this.X[i] = xOf((R.i0 + i + 0.5) / 512, 14); for (i = 0; i < R.h; i++) this.Z[i] = zOf((R.j0 + i + 0.5) / 512, 14); this.hx = R.w > 1 ? (this.X[1] - this.X[0]) / 2 : 1.93; this.hz = R.h > 1 ? (this.Z[1] - this.Z[0]) / 2 : 1.93; this.list = []; this.n = 0; this.sq = -1;
   }
   Field.prototype = {
     // pieces near a box
-    _near: function (x0, z0, x1, z1) { var L = this.list, self = this, n = 0, q; for (q = 0; q < this.tiles.length; q++) { var T = this.tiles[q], P = T.P, ok = this.ok[q]; if (x1 < T.x0 - 1 || x0 > T.x1 + 1 || z1 < T.z0 - 1 || z0 > T.z1 + 1) continue; T.pieces(x0, z0, x1, z1, function (k, p) { var a = P[k * 2], b = P[k * 2 + 2], c = P[k * 2 + 1], d = P[k * 2 + 3]; if ((a < x0 && b < x0) || (a > x1 && b > x1) || (c < z0 && d < z0) || (c > z1 && d > z1) || !ok(p)) return; L[n++] = T; L[n++] = k; }); } self.n = n; return n; },
+    _near: function (x0, z0, x1, z1) { var L = this.list, n = 0, q; for (q = 0; q < this.tiles.length; q++) { var T = this.tiles[q], P = T.P, ok = this.ok[q]; if (x1 < T.x0 - 1 || x0 > T.x1 + 1 || z1 < T.z0 - 1 || z0 > T.z1 + 1) continue; var I = T._index(), C = I.C, M = T._mark, S = I.start, G = I.seg, of = I.of, m = ++T._q, c0 = Math.max(0, Math.floor((x0 - T.x0) / C)), c1 = Math.min(I.w - 1, Math.floor((x1 - T.x0) / C)), r0 = Math.max(0, Math.floor((z0 - T.z0) / C)), r1 = Math.min(I.h - 1, Math.floor((z1 - T.z0) / C)), r, e, i, g;
+      for (r = r0; r <= r1; r++) for (e = c0; e <= c1; e++) for (i = S[r * I.w + e], g = S[r * I.w + e + 1]; i < g; i++) { var k = G[i]; if (M[k] === m) continue; M[k] = m; var a = P[k * 2], b = P[k * 2 + 2], c = P[k * 2 + 1], d = P[k * 2 + 3]; if ((a < x0 && b < x0) || (a > x1 && b > x1) || (c < z0 && d < z0) || (c > z1 && d > z1) || !ok(of[k])) continue; L[n++] = T; L[n++] = k; } } this.n = n; this.sq = -1; return n; },
     _rise: function (ax, az, bx, bz) { var s = 0, L = this.list, i; for (i = 0; i < this.n; i += 2) s += riseOf(ax, az, bx, bz, L[i].P, L[i].F, L[i].H, L[i + 1]); return s; },
     pixel: function (i, j) { var R = this.R; i -= R.i0; j -= R.j0; if (i < 0 || j < 0 || i >= R.w || j >= R.h) return NaN; return this._px(j * R.w + i, i, j); },
     _px: function (o, i, j) { if (this.done[o]) return this.c[o]; var x = this.X[i], z = this.Z[j], hx = this.hx, hz = this.hz, v = this.R.data[o], s = 0, a, b; if (this._near(x - hx, z - hz, x + hx, z + hz)) { for (a = 0; a < 4; a++) for (b = 0; b < 4; b++) s += this._rise(x, z, x + (a - 1.5) / 2 * hx, z + (b - 1.5) / 2 * hz); v -= s / 16; } this.done[o] = 1; return this.c[o] = v; },
     cook: function () { var R = this.R, i, j; for (j = 0; j < R.h; j++) for (i = 0; i < R.w; i++) this._px(j * R.w + i, i, j); return this.c; },
     /** ground without the last metres before a wall being drawn to its foot or head */
     terrace: function (x, z) {
-      var R = this.R, a = (x - this.X[0]) / (this.hx * 2), Z = this.Z, j = Math.floor((z - Z[0]) / (this.hz * 2)), i, s, u, k, v = 0, w, c = [0, 0, 0, 0]; i = Math.floor(a); if (i < 0) i = 0; if (i > R.w - 2) i = R.w - 2; if (j < 0) j = 0; if (j > R.h - 2) j = R.h - 2; while (j > 0 && Z[j] > z) j--; while (j < R.h - 2 && Z[j + 1] <= z) j++; s = a - i; u = (z - Z[j]) / (Z[j + 1] - Z[j]); s = s < 0 ? 0 : s > 1 ? 1 : s; u = u < 0 ? 0 : u > 1 ? 1 : u;
-      for (k = 0; k < 4; k++) c[k] = this._px((j + (k >> 1)) * R.w + i + (k & 1), i + (k & 1), j + (k >> 1));
-      this._near(Math.min(x, this.X[i]), Math.min(z, Z[j]), Math.max(x, this.X[i + 1]), Math.max(z, Z[j + 1])); for (k = 0; k < 4; k++) { w = (k & 1 ? s : 1 - s) * (k >> 1 ? u : 1 - u); if (w) v += w * (c[k] - (this.n ? this._rise(x, z, this.X[i + (k & 1)], Z[j + (k >> 1)]) : 0)); } return v;
+      var R = this.R, a = (x - this.X[0]) / (this.hx * 2), Z = this.Z, j = Math.floor((z - Z[0]) / (this.hz * 2)), i, s, u, k, v = 0, w, o, C = this.c, D = this.done; i = Math.floor(a); if (i < 0) i = 0; if (i > R.w - 2) i = R.w - 2; if (j < 0) j = 0; if (j > R.h - 2) j = R.h - 2; while (j > 0 && Z[j] > z) j--; while (j < R.h - 2 && Z[j + 1] <= z) j++; s = a - i; u = (z - Z[j]) / (Z[j + 1] - Z[j]); s = s < 0 ? 0 : s > 1 ? 1 : s; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      o = j * R.w + i; var h0 = D[o] ? C[o] : this._px(o, i, j), h1 = D[o + 1] ? C[o + 1] : this._px(o + 1, i + 1, j), h2 = D[o + R.w] ? C[o + R.w] : this._px(o + R.w, i, j + 1), h3 = D[o + R.w + 1] ? C[o + R.w + 1] : this._px(o + R.w + 1, i + 1, j + 1);
+      if (x < this.X[i] || x > this.X[i + 1] || z < Z[j] || z > Z[j + 1]) this._near(Math.min(x, this.X[i]), Math.min(z, Z[j]), Math.max(x, this.X[i + 1]), Math.max(z, Z[j + 1])); else if (this.sq !== o) { this._near(this.X[i], Z[j], this.X[i + 1], Z[j + 1]); this.sq = o; }      // (sq: the square whose pieces are in the list)
+      for (k = 0; k < 4; k++) { w = (k & 1 ? s : 1 - s) * (k >> 1 ? u : 1 - u); if (w) v += w * ((k === 0 ? h0 : k === 1 ? h1 : k === 2 ? h2 : h3) - (this.n ? this._rise(x, z, this.X[i + (k & 1)], Z[j + (k >> 1)]) : 0)); } return v;
     },
     at: function (x, z) { var v = this.terrace(x, z), n = this.wall(x, z, 3 + 5), r, a, l, e; if (!n) return v; r = n.tile.run[n.part] / 2; a = n.d > 1e-6 ? n.across / n.d : n.side; a = a < -1 ? -1 : a > 1 ? 1 : a; if (n.t > 0 && n.t < 1) a = n.side; l = n.d < r ? n.d / r * a : a; l = (n.foot + n.head) / 2 + (n.head - n.foot) / 2 * l; e = n.d - r; e = e <= 0 ? 0 : e / 3; return e >= 1 ? v : l + (v - l) * e; },
     /**

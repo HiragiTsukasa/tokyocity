@@ -20,6 +20,10 @@
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
 import { CONFIG } from './config.js?v=8';
+import { restDrape } from './drape.js?v=8';
+import { restWriters } from './meshwriter.js?v=8';
+import { restMask } from './opening.js?v=8';
+import { restStreets } from './streets.js?v=8';
 import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, STRUCT, tilesInit, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=8';
 import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=8';
 import { begin, due } from './step.js?v=8';
@@ -118,6 +122,10 @@ function withoutBands(ring, L) {
 }
 
 
+// a surface with what it takes to ask it for heights (js/lattice.js: heightAt, rangeUnder); its normals and blocks are drawn already
+const heights = (lat) => { if (!(lat instanceof Lattice)) return lat; const o = Object.assign(Object.create(Lattice.prototype), lat); o.nrm = o.lv = o.eb = o.ebn = o.free = null; return o; };
+// does the piece i of a line lie altogether beside a rectangle?
+const aside = (p, i, b) => { const m = 1e-3, u = p[i], v = p[i + 2], w = p[i + 1], t = p[i + 3]; return (u < b.x0 - m && v < b.x0 - m) || (u > b.x1 + m && v > b.x1 + m) || (w < b.z0 - m && t < b.z0 - m) || (w > b.z1 + m && t > b.z1 + m); };
 export class CellBuilder {
   /**
    * o: { send(message), wake() or null (see startBuilder), terrain: a Terrain (js/terrain.js), tiles: the tile worker or a port to it
@@ -218,6 +226,13 @@ export class CellBuilder {
     this._dirty = true;
   }
   _wake() { if (this.o.wake) this.o.wake(); }
+  /** Nothing to do for a while: what only a build needs, and the next one makes anew, is given back. False: a build is under way. */
+  rest() {
+    if (this._builder) return false;
+    restDrape(); restWriters(); restMask(); restStreets(); this._win = null;
+    this._tiles.forEach((t) => { t.recs = null; });      // (the ways and areas of its cells as objects: read from its data again when a cell beside them is built, _records)
+    return true;
+  }
   /** Is something on its way, or due after a while? (Then run() has to be called again before long, even if nothing comes in.) */
   get waiting() {
     const t = this.G.terrain;
@@ -316,7 +331,7 @@ export class CellBuilder {
       const list = [];
       this._tiles.forEach((tile) => { if (tile.state === 'ready' && !needTiles.has(tile.key)) list.push(tile); });
       list.sort((a, b) => a.used - b.used);
-      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }, list[i].w); this._tiles.delete(list[i].key); this.o.send({ type: 'places', key: list[i].key, list: null }); }
+      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }, list[i].w); this._tiles.delete(list[i].key); this.hydro.forget(); this.o.send({ type: 'places', key: list[i].key, list: null }); }
     }
   }
 
@@ -389,7 +404,7 @@ export class CellBuilder {
   _stand(c) {
     const feet = [];
     for (const b of c.buildings) if (b.footY === b.footY && b.footY !== undefined && (b._x0 < c.x0 || b._x1 > c.x1 || b._z0 < c.z0 || b._z1 > c.z1)) feet.push({ ring: Float64Array.from(b.ring), footY: b.footY, _x0: b._x0, _x1: b._x1, _z0: b._z0, _z1: b._z1 });
-    return { key: c.key, id: c.id = ++this._ids, tx: c.tx, ty: c.ty, gx: c.gx, gy: c.gy, x0: c.x0, z0: c.z0, x1: c.x1, z1: c.z1, ox: c.ox, oz: c.oz, lat: c.lat, buildings: feet,
+    return { key: c.key, id: c.id = ++this._ids, tx: c.tx, ty: c.ty, gx: c.gx, gy: c.gy, x0: c.x0, z0: c.z0, x1: c.x1, z1: c.z1, ox: c.ox, oz: c.oz, lat: heights(c.lat), buildings: feet,
       terrainQuality: c.terrainQuality, demScore: c.demScore, baseSerial: c.baseSerial, overMissing: c.overMissing, overRedo: c.overRedo, cooked: c.cooked, probes: c.probes, railProbes: c.railProbes, deckProbes: c.deckProbes };
   }
 
@@ -969,6 +984,7 @@ export class CellBuilder {
       for (const R of recs) for (const r of R.ground) {
         if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
         for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
+          if (aside(p, i, b)) continue;
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], n = Math.ceil(Math.sqrt(ex * ex + ez * ez) / 2);
           for (let k = 0; k <= n; k++) {
             const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;
@@ -986,6 +1002,7 @@ export class CellBuilder {
       for (const R of recs) for (const r of R.ground) {
         if (r.tunnel || r.cls === 'path' || r.cls === 'rail' || r.cls === 'transit' || r.x1 < b.x0 || r.x0 > b.x1 || r.z1 < b.z0 || r.z0 > b.z1) continue;
         for (let i = 0, p = r.pts; i + 3 < p.length; i += 2) {
+          if (aside(p, i, b)) continue;
           const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = Math.sqrt(ex * ex + ez * ez), n = Math.ceil(l / 2);
           for (let k = 0; k <= n && l > 0.1; k++) {
             const x = p[i] + ex * k / n, z = p[i + 1] + ez * k / n;

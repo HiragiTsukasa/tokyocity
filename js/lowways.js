@@ -10,6 +10,7 @@
 // The elevation data, with a value every 4 m, shows a ramp between walls as a soft hollow: the ground is cut away as far as that hollow
 // reaches, the wall stands at the edge of the way, and between the two the ground is level again (the shoulder).
 // A tunnel that leads to where nothing is known ends at a portal, dark behind it. Nobody goes in there, and cars vanish in it.
+import { sq } from './grid.js?v=8';
 import { profileY } from './levels.js?v=8';
 import { due } from './step.js?v=8';
 import { paint } from './surfaces.js?v=8';
@@ -31,26 +32,34 @@ export const lowKind = isLow;
 const joins = (a, b) => { const p = a.pts, q = b.pts, e = p.length - 2, f = q.length - 2; return [[0, 0], [0, f], [e, 0], [e, f]].some(([i, j]) => Math.abs(p[i] - q[j]) + Math.abs(p[i + 1] - q[j + 1]) < 0.5); };
 // The ways by the places of their two ends: (x, z) → those that may end within a metre of there, in the order of the list
 function byEnds(list) {
-  const M = new Map(), put = (x, z, i) => { const k = Math.floor(x / 2) * KEYM + Math.floor(z / 2), l = M.get(k); if (!l) M.set(k, [i]); else if (l[l.length - 1] !== i) l.push(i); };
+  const M = new Map(), put = (x, z, i) => { const k = sq(Math.floor(x / 2), Math.floor(z / 2)), l = M.get(k); if (!l) M.set(k, [i]); else if (l[l.length - 1] !== i) l.push(i); };
   list.forEach((r, i) => { const p = r.pts || r, e = r.pts ? p.length - 2 : 0; put(p[0], p[1], i); if (e) put(p[e], p[e + 1], i); });
   return (x, z) => {
     const u0 = Math.floor((x - 1) / 2), u1 = Math.floor((x + 1) / 2), v0 = Math.floor((z - 1) / 2), v1 = Math.floor((z + 1) / 2);
-    let out = null;
-    for (let u = u0; u <= u1; u++) for (let v = v0; v <= v1; v++) { const l = M.get(u * KEYM + v); if (l) out = out ? out.concat(l) : l; }
+    let out = null, one = true;
+    for (let u = u0; u <= u1; u++) for (let v = v0; v <= v1; v++) { const l = M.get(sq(u, v)); if (l) { one = !out; out = out ? out.concat(l) : l; } }
     if (!out) return NONE;
+    if (one) return out.map((i) => list[i]);      // (in order already, each once)
     return [...new Set(out)].sort((a, b) => a - b).map((i) => list[i]);
   };
 }
 const NONE = [];
 const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l; };
 
+// the paths of all stairs of a map tile (asked for again and again)
+const PATHS = new WeakMap();
+function pathsOf(T) {
+  let L = PATHS.get(T);
+  if (!L) { L = []; for (const i of T.inBox(-Infinity, -Infinity, Infinity, Infinity).stairs) { const s = T.stair(i), p = s && s.path; if (p && p.length > 1) L.push(p); } PATHS.set(T, L); }
+  return L;
+}
 // a stair whose foot is at the place a, and that comes up to the ground
 function stairUp(B, a, h) {
   for (const t of B._tiles.values()) {
     const d = t.state === 'ready' && B.struct && B.struct.tile(t.tx, t.ty), T = d && d.shapes;
     if (!T) continue;
-    for (const i of T.inBox(a[0] - 2, a[1] - 2, a[0] + 2, a[1] + 2).stairs) {
-      const s = T.stair(i), p = s && s.path; if (!p || p.length < 2) continue;
+    for (const p of pathsOf(T)) {
+      const x = p[0].x, z = p[0].z; if (!(x >= a[0] - 2 && x < a[0] + 2 && z >= a[1] - 2 && z < a[1] + 2)) continue;
       for (const [u, v] of [[p[0], p[p.length - 1]], [p[p.length - 1], p[0]]]) if (Math.hypot(u.x - a[0], u.z - a[1]) < 2 && Math.abs(u.y - a[2]) < 1 && Math.abs(h.groundAt(v.x, v.z) - v.y) < 1.2) return true;
     }
   }

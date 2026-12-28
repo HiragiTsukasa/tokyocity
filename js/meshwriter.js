@@ -209,10 +209,14 @@ export function triangulate(data, holeIdx) {
 // ---------------------------------------------------------------------------------------------
 // Growable vertex buffer writer
 // ---------------------------------------------------------------------------------------------
+const POOL = typeof document === 'undefined' ? [[], []] : null;      // room of finished writers: of the ground, of buildings (in a worker)
 export class GB {
   // withFuv: building buffer (facade uv + code per vertex); otherwise a ground buffer (surface code + along-way uv)
   constructor(withFuv, cap = 2048) {
-    this.cap = cap; this.nv = 0; this.ni = 0; this.icap = cap * 2;
+    this.nv = 0; this.ni = 0; this.rk = 0; this.mt = 0; this.av = null;
+    const S = POOL && POOL[withFuv ? 1 : 0].pop();
+    if (S) { this.cap = S.cap; this.icap = S.icap; this.p = S.p; this.n = S.n; this.c = S.c; this.f = S.f; this.m = S.m; this.t = S.t; this.r = S.r; this.i = S.i; return; }
+    this.cap = cap; this.icap = cap * 2;
     this.p = new Float32Array(cap * 3); this.n = new Int8Array(cap * 3); this.c = new Uint8Array(cap * 3);
     this.f = withFuv ? new Float32Array(cap * 3) : null;
     this.m = withFuv ? null : new Uint8Array(cap);
@@ -286,8 +290,18 @@ export class GB {
     }
     a.index = n < 65536 ? new Uint16Array(this.i.subarray(0, this.ni)) : this.i.slice(0, this.ni);
     a.sphere = sphereOf(a.position);
-    this.p = this.n = this.c = this.f = this.i = this.m = this.t = this.r = null;
+    this.free();
     return a;
+  }
+  /** The writer is done with: in a worker the next one gets its room (a cell takes a dozen writers, which would grow from small every time). */
+  free() {
+    if (!this.p) return;
+    if (POOL && POOL[this.f ? 1 : 0].length < 6 && this.cap <= 65536) {      // (what not every vertex writes begins as 0)
+      if (this.f) this.f.fill(0, 0, this.nv * 3);
+      if (this.t) this.t.fill(0, 0, this.nv * 2);
+      POOL[this.f ? 1 : 0].push({ cap: this.cap, icap: this.icap, p: this.p, n: this.n, c: this.c, f: this.f, m: this.m, t: this.t, r: this.r, i: this.i });
+    }
+    this.p = this.n = this.c = this.f = this.i = this.m = this.t = this.r = null;
   }
 }
 function sphereOf(p) {
@@ -342,3 +356,5 @@ export function fillPoly(g, ring, holes, ox, oz, y, c, down) {
   }
   return tris.length;
 }
+/** Nothing is being built: the room kept for the next writers is given back. */
+export function restWriters() { if (POOL) POOL[0].length = POOL[1].length = 0; }

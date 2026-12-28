@@ -107,7 +107,7 @@ export class Terrain {
   get geoid() { return this._geoid || null; }
   /** The browser is back online: what failed is asked for again at once. */
   wake() { for (const r of this.tiles.values()) if (r.state === 2) r.retryAt = 0; this._retryDue(); }
-  _setScale() { this._s = Math.pow(2, this.z - TILE_Z) * PX; this._sb = Math.pow(2, BASE_Z - TILE_Z) * PX; this._kmul = Math.pow(2, this.z); }
+  _setScale() { this._s = Math.pow(2, this.z - TILE_Z) * PX; this._sb = Math.pow(2, BASE_Z - TILE_Z) * PX; this._kmul = Math.pow(2, this.z); this._la = NaN; this._lv = 0; }
 
   // ------------------------------------------------------------------------------------------- start / stop
   /** Loads data/dem.json and starts the worker. Never rejects. `opts.index` passes the index directly (tests). */
@@ -174,7 +174,13 @@ export class Terrain {
   // ------------------------------------------------------------------------------------------- coordinates
   // world → global pixel coordinates of the detail zoom, in units where pixel (i, j) has its CENTRE at (i, j)
   _u(x, z) { const P = this._p; return lonToTileX(P ? P.a + P.b * x + P.c * z : worldToLonLat(x, z).lon) * this._s - 0.5; }
-  _v(x, z) { const P = this._p; return latToTileY(P ? P.d + P.e * x + P.f * z : worldToLonLat(x, z).lat) * this._s - 0.5; }
+  // (the same z is asked for several times in a row as a rule, and a logarithm and a tangent are the dearest part of it)
+  _v(x, z) {
+    const P = this._p, lat = P ? P.d + P.e * x + P.f * z : worldToLonLat(x, z).lat;
+    if (lat === this._la) return this._lv;
+    this._la = lat;
+    return (this._lv = latToTileY(lat) * this._s - 0.5);
+  }
   /** World position of the centre of detail pixel (i, j) (global pixel indices). */
   pixelToWorld(i, j) { return lonLatToWorld(tileXToLon((i + 0.5) / this._s), tileYToLat((j + 0.5) / this._s)); }
   /** Global pixel indices { i, j } of the detail pixel that contains the world position. */
@@ -243,12 +249,9 @@ export class Terrain {
   /** Ground height (world y) at a world position. Synchronous, never NaN:
    *  loaded detail tile → bilinear value; else coarse base raster; else `fallbackHeight`. See qualityAt(). */
   heightAt(x, z) {
-    const P = this._p;
-    let lon, lat;
-    if (P) { lon = P.a + P.b * x + P.c * z; lat = P.d + P.e * x + P.f * z; } else { const ll = worldToLonLat(x, z); lon = ll.lon; lat = ll.lat; }
-    const h = this._bil(lonToTileX(lon) * this._s - 0.5, latToTileY(lat) * this._s - 0.5);
+    const h = this._bil(this._u(x, z), this._v(x, z));
     if (h === h) return h * this.vs;
-    const c = this._coarse(lon, lat);
+    const P = this._p, c = P ? this._coarse(P.a + P.b * x + P.c * z, P.d + P.e * x + P.f * z) : NaN;
     return c === c ? c * this.vs : this.opts.fallbackHeight;
   }
   /** The same for a longitude / latitude (degrees). */

@@ -26,8 +26,10 @@
   var REACH = 3, FAR = 9, SNAP = 0.7, NEAR = 0.3, ARM = 0.7, ARMS = 6, WIDE = 12.1, CLOSE = 0.05, TINY = 0.004, LOOP = 3;      // the ground runs to the foot or head within REACH m; nodes farther than FAR from a wall keep the lattice's own height; 
 
   /** Height of the ground at a place, a wall being a step along its upper edge. Without a wall within reach: the terrace there. at.near = its distance or 1e9 */
-  function level(F, x, z) {
-    var n = F.wall(x, z, FAR), v = F.terrace(x, z), r, a, b, e, w, T, p; level.near = n ? n.d : 1e9; level.slope = false; if (!n) return v; T = n.tile; p = n.part; r = T.run[p] / 2; if (r < 0.13) r = 0; a = n.side > 0 ? n.d : -n.d; if (n.t > 0 && n.t < 1) a = n.across;
+  // (n: what F.wall(x, z, FAR) says, if that is known already)
+  var HV = new Uint8Array(1024), CD = new Float64Array(1024), CK = new Int32Array(1024), ED = new Float64Array(0), EK = new Int32Array(0);      // (for surface(): work space of a small square)
+  function level(F, x, z, n) {
+    if (n === undefined) n = F.wall(x, z, FAR); var v = F.terrace(x, z), r, a, b, e, w, T, p; level.near = n ? n.d : 1e9; level.slope = false; if (!n) return v; T = n.tile; p = n.part; r = T.run[p] / 2; if (r < 0.13) r = 0; a = n.side > 0 ? n.d : -n.d; if (n.t > 0 && n.t < 1) a = n.across;
     if (T.bank(p)) {      // on the slope, or beyond one of its ends (e: how far)
       e = (n.t <= 0 && n.k === T.first[p] && T.end0[p] !== 7) || (n.t >= 1 && n.k === T.first[p] + T.count[p] - 2 && T.end1[p] !== 7) ? Math.sqrt(Math.max(0, n.d * n.d - n.across * n.across)) : 0; if (e) a = n.across;
       b = Math.max(0, Math.abs(a) - r); level.slope = !b && e < 0.3; w = n.foot + (n.head - n.foot) * Math.max(0, Math.min(1, (a + r) / (2 * r))); e = Math.sqrt(e * e + b * b) / REACH; return e >= 1 ? v : w + (v - w) * e;
@@ -162,7 +164,10 @@
         for (j = j0; j <= j1; j++) for (i = i0; i <= i1; i++) if (!out[j * n + i] && inBox(ax, az, bx, bz, rect.x0 + i * sx - M, rect.z0 + j * sz - M, rect.x0 + (i + 1) * sx + M, rect.z0 + (j + 1) * sz + M)) out[j * n + i] = 1; } }); })(F.tiles[q], F.ok[q]);
     return out;
   }
-  var T0 = 0, T1 = 0; function inBox(ax, az, bx, bz, x0, z0, x1, z1) { var t0 = 0, t1 = 1, d = [ax - bx, bx - ax, az - bz, bz - az], r = [ax - x0, x1 - ax, az - z0, z1 - az], i, t; for (i = 0; i < 4; i++) { if (d[i] === 0) { if (r[i] < 0) return false; } else { t = r[i] / d[i]; if (d[i] < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t; if (t0 > t1) return false; } } T0 = t0; T1 = t1; return true; }
+  var T0 = 0, T1 = 0; function inBox(ax, az, bx, bz, x0, z0, x1, z1) {
+    var t0 = 0, t1 = 1, i, t, d, r; if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (az < z0 && bz < z0) || (az > z1 && bz > z1)) return false;
+    for (i = 0; i < 4; i++) { if (i === 0) { d = ax - bx; r = ax - x0; } else if (i === 1) { d = bx - ax; r = x1 - ax; } else if (i === 2) { d = az - bz; r = az - z0; } else { d = bz - az; r = z1 - az; } if (d === 0) { if (r < 0) return false; } else { t = r / d; if (d < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t; if (t0 > t1) return false; } } T0 = t0; T1 = t1; return true;
+  }
 
   /**
    * Heights of the lattice's free nodes near a wall: the ground on the node's own side of the wall. For buildLattice's adjust step.
@@ -232,6 +237,13 @@
       if (u < 1e-9 && u > -1e-9 && v < 1e-9 && v > -1e-9) { var l = ex * ex + ez * ez, s = ((px[c] - ax) * ex + (pz[c] - az) * ez) / l, t = ((px[d] - ax) * ex + (pz[d] - az) * ez) / l; return Math.max(0, Math.min(s, t)) < Math.min(1, Math.max(s, t)) - 1e-6; }      // on one line: only where they overlap
       var gx = px[d] - px[c], gz = pz[d] - pz[c]; u = gx * (az - pz[c]) - gz * (ax - px[c]); v = gx * (pz[b] - pz[c]) - gz * (px[b] - px[c]); return !((u > 1e-9 && v > 1e-9) || (u < -1e-9 && v < -1e-9)); }
     function through(a, b) { var ex = px[b] - px[a], ez = pz[b] - pz[a], l = ex * ex + ez * ez, i, t, d; for (i = 0; i < np; i++) { if (i === a || i === b) continue; t = ((px[i] - px[a]) * ex + (pz[i] - pz[a]) * ez) / l; if (t <= 0 || t >= 1) continue; d = (px[i] - px[a]) * ez - (pz[i] - pz[a]) * ex; if (d * d < 1e-10 * l) return i; } return -1; }      // a point that lies on the edge a, b
+    // what CD and CK hold, by CD (equal ones stay in their order)
+    function byKey(l) {
+      var i, j, d, k, s, e, w, a, b, D = CD, K = CK, t; for (s = 0; s < l; s += 12) { e = s + 12 < l ? s + 12 : l; for (i = s + 1; i < e; i++) { d = D[i]; k = K[i]; for (j = i - 1; j >= s && D[j] > d; j--) { D[j + 1] = D[j]; K[j + 1] = K[j]; } D[j + 1] = d; K[j + 1] = k; } }
+      if (l <= 12) return; if (ED.length < CD.length) { ED = new Float64Array(CD.length); EK = new Int32Array(CD.length); } var D2 = ED, K2 = EK;
+      for (w = 12; w < l; w *= 2) { for (s = 0; s < l; s += 2 * w) { a = s; e = s + w < l ? s + w : l; b = e; j = b + w < l ? b + w : l; for (i = s; i < j; i++) if (a < e && (b >= j || D[a] <= D[b])) { D2[i] = D[a]; K2[i] = K[a++]; } else { D2[i] = D[b]; K2[i] = K[b++]; } } t = D; D = D2; D2 = t; t = K; K = K2; K2 = t; }
+      if (D !== CD) { CD.set(D.subarray(0, l)); CK.set(K.subarray(0, l)); }
+    }
     function square(a, b, list) {
       var x0 = X[a], x1 = X[a + 1], z0 = Z[b], z1 = Z[b + 1], i, j, e, edge = 0, on = [[0, 1], [1, 2], [3, 2], [0, 3]], rims = [[], [], [], []]; np = 0; EA.length = EB.length = 0; add(x0, z0, 0, b * (m + 1) + a); add(x0, z1, 0, (b + 1) * (m + 1) + a); add(x1, z1, 0, (b + 1) * (m + 1) + a + 1); add(x1, z0, 0, b * (m + 1) + a + 1);      // NW SW SE NE
       function end(s, t, q) { // point of piece s at t: inside a point of the graph, on the border of the square computed from the coordinate of that border (never one the piece runs along)
@@ -243,22 +255,24 @@
       // a crease that turns back runs over itself: the points on an edge part it
       for (i = 0; i < EA.length; i++) if ((j = through(EA[i], EB[i])) >= 0) { EA.push(j); EB.push(EB[i]); EB[i--] = j; }
       // doubles out, then the other edges, short ones first
-      var have = new Uint8Array(np * np), na = 0; for (i = 0; i < EA.length; i++) { u = EA[i]; v = EB[i]; if (have[u * np + v]) continue; have[u * np + v] = have[v * np + u] = 1; EA[na] = u; EB[na++] = v; } EA.length = EB.length = na;
-      var cand = []; for (i = 0; i < np; i++) for (j = i + 1; j < np; j++) if (!have[i * np + j]) cand.push([Math.pow(px[i] - px[j], 2) + Math.pow(pz[i] - pz[j], 2), i, j]); cand.sort(function (p, q) { return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+      if (HV.length < np * np) HV = new Uint8Array(np * np); var have = HV.fill(0, 0, np * np), na = 0; for (i = 0; i < EA.length; i++) { u = EA[i]; v = EB[i]; if (have[u * np + v]) continue; have[u * np + v] = have[v * np + u] = 1; EA[na] = u; EB[na++] = v; } EA.length = EB.length = na;
+      var nc = 0; if (CD.length < np * np) { CD = new Float64Array(np * np); CK = new Int32Array(np * np); } for (i = 0; i < np; i++) for (j = i + 1; j < np; j++) if (!have[i * np + j]) { u = px[i] - px[j]; v = pz[i] - pz[j]; CK[nc] = i * 256 + j; CD[nc++] = u * u + v * v; } byKey(nc);
       // so many edges and it is all triangles: no need to try the long ones (unless two walls cross where the graph has no point)
-      var full = 3 * np - 3 - edge; for (i = 0; i < na && full; i++) for (j = i + 1; j < na; j++) if (cross(EA[i], EB[i], EA[j], EB[j])) { full = 0; break; }
-      for (i = 0; i < cand.length && EA.length !== full; i++) {
-        u = cand[i][1]; v = cand[i][2]; if (through(u, v) >= 0) continue; var ulo = Math.min(px[u], px[v]), uhi = Math.max(px[u], px[v]), vlo = Math.min(pz[u], pz[v]), vhi = Math.max(pz[u], pz[v]);
+      var full = 3 * np - 3 - edge; for (i = 0; i < na && full; i++) { u = EA[i]; v = EB[i]; var ex0 = Math.min(px[u], px[v]) - 1e-3, ex1 = Math.max(px[u], px[v]) + 1e-3, ez0 = Math.min(pz[u], pz[v]) - 1e-3, ez1 = Math.max(pz[u], pz[v]) + 1e-3; for (j = i + 1; j < na; j++) { k = EA[j]; q = EB[j]; if ((px[k] > ex1 && px[q] > ex1) || (px[k] < ex0 && px[q] < ex0) || (pz[k] > ez1 && pz[q] > ez1) || (pz[k] < ez0 && pz[q] < ez0)) continue; if (cross(u, v, k, q)) { full = 0; break; } } }
+      for (i = 0; i < nc && EA.length !== full; i++) {
+        u = CK[i] >> 8; v = CK[i] & 255; if (through(u, v) >= 0) continue; var ulo = Math.min(px[u], px[v]), uhi = Math.max(px[u], px[v]), vlo = Math.min(pz[u], pz[v]), vhi = Math.max(pz[u], pz[v]);
         for (j = 0; j < EA.length; j++) { k = EA[j]; q = EB[j]; if ((px[k] > uhi && px[q] > uhi) || (px[k] < ulo && px[q] < ulo) || (pz[k] > vhi && pz[q] > vhi) || (pz[k] < vlo && pz[q] < vlo)) continue; if (cross(u, v, k, q)) break; }
         if (j < EA.length) continue; EA.push(u); EB.push(v); have[u * np + v] = have[v * np + u] = 1; }
       // triangles: neighbours of a point in order of their angle
-      for (i = 0; i < np; i++) { var A = []; for (j = 0; j < np; j++) if (have[i * np + j]) A.push([Math.atan2(pz[i] - pz[j], px[j] - px[i]), j]); A.sort(function (p, q) { return p[0] - q[0]; }); for (j = 0; j < A.length; j++) { u = A[j][1]; v = A[(j + 1) % A.length][1]; if (i > u || i > v || u === v || !have[u * np + v]) continue; if ((px[u] - px[i]) * (pz[i] - pz[v]) - (pz[i] - pz[u]) * (px[v] - px[i]) <= 1e-7) continue; tri(i, u, v); } }
+      for (i = 0; i < np; i++) { nc = 0; for (j = 0; j < np; j++) if (have[i * np + j]) { CK[nc] = j; CD[nc++] = Math.atan2(pz[i] - pz[j], px[j] - px[i]); } byKey(nc); for (j = 0; j < nc; j++) { u = CK[j]; v = CK[(j + 1) % nc]; if (i > u || i > v || u === v || !have[u * np + v]) continue; if ((px[u] - px[i]) * (pz[i] - pz[v]) - (pz[i] - pz[u]) * (px[v] - px[i]) <= 1e-7) continue; tri(i, u, v); } }
     }
     function yAt(i, cx, cz) { var k = pk[i], s, t; if (k === 0) return node(pi[i] % (m + 1), Math.floor(pi[i] / (m + 1))); if (k === 1) return sector(G.inc[pi[i]], Math.atan2(pz[i] - cz, cx - px[i])); s = B[k - 2]; t = pi[i] / 1e6; return (cx - px[i]) * (s.bz - s.az) - (cz - pz[i]) * (s.bx - s.ax) > 0 ? s.h0 + (s.h1 - s.h0) * t : s.f0 + (s.f1 - s.f0) * t; }
     function tri(a, b, c) { var cx = (px[a] + px[b] + px[c]) / 3, cz = (pz[a] + pz[b] + pz[c]) / 3; out.push(px[a] - ox, yAt(a, cx, cz), pz[a] - oz, px[b] - ox, yAt(b, cx, cz), pz[b] - oz, px[c] - ox, yAt(c, cx, cz), pz[c] - oz); }
     function plain(a, b, c, d, e, f) { out.push(X[a] - ox, node(a, b), Z[b] - oz, X[c] - ox, node(c, d), Z[d] - oz, X[e] - ox, node(e, f), Z[f] - oz); }
+    // (a row of small squares; outside of the generator, where the engine makes it fast)
+    function row(a0, b) { var a, w = 0, list; for (a = a0; a < a0 + SUB; a++) { first[b * m + a] = out.length / 9; list = by.get(b * m + a); if (list) { square(a, b, list); w += 16; } else { plain(a, b, a, b + 1, a + 1, b + 1); plain(a, b, a + 1, b + 1, a + 1, b); w++; } cnt[b * m + a] = out.length / 9 - first[b * m + a]; } return w; }
     var count = 0; for (j = 0; j < n; j++) for (i = 0; i < n; i++) {
-      if (!quads[j * n + i]) continue; quad[j * n + i] = out.length / 9; for (b = j * SUB; b < (j + 1) * SUB; b++) for (a = i * SUB; a < (i + 1) * SUB; a++) { first[b * m + a] = out.length / 9; var list = by.get(b * m + a); if (list) square(a, b, list); else { plain(a, b, a, b + 1, a + 1, b + 1); plain(a, b, a + 1, b + 1, a + 1, b); } cnt[b * m + a] = out.length / 9 - first[b * m + a]; if (list || (++count & 15) === 0) yield 1; }
+      if (!quads[j * n + i]) continue; quad[j * n + i] = out.length / 9; for (b = j * SUB; b < (j + 1) * SUB; b++) { count += row(i * SUB, b); if (count > 15) { count = 0; yield 1; } }
     }
     return new Surface(lat, SUB, quad, first, cnt, new Float32Array(out), G);
   }

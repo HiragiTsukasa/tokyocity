@@ -457,7 +457,7 @@ function sameWay(s, q, n, up) {
 const flatOf = (L) => { const p = new Float64Array(L.n * 2); for (let i = 0; i < L.n; i++) { p[i * 2] = L.x[i]; p[i * 2 + 1] = L.z[i]; } return p; };
 function inHouse(cell, x, z) {
   for (const b of cell.buildings) {
-    if (b.minH >= 2) continue;
+    if (b.minH >= 2 || Math.abs(x - b.cx) > b.rad + 1 || Math.abs(z - b.cz) > b.rad + 1) continue;
     const r = b.ring;
     let on = false;
     for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < (r[j] - r[i]) * (z - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) on = !on;
