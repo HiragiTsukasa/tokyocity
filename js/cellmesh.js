@@ -20,7 +20,7 @@
 import { CONFIG } from './config.js?v=8';
 import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=8';
 import { maskSteps, openBlocks } from './opening.js?v=8';
-import { buildWalls, append, byQuads, ballOf } from './wallfaces.js?v=8';
+import { buildWalls, append, byQuads, ballOf, BALL_BOX } from './wallfaces.js?v=8';
 import { fillArea, takenSquares } from './fill.js?v=8';
 import { due } from './step.js?v=8';
 import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=8';
@@ -1786,20 +1786,27 @@ function stopLine(g, st, i, ox, oz) {
   g.flatQuad(ax - px, az - pz, bx - px, bz - pz, bx + px, bz + pz, ax + px, az + pz, Y_MARK, c[0], c[1], c[2]);
 }
 
-// A large mesh of rigid things (a station, an expressway) is drawn by the quarters of its cell, those in view only: its triangles between the
-// roofs at its head and what is for near by at its end are sorted by quarter. m.parts = [first index, how many, sphere (x, y, z, radius)] × parts; m.roofB: the sphere of those roofs
-const LARGE = 2500;
-function byQuarters(m) {
+// A large mesh (a station, an expressway, a dense net of streets) is drawn in pieces, those in view only: the triangles between the roofs at its
+// head and what is for near by at its end are sorted by the quarters of the cell, those of a heavy quarter by its quarters again.
+// m.parts = [first index, how many, sphere (x, y, z, radius), box (x0, z0, x1, z1), top] × pieces; m.roofB: the sphere of those roofs
+const LARGE = 2500, HEAVY = 5000;
+function byQuarters(m, cell) {
   const I = m.a.index, P = m.a.position, from = m.roofEnd || 0, to = m.near === undefined ? I.length : m.near, n = (to - from) / 3;
   if (n < LARGE) return;
-  const of = new Uint8Array(n), num = [0, 0, 0, 0], at = [from, 0, 0, 0], old = I.slice(from, to), out = [];
-  for (let t = 0, k = 0; t < n; t++, k += 3) { const a = old[k] * 3, b = old[k + 1] * 3, c = old[k + 2] * 3; num[of[t] = (P[a] + P[b] + P[c] > 0 ? 1 : 0) + (P[a + 2] + P[b + 2] + P[c + 2] > 0 ? 2 : 0)] += 3; }
-  for (let q = 1; q < 4; q++) at[q] = at[q - 1] + num[q - 1];
-  for (let q = 0; q < 4; q++) if (num[q]) out.push(at[q], num[q], 0, 0, 0, 0);
-  for (let t = 0, k = 0; t < n; t++, k += 3) { const o = at[of[t]]; at[of[t]] += 3; I[o] = old[k]; I[o + 1] = old[k + 1]; I[o + 2] = old[k + 2]; }
-  for (let q = 0; q < out.length; q += 6) { const b = ballOf(I, P, out[q], out[q] + out[q + 1]); for (let k = 0; k < 4; k++) out[q + 2 + k] = b[k]; }
+  const of = new Uint8Array(n), num = new Uint32Array(16), at = new Uint32Array(17), old = I.slice(from, to), hx = (cell.x1 - cell.x0) * 0.75, hz = (cell.z1 - cell.z0) * 0.75;      // (three corners, half a quarter)
+  for (let t = 0, k = 0; t < n; t++, k += 3) {
+    const a = old[k] * 3, b = old[k + 1] * 3, c = old[k + 2] * 3, x = P[a] + P[b] + P[c], z = P[a + 2] + P[b + 2] + P[c + 2], u = x > 0 ? 1 : 0, v = z > 0 ? 1 : 0;
+    num[of[t] = v * 8 + u * 4 + (x > (u ? hx : -hx) ? 1 : 0) + (z > (v ? hz : -hz) ? 2 : 0)] += 3;
+  }
+  // (a quarter that stays in one piece keeps the order it was written in)
+  const out = m.parts = [];
+  for (let q = 0; q < 16; q += 4) if (num[q] + num[q + 1] + num[q + 2] + num[q + 3] < HEAVY * 3) { num[q] += num[q + 1] + num[q + 2] + num[q + 3]; num[q + 1] = num[q + 2] = num[q + 3] = 0; at[q + 1] = 1; }
+  const one = [at[1], at[5], at[9], at[13]]; at[0] = from;
+  for (let q = 0; q < 16; q++) at[q + 1] = at[q] + num[q];
+  const pos = at.slice();
+  for (let t = 0, k = 0; t < n; t++, k += 3) { const q = one[of[t] >> 2] ? of[t] & 12 : of[t], o = pos[q]; pos[q] += 3; I[o] = old[k]; I[o + 1] = old[k + 1]; I[o + 2] = old[k + 2]; }
+  for (let q = 0; q < 16; q++) if (num[q]) out.push(at[q], num[q], ...ballOf(I, P, at[q], at[q + 1]), ...BALL_BOX);
   if (from) m.roofB = ballOf(I, P, 0, from);
-  m.parts = out;
 }
 
 /**
@@ -1928,6 +1935,7 @@ export function* buildCellMeshes(cell) {
     }
     emit(cell, 'roads', gf, { mat: cut ? 'cut' : 'flat', receive: true, order: ORDER_ROADS });
     if (roadsNear) { const m = cell.meshes[cell.meshes.length - 1]; m.near = roadsNear; byQuads(m, gf.ni - roadsNear, cell); }
+    { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'roads') byQuarters(m, cell); }
   }
   if (cell.spans) yield* buildSpans(ge, cell);                  // (bodies from the measured data; what it writes last is for near by only, so nothing may follow it)
   const wallsNear = wallFine || nearby.ni ? ge.ni : 0;
@@ -1937,7 +1945,7 @@ export function* buildCellMeshes(cell) {
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
   nearPart(cell);
   if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; }
-  { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'elevated' && m.near) byQuads(m, m.a.index.length - m.near, cell); if (m && m.name === 'elevated') byQuarters(m); }
+  { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'elevated' && m.near) byQuads(m, m.a.index.length - m.near, cell); if (m && m.name === 'elevated') byQuarters(m, cell); }
   yield;
 
   // ---- buildings: rigid, each on its own floor level

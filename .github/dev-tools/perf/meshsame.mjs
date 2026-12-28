@@ -9,10 +9,10 @@ for (const p of process.argv.length > 2 ? process.argv.slice(2) : ['tokyo', 'shi
     const I = m.a.index, P = m.a.position; h.update(m.name);
     for (const k in m.a) if (k !== 'index' && m.a[k].buffer) h.update(Buffer.from(m.a[k].buffer, m.a[k].byteOffset, m.a[k].byteLength));
     const from = m.roofEnd || 0, to = m.near === undefined ? I.length : m.near, body = []; for (let k = from; k < to; k += 3) body.push(I[k] + ',' + I[k + 1] + ',' + I[k + 2]);
-    h.update(Array.from(I.subarray(0, from)).join()); h.update(m.name === 'elevated' ? body.sort().join(';') : body.join(';')); h.update(Array.from(I.subarray(to)).join());
+    h.update(Array.from(I.subarray(0, from)).join()); h.update(m.name === 'elevated' || m.name === 'roads' ? body.sort().join(';') : body.join(';')); h.update(Array.from(I.subarray(to)).join());
     h.update(JSON.stringify([m.near, m.quads, m.roofEnd, m.roofs])); tris += I.length / 3;
     if (m.roofs) { let at = 0; for (let k = 0; k < m.roofs.length; k += 6) { roofs++; if (m.roofs[k + 2] !== at) bad++; at = m.roofs[k + 3]; } if (at !== m.roofEnd) bad++; }
-    if (m.parts) { let at = from; for (let q = 0; q < m.parts.length; q += 6) { const [f, n, x, y, z, r] = m.parts.slice(q, q + 6); parts++; if (f !== at) bad++; at += n; for (let k = f; k < f + n; k++) if (Math.hypot(P[I[k] * 3] - x, P[I[k] * 3 + 1] - y, P[I[k] * 3 + 2] - z) > r + 0.01) bad++; } if (at !== to) bad++; }
+    if (m.parts) { let at = from; for (let q = 0; q < m.parts.length; q += 11) { const [f, n, x, y, z, r] = m.parts.slice(q, q + 6); parts++; if (f !== at) bad++; at += n; for (let k = f; k < f + n; k++) if (Math.hypot(P[I[k] * 3] - x, P[I[k] * 3 + 1] - y, P[I[k] * 3 + 2] - z) > r + 0.01) bad++; } if (at !== to) bad++; }
   }
   console.log(p, h.digest('hex'), 'tris', tris, parts ? `(parts ${parts}, roofs ${roofs}, wrong ${bad})` : `(roofs ${roofs}, wrong ${bad})`);
 }

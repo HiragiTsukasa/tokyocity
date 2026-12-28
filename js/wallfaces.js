@@ -60,12 +60,14 @@ export function byQuads(m, n, cell) {
   m.quads = num; m.quadB = new Float32Array(num.length * 4);
   for (let q = 0, k = from; q < num.length; k += num[q++]) if (num[q]) m.quadB.set(ballOf(I, P, k, k + num[q]), q * 4);
 }
-/** A sphere around the triangles of the indices from … to: [x, y, z, radius] */
+/** A sphere around the triangles of the indices from … to: [x, y, z, radius]; BALL_BOX: the box around them, [x0, z0, x1, z1, the highest y] */
+export const BALL_BOX = [0, 0, 0, 0, 0];
 export function ballOf(I, P, from, to) {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, r = 0;
   for (let k = from; k < to; k++) { const o = I[k] * 3, x = P[o], y = P[o + 1], z = P[o + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
   for (let k = from; k < to; k++) { const o = I[k] * 3, x = P[o] - cx, y = P[o + 1] - cy, z = P[o + 2] - cz, d = x * x + y * y + z * z; if (d > r) r = d; }
+  BALL_BOX[0] = x0; BALL_BOX[1] = z0; BALL_BOX[2] = x1; BALL_BOX[3] = z1; BALL_BOX[4] = y1;
   return [cx, cy, cz, Math.sqrt(r) + 0.01];
 }
 /** Draws the walls of a cell into g, and into `fine` what is seen from near by only (rails, posts, plants). walls: those of its map tile. A generator (one step per some walls); → number of triangles */

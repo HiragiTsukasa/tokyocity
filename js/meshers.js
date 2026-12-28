@@ -406,7 +406,8 @@ export function mountCell(cell, renderer) {
     group.add(m);
     if (o.parts) {
       const P = o.parts; m.visible = false;       // (nothing is left for the mesh itself to draw)
-      for (let q = 0; q < P.length; q += 6) piece(m, P[q], P[q + 1], P, q + 2);
+      const L = cell.pieces || (cell.pieces = []);
+      for (let q = 0; q < P.length; q += 11) L.push({ mesh: piece(m, P[q], P[q + 1], P, q + 2), x0: group.position.x + P[q + 6], z0: group.position.z + P[q + 7], x1: group.position.x + P[q + 8], z1: group.position.z + P[q + 9], top: P[q + 10] });
       if (o.roofEnd) m.userData.roofMesh = piece(m, 0, o.roofEnd, o.roofB, 0, ' roofs');
     } else if (o.near) g.setDrawRange(0, o.near);
     return m;
@@ -453,6 +454,6 @@ export function disposeCellMeshes(cell) {
     for (const p of m.userData.pieces || []) { if (p.parent) p.parent.remove(p); p.geometry.dispose(); }
     m.geometry.dispose();
   }
-  cell.meshes = null; cell.bldMesh = null; cell._bIdx = null;
+  cell.meshes = null; cell.pieces = null; cell.bldMesh = null; cell._bIdx = null;
   if (cell.cutMat) { const t = cell.cutMat.cut.tex; if (t.value) t.value.dispose(); t.value = null; M.spare.push(cell.cutMat); cell.cutMat = null; }
 }

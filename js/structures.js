@@ -10,7 +10,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import './structdata.js?v=8';
 import './structshapes.js?v=8';
-import { pointInRing } from './grid.js?v=8';
+import { pointInRing, rectDist } from './grid.js?v=8';
 import { piece } from './meshers.js?v=8';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
@@ -71,7 +71,7 @@ export class Structures {
   constructor(G) {
     this.G = G;
     this.items = new Map();                    // key -> { item, state: 0 asked | 1 here | 2 none, mesh, far, boxes }
-    this.pending = 0; this._t = 0; this._d = 0; this._far = [];
+    this.pending = 0; this._t = 0; this._d = 0; this._dx = this._dz = NaN; this._far = [];
     this._jobs = []; this._hi = 0; this._nf = 1; this._ci = 0; this._rbb = new WeakMap();
     this.stats = { shown: 0, tris: 0, details: 0, loaded: 0 };
     this.group = new THREE.Group(); this.group.name = 'landmarks';
@@ -252,7 +252,8 @@ export class Structures {
   update(dt, x, z) {
     const G = this.G, cam = G.camera;
     this._d += dt;
-    if (this._d > 0.25) { this._d = 0; this._details(cam); }
+    const C = cam.position;
+    if (this._d > 0.25 || !(Math.abs(C.x - this._dx) + Math.abs(C.z - this._dz) < 4)) { this._d = 0; this._dx = C.x; this._dz = C.z; this._details(cam); }      // (at once after a jump)
     if (!this.L) return;
     if (this._jobs.length) {
       const t0 = performance.now();
@@ -376,7 +377,10 @@ export class Structures {
     const x = cam.position.x, z = cam.position.z;
     let n = 0;
     const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
+    // (a piece that lies wholly beyond the end of the haze is nothing but sky, unless it is high: js/sky.js twFar. 6 m: more than the camera moves until it is looked at again)
+    const F = this.G.scene.fog, end = F ? F.far + 6 : Infinity, high = F ? F.color.g + 28 : 0;
     for (const cell of this.G.world.cells.values()) {
+      if (cell.pieces) for (const p of cell.pieces) { const on = p.top > high || rectDist(p, x, z) < end; if (p.mesh.visible !== on) p.mesh.visible = on; }
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
