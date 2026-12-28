@@ -28,3 +28,25 @@ Answers:
 - The models are not even asked for until the last tile has been WORKED OUT (world.groundFirst holds them back while a tile is "pending"): 渋谷 9.5 s, although the
   map data had arrived at 7.6 s and the link was idle.
 - After the models: props 0.2 – 0.8 s, placing the player 0.05 – 0.7 s, programs + 2 frames 0.45 – 0.6 s.
+
+## What was changed (in the order of the work)
+
+1. **Tile workers** (js/tileworker.js: end of the file; js/celllink.js `_more`, `ahead`; js/cellbuilder.js `_pumpTiles`, `_spareHere`, `_idler`; js/early.js; js/grid.js `STRUCT`,
+   `tilesInit`): the page asks for the first map tile itself before the cell worker is loaded; a tile that is down is reported at once ('here'), so the models' files are asked for as
+   soon as the map data is down and not after it has been worked out; while somebody waits for more than one tile a SECOND tile worker is started, and ended when it is idle. The files of
+   the tile worker are fetched all at once.
+2. **What an arrival waits for of the models** (js/plateau.js `_settledAt`, `_nearWalls`, `_cellSoon`, `_byNear`, `_rest`): the gate itself (own cell and its neighbours, whenReadyAt / _arrived)
+   is as it was. whenSettled now really waits for the models within 80 m only (as its comment always said): shown, seated, opened, their walls found, the footprints under all models on
+   screen compared. Nearest first; everything else rests from then until the first picture. Farther tiles go on being opened afterwards as they are while one walks.
+3. **Main thread, start**: js/step.js `spread` (a generator in pieces of 12 ms); ui.js `_placeSteps`, `arriveNear` (placePlayerNear stays for tools), `_settle`; traffic.js `resetSteps`;
+   main.js: `breath` between the parts of boot(), traffic set up once instead of twice, programs asked for their variables bit by bit (`prepared(G, ms, age)` in js/programs.js);
+   props.js 16 ms a frame once the arrival waits for them only.
+4. **Loading**: index.html has a hint (modulepreload) for every module of the page, written and checked by `.github/dev-tools/perf/hints.mjs`; js/onward.js (split from js/leads.js): the page
+   no longer loads 25 files of the cell builder (68 files / 2610 KB → 44 files / 1798 KB of text on the page; they are loaded by the cell worker only).
+5. **Walking**: main.js `G.workT`: map, models, props and far skyline take turns, at most two frames of waiting; plateau.js `_seat`: when the ground is replaced what stands within 40 m follows in
+   the same picture, the rest in slices (it was one task of 244 ms at 渋谷); `_refreshCell` in slices; `_shift` passes over stretches of ways that lie elsewhere (`wayBoxes`).
+6. Hot loops out of generators (they are never compiled there): `roofTris` (plateau.js), `gapTo`, `lowest`, `topped` (deckcut.js), `_plain` (plateau.js). Same results: 160 000 places, 400 random stations.
+
+A mistake on the way, repaired in 97b016f: the flag `_close` had the name of a function of the class. Whoever adds a field to Plateau: grep the name first.
+
+渋谷 loads 13113:159 (450 KB) more than the published version: see below under "network".

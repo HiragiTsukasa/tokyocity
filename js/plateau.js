@@ -1624,6 +1624,7 @@ export class Plateau {
     for (let n = 0; L.k < L.ask.length; L.k += 2) {
       if (n++ && performance.now() > until) return true;
       if (this._late(t) && performance.now() > until) return true;
+      if (!L.now && this._plain(t, L, L.ask[L.k], L.ask[L.k + 1], L.out && L.out[L.k / 2])) continue;
       // (one that raised ways pass, or a large one that is cut open, takes several steps of a few milliseconds)
       const g = L.now || (L.now = this._openStep(t, L, L.ask[L.k], L.ask[L.k + 1], L.out && L.out[L.k / 2]));
       for (;;) { begin(); if (g.next().done) break; if (performance.now() > until) return true; }
@@ -1639,6 +1640,12 @@ export class Plateau {
     }
     t.look = null; t.wRev = L.rev; this._dc = null;
     return t.wRev !== (t.came | 0);      // (map cells have come in meanwhile)
+  }
+  // most buildings: nothing to open, no way or platform near them, nothing opened before. The same as _openStep, without its steps. False: not one of those
+  _plain(t, L, i, c, A) {
+    if (A || L.here || (t.cut && t.cut.has(i)) || (L.dip && t.dip[i] !== L.dip[i]) || L.skip.has(i) || this._bandsFrom(t, i, true, L.ways, A).from) return false;
+    t.seen[i] = c; t.cv[i] = c === ALL ? 1 : 0;
+    return true;
   }
   // decides about building i of a tile and opens it (A: the answer of the survey, c: how much of the map is there)
   *_openStep(t, L, i, c, A) {
