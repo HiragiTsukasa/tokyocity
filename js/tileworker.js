@@ -980,7 +980,7 @@ function processTile(buf, tx, ty, known) {
       for (u = 0; u < m.lifts.length; u++) { v = S.lift(m.lifts[u]); spot(v.x, v.z, -1); }
       for (u = 0; u < m.stairs.length; u++) { v = S.stair(m.stairs[u]); if (v && v.path && v.path.length) { spot(v.path[0].x, v.path[0].z, stairs.length); stairs.push(v); } }
     }
-    // what lies at a small house: 0 nothing, 1 a stair of the data, 2 the way down to something below the ground, 3 a lift; 4 more: a door
+    // what lies at a small house: 0 nothing, 1 a stair of the data, 2 the way down to something below the ground (whatever else is there), 3 a lift; 4 more: a door
     function wayIn(b, R) {
       var x0 = b.cx - R, z0 = b.cz - R, x1 = b.cx + R, z1 = b.cz + R, u1 = Math.floor(x1 / 16), v1 = Math.floor(z1 / 16), lift = false, door = false, k = 0;
       for (var u = Math.floor(x0 / 16); u <= u1; u++) for (var v = Math.floor(z0 / 16); v <= v1; v++) for (var e = spots.first(u, v); e >= 0; e = spots.next[e]) {
@@ -990,7 +990,7 @@ function processTile(buf, tx, ty, known) {
         else if (what === -1) lift = lift || nearRing(b.ring, x, z, 3);
         else if (k < 2 && onStair(b.ring, stairs[what].path)) k = stairs[what].build === 'under' ? 2 : 1;
       }
-      return (lift ? 3 : k) + (door ? 4 : 0);
+      return (k === 2 ? 2 : lift ? 3 : k) + (door ? 4 : 0);   // (lift and way down share a house: it is the roof over the stair)
     }
     function onStair(ring, L) {
       for (var i = 0; i < L.length; i++) if (nearRing(ring, L[i].x, L[i].z, 3) || (i && nearRing(ring, (L[i].x + L[i - 1].x) / 2, (L[i].z + L[i - 1].z) / 2, 3))) return true;
