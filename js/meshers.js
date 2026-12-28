@@ -358,12 +358,35 @@ function cutMaterial(mask) {
   const tex = new THREE.DataTexture(mask.data, CUT_SIZE, CUT_SIZE, TEXTURED ? THREE.RedFormat : THREE.LuminanceFormat, THREE.UnsignedByteType);
   tex.magFilter = THREE.LinearFilter; tex.minFilter = TEXTURED ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; tex.generateMipmaps = TEXTURED;
   tex.anisotropy = M.groundTex ? M.groundTex.anisotropy : 1; tex.needsUpdate = true;
+  tex.onUpdate = () => { tex.onUpdate = null; tex.image.data = null; };      // (as with the painted sets: nobody reads it here)
   mat.cut.tex.value = tex;
   mat.cut.map.value.set(mask.map[0], mask.map[1], mask.map[2], mask.map[3]);
   return mat;
 }
 // the attributes a mesh may have: [numbers per vertex, are they fractions of the type's largest value]
 const ATTRS = { position: [3, false], normal: [3, true], color: [3, true], fuv: [3, false], mt: [1, false], tuv: [2, false], lr: [1, false] };
+// The arrays of a cell are let go as soon as the graphics card has them: nothing on this side reads them again (a cell is never changed but in
+// the order of its triangles, and never drawn after its geometry was disposed of; a lost context loads the page anew). Until a mesh is in view
+// for the first time its arrays are here, afterwards they are there: once in memory, not twice.
+const NOTHING = new Map();
+function letGo() { const T = this.array.constructor; if (!NOTHING.has(T)) NOTHING.set(T, new T(0)); this.array = NOTHING.get(T); }
+// A large mesh (js/cellmesh.js: byQuarters) is several to the renderer, one for each quarter of the cell, so that it leaves out those that are not
+// in view: they share all arrays. The mesh itself draws what is for near by only, one more the roofs at its head (js/structures.js: _details)
+function quarters(m, o, group) {
+  const G = m.geometry, piece = (from, n, x, y, z, r) => {
+    const g = new THREE.BufferGeometry();
+    for (const k in G.attributes) g.setAttribute(k, G.attributes[k]);
+    g.setIndex(G.index); g.setDrawRange(from, n); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r);
+    const p = new THREE.Mesh(g, m.material);
+    p.matrixAutoUpdate = false; p.receiveShadow = m.receiveShadow; p.castShadow = m.castShadow; p.renderOrder = m.renderOrder; p.name = m.name;
+    group.add(p);
+    return p;
+  }, P = o.parts, S = o.a.sphere, all = o.a.index.length, out = { body: [], roofs: o.roofEnd ? piece(0, o.roofEnd, S[0], S[1], S[2], S[3]) : null };
+  for (let q = 0; q < P.length; q += 6) out.body.push(piece(P[q], P[q + 1], P[q + 2], P[q + 3], P[q + 4], P[q + 5]));
+  const from = o.near === undefined ? all : o.near;
+  G.setDrawRange(from, all - from); m.visible = from < all;
+  return out;
+}
 /** Makes the meshes of a finished cell of cell.meshes = [{ name, mat, receive, cast, order, a: arrays }] and cell.mask, in cell.group. */
 export function mountCell(cell, renderer) {
   initMeshers(renderer);
@@ -375,8 +398,9 @@ export function mountCell(cell, renderer) {
   const MATS = { ground: M.ground, flat: M.flat, cut: cell.cutMat, elevated: M.elevated, water: M.water, building: M.building };
   cell.meshes = cell.meshes.map((o) => {
     const g = new THREE.BufferGeometry(), a = o.a;
-    for (const k in ATTRS) if (a[k]) g.setAttribute(k, new THREE.BufferAttribute(a[k], ATTRS[k][0], ATTRS[k][1]));
+    for (const k in ATTRS) if (a[k]) g.setAttribute(k, new THREE.BufferAttribute(a[k], ATTRS[k][0], ATTRS[k][1]).onUpload(letGo));
     g.setIndex(new THREE.BufferAttribute(a.index, 1));
+    if (!o.near && !o.quads && !o.roofEnd && o.name !== 'buildings') g.index.onUpload(letGo);      // (the order of the others changes: js/structures.js, applyHiddenBuildings)
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(a.sphere[0], a.sphere[1], a.sphere[2]), a.sphere[3]);
     const m = new THREE.Mesh(g, MATS[o.mat]);
     m.matrixAutoUpdate = false;
@@ -385,6 +409,7 @@ export function mountCell(cell, renderer) {
     if (o.quads) m.userData.quads = o.quads;       // (its last part square by square: js/wallfaces.js)
     if (o.roofEnd) { m.userData.roofs = o.roofs; m.userData.roofEnd = o.roofEnd; }      // (at its head: roofs over platforms, left out where a real model holds one)
     group.add(m);
+    if (o.parts) m.userData.parts = quarters(m, o, group);
     return m;
   });
   cell.bldMesh = cell.meshes.find((m) => m.name === 'buildings') || null;
@@ -426,6 +451,8 @@ export function disposeCellMeshes(cell) {
   for (let i = 0; i < meshes.length; i++) {
     const m = meshes[i];
     if (m.parent) m.parent.remove(m);
+    const Q = m.userData.parts;
+    if (Q) for (const p of Q.roofs ? [Q.roofs, ...Q.body] : Q.body) { if (p.parent) p.parent.remove(p); p.geometry.dispose(); }
     m.geometry.dispose();
   }
   cell.meshes = null; cell.bldMesh = null; cell._bIdx = null;

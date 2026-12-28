@@ -1786,6 +1786,27 @@ function stopLine(g, st, i, ox, oz) {
   g.flatQuad(ax - px, az - pz, bx - px, bz - pz, bx + px, bz + pz, ax + px, az + pz, Y_MARK, c[0], c[1], c[2]);
 }
 
+// A large mesh of rigid things (a station, an expressway) is drawn by the quarters of its cell, those in view only: its triangles between the
+// roofs at its head and what is for near by at its end are sorted by quarter. m.parts = [first index, how many, sphere (x, y, z, radius)] × parts
+const LARGE = 2500;
+function byQuarters(m) {
+  const I = m.a.index, P = m.a.position, from = m.roofEnd || 0, to = m.near === undefined ? I.length : m.near, n = (to - from) / 3;
+  if (n < LARGE) return;
+  const of = new Uint8Array(n), num = [0, 0, 0, 0], at = [from, 0, 0, 0], old = I.slice(from, to), out = [];
+  for (let t = 0, k = 0; t < n; t++, k += 3) { const a = old[k] * 3, b = old[k + 1] * 3, c = old[k + 2] * 3; num[of[t] = (P[a] + P[b] + P[c] > 0 ? 1 : 0) + (P[a + 2] + P[b + 2] + P[c + 2] > 0 ? 2 : 0)] += 3; }
+  for (let q = 1; q < 4; q++) at[q] = at[q - 1] + num[q - 1];
+  for (let q = 0; q < 4; q++) if (num[q]) out.push(at[q], num[q], 0, 0, 0, 0);
+  for (let t = 0, k = 0; t < n; t++, k += 3) { const o = at[of[t]]; at[of[t]] += 3; I[o] = old[k]; I[o + 1] = old[k + 1]; I[o + 2] = old[k + 2]; }
+  for (let q = 0; q < out.length; q += 6) {
+    const e = out[q] + out[q + 1]; let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, r = 0;
+    for (let k = out[q]; k < e; k++) { const o = I[k] * 3, x = P[o], y = P[o + 1], z = P[o + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+    for (let k = out[q]; k < e; k++) { const o = I[k] * 3, x = P[o] - cx, y = P[o + 1] - cy, z = P[o + 2] - cz, d = x * x + y * y + z * z; if (d > r) r = d; }
+    out[q + 2] = cx; out[q + 3] = cy; out[q + 4] = cz; out[q + 5] = Math.sqrt(r);
+  }
+  m.parts = out;
+}
+
 /**
  * Generator that works out everything that is drawn of a cell: cell.meshes = [{ name, mat, receive, cast, order, a }], a = the
  * arrays of a writer (GB.arrays), mat = the name of its material in js/meshers.js (MATS). Each is one draw call: write into an
@@ -1921,7 +1942,7 @@ export function* buildCellMeshes(cell) {
   emit(cell, 'elevated', ge, { mat: 'elevated', receive: true, cast: true });
   nearPart(cell);
   if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; }
-  { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'elevated' && m.near) byQuads(m, m.a.index.length - m.near, cell); }
+  { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'elevated' && m.near) byQuads(m, m.a.index.length - m.near, cell); if (m && m.name === 'elevated') byQuarters(m); }
   yield;
 
   // ---- buildings: rigid, each on its own floor level

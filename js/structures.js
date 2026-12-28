@@ -57,6 +57,15 @@ vec3 lmSurface(vec3 col, vec3 p, float m, float dist) {
 `;
 const LM_MAT = { steel: 1, concrete: 2, stone: 3, brick: 3 };
 
+// Puts the pieces that lie one after another in A from `from` on, in the order `was`, into the order `next` (both: their numbers; size(k): how long piece k is) → next
+function reorder(A, from, was, next, size) {
+  const at = []; let all = 0;
+  for (const k of was) { at[k] = all; all += size(k); }
+  const old = A.slice(from, from + all);
+  let o = from;
+  for (const k of next) { const n = size(k); A.set(old.subarray(at[k], at[k] + n), o); o += n; }
+  return next;
+}
 export class Structures {
   constructor(G) {
     this.G = G;
@@ -367,7 +376,7 @@ export class Structures {
     let n = 0;
     const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
     for (const cell of this.G.world.cells.values()) {
-      const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
+      const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd || o.userData.parts))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
       const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < R * R;
@@ -375,6 +384,14 @@ export class Structures {
       if (!m) continue;
       const u = m.userData, on = !u.near || here;
       if (u.roofEnd) this._roofs(m, cell);
+      if (u.parts) {                                         // (its body is drawn by quarters: js/meshers.js)
+        const h = u.parts.roofs, s = u.start || 0, near = u.near && on ? this._quads(m, cell, x, z, R) - u.near : 0;
+        if (h && (h.geometry.drawRange.start !== s || h.visible !== s < u.roofEnd)) { h.geometry.setDrawRange(s, u.roofEnd - s); h.visible = s < u.roofEnd; }
+        if (m.visible !== near > 0) m.visible = near > 0;
+        if (near && m.geometry.drawRange.count !== near) m.geometry.setDrawRange(u.near, near);
+        if (near) n++;
+        continue;
+      }
       const start = u.start || 0, count = (on ? this._quads(m, cell, x, z, R) : u.near) - start, r = m.geometry.drawRange;
       if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
       if (on && u.near) n++;
@@ -396,9 +413,8 @@ export class Structures {
     }
     const from = ix.count - all;
     if (u.mask !== mask) {
-      const A = ix.array;
-      if (!u.tail) u.tail = A.slice(from);
-      for (let pass = 0, o = from; pass < 2; pass++) for (let q = 0, a = 0; q < Q.length; a += Q[q++]) if ((mask >> q & 1) !== pass) { A.set(u.tail.subarray(a, a + Q[q]), o); o += Q[q]; }
+      const next = []; for (let pass = 0; pass < 2; pass++) for (let q = 0; q < Q.length; q++) if ((mask >> q & 1) !== pass) next.push(q);
+      u.order = reorder(ix.array, from, u.order || Array.from(Q, (n, q) => q), next, (q) => Q[q]);
       ix.addUpdateRange(from, all); ix.needsUpdate = true; u.mask = mask;
     }
     return from + sum;
@@ -412,12 +428,12 @@ export class Structures {
   _roofs(m, cell) {
     // the pieces a model holds are moved to the head of the roof block and the drawing starts behind them: what is not drawn costs nothing
     const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array, n = R.length / 6;
-    if (!u.held) { u.held = new Uint8Array(n); u.block = A.slice(0, u.roofEnd); u.start = 0; }
+    if (!u.held) { u.held = new Uint8Array(n); u.start = 0; }
     let changed = false, off = 0;
     for (let i = 0, k = 0; k < n; i += 6, k++) { const h = this.modelRoof(R[i], R[i + 1], R[i + 4]) || (R[i + 5] && this._mapRoof(cell, R[i], R[i + 1])) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
     if (!changed) return;
-    let a = 0, b = off;
-    for (let i = 0, k = 0; k < n; i += 6, k++) { const part = u.block.subarray(R[i + 2], R[i + 3]); if (u.held[k]) { A.set(part, a); a += part.length; } else { A.set(part, b); b += part.length; } }
+    const next = []; for (let pass = 1; pass >= 0; pass--) for (let k = 0; k < n; k++) if (u.held[k] === pass) next.push(k);
+    u.roofOrder = reorder(A, 0, u.roofOrder || Array.from(u.held, (h, k) => k), next, (k) => R[k * 6 + 3] - R[k * 6 + 2]);
     ix.addUpdateRange(0, u.roofEnd); ix.needsUpdate = true; u.start = off;
   }
 }
