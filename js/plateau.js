@@ -304,7 +304,7 @@ export class Plateau {
     this._gc = null; this._geoid = false;
     this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _seat)
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
-    this._close = false;              // nobody sees anything yet, and models right at the place of an arrival still have to be opened
+    this._byNear = false;              // nobody sees anything yet, and models right at the place of an arrival still have to be opened
     this._rest = 0;                   // performance.now() until which only what an arrival still waits for goes on (see whenSettled)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0; this._waited = this._upkeepFirst = false;   // tiles dissolving in
@@ -464,7 +464,7 @@ export class Plateau {
     // the next frame, and so does the first (but never twice in a row): the long steps of a slow phone do not add up in one frame.
     // (somebody is about to arrive and what he waits for stands: the rest of it, his place and the first picture go before tiles farther away)
     if (this._rest > t0 && this.G.noRender && !(this.G.world && this.G.world.awaited)) return;
-    this._close = this.G.noRender && this._nearWalls(px, pz);
+    this._byNear = this.G.noRender && this._nearWalls(px, pz);
     const hurry = this.G.noRender || this.G.paused, late = () => !hurry && performance.now() - tb > APPLY_MS;
     if (this._waited || !late()) {
       const up = !hurry && this._upkeepFirst;
@@ -665,7 +665,7 @@ export class Plateau {
   _apply(t0) {
     if (this.G.noRender && this._queue.length > 1) this._queue.sort((a, b) => a.t.d - b.t.d);      // (the nearest first)
     // (what an arrival waits for goes before tiles that only stand farther away)
-    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._close && this._queue.length && this._queue[0].t.d > SETTLE_R ? 3 : DARK_MS);
+    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._byNear && this._queue.length && this._queue[0].t.d > SETTLE_R ? 3 : DARK_MS);
     for (let k = 0; k < this._queue.length; ) {
       if (!this._applyStep(this._queue[k])) k++;       // (its ground is still to come: the next one)
       if (performance.now() >= this._applyEnd) break;
@@ -1424,7 +1424,7 @@ export class Plateau {
     if (!world) return;
     // collision walls of the real models (first: a generated building hidden below must not leave a gap in the collision)
     // (behind a loading screen there is more time)
-    const until = t0 + (this._close ? CLOSE_MS : this.G.paused || this.G.noRender ? 10 : 3);
+    const until = t0 + (this._byNear ? CLOSE_MS : this.G.paused || this.G.noRender ? 10 : 3);
     // generated buildings under a real model are hidden (and shown again when the model goes away)
     const cells = (S, end) => {
       while (S.size && performance.now() < end) {
@@ -1436,7 +1436,7 @@ export class Plateau {
       }
     };
     // (at an arrival as soon as the models right there are done, and once more when all are)
-    if (this._cellSoon.size && this._wallDirty.size && this.G.noRender && !this._close) cells(this._cellSoon, until);
+    if (this._cellSoon.size && this._wallDirty.size && this.G.noRender && !this._byNear) cells(this._cellSoon, until);
     // (the nearest first: an arrival waits for those, the walk begins among them)
     const walls = this._wallDirty.size > 1 ? [...this._wallDirty].sort((a, b) => a.d - b.d) : this._wallDirty;
     for (const t of walls) {
