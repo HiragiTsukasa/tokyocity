@@ -80,6 +80,7 @@ export class Structures {
     this.P = TW && TW.page ? TW.page({ base: STRUCT, query: '?v=8', marks: 16 }) : null;
     this.L = this.P ? this.P.landmarks : null;
     if (G.world && G.world.onCellBuilt) G.world.onCellBuilt((c) => this._cellBuilt(c));
+    G.scene.onBeforeRender = (r, scene, cam) => this._beyond(cam);
   }
   // painted in the colours of the files; hazed by their own distances (uLm: how much nearer it is drawn, where the haze begins, where it is full)
   _material() {
@@ -169,6 +170,7 @@ export class Structures {
     return out;
   }
   _cellBuilt(cell) {
+    this._dx = NaN;                                        // (its details are looked at in this very frame: the railings beside the walker are there in its first picture)
     for (const e of this.items.values()) if (e.boxes) {
       this._collide(cell, e.boxes);
       const it = e.item; if (it.x + it.r > cell.x0 && it.x - it.r < cell.x1 && it.z + it.r > cell.z0 && it.z - it.r < cell.z1) e.lay = true;
@@ -379,10 +381,7 @@ export class Structures {
     const x = cam.position.x, z = cam.position.z;
     let n = 0;
     const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
-    // (a piece that lies wholly beyond the end of the haze is nothing but sky, unless it is high: js/sky.js twFar. 6 m: more than the camera moves until it is looked at again)
-    const F = this.G.scene.fog, end = F ? F.far + 6 : Infinity, high = F ? F.color.g + 28 : 0;
     for (const cell of this.G.world.cells.values()) {
-      if (cell.pieces) for (const p of cell.pieces) { const on = p.top > high || rectDist(p, x, z) < end; if (p.mesh.visible !== on) p.mesh.visible = on; }
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
@@ -397,6 +396,16 @@ export class Structures {
       if (h.geometry.drawRange.start !== s || h.geometry.drawRange.count !== e - s) { h.geometry.setDrawRange(s, e - s); h.visible = e > s; }
     }
     this.stats.details = n;
+  }
+  // Before each picture: the pieces (js/meshers.js) that lie wholly beyond the end of the haze AND below the level of the camera are left out. They have the
+  // colour of the horizon there, and so has all that comes behind them on the same lines of sight, which lead down: ground, houses, towers (pale only from
+  // 28 m on, js/sky.js twFar), dome. What rises above the camera's level is drawn although it is hazed: it covers clouds and towers. (0.5 m: js/meshers.js
+  // lifts the layers of the ground a little.) A bridge that is seen beyond the haze has a haze of its own: as long as one is there nothing is left out
+  _beyond(cam) {
+    const F = this.G.scene.fog, C = cam.position, x = C.x, z = C.z; if (!F) return;
+    let end = F.far + 0.5; const high = Math.min(F.color.g + 28, C.y - 0.5);
+    for (const e of this.items.values()) if (e.mesh && e.mesh.visible && Math.hypot(e.item.x - x, e.item.z - z) + e.item.r > F.far) { end = Infinity; break; }
+    for (const cell of this.G.world.cells.values()) if (cell.pieces) for (const p of cell.pieces) { const on = p.top > high || rectDist(p, x, z) < end; if (p.mesh.visible !== on) p.mesh.visible = on; }
   }
   // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads): a mesh of its own for each square that the
   // camera is nearer to than R (made when it first is)
