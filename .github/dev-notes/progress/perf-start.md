@@ -104,3 +104,6 @@ Everywhere: scripts +361, tables +79, structure files +79 … +365, the second t
   within 250 m is ready at the first picture. With 80 m only it was less (渋谷 3978, one run), and houses change in front of the player at 新宿西口. That is a choice between the bar and "no visible jump"; the task said no jump.
 - **Network 渋谷 +1.29 MB**: see above.
 - Memory from the same runs (published → new, MB): 東京駅 157.5 → 171.4 (+9 %), 渋谷 201.4 → 225.8 (+12 %), 新宿西口 185.9 → 227.3 (+22 %), 奥多摩 86.5 → 95.2 (+10 %), 東京駅 低 124.2 → 133.0 (+7 %).
+
+After the last merge (726451d, with the page memory work b8b7670), one run each, 中: 東京駅 walkable 9969, main 3624, task 177, 164 MB; 新宿西口 11980, 4521, 200, 211.7 MB (+14 %); no errors.
+The checksums of the cells' meshes differ from 246ce21 since that merge, by the order of the triangles only (`meshsame.mjs`, 東京駅 and 渋谷: same lines before and after); the part for the cut low ways is unchanged.
