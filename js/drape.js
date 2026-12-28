@@ -580,6 +580,11 @@ export function footLine(lat, ax, az, bx, bz) {
 
 // vertex cache of emitGround(): (surface slot, node) → output vertex
 let NODEV = new Int32Array(0);
+/** Nothing is being built: the room that has grown is given back (it grows again with the next cell). */
+export function restDrape() {
+  if (CAP > 1024) { CAP = 1024; PX = new Float64Array(CAP); PZ = new Float64Array(CAP); PU = new Float64Array(CAP); PV = new Float64Array(CAP); PA = new Float64Array(CAP * NA); PD = new Int32Array(CAP); PS = new Int32Array(CAP); }
+  NODEV = new Int32Array(0); GOF = GT = CLAT = CLV = CDG = CEMIT = CWALL = null;
+}
 const SLOTS = 24;
 
 /**

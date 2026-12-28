@@ -20,6 +20,10 @@
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
 import { CONFIG } from './config.js?v=8';
+import { restDrape } from './drape.js?v=8';
+import { restWriters } from './meshwriter.js?v=8';
+import { restMask } from './opening.js?v=8';
+import { restStreets } from './streets.js?v=8';
 import { LON0, LAT0 } from './geo.js?v=8';
 import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=8';
 import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=8';
@@ -121,6 +125,8 @@ function withoutBands(ring, L) {
 }
 
 
+// a surface with what it takes to ask it for heights (js/lattice.js: heightAt, rangeUnder); its normals and blocks are drawn already
+const heights = (lat) => { if (!(lat instanceof Lattice)) return lat; const o = Object.assign(Object.create(Lattice.prototype), lat); o.nrm = o.lv = o.eb = o.ebn = o.free = null; return o; };
 // does the piece i of a line lie altogether beside a rectangle?
 const aside = (p, i, b) => { const m = 1e-3, u = p[i], v = p[i + 2], w = p[i + 1], t = p[i + 3]; return (u < b.x0 - m && v < b.x0 - m) || (u > b.x1 + m && v > b.x1 + m) || (w < b.z0 - m && t < b.z0 - m) || (w > b.z1 + m && t > b.z1 + m); };
 export class CellBuilder {
@@ -221,6 +227,12 @@ export class CellBuilder {
     this._dirty = true;
   }
   _wake() { if (this.o.wake) this.o.wake(); }
+  /** Nothing to do for a while: what only a build needs, and the next one makes anew, is given back. False: a build is under way. */
+  rest() {
+    if (this._builder) return false;
+    restDrape(); restWriters(); restMask(); restStreets(); this._win = null;
+    return true;
+  }
   /** Is something on its way, or due after a while? (Then run() has to be called again before long, even if nothing comes in.) */
   get waiting() {
     const t = this.G.terrain;
@@ -392,7 +404,7 @@ export class CellBuilder {
   _stand(c) {
     const feet = [];
     for (const b of c.buildings) if (b.footY === b.footY && b.footY !== undefined && (b._x0 < c.x0 || b._x1 > c.x1 || b._z0 < c.z0 || b._z1 > c.z1)) feet.push({ ring: Float64Array.from(b.ring), footY: b.footY, _x0: b._x0, _x1: b._x1, _z0: b._z0, _z1: b._z1 });
-    return { key: c.key, id: c.id = ++this._ids, tx: c.tx, ty: c.ty, gx: c.gx, gy: c.gy, x0: c.x0, z0: c.z0, x1: c.x1, z1: c.z1, ox: c.ox, oz: c.oz, lat: c.lat, buildings: feet,
+    return { key: c.key, id: c.id = ++this._ids, tx: c.tx, ty: c.ty, gx: c.gx, gy: c.gy, x0: c.x0, z0: c.z0, x1: c.x1, z1: c.z1, ox: c.ox, oz: c.oz, lat: heights(c.lat), buildings: feet,
       terrainQuality: c.terrainQuality, demScore: c.demScore, baseSerial: c.baseSerial, overMissing: c.overMissing, overRedo: c.overRedo, cooked: c.cooked, probes: c.probes, railProbes: c.railProbes, deckProbes: c.deckProbes };
   }
 

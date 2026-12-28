@@ -676,3 +676,5 @@ export class Streets {
     for (let j = 0; j < N1; j++) { if ((j & 7) === 0 && due()) yield; row(j); }
   }
 }
+/** Nothing is being built: the raster is given back. */
+export function restStreets() { A = 0; WI = SG = SS = DF = RK = CO = RW = GV = ND = NLO = NHI = null; }

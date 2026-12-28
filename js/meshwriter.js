@@ -356,3 +356,5 @@ export function fillPoly(g, ring, holes, ox, oz, y, c, down) {
   }
   return tris.length;
 }
+/** Nothing is being built: the room kept for the next writers is given back. */
+export function restWriters() { if (POOL) POOL[0].length = POOL[1].length = 0; }

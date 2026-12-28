@@ -49,8 +49,9 @@ import './fill.js?v=8';
 import './stationdata.js?v=8';
 
 const SLICE = 12;        // ms of work between two looks at the messages
+const REST = 2500;       // ms without work until it gives back what only a build needs
 const LATER = 100;       // ms until it looks again whether something is due while something is on its way
-let builder = null, timer = 0, asked = false, bad = 0;
+let builder = null, timer = 0, resting = 0, asked = false, bad = 0;
 
 // (a message to itself: unlike a timer it is not held back)
 const line = new MessageChannel();
@@ -64,7 +65,9 @@ function work() {
     console.error('[world] cell worker', e);
     if (++bad > 3) { builder = null; self.postMessage({ type: 'broken', error: String((e && e.message) || e) }); return; }
   }
-  if (more) soon(); else if (bad || builder.waiting) timer = setTimeout(soon, LATER);
+  if (more) { soon(); if (resting) { clearTimeout(resting); resting = 0; } return; }
+  if (bad || builder.waiting) timer = setTimeout(soon, LATER);
+  if (!resting) resting = setTimeout(() => { resting = 0; if (builder) builder.rest(); }, REST);
 }
 function send(m) {
   if (m.type !== 'cell') { self.postMessage(m); return; }

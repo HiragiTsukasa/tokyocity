@@ -170,3 +170,5 @@ export function openBlocks(lat, open) {
   }
   return out;
 }
+/** Nothing is being built: the room for a mask is given back. */
+export function restMask() { if (!busy) D2 = null; }
