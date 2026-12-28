@@ -3,7 +3,7 @@
 Task: less computing in the tile worker (js/tileworker.js and what runs in it), same output. Target: CPU per arrival at most +15 % over v=7.
 
 ## Tools (.github/dev-tools/perf/tiles)
-- w.cjs <root> <place> [hash|cpu]: the real worker in Node, driven by its messages, from cached map tiles (TILES=directory) and data/struct. MOD=1: CPU per function. STRUCT=late|fail|gone: structure files 4 s late, failing once, never
+- w.cjs <root> <place> [hash|cpu]: the real worker in Node, driven by its messages, from cached map tiles (TILES=directory) and data/struct. MOD=1: CPU per function. STRUCT=late|fail|gone: structure files 4 s late, failing once, never. MAP=ms: map tiles that much later
 - cpu.sh n root…: CPU at the six places, alternating, a fresh process per run; chk.sh / allhash.sh: checksums of all tile messages at 11 places (31 tiles) against reference-246ce21.txt
 - pf.py, lines.py: CPU profile by function / by line
 The checksum leaves out levels.grid.now and .mark: counters of the search, without meaning for the reader.
@@ -70,8 +70,36 @@ Quirk kept on purpose: free-standing small structures are only looked at in squa
 Three pairs per place (東京駅: four runs of now), v=7: 12, 6, 4 and 3 runs. No console or page error in any run, nor in the runs of all branches together at the six places
 (秋葉原 first cell 5.9 s, 世田谷 2.8 s).
 
+## Second run (2026-12-28, later)
+TILES of the tools has to be a folder with ALL map tiles (scratch: ts/tiles, 859 files); a missing one makes other checksums and other times.
+
+New: the worker unpacks the structure data (and makes the search grid of the ways) while the map tile is still on its way (js/structdata.js worker().begin; stops as soon as a
+map tile waits to be worked out). Same output: 31 of 31 tiles, also with map tiles 300 ms later than the structure files (MAP=300) and with STRUCT=late|fail|gone; all cells.
+Node, CPU from the map tile's arrival to its message (first tile, median of 5): 東京駅 436 -> 394 ms, 渋谷 498 -> 476, 新宿西口 636 -> 584, 奥多摩 255 -> 233.
+
+Tried and dropped, no difference beyond the noise: calling processTile with an empty tile while waiting (compiling costs 8 ms in all, though profiles show 33 at that line);
+looking up 60 or 200 of the tile's own ways beforehand; depth() of wallfit without captured numbers; larger young heap.
+
+### Browser: all branches together (中, 4x, --start 1; median and range of 3 runs in turn; before = 5275413, now = with the above; 秋葉原 and 世田谷 one run)
+CPU = BOTH tile workers added up (the harness's own wcpu knows only the one that still lives).
+| place | first cell v=7 | before | now | now - v=7 | walkable v=7 | now | CPU v=7 | before | now |
+|---|---|---|---|---|---|---|---|---|---|
+| 東京駅 | 3.32 (3.28-3.39) | 3.58 (3.48-3.63) | 3.53 (3.04-3.58) | +0.21 | 9.2 | 9.5 | 679 (661-686) | 938 (929-947) | 942 (878-986), +39 % |
+| 渋谷 | 2.98 (2.93-3.34) | 3.76 (3.59-3.84) | 3.64 (3.48-3.83) | +0.65 | 9.9 | 10.5 | 1202 (1178-1323) | 1816 (1763-1877) | 1770 (1760-1835), +47 % |
+| 新宿西口 | 3.48 (3.22-3.53) | 4.29 (4.17-4.39) | 4.30 (4.19-4.33) | +0.82 | 9.6 | 12.2 | 1303 (1197-1344) | 1791 (1752-1804) | 1798 (1775-1816), +38 % |
+| 奥多摩 | 2.23 (2.08-2.23) | 2.74 (2.54-3.00) | 2.68 (2.63-2.95) | +0.45 | 4.7 | 7.7 | 123 (113-124) | 230 (215-242) | 216 (211-224), +76 % |
+| 秋葉原 | 7.79 | - | 5.03 | -2.8 | 10.8 | 9.8 | 1366 | - | 1743, +28 % |
+| 世田谷 | 3.28 | - | 2.89 | -0.4 | 6.6 | 6.4 | 810 | - | 860, +6 % |
+
+- The gain of the early unpacking (0 to 0.12 s) is smaller than the spread of the runs.
+- Two workers cost more CPU than one: both begin with cold code. Node, the four tiles of 新宿西口: one process 1693 ms, two 1938 (+15 %, 3 rounds). They work at the same time, so the
+  wait is shorter; the sum is what the battery pays. One worker alone stays within +15 % in Node everywhere but at 奥多摩 (above).
+- 0 console and page errors at the six places with these very files (js/ of 83cbca7). Structure files late / failing once / never (東京駅): walkable, no error of the game (a 503 is
+  reported by the browser itself), late and failing once end with the ground, roads, structures, houses and water of a normal start.
+
 ## What is left
-- CPU: 東京駅 is within +15 % in Node (+11 %) but not in the median of the four browser runs (+21 %). 奥多摩 is above it in both: the walls.
-- First cell not later than v=7 + 0.3 s: with all branches together kept at 東京駅 (+0.13) and 渋谷 (+0.21), not at 新宿西口 (+0.9) and 奥多摩 (+0.7); one run each.
-  At 新宿西口 the first tile takes 620-660 ms in Node against 477: the heights of the ways 120-130, the walls about 80, less what became cheaper. Four times that is most of the delay.
-- An idea not tried: work out the walls of the first tile in the second worker while the first one does the streets. It needs the fitted streets, so it is no simple cut.
+- CPU: added up over both workers the target (+15 %) is met only at 世田谷. In one worker (Node) it is missed only at 奥多摩 (+89 %): 10,000 pieces of walls that v=7 does not have.
+- First cell not later than v=7 + 0.3 s: kept at 東京駅, 秋葉原, 世田谷; missed at 奥多摩 (+0.45), 渋谷 (+0.65), 新宿西口 (+0.82). At 新宿西口 the first tile alone is about 125 ms of CPU
+  above v=7 (four times that = 0.5 s): heights of the ways 110, walls 110, less what became cheaper.
+- What would really help is another order of the work, not faster code: only the walls near the player before the first message, the others with a second one. That changes what
+  the cell worker is told (cells must not be built without their walls) and saves nothing in sum. Not begun.
