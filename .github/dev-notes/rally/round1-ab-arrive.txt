@@ -1,0 +1,106 @@
+published 33ae870 (reference) against the first landing+camera fix e96e886 (new); start: 3 alternating pairs at 中; walk: 2 pairs at 中, 1 at 低; machine not quiet (load 1.5-3)
+preset place metric | reference | new | change | runs | spread (reference; new)
+mid tokyo     start until walkable                   |    12.45 |    12.42 s    |   -0.2% | 5/5 | 11.9-13.36; 11.58-14.05
+mid tokyo     start until settled                    |    13.93 |    14.21 s    |   +2.1% | 5/5 | 12.59-14.48; 13.84-15.86
+mid tokyo     main thread CPU until walkable (4x)    |     5.17 |     5.24 s    |   +1.3% | 5/5 | 4.738-5.716; 4.724-6.042
+mid tokyo     longest task during the start (4x)     |   248.00 |   232.00 ms   |   -6.5% | 5/5 | 189-268; 220-284
+mid tokyo     tasks over 50 ms during the start      |    14.00 |    17.00      |  +21.4% | 5/5 | 13-16; 12-19
+mid tokyo     tasks over 50 ms walkable..settled     |     3.00 |     4.00      |  +33.3% | 5/5 | 2-5; 2-8
+mid tokyo     longest task walkable..settled         |    64.00 |    66.00 ms   |   +3.1% | 5/5 | 60-73; 61-76
+mid tokyo     tasks over 50 ms per minute, walk      |     5.00 |     9.00 /min |  +80.0% | 2/2 | 4-5.998; 1.999-16
+mid tokyo     longest task, walk (50 = none)         |    57.50 |    82.00 ms   |  +42.6% | 2/2 | 54-61; 76-88
+mid tokyo     main thread per minute, walk           |    51.90 |    45.94 s    |  -11.5% | 2/2 | 49.88-53.93; 41.32-50.56
+mid tokyo     frame time median, walk                |   200.05 |   191.70 ms   |   -4.2% | 2/2 | 200-200.1; 183.4-200
+mid tokyo     frame time p95, walk                   |   291.65 |   250.00 ms   |  -14.3% | 2/2 | 283.4-299.9; 216.7-283.3
+mid tokyo     triangles in view                      |   211.15 |   212.17 k    |   +0.5% | 2/2 | 210.9-211.4; 209.6-214.8
+mid tokyo     draw calls in view                     |   100.00 |   100.00      |   +0.0% | 2/2 | 100-100; 100-100
+mid tokyo     memory after arrival                   |   163.40 |   166.60 MB   |   +2.0% | 5/5 | 162.8-163.6; 166.3-167
+mid tokyo     memory after walk                      |   182.70 |   184.15 MB   |   +0.8% | 2/2 | 182.5-182.9; 183.9-184.4
+mid tokyo     network, cold start                    |    20.40 |    21.32 MB   |   +4.5% | 5/5 | 20.4-20.4; 21.32-21.32
+mid shibuya   start until walkable                   |    12.79 |    12.79 s    |   +0.0% | 5/5 | 11.2-13.78; 11.07-13.46
+mid shibuya   start until settled                    |    19.26 |    18.64 s    |   -3.2% | 5/5 | 17.36-19.69; 18.21-19.71
+mid shibuya   main thread CPU until walkable (4x)    |     5.28 |     5.49 s    |   +3.9% | 5/5 | 4.569-5.966; 4.523-5.817
+mid shibuya   longest task during the start (4x)     |   200.00 |   207.00 ms   |   +3.5% | 5/5 | 176-217; 167-247
+mid shibuya   tasks over 50 ms during the start      |    18.00 |    19.00      |   +5.6% | 5/5 | 12-25; 16-21
+mid shibuya   tasks over 50 ms walkable..settled     |     6.00 |     4.00      |  -33.3% | 5/5 | 2-6; 4-7
+mid shibuya   longest task walkable..settled         |    86.00 |    65.00 ms   |  -24.4% | 5/5 | 65-134; 57-71
+mid shibuya   tasks over 50 ms per minute, walk      |     4.00 |     6.00 /min |  +50.0% | 2/2 | 3.998-3.999; 3.999-7.997
+mid shibuya   longest task, walk (50 = none)         |   115.00 |   105.00 ms   |   -8.7% | 2/2 | 110-120; 101-109
+mid shibuya   main thread per minute, walk           |    43.39 |    46.92 s    |   +8.1% | 2/2 | 40.42-46.36; 44.69-49.14
+mid shibuya   frame time median, walk                |   233.30 |   233.35 ms   |   +0.0% | 2/2 | 233.3-233.3; 233.3-233.4
+mid shibuya   frame time p95, walk                   |   316.65 |   349.95 ms   |  +10.5% | 2/2 | 300-333.3; 316.6-383.3
+mid shibuya   triangles in view                      |   289.47 |   292.97 k    |   +1.2% | 2/2 | 285.6-293.4; 291-294.9
+mid shibuya   draw calls in view                     |   101.75 |   101.75      |   +0.0% | 2/2 | 101.2-102.2; 101.2-102.2
+mid shibuya   memory after arrival                   |   217.00 |   218.20 MB   |   +0.6% | 5/5 | 216.7-217.7; 214.8-218.5
+mid shibuya   memory after walk                      |   258.85 |   260.10 MB   |   +0.5% | 2/2 | 258.7-259; 260.1-260.1
+mid shibuya   network, cold start                    |    30.72 |    30.72 MB   |   +0.0% | 5/5 | 30.72-30.72; 30.72-30.72
+mid shinjuku  start until walkable                   |    15.98 |    17.09 s    |   +6.9% | 3/3 | 13.48-16.81; 14.9-18.82
+mid shinjuku  start until settled                    |    17.29 |    18.48 s    |   +6.9% | 3/3 | 14.73-18.21; 16.7-20.27
+mid shinjuku  main thread CPU until walkable (4x)    |     6.98 |     7.59 s    |   +8.6% | 3/3 | 5.89-7.258; 6.532-8.699
+mid shinjuku  longest task during the start (4x)     |   217.00 |   300.00 ms   |  +38.2% | 3/3 | 205-245; 193-315
+mid shinjuku  tasks over 50 ms during the start      |    22.00 |    20.00      |   -9.1% | 3/3 | 18-22; 19-29
+mid shinjuku  tasks over 50 ms walkable..settled     |     7.00 |     7.00      |   +0.0% | 3/3 | 1-7; 2-12
+mid shinjuku  longest task walkable..settled         |    78.00 |    98.00 ms   |  +25.6% | 3/3 | 58-135; 58-102
+mid shinjuku  memory after arrival                   |   211.80 |   213.30 MB   |   +0.7% | 3/3 | 211.7-212; 213.1-213.4
+mid shinjuku  network, cold start                    |    13.09 |    13.10 MB   |   +0.1% | 3/3 | 13.09-13.09; 13.1-13.1
+mid akihabara start until walkable                   |    12.82 |    12.57 s    |   -2.0% | 3/3 | 11.76-13.29; 11.59-14.3
+mid akihabara start until settled                    |    18.38 |    18.05 s    |   -1.8% | 3/3 | 17.25-18.59; 17.42-19.77
+mid akihabara main thread CPU until walkable (4x)    |     5.45 |     5.51 s    |   +1.0% | 3/3 | 5.086-5.843; 5.027-6.207
+mid akihabara longest task during the start (4x)     |   231.00 |   208.00 ms   |  -10.0% | 3/3 | 222-281; 207-299
+mid akihabara tasks over 50 ms during the start      |    18.00 |    20.00      |  +11.1% | 3/3 | 13-18; 18-23
+mid akihabara tasks over 50 ms walkable..settled     |     6.00 |     7.00      |  +16.7% | 3/3 | 6-14; 7-17
+mid akihabara longest task walkable..settled         |    76.00 |    79.00 ms   |   +3.9% | 3/3 | 67-92; 76-82
+mid akihabara memory after arrival                   |   203.10 |   204.10 MB   |   +0.5% | 3/3 | 203-203.6; 203.9-204.3
+mid akihabara network, cold start                    |    29.14 |    29.15 MB   |   +0.0% | 3/3 | 29.14-29.14; 29.15-29.15
+mid setagaya  start until walkable                   |     7.96 |     8.29 s    |   +4.2% | 3/3 | 6.869-8.494; 7.563-8.639
+mid setagaya  start until settled                    |    11.22 |    10.86 s    |   -3.2% | 3/3 | 10.62-11.75; 10.56-11.96
+mid setagaya  main thread CPU until walkable (4x)    |     3.81 |     3.87 s    |   +1.6% | 3/3 | 3.335-4.182; 3.83-4.209
+mid setagaya  longest task during the start (4x)     |   140.00 |   178.00 ms   |  +27.1% | 3/3 | 132-144; 160-207
+mid setagaya  tasks over 50 ms during the start      |    15.00 |    14.00      |   -6.7% | 3/3 | 13-15; 14-15
+mid setagaya  tasks over 50 ms walkable..settled     |     1.00 |     3.00      | +200.0% | 3/3 | 1-2; 2-5
+mid setagaya  longest task walkable..settled         |    72.00 |    57.00 ms   |  -20.8% | 3/3 | 54-103; 54-90
+mid setagaya  memory after arrival                   |   125.70 |   125.80 MB   |   +0.1% | 3/3 | 125.4-126; 125.1-126.1
+mid setagaya  network, cold start                    |    14.10 |    14.10 MB   |   +0.1% | 3/3 | 14.1-14.1; 14.1-14.1
+mid okutama   start until walkable                   |     9.20 |     9.67 s    |   +5.1% | 3/3 | 9.042-10.86; 9.085-9.948
+mid okutama   start until settled                    |     9.80 |    10.40 s    |   +6.2% | 3/3 | 9.769-11.41; 9.818-10.52
+mid okutama   main thread CPU until walkable (4x)    |     3.95 |     4.05 s    |   +2.5% | 3/3 | 3.612-4.357; 4-4.33
+mid okutama   longest task during the start (4x)     |   152.00 |   160.00 ms   |   +5.3% | 3/3 | 149-185; 143-175
+mid okutama   tasks over 50 ms during the start      |    13.00 |    13.00      |   +0.0% | 3/3 | 11-16; 11-14
+mid okutama   tasks over 50 ms walkable..settled     |     0.00 |     0.00      |   +0.0% | 3/3 | 0-0; 0-0
+mid okutama   longest task walkable..settled         |    50.00 |    50.00 ms   |   +0.0% | 3/3 | 50-50; 50-50
+mid okutama   memory after arrival                   |    86.70 |    87.50 MB   |   +0.9% | 3/3 | 86.6-86.8; 87.4-87.7
+mid okutama   network, cold start                    |     4.59 |     4.60 MB   |   +0.2% | 3/3 | 4.595-4.595; 4.602-4.602
+low tokyo     start until walkable                   |    10.87 |    12.54 s    |  +15.4% | 1/1 | 10.87-10.87; 12.54-12.54
+low tokyo     start until settled                    |    11.54 |    13.16 s    |  +14.1% | 1/1 | 11.54-11.54; 13.16-13.16
+low tokyo     main thread CPU until walkable (4x)    |     4.37 |     5.05 s    |  +15.5% | 1/1 | 4.373-4.373; 5.05-5.05
+low tokyo     longest task during the start (4x)     |   141.00 |   171.00 ms   |  +21.3% | 1/1 | 141-141; 171-171
+low tokyo     tasks over 50 ms during the start      |    13.00 |    10.00      |  -23.1% | 1/1 | 13-13; 10-10
+low tokyo     tasks over 50 ms walkable..settled     |     3.00 |     3.00      |   +0.0% | 1/1 | 3-3; 3-3
+low tokyo     longest task walkable..settled         |    66.00 |    71.00 ms   |   +7.6% | 1/1 | 66-66; 71-71
+low tokyo     tasks over 50 ms per minute, walk      |     2.00 |     2.00 /min |   -0.0% | 1/1 | 1.999-1.999; 1.999-1.999
+low tokyo     longest task, walk (50 = none)         |    54.00 |    61.00 ms   |  +13.0% | 1/1 | 54-54; 61-61
+low tokyo     main thread per minute, walk           |    38.09 |    43.29 s    |  +13.7% | 1/1 | 38.09-38.09; 43.29-43.29
+low tokyo     frame time median, walk                |   133.40 |   133.40 ms   |   +0.0% | 1/1 | 133.4-133.4; 133.4-133.4
+low tokyo     frame time p95, walk                   |   183.30 |   183.30 ms   |   +0.0% | 1/1 | 183.3-183.3; 183.3-183.3
+low tokyo     triangles in view                      |   163.94 |   163.74 k    |   -0.1% | 1/1 | 163.9-163.9; 163.7-163.7
+low tokyo     draw calls in view                     |    86.00 |    85.00      |   -1.2% | 1/1 | 86-86; 85-85
+low tokyo     memory after arrival                   |   127.50 |   128.70 MB   |   +0.9% | 1/1 | 127.5-127.5; 128.7-128.7
+low tokyo     memory after walk                      |   137.80 |   138.60 MB   |   +0.6% | 1/1 | 137.8-137.8; 138.6-138.6
+low tokyo     network, cold start                    |    15.30 |    15.31 MB   |   +0.0% | 1/1 | 15.3-15.3; 15.31-15.31
+low shibuya   start until walkable                   |    14.06 |    12.90 s    |   -8.2% | 1/1 | 14.06-14.06; 12.9-12.9
+low shibuya   start until settled                    |    16.72 |    15.75 s    |   -5.8% | 1/1 | 16.72-16.72; 15.75-15.75
+low shibuya   main thread CPU until walkable (4x)    |     5.94 |     5.58 s    |   -6.2% | 1/1 | 5.944-5.944; 5.577-5.577
+low shibuya   longest task during the start (4x)     |   194.00 |   167.00 ms   |  -13.9% | 1/1 | 194-194; 167-167
+low shibuya   tasks over 50 ms during the start      |    21.00 |    18.00      |  -14.3% | 1/1 | 21-21; 18-18
+low shibuya   tasks over 50 ms walkable..settled     |     9.00 |     5.00      |  -44.4% | 1/1 | 9-9; 5-5
+low shibuya   longest task walkable..settled         |    73.00 |    69.00 ms   |   -5.5% | 1/1 | 73-73; 69-69
+low shibuya   tasks over 50 ms per minute, walk      |     2.00 |     0.00 /min | -100.0% | 1/1 | 2-2; 0-0
+low shibuya   longest task, walk (50 = none)         |    50.00 |    50.00 ms   |   +0.0% | 1/1 | 50-50; 50-50
+low shibuya   main thread per minute, walk           |    44.86 |    40.89 s    |   -8.8% | 1/1 | 44.86-44.86; 40.89-40.89
+low shibuya   frame time median, walk                |   150.00 |   166.60 ms   |  +11.1% | 1/1 | 150-150; 166.6-166.6
+low shibuya   frame time p95, walk                   |   216.70 |   216.70 ms   |   +0.0% | 1/1 | 216.7-216.7; 216.7-216.7
+low shibuya   triangles in view                      |   227.85 |   209.90 k    |   -7.9% | 1/1 | 227.8-227.8; 209.9-209.9
+low shibuya   draw calls in view                     |    86.25 |    84.25      |   -2.3% | 1/1 | 86.25-86.25; 84.25-84.25
+low shibuya   memory after arrival                   |   168.30 |   169.20 MB   |   +0.5% | 1/1 | 168.3-168.3; 169.2-169.2
+low shibuya   memory after walk                      |   197.80 |   198.90 MB   |   +0.6% | 1/1 | 197.8-197.8; 198.9-198.9
+low shibuya   network, cold start                    |    24.76 |    24.77 MB   |   +0.0% | 1/1 | 24.76-24.76; 24.77-24.77

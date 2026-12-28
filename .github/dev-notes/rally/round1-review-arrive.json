@@ -1,0 +1,115 @@
+{
+ "findings": [
+  {
+   "id": "F1",
+   "title": "A map cell rebuilt around the player has all its faces collected in one go on the main thread, bypassing the 1200-triangle split",
+   "where": "js/world.js facesNear (l.1358: while(!this._faceStep(c, 1e6))), _take/_keepFaces (l.1111-1118), _disposeCell; js/camera.js Faces.gather l.43-48",
+   "how_it_goes_wrong": "When better elevation (or a late structure file or neighbour tile) arrives, js/cellbuilder.js _startRebuild sends the cell again. _take() starts a new cell._fsrc for it, disposes the old cell (its finished faces are set to null) and raises world._rev. In that same frame _faceWork does at most 1200 triangles of whichever cell heads the queue. Then followCam.update -> _near -> gather sees a changed rev. The 250 ms throttle has nearly always expired while the picture is steady, so facesNear runs. The new cell lies within R and still has _fsrc, so the loop with 1e6 finishes the whole cell synchronously. This lands on top of the frame that already mounts the cell and re-seats the player. Nothing from the old cell is reused, although only heights changed. By the worker's own figures one cell costs 1-20 ms warm and up to about 110 ms cold on a desktop, so roughly 4-80 ms, and several hundred ms cold, on a phone four times slower.",
+   "player_notices": "A visible stall some seconds after arriving, or while walking on a slow link, each time the ground under him or within about 13 m is replaced. The condition 'hitches must not get worse' is broken there.",
+   "sure": "certain",
+   "severity": "high",
+   "smallest_repair": "In facesNear never finish a cell synchronously during play: move the cell to the head of _faceQ, and let the camera keep using the old cell's faces until the new ones are ready."
+  },
+  {
+   "id": "F2",
+   "title": "While the camera is lifted over rising ground, the boom saws back and forth by up to 0.3 m under anything overhead, even when he stands still",
+   "where": "js/camera.js _apply l.316-319, _short l.170-179 (d*f - FACE), update l.384-387",
+   "how_it_goes_wrong": "_limit() tests the boom without the lift, so lim can be longer than what the lifted line allows. Say the lifted line meets a face at boom length h, with lim > h (bank or slope behind him, canopy, eaves, stair or deck above). In _apply, _short tests only the current length. While _cur lies between h-0.3 and h it finds nothing and leaves it alone. As soon as _cur passes h it returns h-0.3 and sets _cur to that. _hold is not set there (only 'lim < _cur' sets it), so next frame _cur eases towards lim again, about 10 % of (lim-_cur) per frame at 30 fps. It crosses h after a few frames and is thrown back 0.3 m, and so on without end. The unlifted path does not do this, because it always tests the full wanted length.",
+   "player_notices": "The picture trembles in and out by up to 0.3 m several times a second when he stands or walks with a bank or slope behind him and something overhead.",
+   "sure": "certain",
+   "severity": "high",
+   "smallest_repair": "In the lifted test, probe FACE further than d and cut to the free length minus FACE (so that growth stops at h-0.3), or remember that length as the limit and set _hold when it cuts."
+  },
+  {
+   "id": "F3",
+   "title": "The landing rule ignores which side of the railway the station front is on: 千駄ケ谷 now arrives north of the tracks, 86 m from any street",
+   "where": "js/ui.js _stationSpotSteps l.472-481 (squares: detour 0) and fits() l.527-552; result in scratchpad/rally/arrive/spots_new.txt",
+   "how_it_goes_wrong": "Any 'pedestrian' area within 100 m gets detour 0. Nothing asks whether it touches a street, or whether tracks lie between it and the station front. The rule only refuses points within 6 m of a track or between two tracks. 千駄ケ谷: the station point is x -5045, z -8. The old spot was z +39, a pavement 1.5 m from the street on the south side, where the station's exit is. The new spot is (-5041.4, -59.8), kind 'square', on the north side and 86.0 m from the nearest carriageway. From my knowledge of the place that is the 新宿御苑 side. 浜松町 has the same pattern: (-829, 2854) is 99 m from any carriageway, about 80 m east of the station point and beside or inside 旧芝離宮庭園; the old spot was also over there. The _pennedSteps check only refuses pockets under 50 m2, so a walled garden passes.",
+   "player_notices": "He travels to 千駄ケ谷 and stands in a park-like area behind the railway, with no street or station front in sight. Before the change he stood on the pavement in front of the station.",
+   "sure": "likely",
+   "severity": "high",
+   "smallest_repair": "Accept a square only if a street pavement or carriageway lies within about 25 m of the spot, and add a large detour when the line from the spot to the station point crosses all of the station's surface tracks."
+  },
+  {
+   "id": "F4",
+   "title": "Platform roofs that are not drawn still stop the camera",
+   "where": "js/world.js _keepFaces/_faceStep (keeps index 0 ... near) versus js/structures.js _roofs l.418-428 and _details l.388-396",
+   "how_it_goes_wrong": "The head of the 'elevated' mesh (0 ... roofEnd) holds the roofs over platforms. Where a real building model holds such a roof, structures.js moves those pieces to the front and starts drawing behind them, so they are invisible. _faceStep copies all triangles from 0 on and nothing removes the held ones later, so Faces.reach still hits them. Low sheds over ground-level platforms pass the 7 m height filter. In addition _roofs reorders that same index array in place. If this happens while _faceStep is between two pieces, some roof triangles are kept twice and others are lost.",
+   "player_notices": "Beside surface platforms whose roof comes from the real model, the camera is pulled in, or drops to his own eyes, with nothing visible in the way.",
+   "sure": "likely",
+   "severity": "medium",
+   "smallest_repair": "Collect the roof block (0 ... roofEnd) separately, per roof piece, and skip the pieces with userData.held set when gathering (raise _faceRev when held changes)."
+  },
+  {
+   "id": "F5",
+   "title": "Right after an arrival, structures belonging to cells more than about 24 m away are not in the list yet, so the camera can still sit inside a beam",
+   "where": "js/world.js faceSteps (rectDist <= R), facesNear l.1358-1360, update l.210 (no _faceWork while hurry), _faceWork; js/ui.js _placeSteps l.831 and js/main.js l.326 (R = 24)",
+   "how_it_goes_wrong": "The arrival makes ready only cells whose rectangle lies within 24 m. The code itself notes that a body can reach far beyond its cell (facesX exists for that). A cell that is still waiting (_fsrc set) and lies further away is skipped silently by facesNear, even when its deck or beam hangs over the player. While the screen is dark (hurry) the queue is not worked at all. Afterwards it is worked first come, first served, one cell's piece of 1200 triangles per frame, not nearest first. In dense places that takes many tens of frames. roofY covers only the deck slab, not beams, arches or pier heads. The same gap opens whenever such a neighbouring cell is rebuilt.",
+   "player_notices": "In the first seconds after arriving under or beside a viaduct, the camera can be inside a beam and then jumps closer. That is the reported fault ('直後に'), now only in rarer places.",
+   "sure": "likely",
+   "severity": "medium",
+   "smallest_repair": "Compute each cell's bounding box of the 'elevated' mesh at _keepFaces (or use a.sphere) and use it instead of the cell rectangle in faceSteps and facesNear; order _faceQ by distance."
+  },
+  {
+   "id": "F6",
+   "title": "Face collecting is bounded by a triangle count, not by time, and starts for all cells just when the screen opens",
+   "where": "js/world.js _faceWork l.1334-1337, _faceStep l.1296-1331, update l.210; faceSteps l.1354",
+   "how_it_goes_wrong": "Every travel leaves all newly built cells in _faceQ, because nothing is worked while hurry is set. Once the screen opens, each frame runs one piece of 1200 triangles. Each of those may need lat.heightAt and a loop over the list s.up. The first piece of a cell also does 289 height look-ups and scans the decks of all standing cells, and the last piece copies everything together. There is no due() or time check inside a piece, and the work does not take part in the per-frame turn-taking (G.workT is not consulted). The worker saw a longest piece of 13 ms on a desktop, which is about 50 ms on a phone four times slower. Until a cell is done, its full position and index arrays are held in memory as well.",
+   "player_notices": "A run of slower frames and single hitches in the first seconds after each arrival, the moment the supervisor looks at most closely.",
+   "sure": "likely",
+   "severity": "medium",
+   "smallest_repair": "Work in pieces of about 200 triangles until 1-2 ms are used up, skip the frame when other background work already ran, and do part of the queue while the screen is still dark."
+  },
+  {
+   "id": "F7",
+   "title": "No hysteresis on the way in: under open structures the view pumps and flips into first person and back",
+   "where": "js/camera.js update l.384-387, _short l.172-178 (returns 0 when four rounds do not settle), HOLD = 0.2",
+   "how_it_goes_wrong": "A shorter limit is taken at once and in full. A longer one starts easing after only 0.2 s, without checking whether the next obstacle follows. Walking past rows of beams, canopy edges or stairs, lim alternates between the full length and a short value or 0. _short goes to exactly 0 when a line still hits after four rounds, and a short boom is raised by RAISE into a low ceiling, which pushes it there. So the boom grows for some tenths of a second and is thrown back, and below 0.75 m the figure disappears and then fades in again. The worker's counts agree: turns of direction at 恵比寿 26 -> 47 and at 上野 25 -> 42 in 64 s, and 114 of 432 standing views at 東京駅 seen with his own eyes.",
+   "player_notices": "When walking under tracks, station canopies or upper floors, the camera repeatedly rushes in and drifts out, and the figure vanishes and reappears.",
+   "sure": "likely",
+   "severity": "medium",
+   "smallest_repair": "Lengthen the hold when several shortenings follow each other (for example 0.8 s after a second one within 2 s), and after a drop to his own eyes require a clear length above about 1.5 m for that time before leaving it."
+  },
+  {
+   "id": "F8",
+   "title": "The per-building triangle table of a real-model tile is built whole in one frame for tiles that never had one",
+   "where": "js/camera.js gather l.66 (pl._tris) and js/plateau.js _tris l.2144 (run(...)), _clearMeshes l.842",
+   "how_it_goes_wrong": "The table t.tix is otherwise built only for tiles in which something has to be opened or examined, and in steps. The camera asks for it for every shown tile it comes near, through _tris. That runs the generator to the end and ignores its yields: two passes over every triangle of the mesh, for each mesh of the tile. _clearMeshes drops the table when sharper photos replace the meshes, and it is taken over only if the tile had openings, so it is built again. The table (4 bytes per triangle and more) then stays as long as the tile does. The log's claim that these arrays are 'kept anyhow' is not true for such tiles.",
+   "player_notices": "A small hitch when he walks up to a new tile of real buildings, or when its sharper version comes in, and some extra memory for every tile visited.",
+   "sure": "certain",
+   "severity": "low",
+   "smallest_repair": "Loop directly over the triangles of the buildings in reach only if the table exists; otherwise have it built with _trisStep in the background work and gather again when it is ready."
+  },
+  {
+   "id": "F9",
+   "title": "Traffic islands and medians are no longer refused",
+   "where": "js/ui.js _stationSpotSteps l.488-497 and l.542 (lanes: only half width + 0.45 m), compared with _streetSpotSteps l.405-415",
+   "how_it_goes_wrong": "The old rule had an explicit test for 'a strip between two carriageways (median)': another main road within half width + 5 m behind the kerb. The new rule has no such test. It offers both sides of every street without a pavement (0.9 m outside the edge, kind 3), and both pavements of one-way halves for which the map code does not set swSide (js/tileworker.js l.393 sets it only for classes 1-3). A strip at least about 1.4 m wide between two carriageways, or the inside of a station roundabout, therefore passes every test. The shut-in check does not help, because carriageways count as walkable. I found no station in the list for which I can prove it.",
+   "player_notices": "At such a station he would stand on an island with traffic on both sides, which looks like the reported fault.",
+   "sure": "possible",
+   "severity": "low",
+   "smallest_repair": "Carry the median test of _streetSpotSteps over to fits() for kinds 1 and 3."
+  },
+  {
+   "id": "F10",
+   "title": "One steep best candidate ends the whole search, and the fallback is the old rule that stands 0.9 m inside a carriageway",
+   "where": "js/ui.js l.565-566 (if (!best || best.f > 90) break) and _stationSteps l.562; _streetSpotSteps l.356 (minor: width/2 - 0.9)",
+   "how_it_goes_wrong": "In the last round (R = 280) the comment says 'further away then', but there is no further round. If the cheapest candidate has a footing penalty above 90 (slope, edge, shore), the search returns null, even when a level place exists that only costs a little more in distance. The same happens after eight shut-in pockets. _stationSteps then calls the old rule unchanged, which offers a place 0.9 m inside the edge of a minor street. With today's data all 650 stations are found by the new rule (spots_new.txt has no 'old' entry), so this can appear only with other data: missing or coarse elevation, or real models covering the good spots.",
+   "player_notices": "At a station on a slope or a bank he could stand on the carriageway again.",
+   "sure": "possible",
+   "severity": "low",
+   "smallest_repair": "In the last round, mark such a candidate as unusable and go on with the next one, and let the fallback for stations use width/2 + 0.9 for minor streets."
+  },
+  {
+   "id": "F11",
+   "title": "Zooming out gathers all faces again in every frame",
+   "where": "js/camera.js gather l.43 (R > this.R counts as 'moved') and _near l.180",
+   "how_it_goes_wrong": "R is the wanted boom length + 1.5. While the player pinches outward, R grows a little every frame, so 'moved' is true and the 250 ms throttle is skipped: every cell, tile, building and liner in reach is gone through again each frame. The worker measured 0.06-0.64 ms per gathering on a desktop, so up to about 2.5 ms per frame on a phone, and more with the larger radius at full zoom.",
+   "player_notices": "Slightly less smooth zooming in dense places.",
+   "sure": "certain",
+   "severity": "low",
+   "smallest_repair": "Gather with R rounded up to the next 3 m, so that a zoom from near to far gathers only a few times."
+  }
+ ],
+ "clean": "Checked by reading only; nothing was run.\n\nLANDING\n- Between two pieces of the search: G.still stops world, plateau and structures updates (js/main.js l.139), and no waiter is left to drive the pump, so nothing changes under it. The search and the placing finish before noRender is lifted, so he is not moved in view after the screen opens.\n- Same result on every start: candidates are sorted by cost, then x, then z, independent of the order cells arrived. _settle/_firm wait for the ground, and for the real models out to the chosen spot, and then ask again. The exception is a link marked slow, where models are not waited for; that was so before.\n- Refused kinds: carriageways (also road bridges), tracks (6 m), steps (2.5 m), platforms, water, houses and model walls (0.7 m), closed rooms under viaducts, fences and piers (0.5 m), and anything under or within 1.5 m of a deck are all tested in fits(). A deck above the street or an underpass cannot be chosen: carried areas, tunnels and bridge pieces are skipped, and the floor must equal the ground.\n- Far stations: 新宿, 品川 and the others more than 80 m away are found by the new rule itself, not by the fallback.\n- The 1,984 ms search: I found no loop that explains it. The unchanged rule shows the same kind of outlier at other stations (梅島 1569 ms, 牛田 938 ms), and 新豊洲 took 26 ms with it, so a pause of the measuring program (memory clean-up) is the likely cause. The shut-in check is bounded (50 m2, 8 turns per radius). The new rule has no cap on candidates (the old one stopped at 6000), but it asks due() every 8 candidates, so a long search lengthens the dark screen rather than holding up a single frame.\n- Which rule each start gets: station list, train and first start get the new rule. A saved place keeps its exact point if it is still free, otherwise the old rule. Map taps keep _pointSpot, and landmarks and ?lat/lon keep the old street rule, which can still end 0.9 m inside a minor street; the order names only stations. Boarding still works within 45 m of the arrival spot.\n\nCAMERA\n- Triangles are tested from both sides, thin walls included, and the five lines start at one point, so a railing he touches or the floor under him gives no false hit by itself.\n- The avoidance runs in snap(), before the first drawn frame, with the faces of cells within 24 m ready.\n- Late real models, walls and cells change the rev number and are gathered again within 250 ms.\n- Release: faces, _fsrc and _hung are cleared when a cell goes. Dead queue entries hold only the emptied cell object and are dropped one per frame. The face list only grows to its largest size. I see no leak over a long walk.\n- An error inside _clear is now reported once instead of being swallowed.\n\nCONTROLS TEST (18 of 19)\n- The explanation is sound. The diff does not touch player movement; the start moved from (-138,-32) to (-140.3,-22.2). The first view direction is now also chosen by the 'most open of 16' rule instead of 'away from the station', and walking is relative to the camera, so the test's fixed path must end elsewhere.\n\nREADME\n- The station line is true for all 650 stations with today's data, with the reservation in F10. I read the second changed hunk only in part and did not check its statement."
+}
