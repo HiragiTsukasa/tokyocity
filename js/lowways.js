@@ -10,6 +10,7 @@
 // The elevation data, with a value every 4 m, shows a ramp between walls as a soft hollow: the ground is cut away as far as that hollow
 // reaches, the wall stands at the edge of the way, and between the two the ground is level again (the shoulder).
 // A tunnel that leads to where nothing is known ends at a portal, dark behind it. Nobody goes in there, and cars vanish in it.
+import { sq } from './grid.js?v=8';
 import { profileY } from './levels.js?v=8';
 import { due } from './step.js?v=8';
 import { paint } from './surfaces.js?v=8';
@@ -31,13 +32,14 @@ export const lowKind = isLow;
 const joins = (a, b) => { const p = a.pts, q = b.pts, e = p.length - 2, f = q.length - 2; return [[0, 0], [0, f], [e, 0], [e, f]].some(([i, j]) => Math.abs(p[i] - q[j]) + Math.abs(p[i + 1] - q[j + 1]) < 0.5); };
 // The ways by the places of their two ends: (x, z) → those that may end within a metre of there, in the order of the list
 function byEnds(list) {
-  const M = new Map(), put = (x, z, i) => { const k = Math.floor(x / 2) * KEYM + Math.floor(z / 2), l = M.get(k); if (!l) M.set(k, [i]); else if (l[l.length - 1] !== i) l.push(i); };
+  const M = new Map(), put = (x, z, i) => { const k = sq(Math.floor(x / 2), Math.floor(z / 2)), l = M.get(k); if (!l) M.set(k, [i]); else if (l[l.length - 1] !== i) l.push(i); };
   list.forEach((r, i) => { const p = r.pts || r, e = r.pts ? p.length - 2 : 0; put(p[0], p[1], i); if (e) put(p[e], p[e + 1], i); });
   return (x, z) => {
     const u0 = Math.floor((x - 1) / 2), u1 = Math.floor((x + 1) / 2), v0 = Math.floor((z - 1) / 2), v1 = Math.floor((z + 1) / 2);
-    let out = null;
-    for (let u = u0; u <= u1; u++) for (let v = v0; v <= v1; v++) { const l = M.get(u * KEYM + v); if (l) out = out ? out.concat(l) : l; }
+    let out = null, one = true;
+    for (let u = u0; u <= u1; u++) for (let v = v0; v <= v1; v++) { const l = M.get(sq(u, v)); if (l) { one = !out; out = out ? out.concat(l) : l; } }
     if (!out) return NONE;
+    if (one) return out.map((i) => list[i]);      // (in order already, each once)
     return [...new Set(out)].sort((a, b) => a - b).map((i) => list[i]);
   };
 }

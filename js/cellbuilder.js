@@ -231,6 +231,7 @@ export class CellBuilder {
   rest() {
     if (this._builder) return false;
     restDrape(); restWriters(); restMask(); restStreets(); this._win = null;
+    this._tiles.forEach((t) => { t.recs = null; });      // (the ways and areas of its cells as objects: read from its data again when a cell beside them is built, _records)
     return true;
   }
   /** Is something on its way, or due after a while? (Then run() has to be called again before long, even if nothing comes in.) */

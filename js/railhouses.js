@@ -14,7 +14,7 @@
 //
 // A part gets heights of its own (b.at = [underside, top] as heights of the world, NaN: as the house has them; js/cellmesh.js), its columns
 // (b.cols = [x, z, foot, half width]×n, also in cell.columns: they stop walkers), and b.post0, where the posts of a roof start.
-import { pointInRing } from './grid.js?v=8';
+import { pointInRing, sq } from './grid.js?v=8';
 
 const CAR = 1.9;                       // m from the middle of a track that a train needs, with its room
 const CLEAR = 5.8, SHED = 4.9, SHED_T = 0.4, STOREY = 3.2;      // m over the rail: the floor over the tracks, the roof of a shed and its thickness; the lowest storey
@@ -175,10 +175,10 @@ const inHole = (H, x, z) => { for (let i = 0; i < H.length; i++) if (pointInRing
 const SQ = 16;
 function candidates(S, x0, z0, x1, z1) {
   let M = S.by;
-  if (!M) { M = S.by = new Map(); for (let k = 0; k < S.length; k += 6) { const q = Math.floor(S[k] / SQ) * 1048576 + Math.floor(S[k + 1] / SQ), l = M.get(q); if (l) l.push(k); else M.set(q, [k]); } }
+  if (!M) { M = S.by = new Map(); for (let k = 0; k < S.length; k += 6) { const q = sq(Math.floor(S[k] / SQ), Math.floor(S[k + 1] / SQ)), l = M.get(q); if (l) l.push(k); else M.set(q, [k]); } }
   const out = [];
   let n = 0;
-  for (let i = Math.floor(x0 / SQ), i1 = Math.floor(x1 / SQ); i <= i1; i++) for (let j = Math.floor(z0 / SQ), j1 = Math.floor(z1 / SQ); j <= j1; j++) { const l = M.get(i * 1048576 + j); if (l) { n++; for (let q = 0; q < l.length; q++) out.push(l[q]); } }
+  for (let i = Math.floor(x0 / SQ), i1 = Math.floor(x1 / SQ); i <= i1; i++) for (let j = Math.floor(z0 / SQ), j1 = Math.floor(z1 / SQ); j <= j1; j++) { const l = M.get(sq(i, j)); if (l) { n++; for (let q = 0; q < l.length; q++) out.push(l[q]); } }
   return n > 1 ? out.sort((a, b) => a - b) : out;
 }
 // the points of the tracks whose trains would touch the house

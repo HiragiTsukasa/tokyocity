@@ -98,7 +98,7 @@ export class Streets {
     const p = rd.pts, n = p.length >> 1, cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]);
     const len = cum[n - 1], hw = rd.width / 2;
-    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, dug: false, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null, to: null };
+    W = { rd, p, n, cum, len, hw, l: hw + (rd.sidewalk || 0), r: hw + (rd.swSide === 1 ? 0 : rd.sidewalk || 0), cap: rd.cap | 0, low: rd.layer < 0 || rd.cls === 'motorway' || (rd.pr && rd.pr.kind > 4) ? 1 : 0, pr: rd.pr || null, dug: false, via: null, d0: Infinity, d1: Infinity, b0: Infinity, b1: Infinity, u: null, v: null, m: Math.ceil(len / DS) + 1, c: null, g: null, y: null, f: null, e: null, to: null };
     this.made.set(rd, W);
     return W;
   }
@@ -116,14 +116,14 @@ export class Streets {
   // … and the elevation there (beyond its ends straight on, but not onto a bridge)
   _centre(W, s) {
     if (s < -W.b0) s = -W.b0; else if (s > W.len + W.b1) s = W.len + W.b1;
-    const { x, z, tx, tz } = this._place(W, s);
+    const at = this._place(W, s), x = at.x, z = at.z, tx = at.tx, tz = at.tz;
     let y = this.demY(x, z);
     if (W.hw >= 3.2) {
       // (the edge of a cutting or an embankment that the map has drawn into the carriageway is on one side of it only)
       const e = W.hw * SIDE, a = this.demY(x + tz * e, z - tx * e), b = this.demY(x - tz * e, z + tx * e);
       y = Math.max(Math.min(a, b), Math.min(y, Math.max(a, b)));
     }
-    y = this._beneath(x, z, tx, tz, y);
+    y = this._beneath(x, z, tx, tz, y, W);
     // (the last metres before a bridge: the wall that goes across below it does not pull the street down)
     if (this.plain && (s + W.b0 < HEAD || W.len - s + W.b1 < HEAD)) y = Math.max(y, this.plain(x, z));
     return this.rise ? this.rise(x, z, y) : y;
@@ -131,7 +131,7 @@ export class Streets {
   // The elevation y at a place of a street that runs along below or close beside an expressway or a railway on a viaduct whose height is
   // known. Where that leaves no room for a street the data holds the deck as ground, however long: the street lies at the level of the
   // ground on its other side.
-  _beneath(x, z, tx, tz, y) {
+  _beneath(x, z, tx, tz, y, W) {
     let w = 0, ox = 0, oz = 0, top = Infinity;
     // (the viaducts with a known height, and how long each is up to the end of its pieces; asked for thousands of times per cell)
     const V = this.via || (this.via = this.over.filter((v) => v.bridge && v.pr && (v.pr.kind === 1 || v.pr.kind === 3)).map((v) => {
@@ -141,10 +141,16 @@ export class Streets {
       for (let k = 0; k < n; k++) { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (let i = k * 16, e = Math.min(p.length - 2, i + 16); i <= e; i += 2) { a = Math.min(a, p[i]); b = Math.max(b, p[i]); c = Math.min(c, p[i + 1]); d = Math.max(d, p[i + 1]); } B[k * 4] = a; B[k * 4 + 1] = b; B[k * 4 + 2] = c; B[k * 4 + 3] = d; }
       return { v, S, B, h: v.width / 2 + 9 };
     }));
-    for (let q = 0; q < V.length; q++) {
-      const v = V[q].v, S = V[q].S, h = V[q].h;
+    // (of a way only those that come near it at all)
+    let N = V;
+    if (W && x >= W.rd.x0 - 40 && x <= W.rd.x1 + 40 && z >= W.rd.z0 - 40 && z <= W.rd.z1 + 40) {
+      N = W.via;
+      if (!N) N = W.via = V.filter((k) => { const v = k.v, r = W.rd, h = k.h + 41; return !(r.x1 < v.x0 - h || r.x0 > v.x1 + h || r.z1 < v.z0 - h || r.z0 > v.z1 + h); });
+    }
+    for (let q = 0; q < N.length; q++) {
+      const v = N[q].v, S = N[q].S, h = N[q].h;
       if (x < v.x0 - h || x > v.x1 + h || z < v.z0 - h || z > v.z1 + h) continue;
-      const p = v.pts, B = V[q].B, far = h + 0.01;
+      const p = v.pts, B = N[q].B, far = h + 0.01;
       for (let i = 0; i + 3 < p.length; i += 2) {
         if ((i & 15) === 0) { const o = i >> 2; if (x < B[o] - far || x > B[o + 1] + far || z < B[o + 2] - far || z > B[o + 3] + far) { i += 14; continue; } }
         const ax = p[i] - x, az = p[i + 1] - z, bx = p[i + 2] - x, bz = p[i + 3] - z;

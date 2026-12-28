@@ -21,6 +21,7 @@
 // border and reaches over it always gets a bed; the side beyond the border is made by the cell in which it lies.
 //
 // The result (cell.beds) is both the picture (js/meshers.js: buildBeds) and the ground that is walked on (bedAt).
+import { sq } from './grid.js?v=8';
 import { footLine } from './drape.js?v=8';
 import { Lattice } from './lattice.js?v=8';
 import { bedAt, bedHit } from './levels.js?v=8';
@@ -59,19 +60,20 @@ class Grid {
   constructor() { this.m = new Map(); }
   add(x0, z0, x1, z1, v) {
     for (let a = Math.floor(x0 / G); a <= Math.floor(x1 / G); a++) for (let b = Math.floor(z0 / G); b <= Math.floor(z1 / G); b++) {
-      const k = a * 1048576 + b; let l = this.m.get(k);
+      const k = sq(a, b); let l = this.m.get(k);
       if (!l) this.m.set(k, l = []);
       l.push(v);
     }
   }
   ring(r, v, pad = 0) { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); d = Math.max(d, r[i + 1]); } this.add(a - pad, b - pad, c + pad, d + pad, v); }
-  at(x, z) { return this.m.get(Math.floor(x / G) * 1048576 + Math.floor(z / G)); }
+  at(x, z) { return this.m.get(sq(Math.floor(x / G), Math.floor(z / G))); }
   near(x0, z0, x1, z1, f) {
-    const a0 = Math.floor(x0 / G), a1 = Math.floor(x1 / G), b0 = Math.floor(z0 / G), b1 = Math.floor(z1 / G), seen = a0 === a1 && b0 === b1 ? null : new Set();
-    if (!seen) { const l = this.m.get(a0 * 1048576 + b0); if (l) for (let i = 0; i < l.length; i++) f(l[i]); return; }
+    const a0 = Math.floor(x0 / G), a1 = Math.floor(x1 / G), b0 = Math.floor(z0 / G), b1 = Math.floor(z1 / G), seen = [];
+    if (a0 === a1 && b0 === b1) { const l = this.m.get(sq(a0, b0)); if (l) for (let i = 0; i < l.length; i++) f(l[i]); return; }
+    let set = null;      // (a handful of things nearly always)
     for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) {
-      const l = this.m.get(a * 1048576 + b);
-      if (l) for (let i = 0; i < l.length; i++) { const v = l[i]; if (seen.has(v)) continue; seen.add(v); f(v); }
+      const l = this.m.get(sq(a, b));
+      if (l) for (let i = 0; i < l.length; i++) { const v = l[i]; if (set) { if (set.has(v)) continue; set.add(v); } else { if (seen.includes(v)) continue; seen.push(v); if (seen.length > 24) set = new Set(seen); } f(v); }
     }
   }
 }
@@ -674,11 +676,14 @@ function platform(ring, R, lat) {
   let close = Infinity;
   // (their pieces by eights with the bounds of each: what is further away than the nearest one yet, or than 30 m, is passed over)
   const box = near.map((S) => { const m = Math.max(0, S.n - 1 + 7 >> 3), B = new Float64Array(m * 4); for (let q = 0; q < m; q++) { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let j = q * 8, e = Math.min(S.n - 1, j + 8); j <= e; j++) { a = Math.min(a, S.x[j]); b = Math.min(b, S.z[j]); c = Math.max(c, S.x[j]); d = Math.max(d, S.z[j]); } B[q * 4] = a; B[q * 4 + 1] = b; B[q * 4 + 2] = c; B[q * 4 + 3] = d; } return B; });
+  const W = new Float64Array(near.length * 4);      // (… and of each whole)
+  box.forEach((B, k) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let q = 0; q < B.length; q += 4) { a = Math.min(a, B[q]); b = Math.min(b, B[q + 1]); c = Math.max(c, B[q + 2]); d = Math.max(d, B[q + 3]); } W[k * 4] = a; W[k * 4 + 1] = b; W[k * 4 + 2] = c; W[k * 4 + 3] = d; });
   const level = (x, z) => {
     let sw = 0, sy = 0;
     for (let k = 0; k < near.length; k++) {
       const S = near[k], B = box[k];
       let bd = Infinity, y = 0;
+      { const u = Math.max(W[k * 4] - x, 0, x - W[k * 4 + 2]), v = Math.max(W[k * 4 + 1] - z, 0, z - W[k * 4 + 3]); if (u * u + v * v > 901) continue; }
       for (let q = 0, m = B.length >> 2; q < m; q++) { const u = Math.max(B[q * 4] - x, 0, x - B[q * 4 + 2]), v = Math.max(B[q * 4 + 1] - z, 0, z - B[q * 4 + 3]), w = u * u + v * v; if (w > 901 || w > bd + 1e-3) continue; for (let j = q * 8, e = Math.min(S.n - 1, j + 8); j < e; j++) { const ax = S.x[j], az = S.z[j], ex = S.x[j + 1] - ax, ez = S.z[j + 1] - az, l2 = ex * ex + ez * ez || 1; let t = ((x - ax) * ex + (z - az) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t; const d = (ax + ex * t - x) ** 2 + (az + ez * t - z) ** 2; if (d < bd) { bd = d; y = S.y[j] + (S.y[j + 1] - S.y[j]) * t; } } }
       if (bd < close) close = bd;
       if (bd > 900) continue;

@@ -42,7 +42,7 @@ import { BANK } from './lattice.js?v=8';
 import { due } from './step.js?v=8';
 import { SLAB } from './tracks.js?v=8';
 import { deckAt, arcAt, profileY, flowAt } from './levels.js?v=8';
-import { rectDist } from './grid.js?v=8';
+import { rectDist, sq } from './grid.js?v=8';
 
 const WS = CONFIG.WORLD_SCALE, K = CONFIG.CELLS, KEYM = 1048576;
 const BODY = 12, RUN = 8, LINE = 9, DECK = 13, NODE = 5;
@@ -945,7 +945,7 @@ class TileWater {
     // (which decks come near a square of 32 m, the largest pad included, in their order: a cell asks thousands of times)
     let L = null;
     if (pad <= 1) {
-      const M = this.nearDecks || (this.nearDecks = new Map()), u = Math.floor(x / 32), v = Math.floor(z / 32), q = u * 1048576 + v;
+      const M = this.nearDecks || (this.nearDecks = new Map()), u = Math.floor(x / 32), v = Math.floor(z / 32), q = sq(u, v);
       L = M.get(q);
       if (!L) { L = []; const m = 1.01 + MATE, x0 = u * 32 - m, x1 = u * 32 + 32 + m, z0 = v * 32 - m, z1 = v * 32 + 32 + m; for (let i = 0; i < this.nd; i++) if (!(x1 < B[i * 4] || z1 < B[i * 4 + 1] || x0 > B[i * 4 + 2] || z0 > B[i * 4 + 3])) L.push(i); M.set(q, L); }
     }

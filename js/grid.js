@@ -4,6 +4,8 @@ import { CONFIG } from './config.js?v=8';
 import { worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=8';
 
 export const K = CONFIG.CELLS;
+// The key of a square of a look-up grid as a small whole number (these a Map finds much faster): unique within 32768 squares each way
+export const sq = (u, v) => ((u & 32767) << 15) | (v & 32767);
 export const KEYM = 1048576;                 // key of a cell or map tile: x * KEYM + y
 export const BUCKET = 8;                     // side of a square of the collision grid of a cell (m)
 export const PREFETCH = 48;                  // cells are built this far beyond the view radius (m)
