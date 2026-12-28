@@ -56,18 +56,20 @@ function* underDecks(cell, put) {
     for (let i = 0; i + 1 < m; i++) {
       const ax = p[i * 2], az = p[i * 2 + 1], ex = p[i * 2 + 2] - ax, ez = p[i * 2 + 3] - az, l = Math.sqrt(ex * ex + ez * ez), y0 = d.ey[i], y1 = d.ey[i + 1];
       if (l < 1e-3) continue;
-      const ux = ex / l, uz = ez / l, sx = Math.abs(uz) * w, sz = Math.abs(ux) * w;
+      const ux = ex / l, uz = ez / l, sx = Math.abs(uz) * w, sz = Math.abs(ux) * w, from = at;
       const i0 = Math.max(0, Math.ceil((Math.min(ax, ax + ex) - sx - cell.x0) / hx)), i1 = Math.min(n, Math.floor((Math.max(ax, ax + ex) + sx - cell.x0) / hx));
       const j0 = Math.max(0, Math.ceil((Math.min(az, az + ez) - sz - cell.z0) / hz)), j1 = Math.min(n, Math.floor((Math.max(az, az + ez) + sz - cell.z0) / hz));
-      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+      // (a function of its own: a loop of this length runs much slower inside a generator)
+      const rows = () => { for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
         const x = cell.x0 + k * hx, z = cell.z0 + j * hz, t = (x - ax) * ux + (z - az) * uz, o = (x - ax) * uz - (z - az) * ux;
-        if (t < 0 || t > l || at + t < UNDER || at + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
+        if (t < 0 || t > l || from + t < UNDER || from + t > tot - UNDER || o > d.l - UNDER || o < UNDER - d.r) continue;
         const y = y0 + (y1 - y0) * t / l, g = lat.heightAt(x, z);
         // (at its ends, where the junction with the streets on the ground is drawn on the ground, only where that would stand above it)
-        if (g < y - (at + t < 3 || at + t > tot - 3 ? -0.005 : 0.06) || g > y + 0.5) continue;
-        if (!put) { yield true; return; }
+        if (g < y - (from + t < 3 || from + t > tot - 3 ? -0.005 : 0.06) || g > y + 0.5) continue;
+        if (!put) return true;
         put(k, j);
-      }
+      } return false; };
+      if (rows()) { yield true; return; }
       at += l;
       if (put && due()) yield;
     }
@@ -1725,25 +1727,28 @@ let SKIRT = FOOTING;
 // The floor of a building on uneven ground lies at the level of most of the ground around it, and no more than SUNK below the highest
 // of it, so no window looks into the hill; on the low side its foundation shows. The ground is measured OUT metres before the walls:
 // a wall that stands a hand's breadth inside the outline does not count.
-const SUNK = 0.8, OUT = 0.9, SITE = [];
+const SUNK = 0.8, OUT = 0.9;
+let SITE = new Float64Array(512);
 function siteLevel(cell, ring, n, lo) {
   const lat = cell.lat;
   let area = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) area += ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
   const s = area > 0 ? 1 : -1;
-  SITE.length = 0;
+  let c = 0;
   for (let i = 0, j = n - 1; i < n; j = i++) {
     const ax = ring[j * 2], az = ring[j * 2 + 1], ex = ring[i * 2] - ax, ez = ring[i * 2 + 1] - az, l = Math.sqrt(ex * ex + ez * ez);
     if (l < 0.5) continue;
     const m = Math.max(1, Math.min(40, Math.round(l / 2.5))), nx = ez / l * s * OUT, nz = -ex / l * s * OUT;
+    if (c + m > SITE.length) { const S = new Float64Array((c + m) * 2); S.set(SITE); SITE = S; }
     for (let k = 0; k < m; k++) {
       const t = (k + 0.5) / m, x = ax + ex * t + nx, z = az + ez * t + nz, y = x > lat.x0 && x < lat.x1 && z > lat.z0 && z < lat.z1 ? lat.heightAt(x, z) : cell.demY(x, z);
-      if (y === y) SITE.push(y);
+      if (y === y) SITE[c++] = y;
     }
   }
-  if (SITE.length < 3) return lo;
-  SITE.sort((a, b) => a - b);
-  return Math.max(SITE[SITE.length >> 1] - 0.2, SITE[Math.min(SITE.length - 1, SITE.length * 0.9 | 0)] - SUNK);
+  if (c < 3) return lo;
+  if (c > 40) SITE.subarray(0, c).sort();
+  else for (let i = 1; i < c; i++) { const y = SITE[i]; let j = i - 1; while (j >= 0 && SITE[j] > y) { SITE[j + 1] = SITE[j]; j--; } SITE[j + 1] = y; }
+  return Math.max(SITE[c >> 1] - 0.2, SITE[Math.min(c - 1, c * 0.9 | 0)] - SUNK);
 }
 function buildingBase(cell, b, tb) {
   const ring = b.ring, n = ring.length >> 1;

@@ -62,11 +62,12 @@ export function normalIn(lat, t, out) {
   out.x = -gx * l; out.y = l; out.z = -gz * l; out.slope = Math.sqrt(gx * gx + gz * gz);
   return out;
 }
-/** All heights of the surface under a polygon (flat [x, z, …], world coordinates) within these squares that can be its extremes: take(y). */
+/** All heights of the surface under a polygon (flat [x, z, …], world coordinates) within these squares that can be its extremes: the least and the highest of them, take(y). */
 export function heightsUnder(lat, ring, take) {
   const m = ring.length >> 1, n = lat.wn, T = lat.wt, sx = (lat.x1 - lat.x0) / n, sz = (lat.z1 - lat.z0) / n;
   let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity;
   for (let a = 0; a < m; a++) { const x = ring[a * 2] - lat.x0, z = ring[a * 2 + 1] - lat.z0; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (z < bz0) bz0 = z; if (z > bz1) bz1 = z; }
+  let lo = Infinity, hi = -Infinity;
   const inside = (x, z) => {
     let r = false;
     for (let a = 0, b = m - 1; a < m; b = a++) { const zi = ring[a * 2 + 1] - lat.z0, zj = ring[b * 2 + 1] - lat.z0; if ((zi > z) !== (zj > z) && x < (ring[b * 2] - ring[a * 2]) * (z - zi) / (zj - zi) + ring[a * 2] - lat.x0) r = !r; }
@@ -77,15 +78,17 @@ export function heightsUnder(lat, ring, take) {
     for (let t = lat.wf[q], e = t + lat.wc[q]; t < e; t++) for (let c = 0; c < 3; c++) {
       const o = t * 9 + c * 3, p = t * 9 + (c + 1) % 3 * 3, ax = T[o], az = T[o + 2], ex = T[p] - ax, ez = T[p + 2] - az;
       if (Math.max(ax, ax + ex) < bx0 || Math.min(ax, ax + ex) > bx1 || Math.max(az, az + ez) < bz0 || Math.min(az, az + ez) > bz1) continue;
-      if (inside(ax, az)) take(T[o + 1]);
+      if ((T[o + 1] < lo || T[o + 1] > hi) && inside(ax, az)) { if (T[o + 1] < lo) lo = T[o + 1]; if (T[o + 1] > hi) hi = T[o + 1]; }
+      if (Math.min(T[o + 1], T[p + 1]) >= lo && Math.max(T[o + 1], T[p + 1]) <= hi) continue;      // (nothing on this edge is lower or higher than what is known)
       for (let a = 0, b = m - 1; a < m; b = a++) {
         const px = ring[b * 2] - lat.x0, pz = ring[b * 2 + 1] - lat.z0, fx = ring[a * 2] - ring[b * 2], fz = ring[a * 2 + 1] - ring[b * 2 + 1], det = ex * fz - ez * fx;
         if (det > -1e-9 && det < 1e-9) continue;
         const s = ((px - ax) * fz - (pz - az) * fx) / det, u = ((px - ax) * ez - (pz - az) * ex) / det;
-        if (s >= 0 && s <= 1 && u >= 0 && u <= 1) take(T[o + 1] + (T[p + 1] - T[o + 1]) * s);
+        if (s >= 0 && s <= 1 && u >= 0 && u <= 1) { const y = T[o + 1] + (T[p + 1] - T[o + 1]) * s; if (y < lo) lo = y; if (y > hi) hi = y; }
       }
     }
   }
+  if (lo <= hi) { take(lo); take(hi); }
 }
 /** Where a line from (x, z) by (dx, dz), metres from the corner of the cell, crosses edges of the triangles: push(t), 0 < t < 1. */
 export function edgesOn(lat, x, z, dx, dz, push) {

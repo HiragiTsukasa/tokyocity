@@ -18,6 +18,7 @@ const SIDE = 32;               // squares with triangles of their own along a ce
 export const stands = (T, p) => T.mark[p] !== 1 && T.mark[p] !== 2;
 export const hasWalls = () => !!(globalThis.TWWalls && globalThis.TWWallGround);
 
+const NO_MARKS = new Uint8Array(SIDE * SIDE);
 export class CellWalls {
   /** tiles: the wall files that are here around the cell; win: its elevation window; rect: of the cell; R: how far around it questions are asked (m) */
   constructor(tiles, win, rect, R) {
@@ -79,7 +80,7 @@ export class CellWalls {
     const z = lat.n / SIDE, N = SIDE + 1, h = new Float32Array(N * N);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) h[j * N + i] = lat.h[j * z * (lat.n + 1) + i * z];
     for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) if (M[j * SIDE + i] && lat.lv[j * z * lat.n + i * z] !== z) M[j * SIDE + i] = 0;
-    const g = globalThis.TWWallGround.steps(this.F, { n: SIDE, x0: this.rect.x0, z0: this.rect.z0, x1: this.rect.x1, z1: this.rect.z1, h }, M, adjust || undefined, 1);
+    const g = globalThis.TWWallGround.steps(this.F, { n: SIDE, x0: this.rect.x0, z0: this.rect.z0, x1: this.rect.x1, z1: this.rect.z1, h }, M, adjust || undefined, 1, this.marks ? this.marks.slice(1, 5).map((m) => m || NO_MARKS) : null);
     attach(lat, yield* g);
   }
 }

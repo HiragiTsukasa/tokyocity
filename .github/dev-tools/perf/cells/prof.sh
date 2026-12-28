@@ -1,0 +1,1 @@
+cd /tmp/claude-0/s/543019230490/scratchpad/perffix/perf-cells; for p in tokyo shibuya setagaya shinjuku akihabara okutama; do node cells.mjs prof $p > /dev/null 2>&1; done; python3 agg.py perf-cells ${1:-60}

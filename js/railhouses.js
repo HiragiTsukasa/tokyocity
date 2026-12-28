@@ -279,14 +279,17 @@ function columns(cell, p, Z, S) {
   for (let k = 0, r = p.ring; k < r.length; k += 2) { const u = r[k] * Z.ux + r[k + 1] * Z.uz, v = r[k] * Z.uz - r[k + 1] * Z.ux; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
   const near = [];
   for (let k = 0; k < S.length; k += 6) if (Math.abs(S[k] - p.cx) < p.rad + 4 && Math.abs(S[k + 1] - p.cz) < p.rad + 4) near.push(S[k], S[k + 1]);
+  // (the pieces of streets and paths that come near the house: [x, z, x, z, least distance])
+  const ways = [];
+  for (const rd of cell.roads) {
+    if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || (rd.on && rd.high)) continue;
+    const q = rd.pts, m = (rd.width || 3) / 2 + 0.5, far = p.rad + m + 0.01;
+    for (let k = 0; k + 3 < q.length; k += 2) if (!((q[k] < p.cx - far && q[k + 2] < p.cx - far) || (q[k] > p.cx + far && q[k + 2] > p.cx + far) || (q[k + 1] < p.cz - far && q[k + 3] < p.cz - far) || (q[k + 1] > p.cz + far && q[k + 3] > p.cz + far))) ways.push(q[k], q[k + 1], q[k + 2], q[k + 3], m);
+  }
   const free = (x, z) => {
     if (!has(p, x, z)) return false;
     for (let k = 0; k < near.length; k += 2) { const dx = near[k] - x, dz = near[k + 1] - z; if (dx * dx + dz * dz < COL_TRACK * COL_TRACK + 0.6) return false; }
-    for (const rd of cell.roads) {
-      if (rd.tunnel || rd.cls === 'rail' || rd.cls === 'transit' || (rd.on && rd.high)) continue;
-      const q = rd.pts, m = (rd.width || 3) / 2 + 0.5;
-      for (let k = 0; k + 3 < q.length; k += 2) { const ex = q[k + 2] - q[k], ez = q[k + 3] - q[k + 1], t = Math.max(0, Math.min(1, ((x - q[k]) * ex + (z - q[k + 1]) * ez) / (ex * ex + ez * ez || 1))), dx = x - q[k] - ex * t, dz = z - q[k + 1] - ez * t; if (dx * dx + dz * dz < m * m) return false; }
-    }
+    for (let k = 0, q = ways; k < q.length; k += 5) { const m = q[k + 4], ex = q[k + 2] - q[k], ez = q[k + 3] - q[k + 1], t = Math.max(0, Math.min(1, ((x - q[k]) * ex + (z - q[k + 1]) * ez) / (ex * ex + ez * ez || 1))), dx = x - q[k] - ex * t, dz = z - q[k + 1] - ez * t; if (dx * dx + dz * dz < m * m) return false; }
     return true;
   };
   const rows = Math.max(1, Math.round((u1 - u0 - 2) / COL_STEP));

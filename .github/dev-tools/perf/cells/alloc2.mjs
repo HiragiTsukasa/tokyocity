@@ -1,0 +1,5 @@
+// bytes allocated per function while the cells of a place are built (garbage included)
+import inspector from 'inspector'; import * as C from './cells.mjs';
+const s = new inspector.Session(); s.connect(); const post = (m, p) => new Promise((a, b) => s.post(m, p, (e, r) => e ? b(e) : a(r))); const T = {}; let all = 0;
+for (const nm of process.argv[2].split(',')) { const P = await C.setup(nm); await post('HeapProfiler.startSampling', { samplingInterval: 8192, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true }); C.build(P, (c, pack) => pack(c)); const p = (await post('HeapProfiler.stopSampling')).profile; (function f(n, up) { const c = n.callFrame, k = c.url.replace(/^.*\//, '').replace(/\?.*/, '') + ':' + c.functionName + ':' + (c.lineNumber + 1); { const kk = c.url ? k : k + '<' + up; T[kk] = (T[kk] || 0) + n.selfSize; } all += n.selfSize; n.children.forEach((q) => f(q, c.url ? k : up)); })(p.head, ''); }
+console.log('MB', (all / 1e6).toFixed(0), Object.entries(T).sort((a, b) => b[1] - a[1]).slice(0, +(process.argv[3] || 60)).map(([k, v]) => k + '=' + (v / 1e6).toFixed(1)).join(' '));

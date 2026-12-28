@@ -37,3 +37,24 @@ Quirk kept on purpose: free-standing small structures are only looked at in squa
 - Copies between threads: none, all arrays are handed over. Only `course` and parts nobody read are copied (a few hundred bytes).
 - The scripts of the worker: importScripts loads its 7 files one AFTER the other (measured 280-370 ms at 40 ms round trip). js/celllink.js (perf-start) now asks for all of them at once.
 - Another layout of data/struct: not worth it. Unpacking all four parts takes about 15 ms per arrival at 東京駅 (of 950) and at 奥多摩 (of 260); an index in the file would save at most the 8 ms of the squares and would make the download larger. The files stay as they are.
+
+## Timeline of the tile stage (harness, 中, 4x, one run each with time marks; ms since the page opened; before the second tile worker of perf-start)
+| | 東京駅 | 渋谷 |
+|---|---|---|
+| structure files of the first tiles asked for / here (ms of the worker's own clock) | 624 / 707 | 537 / 620 |
+| first map tile asked for / here (same clock) | 680 / 913 | 597 / 795 |
+| first tile worked out | 1428 - 3029 | 1156 - 2893 |
+| second tile | 3071 - 4888 | 2952 - 4355 |
+| third and fourth | - | 4582 - 5854, 5867 - 6832 |
+| first cell built | 3075 - 4512 | 2959 - 4153 |
+| gate open | 9637 | 10243 |
+- A structure file never holds up the first cell: it is asked for before its map tile and is here 90-200 ms earlier.
+- One worker did the tiles one after the other. perf-start's second worker (js/celllink.js, tiles2) now takes every other one.
+- The first cell waits for the FIRST tile only, and that one is all cold code. Node, first tile of 東京駅: v=7 320-330 ms, 246ce21 630-700, now 455-510. The rest over v=7 is the
+  heights of the ways (about 140 ms, thereof matchAll 110-115) and the walls (40), less what became cheaper. Tried and dropped: compiling everything beforehand (slower),
+  warming up with another tile (saves 50 ms, costs 280).
+
+## Structure files late, failing once, never there
+- Node (STRUCT=late|fail|gone, 東京駅 and 奥多摩): the same messages as 246ce21, the late second one included.
+- Browser (東京駅, 中; 9 s late / 503 once / 503 always): walkable each time, no error of the game (the browser itself reports the 503). In the first two cases ground,
+  roads, structures, houses and water end with exactly the numbers of vertices of a normal start; in the third the city stands there as the map alone gives it.
