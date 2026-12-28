@@ -132,6 +132,9 @@ function frame(now) {
     ui.holding = holding;
   } else ui.holding = false;
 
+  // the background work of a frame takes turns: whoever comes later waits for the next frame once this one has had enough of it
+  // (js/plateau.js, js/props.js, js/skyline.js; nobody waits more than two frames)
+  G.workT = performance.now();
   const f = G.focus, swaps = world.terrainStats.rebuilds;
   world.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z);
   // a cell rebuilt on better elevation data replaces its ground in this step: the player stands on the new one at once, on the

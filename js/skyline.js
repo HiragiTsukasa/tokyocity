@@ -58,7 +58,7 @@ export class Skyline {
     this.mesh.onBeforeRender = (r, scene, camera) => this._aim(camera);
     G.scene.add(this.mesh);
   }
-  // Draws the part of the ring that the camera looks at. A shape is seen from up to STEP metres beside the place the ring was made for: the nearer
+  // Draws the part of the ring that the camera looks at. A shape is seen from up to 1.5 STEP metres beside the place the ring was made for: the nearer
   // it is, the further round it may stand
   _aim(cam) {
     const R = this.ring, all = R.from[PARTS], g = this.mesh.geometry, c = this._c, E = cam.matrixWorld.elements, eye = Math.hypot(E[12] - this._x, E[14] - this._z);
@@ -107,7 +107,7 @@ export class Skyline {
     const P = this.pos.array, S = this.shade.array, I = this.index.array, B = this.bodies, q0 = this.G.config.q, low = q0.skyline || 0.011, list = []; let v = 0, near = 0, room = 0;
     // (what cannot come out of the haze before the ring is made anew is left out)
     const F = this.G.scene.fog; this._haze = F.near + F.far;
-    const seen = F.near + (F.far - F.near) * HIDDEN - STEP - 15;
+    const seen = F.near + (F.far - F.near) * HIDDEN - STEP * 1.5 - 15;
     for (const b of B) {
       const d = Math.hypot(b.x - x, b.z - z);
       if (d < 4000) near += b.lo ? 0 : 1 - d / 4000;
@@ -148,7 +148,7 @@ export class Skyline {
     if (!this.bodies) { if (!(w.status && w.status.loading)) this.load(); return; }
     const far = Math.hypot(p.x - this._x, p.z - this._z);
     const U = this.U, fog = G.scene.fog;
-    if (!(far < STEP) || this._haze !== fog.near + fog.far) this._make(p.x, p.z);
+    if (!(far < STEP * 1.5) || (far >= STEP && !(performance.now() - G.workT > 5)) || this._haze !== fog.near + fog.far) this._make(p.x, p.z);      // (not in a frame that is busy with the map or the models, js/main.js)
     const y = w.terrainY(p.x, p.z), k = far < STEP * 4 ? Math.min(1, dt * 0.6) : 1;
     if (y === y) U.uGround.value += (y - U.uGround.value) * k;
     U.uCity.value += (this._want - U.uCity.value) * k;

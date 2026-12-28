@@ -127,6 +127,7 @@ const BST = 12;                        // numbers per building in a tile's list 
 const SEAT_STEP = 2, SEAT_MIN = 0.004, SEAT_SINK = 0.10, SEAT_RISE = 0.25, SEAT_SILL = 0.15, SEAT_FRONT = 0.5, SEAT_FRONT_M = 3;
 const SKIRT_MIN = 0.02, SKIRT_DEEP = 0.4, SKIRT_FOLD = 0.3;
 const APPLY_MS = 4;                    // per frame for putting tiles on screen (see _apply) and for seating
+const SEAT_HERE = 40;                  // m from the player: what stands there follows the ground in the same picture when that is replaced
 const SEAT_MS = 2.5;                   // of these, for seating buildings again after new ground has been drawn
 const DARK_MS = 12;                    // … while nobody sees the 3D view (title, trips): for either of the two
 const SEAT_PAD = 30;                   // m: new ground this near to a building can change how it stands (the streets on it)
@@ -230,6 +231,23 @@ function railDeck(w, x, z, roof = Infinity) {      // (roof: of a model over it.
   return over;
 }
 
+// boxes around every WAY_ROW / 7 ways of a list (Plateau._ways), as far as a front at them counts: [x0, z0, x1, z1]×n
+const WAY_ROW = 7 * 12;
+function wayBoxes(W) {
+  const n = Math.ceil(W.length / WAY_ROW), R = new Float64Array(n * 4);
+  for (let q = 0; q < n; q++) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = q * WAY_ROW, e = Math.min(W.length, k + WAY_ROW); k < e; k += 7) {
+      const m = W[k + 4] + SEAT_FRONT_M, ax = W[k], az = W[k + 1], bx = W[k + 2], bz = W[k + 3];
+      if ((ax < bx ? ax : bx) - m < x0) x0 = (ax < bx ? ax : bx) - m; if ((ax > bx ? ax : bx) + m > x1) x1 = (ax > bx ? ax : bx) + m;
+      if ((az < bz ? az : bz) - m < z0) z0 = (az < bz ? az : bz) - m; if ((az > bz ? az : bz) + m > z1) z1 = (az > bz ? az : bz) + m;
+    }
+    R[q * 4] = x0; R[q * 4 + 1] = z0; R[q * 4 + 2] = x1; R[q * 4 + 3] = z1;
+  }
+  R.n = W.length;
+  return R;
+}
+
 // The triangles u … e of a building laid on the cells of a height map (_ownStep), about 4000 cells at a time → the triangle to go on with (O.r: its row).
 // A plain function: the engine runs what stands inside a generator that is called once a building in its slowest way.
 function roofTris(O, X, P, u, e, seat) {
@@ -286,7 +304,7 @@ export class Plateau {
     this._gc = null; this._geoid = false;
     this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _seat)
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
-    this._close = false;              // nobody sees anything yet, and models right at the place of an arrival still have to be opened
+    this._byNear = false;              // nobody sees anything yet, and models right at the place of an arrival still have to be opened
     this._rest = 0;                   // performance.now() until which only what an arrival still waits for goes on (see whenSettled)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0; this._waited = this._upkeepFirst = false;   // tiles dissolving in
@@ -430,7 +448,7 @@ export class Plateau {
   update(px, pz) {
     if (!this.ready) return;
     this._px = px; this._pz = pz;
-    const tb = performance.now();
+    const tb = this.G.noRender || !this.G.workT ? performance.now() : this.G.workT;      // (with what this frame has already given to a new map cell)
     if (this.enabled && this.worker) {
       const t = now(), moved = Math.abs(px - this._lx) + Math.abs(pz - this._lz), W = this.G.world, hold = !!(W && W.groundFirst && W.groundFirst());
       if (hold !== this._hold) { this._hold = hold; this._dirty = true; }       // (the ground of an arrival is downloaded first)
@@ -446,7 +464,7 @@ export class Plateau {
     // the next frame, and so does the first (but never twice in a row): the long steps of a slow phone do not add up in one frame.
     // (somebody is about to arrive and what he waits for stands: the rest of it, his place and the first picture go before tiles farther away)
     if (this._rest > t0 && this.G.noRender && !(this.G.world && this.G.world.awaited)) return;
-    this._close = this.G.noRender && this._nearWalls(px, pz);
+    this._byNear = this.G.noRender && this._nearWalls(px, pz);
     const hurry = this.G.noRender || this.G.paused, late = () => !hurry && performance.now() - tb > APPLY_MS;
     if (this._waited || !late()) {
       const up = !hurry && this._upkeepFirst;
@@ -545,7 +563,7 @@ export class Plateau {
       if (this.jobs.size >= q.concurrency || this.tiles.size >= q.maxTiles + 4) continue;
       const tile = { key: lf.key, leaf: lf, state: LOADING, ox: Math.round((lf.x0 + lf.x1) / 2), oz: Math.round((lf.z0 + lf.z1) / 2), d: lf.d, group: null, meshes: [], texs: [], bids: [],
         bld: null, segs: null, segb: null, skc: null, hm: null, cv: null, open: null, texMB: 0, texPx: 0, bud: 0, tris: 0, sharp: false, textured: false, job: 0, walls: 0,
-        seat: null, how: null, runLo: null, runHi: null, sd: null, sdNow: false, skirt: null, undo: null, y0: null, yg: null };
+        seat: null, how: null, runLo: null, runHi: null, sd: null, sdNow: false, sdSoon: false, skirt: null, undo: null, y0: null, yg: null };
       this.tiles.set(lf.key, tile);
       this._post(tile, lf, lf.bud);
     }
@@ -647,7 +665,7 @@ export class Plateau {
   _apply(t0) {
     if (this.G.noRender && this._queue.length > 1) this._queue.sort((a, b) => a.t.d - b.t.d);      // (the nearest first)
     // (what an arrival waits for goes before tiles that only stand farther away)
-    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._close && this._queue.length && this._queue[0].t.d > SETTLE_R ? 3 : DARK_MS);
+    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._byNear && this._queue.length && this._queue[0].t.d > SETTLE_R ? 3 : DARK_MS);
     for (let k = 0; k < this._queue.length; ) {
       if (!this._applyStep(this._queue[k])) k++;       // (its ground is still to come: the next one)
       if (performance.now() >= this._applyEnd) break;
@@ -1074,7 +1092,12 @@ export class Plateau {
     // the streets and footways that pass the model
     const near = this._sn || (this._sn = []), bx0 = B[o], bz0 = B[o + 1], bx1 = B[o + 2], bz1 = B[o + 3];
     near.length = 0;
-    for (let k = 0; k < ways.length; k += 7) {
+    const X4 = ways.boxes && ways.boxes.n === ways.length ? ways.boxes : ways.boxes = wayBoxes(ways);
+    for (let k = 0, e = 0; k < ways.length; k += 7) {
+      if (k === e) {      // (a stretch of the list that lies elsewhere is passed over as a whole)
+        const q = k / WAY_ROW * 4; e = k + WAY_ROW;
+        if (X4[q] > bx1 || X4[q + 1] > bz1 || X4[q + 2] < bx0 || X4[q + 3] < bz0) { k = e - 7; continue; }
+      }
       if (ways[k + 5] === 1) continue;
       const m = ways[k + 4] + SEAT_FRONT_M;
       if (Math.max(ways[k], ways[k + 2]) < bx0 - m || Math.min(ways[k], ways[k + 2]) > bx1 + m || Math.max(ways[k + 1], ways[k + 3]) < bz0 - m || Math.min(ways[k + 1], ways[k + 3]) > bz1 + m) continue;
@@ -1217,10 +1240,13 @@ export class Plateau {
       all = true; until = 0;
     } else if (!until) S.reseats++;
     const seat = t.seat, sd = t.sd, ns = t.ns, world = this.G.world, drawn = !!(world && world.cells && world.cells.size);
-    let ways = null, more = false, n = 0;
+    let ways = null, more = false, n = 0, left = false;
+    // (at once is what stands near the player; farther away it follows within a few frames)
+    const here = !until && !all && !this.G.noRender && !this.G.paused;
     this._gc = null;
     for (let i = 0; i < nb; i++) {
       if (!all && !sd[i]) continue;
+      if (here) { const o = i * BST, dx = Math.max(B[o] - this._px, 0, this._px - B[o + 2]), dz = Math.max(B[o + 1] - this._pz, 0, this._pz - B[o + 3]); if (dx * dx + dz * dz > SEAT_HERE * SEAT_HERE) { left = true; continue; } }
       if (until && n++ && performance.now() > until) { more = true; break; }
       sd[i] = 0;
       let y = this._trueY(t, i);
@@ -1238,7 +1264,10 @@ export class Plateau {
       S.msSeat += ms; if (ms > S.msSeatMax) S.msSeatMax = ms; if (ms > S.msSeatSlice) S.msSeatSlice = ms;
       return true;
     }
-    t.sdNow = false; t.wS = null;
+    t.sdNow = false; t.sdSoon = left; if (!left) t.wS = null;
+    let some = !left;
+    if (left) for (let i = 0; i < nb && !some; i++) some = ns[i] === ns[i];
+    if (!some) return true;
     if (until) S.reseats++;
     const D = new Float32Array(nb), did = !first && t.cut ? new Uint8Array(nb) : null;
     let moved = 0;
@@ -1284,7 +1313,7 @@ export class Plateau {
     const ms = performance.now() - tA, kind = first ? 'msSeatFirst' : until ? 'msSeatSlice' : 'msSeatNow';
     S.moved += first ? 0 : moved; S.msSeat += ms; if (ms > S.msSeatMax) S.msSeatMax = ms;
     if (ms > S[kind]) S[kind] = ms;   // (longest: when a tile is swapped in / a slice of a later pass / at once, on ground that was replaced)
-    return more;
+    return more || left;
   }
   // Foundation walls. Under every wall line whose foot is above the ground beside it, a plain wall in the colour of the
   // building (half way to concrete, t.skc) closes the gap between the foot and the ground: from the foot down to
@@ -1378,7 +1407,7 @@ export class Plateau {
       if (t.seat && this._groundToCome(t.hm)) continue;
       const urgent = t.sdNow;
       if (!urgent && performance.now() - t0 > ms) continue;
-      if (!t.seat || !this._seat(t, false, urgent ? 0 : t0 + ms)) this._seatDirty.delete(t);
+      if (!t.seat || !this._seat(t, false, urgent ? 0 : t0 + (t.sdSoon ? 3 * ms : ms))) this._seatDirty.delete(t);
     }
   }
 
@@ -1386,6 +1415,7 @@ export class Plateau {
   // soon: an arrival waits until they have been compared, or the tile r stands right there
   _markCells(r, soon) {
     const world = this.G.world;
+    this._coverRev = (this._coverRev | 0) + 1;
     if (!world || !r) return;
     for (const c of world.cells.values()) if (overlap(r, c, 2)) { this._cellDirty.add(c.key); if (this.G.noRender && (soon || rectDist(this._px, this._pz, r) <= SETTLE_R)) this._cellSoon.add(c.key); }
   }
@@ -1394,18 +1424,19 @@ export class Plateau {
     if (!world) return;
     // collision walls of the real models (first: a generated building hidden below must not leave a gap in the collision)
     // (behind a loading screen there is more time)
-    const until = t0 + (this._close ? CLOSE_MS : this.G.paused || this.G.noRender ? 10 : 3);
+    const until = t0 + (this._byNear ? CLOSE_MS : this.G.paused || this.G.noRender ? 10 : 3);
     // generated buildings under a real model are hidden (and shown again when the model goes away)
     const cells = (S, end) => {
       while (S.size && performance.now() < end) {
-        const key = S.values().next().value, cell = world.cells.get(key);
+        const J = this._cellJob, key = J && S.has(J.key) ? J.key : S.values().next().value, cell = world.cells.get(key), early = S === this._cellSoon;
         this._cellSoon.delete(key);
         if (S === this._cellDirty) S.delete(key);
-        if (cell && cell.meshes) this._refreshCell(cell, S === this._cellSoon);
+        // (a large one takes several frames while one walks. What has changed meanwhile has marked it again)
+        if (cell && cell.meshes && !this._refreshCell(cell, early, this.G.noRender || this.G.paused ? Infinity : end)) S.add(key);
       }
     };
     // (at an arrival as soon as the models right there are done, and once more when all are)
-    if (this._cellSoon.size && this._wallDirty.size && this.G.noRender && !this._close) cells(this._cellSoon, until);
+    if (this._cellSoon.size && this._wallDirty.size && this.G.noRender && !this._byNear) cells(this._cellSoon, until);
     // (the nearest first: an arrival waits for those, the walk begins among them)
     const walls = this._wallDirty.size > 1 ? [...this._wallDirty].sort((a, b) => a.d - b.d) : this._wallDirty;
     for (const t of walls) {
@@ -1428,16 +1459,24 @@ export class Plateau {
     }
   }
   // early: only the models within SETTLE_R of the player have their walls yet; farther away the footprints of the map go on blocking
-  _refreshCell(cell, early) {
+  // → false when `until` came first (it goes on where it was if nothing about the models has changed, all is put to use at the end)
+  _refreshCell(cell, early, until) {
     const bs = cell.buildings, on = this.enabled && this._shown.length > 0;
-    let any = false;
+    let any = false, J = this._cellJob;
+    if (!J || J.bs !== bs || J.rev !== this._coverRev) J = { bs, key: cell.key, rev: this._coverRev, c: [] };
+    this._cellJob = null;
+    for (let i = J.c.length; i < bs.length; i++) {
+      if (i > 0 && performance.now() > until) { this._cellJob = J; return false; }
+      const b = bs[i]; J.c.push(on ? this._covers(b.src || b) : 0);
+    }
     for (let i = 0; i < bs.length; i++) {
-      const b = bs[i], c = on ? this._covers(b.src || b) : 0, hide = c > 0;
+      const b = bs[i], c = J.c[i], hide = c > 0;
       b.pass = c >= 2 && !(early && Math.hypot(b.cx - this._px, b.cz - this._pz) > SETTLE_R);   // the real model brings its own collision here (2), or is a roof opened below with nothing drawn under it (3); under any other roof the map's footprint keeps blocking
       if (hide !== !!b.hidden) { b.hidden = hide; any = true; this.stats.hidden += hide ? 1 : -1; }
     }
     if (any || cell._bIdx) applyHiddenBuildings(cell);
     cell.plateauRev = (cell.plateauRev || 0) + (any ? 1 : 0);
+    return true;
   }
   // Does a real model stand where this generated building is? 0 = no, 1 = yes (COVER of the footprint lies under real
   // roofs), 2 = yes, and the model stands on the ground there (not just a roof over it), 3 = yes, under a roof that has
