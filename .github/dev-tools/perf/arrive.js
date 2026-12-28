@@ -9,6 +9,7 @@
 //   --unsure 1        … whose second look at the place is made to say that it is not sure (then the models are waited for twice)
 //   --cpu 4           the main thread 4 times and each worker thread a quarter of a core, as run.js does; --pics <dir>: pictures 0, 2, 5 s after the first step
 //   --wait 6          so many seconds more after the first step
+//   (start.unready: models within 50 m of the place where one is put that are not there yet or have no walls yet)
 //   --frames 20       after the first step: so many seconds of frames, and how far the houses in view stand from where they belong (with --dem hold)
 // Told: place and direction of the first step; left: at the end of each wait for the models (whenSettled), map cells within 250 m not yet compared that show houses under
 // models; bare: such houses within 250 m in the first picture and 0.25, 0.5, 1, 2, 3, 5 s later; after: what was shown and opened after the first step, with its distance; tiles: map tiles without structure data
@@ -37,7 +38,7 @@ const INIT = (O) => {
       const c = [...W.cells.values()].filter((c) => c.buildings.filter((b) => b.hidden).length > 5).sort((p, q) => rect(x, z, p) - rect(x, z, q))[0]; if (!c) return v; done = true; for (const f of mine(W._disposedCbs)) f(c); let n = 0; for (const b of c.buildings) { if (b.hidden) n++; b.hidden = false; b.pass = undefined; } c.rebuilt = true; for (const f of mine(W._builtCbs)) f(c);
       T.anew = { d: Math.round(rect(x, z, c)), hid: n, walls: P._wallDirty.size }; return sa(x, z, ...a); }; }
     const mc = P._markCells.bind(P); P._markCells = (r, soon) => { if (begun()) T.after.push([t(), P._shown.length && P._shown[P._shown.length - 1].hm === r && !P._shown[P._shown.length - 1].__told ? (P._shown[P._shown.length - 1].__told = 'shown') : 'opened', Math.round(rect(G.player.pos.x, G.player.pos.z, r))]); else if (P._shown.length) P._shown[P._shown.length - 1].__told = 'shown'; return mc(r, soon); };
-    const tp = G.player.teleport.bind(G.player); G.player.teleport = (x, z, h, y) => { T.at = { x, z, h, walls: [...P._wallDirty].map((w) => Math.round(rect(x, z, w.leaf))).filter((d) => d < 60).length }; return tp(x, z, h, y); };
+    const tp = G.player.teleport.bind(G.player); G.player.teleport = (x, z, h, y) => { T.at = { x, z, h, walls: [...P._wallDirty].map((w) => Math.round(rect(x, z, w.leaf))).filter((d) => d < 60).length, unready: [...P._want].filter((l) => rect(x, z, l) < 50).filter((l) => { const w = P.tiles.get(l.key); return !w || w.state !== 3 || P._wallDirty.has(w); }).length }; return tp(x, z, h, y); };
     const up = P.update.bind(P); let first = 0;
     P.update = (...a) => { const r = up(...a); if (!begun()) return r; if (!first) { first = 1; T.bare = []; const look = () => { let n = 0; for (const c of G.world.cells.values()) if (rect(G.player.pos.x, G.player.pos.z, c) <= 250) for (const b of c.buildings) if (!b.hidden && P._covers(b.src || b) > 0) n++; T.bare.push(n); }; look(); for (const k of [250, 500, 1000, 2000, 3000, 5000]) setTimeout(look, k); T.play = t(); T.start = T.at && { ...T.at }; }
       return r; };
