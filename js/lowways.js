@@ -50,7 +50,7 @@ const run = (p) => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += M
 const PATHS = new WeakMap();
 function pathsOf(T) {
   let L = PATHS.get(T);
-  if (!L) { L = []; for (const i of T.inBox(-Infinity, -Infinity, Infinity, Infinity).stairs) { const s = T.stair(i), p = s && s.path; if (p && p.length > 1) L.push(p); } PATHS.set(T, L); }
+  if (!L) { L = { p: [], x: null, z: null }; for (const i of T.inBox(-Infinity, -Infinity, Infinity, Infinity).stairs) { const s = T.stair(i), p = s && s.path; if (p && p.length > 1) L.p.push(p); } L.x = Float64Array.from(L.p, (p) => p[0].x); L.z = Float64Array.from(L.p, (p) => p[0].z); PATHS.set(T, L); }
   return L;
 }
 // a stair whose foot is at the place a, and that comes up to the ground
@@ -58,8 +58,9 @@ function stairUp(B, a, h) {
   for (const t of B._tiles.values()) {
     const d = t.state === 'ready' && B.struct && B.struct.tile(t.tx, t.ty), T = d && d.shapes;
     if (!T) continue;
-    for (const p of pathsOf(T)) {
-      const x = p[0].x, z = p[0].z; if (!(x >= a[0] - 2 && x < a[0] + 2 && z >= a[1] - 2 && z < a[1] + 2)) continue;
+    const L = pathsOf(T);
+    for (let i = 0; i < L.x.length; i++) {
+      const x = L.x[i], z = L.z[i], p = L.p[i]; if (!(x >= a[0] - 2 && x < a[0] + 2 && z >= a[1] - 2 && z < a[1] + 2)) continue;
       for (const [u, v] of [[p[0], p[p.length - 1]], [p[p.length - 1], p[0]]]) if (Math.hypot(u.x - a[0], u.z - a[1]) < 2 && Math.abs(u.y - a[2]) < 1 && Math.abs(h.groundAt(v.x, v.z) - v.y) < 1.2) return true;
     }
   }
@@ -82,7 +83,8 @@ export function* lowWays(B, cell, tile) {
   // below the ground somewhere, and when every end of it leads out: to a street or a path on the ground, a ramp, a stair that comes up. The
   // corridors of the stations have ends that lead to a gate or to rooms of which nothing is known; they stay shut.
   const shut = cell.low.shut = new Set(), mouthsNear = [];
-  {
+  // (as functions of their own: loops run much slower inside a generator)
+  const tunnels = () => {
     const L = [...new Set(ends.map((q) => q[2]))].filter((r) => r.tunnel && isLow(r));
     const up = L.map((r, i) => i), root = (i) => { while (up[i] !== i) i = up[i]; return i; }, E = L.map((r) => { const p = r.pts, e = p.length - 2; return [[p[0], p[1], profileY(r.pr, r.s0)], [p[e], p[e + 1], profileY(r.pr, r.s0 + run(p))]]; });
     const one = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < 0.8;
@@ -109,7 +111,8 @@ export function* lowWays(B, cell, tile) {
     }
     for (let i = 0; i < L.length; i++) if (bad.has(root(i)) || !(M[root(i)] > ROOM)) shut.add(L[i]);
     for (let i = mouthsNear.length - 1; i >= 0; i--) if (shut.has(mouthsNear[i][4])) mouthsNear.splice(i, 1);
-  }
+  };
+  tunnels();
   // … and a ramp for people is one when it leads to such a passage; what leads to a shut one stays as the ground is
   {
     const F = [...new Set(ends.map((q) => q[2]))].filter((r) => !r.tunnel && r.cls === 'path'), tips = mouthsNear.map((m) => [m[0], m[1]]), on = new Set();
@@ -124,8 +127,11 @@ export function* lowWays(B, cell, tile) {
     const free = near9.filter((r) => !r.pr && r.cls !== 'rail' && r.cls !== 'transit' && r.cls !== 'path' && r.sub !== 'steps');
     const atFree = byEnds(free), atDeep = byEnds(deepEnds);
     const cos = (ax, az, bx, bz) => (ax * bx + az * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz) || 1);
-    for (const r0 of free) {
-      const found = [0, 1].map((side) => {
+    // (nothing leads further than 60 m from here to there)
+    const far = (x, z) => { for (let i = 0; i < deepEnds.length; i++) if (Math.abs(deepEnds[i][0] - x) < 62 && Math.abs(deepEnds[i][1] - z) < 62) return false; return true; };
+    const between = () => { for (const r0 of free) {
+      { const p = r0.pts, e = p.length - 2; if (far(p[0], p[1]) || far(p[e], p[e + 1])) continue; }
+      const lead = (side) => {
         let r = r0, last = side === 1, c = 0;
         for (let hop = 0; hop < 4 && c < 60; hop++) {
           const p = r.pts, e = p.length - 2, k = last ? e : 0, a = last ? e - 2 : 2, x = p[k], z = p[k + 1], ux = x - p[a], uz = z - p[a + 1];      // (leaves r at x, z)
@@ -136,14 +142,15 @@ export function* lowWays(B, cell, tile) {
           const q = n.pts; last = Math.abs(q[0] - x) + Math.abs(q[1] - z) < 0.2; r = n; c += run(q);
         }
         return null;
-      });
-      const [a, b] = found;
+      };
+      const a = lead(0), b = a && lead(1);
       if (!a || !b || a.r === b.r || Math.max(a.deep, b.deep) < 2.2) continue;
       const l = run(r0.pts), all = a.c + l + b.c;
       if (Math.abs(a.y - b.y) > 0.16 * all + 1) continue;
       const y = (t) => a.y + (b.y - a.y) * t / all;
       mids.set(r0, { s: [r0.s0, r0.s0 + l], y: [y(a.c), y(a.c + l)], kind: a.r.tunnel && b.r.tunnel ? 7 : 6, from: r0.s0, to: r0.s0 + l });
-    }
+    } };
+    between();
     for (const r of mids.keys()) { const p = r.pts, e = p.length - 2; ends.push([p[0], p[1], r], [p[e], p[e + 1], r]); }
   }
   const isOpen = (r) => mids.has(r) || (isLow(r) && !shut.has(r)), isTun = (r) => (mids.has(r) ? mids.get(r).kind === 7 : r.tunnel);

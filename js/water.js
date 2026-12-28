@@ -568,10 +568,9 @@ class TileWater {
     // of the lowest ones, which leaves a steady fall as it is
     const H = 5, j0 = Math.max(0, i0 - 2 * H), m = Math.min(n - 1, i1 + 2 * H) - j0 + 1, e = new Float64Array(m), f = new Float64Array(m + 2 * H);
     for (let i = 0; i < m; i++) {
-      const v = [];
-      for (let k = Math.max(0, j0 + i - 1); k <= Math.min(n - 1, j0 + i + 1); k++) { const y = this._bed(l, k); if (y === y) v.push(y); }
-      v.sort((p, q) => p - q);
-      e[i] = v.length ? v[v.length >> 1] : NaN;
+      let c = 0, u = NaN, v = NaN, w = NaN;
+      for (let k = Math.max(0, j0 + i - 1); k <= Math.min(n - 1, j0 + i + 1); k++) { const y = this._bed(l, k); if (y === y) { if (c === 0) u = y; else if (c === 1) v = y; else w = y; c++; } }
+      e[i] = c === 3 ? Math.max(Math.min(u, v), Math.min(Math.max(u, v), w)) : c === 2 ? Math.max(u, v) : u;
     }
     for (let i = -H; i < m + H; i++) { let y = Infinity; for (let k = Math.max(0, i - H); k <= Math.min(m - 1, i + H); k++) if (e[k] < y) y = e[k]; f[i + H] = y; }   // (beyond the ends of the line, too)
     let sw = 0, sx = 0, sy = 0, xx = 0, xy = 0, c = 0;
@@ -1641,9 +1640,12 @@ class TileWater {
       cells.set(g.gx + ',' + g.gy, [g.gx, g.gy]);
     }
     const P = this.deck(d), had = T.open;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = a; k <= e; k += 2) { x0 = Math.min(x0, C[k]); x1 = Math.max(x1, C[k]); z0 = Math.min(z0, C[k + 1]); z1 = Math.max(z1, C[k + 1]); }
+    x0 -= 0.81; z0 -= 0.81; x1 += 0.81; z1 += 0.81;
     for (const [gx, gy] of cells.values()) {
       const S = T._samples(gx, gy);
-      if (S) for (const l of S.over.values()) for (const w of l) for (let k = a; k < e; k += 2) {
+      if (S) for (const l of S.over.values()) for (const w of l) if (w.x >= x0 && w.x <= x1 && w.z >= z0 && w.z <= z1) for (let k = a; k < e; k += 2) {
         const ex = C[k + 2] - C[k], ez = C[k + 3] - C[k + 1], l2 = ex * ex + ez * ez || 1;
         let t = ((w.x - C[k]) * ex + (w.z - C[k + 1]) * ez) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
         if (Math.abs(C[k] + ex * t - w.x) + Math.abs(C[k + 1] + ez * t - w.z) > 0.8) continue;

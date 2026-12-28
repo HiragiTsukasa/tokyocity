@@ -20,6 +20,19 @@ function rng(seed) {
   };
 }
 function canvas(w, h) { if (typeof document === 'undefined') return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+// (its loop over the pixels: a function of its own, a loop of this length runs much slower inside a generator)
+const X0 = new Int32Array(GN), X1 = new Int32Array(GN), TX = new Float64Array(GN);
+function fbmRows(out, lat, N, g, amp, from, to) {
+  const step = N / g;
+  for (let x = 0; x < N; x++) { const fx = x / step, x0 = fx | 0, t = fx - x0; X0[x] = x0; X1[x] = (x0 + 1) % g; TX[x] = t * t * (3 - 2 * t); }
+  for (let y = from; y < to; y++) {
+    const fy = y / step, y0 = fy | 0, r0 = y0 * g, r1 = (y0 + 1) % g * g, o = y * N; let ty = fy - y0; ty = ty * ty * (3 - 2 * ty);
+    for (let x = 0; x < N; x++) {
+      const x0 = X0[x], x1 = X1[x], tx = TX[x], a = lat[r0 + x0], b = lat[r0 + x1], c = lat[r1 + x0], d = lat[r1 + x1];
+      out[o + x] += amp * (a + (b - a) * tx + (c + (d - c) * tx - a - (b - a) * tx) * ty);
+    }
+  }
+}
 // tileable fractal value noise, 0..1
 function* fbmMap(N, base, oct, seed) {
   const out = new Float32Array(N * N), r = rng(seed);
@@ -29,16 +42,7 @@ function* fbmMap(N, base, oct, seed) {
     if (g > N) break;
     const lat = new Float32Array(g * g);
     for (let i = 0; i < lat.length; i++) lat[i] = r();
-    const step = N / g;
-    for (let y = 0; y < N; y++) {
-      if ((y & 63) === 0) yield;
-      const fy = y / step, y0 = fy | 0, y1 = (y0 + 1) % g; let ty = fy - y0; ty = ty * ty * (3 - 2 * ty);
-      for (let x = 0; x < N; x++) {
-        const fx = x / step, x0 = fx | 0, x1 = (x0 + 1) % g; let tx = fx - x0; tx = tx * tx * (3 - 2 * tx);
-        const a = lat[y0 * g + x0], b = lat[y0 * g + x1], c = lat[y1 * g + x0], d = lat[y1 * g + x1];
-        out[y * N + x] += amp * (a + (b - a) * tx + (c + (d - c) * tx - a - (b - a) * tx) * ty);
-      }
-    }
+    for (let y = 0; y < N; y += 32) { if ((y & 63) === 0) yield; fbmRows(out, lat, N, g, amp, y, Math.min(N, y + 32)); }
     tot += amp; amp *= 0.55;
   }
   for (let i = 0; i < out.length; i++) out[i] /= tot;
@@ -64,23 +68,27 @@ export function* groundSteps() {
   // copies the canvas into a layer, multiplying each pixel by 1 + aW·white + aB·fine + aA·coarse (+ extra(i, x, y))
   const commit = function* (layer, aW, aB, aA, sh, extra, alpha) {
     const img = ctx.getImageData(0, 0, N, N).data, o = layer * N * N * 4;
-    let sr = 0, sg = 0, sb = 0;
+    SUM[0] = SUM[1] = SUM[2] = 0;
     const bands = layer === GROUND.STRIP ? [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] : null;
-    for (let y = 0; y < N; y++) {
-      if ((y & 31) === 0) yield;
+    for (let y = 0; y < N; y++) { if ((y & 31) === 0) yield; row(y, img, o, bands ? bands[y >> 7] : null, aW, aB, aA, sh, extra, alpha); }
+    avg[layer] = [SUM[0] / (N * N), SUM[1] / (N * N), SUM[2] / (N * N)];
+    if (bands) for (let q = 0; q < 4; q++) bandAvg[q] = bands[q].map((v) => v / (N * 128));
+  };
+  const SUM = new Float64Array(3);
+  const row = (y, img, o, bd, aW, aB, aA, sh, extra, alpha) => {
+      let sr = SUM[0], sg = SUM[1], sb = SUM[2];
+      const jy = ((y + sh) & M) * N;
       for (let x = 0; x < N; x++) {
-        const i = y * N + x, j = ((y + sh) & M) * N + ((x + sh * 3) & M), k = i * 4;
+        const i = y * N + x, j = jy + ((x + sh * 3) & M), k = i * 4;
         let m = 1 + aW * (W[j] - 0.5) + aB * (B[j] - 0.5) + aA * (A[j] - 0.5);
         if (extra) m *= extra(j, x, y);
         const r = Math.max(0, Math.min(255, img[k] * m)), g = Math.max(0, Math.min(255, img[k + 1] * m)), b = Math.max(0, Math.min(255, img[k + 2] * m));
         data[o + k] = r; data[o + k + 1] = g; data[o + k + 2] = b; data[o + k + 3] = alpha ? alpha(i) : 255;
         const lr = LIN[r | 0], lg = LIN[g | 0], lb = LIN[b | 0];
         sr += lr; sg += lg; sb += lb;
-        if (bands) { const bd = bands[y >> 7]; bd[0] += lr; bd[1] += lg; bd[2] += lb; }
+        if (bd !== null) { bd[0] += lr; bd[1] += lg; bd[2] += lb; }
       }
-    }
-    avg[layer] = [sr / (N * N), sg / (N * N), sb / (N * N)];
-    if (bands) for (let q = 0; q < 4; q++) bandAvg[q] = bands[q].map((v) => v / (N * 128));
+      SUM[0] = sr; SUM[1] = sg; SUM[2] = sb;
   };
   const R = rng(777);
   const blob = (x, y, rad, color) => {
@@ -657,6 +665,10 @@ export function* facadeSteps() {
     yield;
     const img = c.getImageData(0, 0, N, N).data, msk = m.getImageData(0, 0, N, N).data, o = layer * N * N * 4;
     for (let x = 0; x < N; x++) streak[x] = B[((layer * 37) & (N - 1)) * N + x] - 0.5;
+    rows(img, msk, o, layer, grain, streakAmt);
+  };
+  // (a function of its own: a loop of this length runs much slower inside a generator)
+  const rows = (img, msk, o, layer, grain, streakAmt) => {
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const i = y * N + x, k = i * 4, a = msk[k];
       let mul = 1;
