@@ -5,6 +5,7 @@
 //   spare                                a second worker that lacks a script: it must fail, and answer nothing
 //   lame                                 the first worker lacks a script: it goes on, and says so
 const fs = require('fs'), vm = require('vm'), { spawnSync } = require('child_process'), [root, V] = process.argv.slice(2), js = root + '/js/', TD = (process.env.TILES || 'tiles').replace(/\/?$/, '/');
+if (!fs.existsSync(TD) || !fs.readdirSync(TD).some((f) => /^14_.*\.pbf$/.test(f))) { console.error('no map tiles in ' + TD + ': set TILES'); process.exit(2); }
 const CASES = ['ghost-file', 'ghost-once', 'ghost-busy', 'down-early', 'down-late', 'down', 'spare', 'lame'];
 if (!V) { let bad = 0; for (const v of CASES) { const r = spawnSync(process.execPath, [__filename, root, v], { encoding: 'utf8' }); process.stdout.write(r.stdout + r.stderr.slice(0, 500)); if (r.status) bad++; } console.log(bad ? bad + ' of ' + CASES.length + ' WRONG' : 'all ' + CASES.length + ' right'); process.exit(bad ? 1 : 0); }
 const X = [14552, 6451], Y = [14549, 6452], T0 = Date.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), said = [];
