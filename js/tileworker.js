@@ -229,12 +229,71 @@ function sliceLine(pts, cum, n, s0, s1) {
   out.push(p[0], p[1]);
   return out;
 }
+// A way, or a piece of one. Every one of them has all fields from the start, in this order (undefined: not set yet): the loops below read them
+// millions of times, and that is two to three times as fast when all have the same layout. A new field belongs in here.
+function Road(r) {
+  this.pts = r.pts; this.n = r.n; this.cum = r.cum; this.cls = r.cls; this.ci = r.ci; this.sub = r.sub;
+  this.width = r.width; this.hw = r.hw; this.sw = r.sw; this.swSide = r.swSide; this.bridge = r.bridge; this.tunnel = r.tunnel;
+  this.oneway = r.oneway; this.layer = r.layer; this.name = r.name; this.ys = r.ys; this.elevated = r.elevated; this.surf = r.surf;
+  this.veh = r.veh; this.cutL = r.cutL; this.cutR = r.cutR; this.line = r.line; this.sw0 = r.sw0; this.prof = r.prof;
+  this.kind = r.kind; this.onMap = r.onMap; this.from = r.from; this.src = r.src; this.deep = r.deep; this.under = r.under;
+  this.bb = r.bb; this.deck = r.deck; this.di = r.di; this.wet = r.wet; this.ends = r.ends; this.pid = r.pid;
+  this.na = r.na; this.nb = r.nb; this.over = r.over; this.deckAt0 = r.deckAt0; this.deckAt1 = r.deckAt1; this.e0 = r.e0;
+  this.e1 = r.e1;
+}
+function copyRoad(r) { return new Road(r); }
+// Squares of G metres over the map tile (box: [x0, z0, x1, z1]), each with a list of numbers in the order they came. For the entries of square
+// (u, v) = (floor(x / G), floor(z / G)):  for (e = g.first(u, v); e >= 0; e = g.next[e]) … g.what[e]
+function Squares(G, box) {
+  this.G = G; this.u0 = Math.floor(box[0] / G) - 2; this.v0 = Math.floor(box[1] / G) - 2;
+  this.w = Math.floor(box[2] / G) + 3 - this.u0; this.h = Math.floor(box[3] / G) + 3 - this.v0;
+  this.head = new Int32Array(this.w * this.h); this.tail = new Int32Array(this.w * this.h);      // number of an entry + 1; 0: nothing
+  this.n = 0; this.next = new Int32Array(2048); this.what = new Int32Array(2048);
+}
+function longer(A) { var B = new A.constructor(A.length * 4); B.set(A); return B; }
+Squares.prototype.first = function (u, v) { u -= this.u0; v -= this.v0; return u >= 0 && v >= 0 && u < this.w && v < this.h ? this.head[v * this.w + u] - 1 : -1; };
+Squares.prototype.put = function (u, v, what) {
+  if (u < this.u0 || v < this.v0 || u >= this.u0 + this.w || v >= this.v0 + this.h) this.grow(u, v);
+  var c = (v - this.v0) * this.w + u - this.u0, e = this.n++;
+  if (e >= this.next.length) { this.next = longer(this.next); this.what = longer(this.what); }
+  this.next[e] = -1; this.what[e] = what;
+  if (this.head[c]) this.next[this.tail[c] - 1] = e; else this.head[c] = e + 1;
+  this.tail[c] = e + 1;
+};
+Squares.prototype.grow = function (u, v) {      // (something lies beyond the box)
+  var u0 = Math.min(this.u0, u - 8), v0 = Math.min(this.v0, v - 8), w = Math.max(this.u0 + this.w, u + 9) - u0, h = Math.max(this.v0 + this.h, v + 9) - v0, H = new Int32Array(w * h), T = new Int32Array(w * h);
+  for (var r = 0; r < this.h; r++) for (var c = 0; c < this.w; c++) { var a = r * this.w + c, b = (r + this.v0 - v0) * w + c + this.u0 - u0; H[b] = this.head[a]; T[b] = this.tail[a]; }
+  this.u0 = u0; this.v0 = v0; this.w = w; this.h = h; this.head = H; this.tail = T;
+};
+// enters a number in all squares that the box of the line a … b touches
+Squares.prototype.span = function (ax, az, bx, bz, what) {
+  var G = this.G, u0 = Math.floor(Math.min(ax, bx) / G), u1 = Math.floor(Math.max(ax, bx) / G), v0 = Math.floor(Math.min(az, bz) / G), v1 = Math.floor(Math.max(az, bz) / G);
+  for (var u = u0; u <= u1; u++) for (var v = v0; v <= v1; v++) this.put(u, v, what);
+};
 function hash01(x, z) { // deterministic 0..1 from a world position (≈0.1 m lattice)
   var a = Math.round(x * 10) | 0, b = Math.round(z * 10) | 0;
   var h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
+}
+// is (x, z) nearer than d to the line from corner k to corner j of the ring q?
+function nearSide(q, k, j, x, z, d) {
+  var ex = q[j] - q[k], ez = q[j + 1] - q[k + 1], l2 = ex * ex + ez * ez || 1, t = ((x - q[k]) * ex + (z - q[k + 1]) * ez) / l2;
+  t = t > 0 ? t < 1 ? t : 1 : 0;
+  ex = q[k] + ex * t - x; ez = q[k + 1] + ez * t - z;
+  return ex < d && ex > -d && ez < d && ez > -d && Math.hypot(ex, ez) < d;
+}
+// is it in the ring or nearer than d to its outline?
+function nearRing(q, x, z, d) {
+  if (pointInRing(q, q.length >> 1, x, z)) return true;
+  for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) if (nearSide(q, k, j, x, z, d)) return true;
+  return false;
+}
+// are all corners of p further than d from the outline of q?
+function gapOver(p, q, d) {
+  for (var i = 0; i < p.length; i += 2) for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) if (nearSide(q, k, j, p[i], p[i + 1], d)) return false;
+  return true;
 }
 function pointInRing(r, n, x, z) {
   var inside = false, j = n - 1;
@@ -375,6 +434,20 @@ function packCells(cells) {
   return { nums: nums, idx: idx, cells: slim };
 }
 
+// the retaining walls of a tile and what is around them (js/wallfit.js); each list holds only the ways that count there
+function standWalls(walls, roads, fronts, heads) {
+  var F = self.TWWallFit, tracks = [], streets = [], stairs = [], ways = [];
+  for (var i = 0; i < roads.length; i++) {
+    var R = roads[i], rail = R.cls === 'rail' || R.cls === 'transit', open = !R.bridge && !R.tunnel;
+    if (rail && !R.tunnel && R.sub !== 'platform') tracks.push(R);
+    if (open && !rail && R.cls !== 'path') streets.push(new Strip(R, R.sw, R.swSide));
+    if (open && R.sub === 'steps') stairs.push(new Strip(R, 0, 0));      // (a wall beside a flight of stairs stands at its edge)
+    if (open && !rail && R.sub !== 'platform') ways.push(R);
+  }
+  F.yards(walls, tracks); F.join(walls); F.fronts(walls, fronts); F.heads(walls, heads);
+  F.fit(walls, streets); F.fit(walls, stairs); F.gaps(walls, ways);
+}
+function Strip(R, sw, side) { this.pts = R.pts; this.n = R.n; this.width = R.width; this.sw = sw; this.swSide = side; }
 function processTile(buf, tx, ty, known) {
   var N = CFG.N, K = CFG.CELLS, D2R = Math.PI / 180, i, j, k, f, g, fi;
   var bxs = 360 / N / 4096 * CFG.MX, axs = ((tx / N * 360 - 180) - CFG.LON0) * CFG.MX;
@@ -430,35 +503,30 @@ function processTile(buf, tx, ty, known) {
   var BB = [0, 0, 0, 0];
 
   // ---- segment grids (water, viaduct profile, railways)
-  function SegGrid(G) { this.G = G; this.m = new Map(); this.s = []; this.seen = []; this.qid = 0; }
+  var BOX = [TX0 - 200, TZ0 - 200, TX1 + 200, TZ1 + 200];      // (the ways and houses of a tile reach a little beyond it)
+  function SegGrid(G) { this.G = G; this.g = new Squares(G, BOX); this.n = 0; this.s = new Float64Array(5 * 1024); this.seen = new Int32Array(1024); this.qid = 0; }      // n: so many pieces, 5 numbers each in s (it is another array after more of them have come)
   SegGrid.prototype.add = function (ax, az, bx, bz, r) {
-    var G = this.G, id = this.s.length / 5;
-    this.s.push(ax, az, bx, bz, r); this.seen.push(0);
-    var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
-    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-      var key = gx * 100003 + gz, l = this.m.get(key);
-      if (!l) this.m.set(key, l = []);
-      l.push(id);
-    }
+    var id = this.n++, o = id * 5;
+    if (o + 5 > this.s.length) { this.s = longer(this.s); this.seen = longer(this.seen); }
+    var S = this.s; S[o] = ax; S[o + 1] = az; S[o + 2] = bx; S[o + 3] = bz; S[o + 4] = r;
+    this.g.span(ax, az, bx, bz, id);
   };
   SegGrid.prototype.addRoad = function (R, r) { for (var q = 0; q < R.n - 1; q++) this.add(R.pts[q * 2], R.pts[q * 2 + 1], R.pts[q * 2 + 2], R.pts[q * 2 + 3], r); };
   // calls fn(segOffset) once for every stored segment whose grid cells touch the box
   SegGrid.prototype.each = function (x0, z0, x1, z1, fn) {
-    var G = this.G, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = this.seen, id = ++this.qid;
-    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-      var l = this.m.get(gx * 100003 + gz);
-      if (!l) continue;
-      for (var q = 0; q < l.length; q++) {
-        if (seen[l[q]] === id) continue;
-        seen[l[q]] = id;
-        fn(l[q] * 5);
-      }
+    if (!this.n) return;
+    var G = this.G, g = this.g, next = g.next, what = g.what, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = this.seen, id = ++this.qid;
+    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) for (var e = g.first(gx, gz); e >= 0; e = next[e]) {
+      var q = what[e];
+      if (seen[q] === id) continue;
+      seen[q] = id;
+      fn(q * 5);
     }
   };
   // true when a stored segment may touch the box
   SegGrid.prototype.any = function (x0, z0, x1, z1) {
     var G = this.G;
-    if (this.s.length) for (var gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (var gz = Math.floor(z0 / G); gz <= Math.floor(z1 / G); gz++) if (this.m.get(gx * 100003 + gz)) return true;
+    if (this.n) for (var gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (var gz = Math.floor(z0 / G); gz <= Math.floor(z1 / G); gz++) if (this.g.first(gx, gz) >= 0) return true;
     return false;
   };
   // proper intersection of segment a with segment b: returns the parameter along a (0..1) or -1; IU receives the parameter along b
@@ -884,7 +952,7 @@ function processTile(buf, tx, ty, known) {
         A += built[q]; S += C * C;
         if (hs[q]) for (var i = 0; i < hs[q].length; i++) L.push(hs[q][i]);
       }
-      L.sort(function (p, q) { return p - q; });
+      L = new Float64Array(L).sort();
       return { A: A, S: S, w: L.length / (L.length + 4), med: L.length ? L[L.length >> 1] : 9 };
     }
     for (a = 0; a < blds.length; a++) {
@@ -903,58 +971,55 @@ function processTile(buf, tx, ty, known) {
     }
     // A small footprint of unknown height beside a stair or a lift of a station is no house: it is the roof over the way down, or the shaft
     // (js/stairs.js draws both); another one that stands by itself is a hut, a kiosk or a vent, not a tower.
-    var S = known && known.shapes, doors = [], NONE = { lifts: [], stairs: [] };
-    for (a = 0; a < P.length; a++) if (P[a].type === 1 && P[a].geom.length && P[a].props.subclass === 'subway_entrance') doors.push(X(P[a].geom[0][0]), Z(P[a].geom[0][1]));
-    if (!S || !S.inBox) S = null;
-    var gone = 0, squares = null;
-    // the buildings whose circle comes within 1.5 m of that of b (and a few more): those listed in the square of 50 m that holds its middle.
-    // Every building is listed in the squares that its circle reaches with the largest that is asked for here (below 45 m2) around it
-    var beside = function (b) {
-      var i, x, z, o, r, l;
-      if (!squares) {
-        squares = new Map(); var most = 0;
-        for (i = 0; i < blds.length; i++) if (blds[i].guess && blds[i].area * AREAL < 45) most = Math.max(most, blds[i].rad);
-        for (i = 0; i < blds.length; i++) {
-          o = blds[i]; r = o.rad + most + 1.5;
-          for (z = Math.floor((o.cz - r) / 50); z <= Math.floor((o.cz + r) / 50); z++) for (x = Math.floor((o.cx - r) / 50); x <= Math.floor((o.cx + r) / 50); x++) { l = squares.get(x + z * 65536); if (l) l.push(o); else squares.set(x + z * 65536, [o]); }
-        }
-      }
-      return squares.get(Math.floor(b.cx / 50) + Math.floor(b.cz / 50) * 65536);
-    };
-    for (a = 0; a < blds.length; a++) {
-      b = blds[a];
-      if (!b.guess || b.area * AREAL >= 45) continue;
-      var R = b.rad + 3, near = S ? S.inBox(b.cx - R, b.cz - R, b.cx + R, b.cz + R) : NONE, what = 0, D0 = 3;
-      var by = function (x, z) {
-        if (pointInRing(b.ring, b.ring.length >> 1, x, z)) return true;
-        for (var i = 0, n = b.ring.length, j = n - 2; i < n; j = i, i += 2) {
-          var ex = b.ring[i] - b.ring[j], ez = b.ring[i + 1] - b.ring[j + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - b.ring[j]) * ex + (z - b.ring[j + 1]) * ez) / l2));
-          if (Math.hypot(b.ring[j] + ex * t - x, b.ring[j + 1] + ez * t - z) < D0) return true;
-        }
-        return false;
-      };
-      for (u = 0; u < near.lifts.length && !what; u++) { m = S.lift(near.lifts[u]); if (by(m.x, m.z)) what = 1; }
-      for (u = 0; u < near.stairs.length && what < 2; u++) {
-        m = S.stair(near.stairs[u]);
-        if (!m || !m.path) continue;
-        for (v = 0; v < m.path.length; v++) if (by(m.path[v].x, m.path[v].z) || (v && by((m.path[v].x + m.path[v - 1].x) / 2, (m.path[v].z + m.path[v - 1].z) / 2))) { what = m.build === 'under' ? 2 : 1; break; }
-      }
-      if (what) { b.h = what === 2 ? -2 : -1; gone++; continue; }
-      var door = false, alone = true;
-      for (u = 0, D0 = 1; u < doors.length && !door; u += 2) door = Math.abs(doors[u] - b.cx) < R && Math.abs(doors[u + 1] - b.cz) < R && Math.hypot(doors[u] - b.cx, doors[u + 1] - b.cz) < R && by(doors[u], doors[u + 1]);
-      if (b.h <= 5.9 * HF && !door) continue;
-      for (u = 0, v = beside(b); u < v.length && alone; u++) { var o = v[u]; if (o !== b && Math.hypot(o.cx - b.cx, o.cz - b.cz) < o.rad + b.rad + 1.5) alone = gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5); }
-      if (alone && door) { b.h = -2; gone++; continue; }     // (the entrance of an underground station on the pavement: js/entrances.js)
-      if (alone && b.h > 5.9 * HF) b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
+    var S = known && known.shapes, stairs = [], spots = new Squares(16, BOX), at = [], gone = 0, squares = null;
+    for (a = 0; a < P.length; a++) if (P[a].type === 1 && P[a].geom.length && P[a].props.subclass === 'subway_entrance') { px = X(P[a].geom[0][0]); pz = Z(P[a].geom[0][1]); spot(px, pz, -2); }
+    // at[]: x, z of a place and what is there: a stair (its number), a lift (-1), a door (-2)
+    function spot(x, z, what) { spots.put(Math.floor(x / 16), Math.floor(z / 16), at.length); at.push(x, z, what); }
+    if (S && S.inBox) {
+      m = S.inBox(-Infinity, -Infinity, Infinity, Infinity);
+      for (u = 0; u < m.lifts.length; u++) { v = S.lift(m.lifts[u]); spot(v.x, v.z, -1); }
+      for (u = 0; u < m.stairs.length; u++) { v = S.stair(m.stairs[u]); if (v && v.path && v.path.length) { spot(v.path[0].x, v.path[0].z, stairs.length); stairs.push(v); } }
     }
-    if (gone) for (a = 0, u = 0; a <= blds.length; a++) if (a === blds.length) { blds.length = u; break; } else if (blds[a].h > 0) blds[u++] = blds[a]; else if (blds[a].h < -1) roofs.push(blds[a]);
-    function gapOver(p, q, d) {          // are all corners of p further than d from the outline of q?
-      for (var i = 0; i < p.length; i += 2) for (var j = 0, k = q.length - 2; j < q.length; k = j, j += 2) {
-        var ex = q[j] - q[k], ez = q[j + 1] - q[k + 1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((p[i] - q[k]) * ex + (p[i + 1] - q[k + 1]) * ez) / l2));
-        if (Math.hypot(q[k] + ex * t - p[i], q[k + 1] + ez * t - p[i + 1]) < d) return false;
+    // what lies at a small house: 0 nothing, 1 a stair of the data, 2 the way down to something below the ground, 3 a lift; 4 more: a door
+    function wayIn(b, R) {
+      var x0 = b.cx - R, z0 = b.cz - R, x1 = b.cx + R, z1 = b.cz + R, u1 = Math.floor(x1 / 16), v1 = Math.floor(z1 / 16), lift = false, door = false, k = 0;
+      for (var u = Math.floor(x0 / 16); u <= u1; u++) for (var v = Math.floor(z0 / 16); v <= v1; v++) for (var e = spots.first(u, v); e >= 0; e = spots.next[e]) {
+        var i = spots.what[e], x = at[i], z = at[i + 1], what = at[i + 2];
+        if (what === -2) { if (!door && Math.abs(x - b.cx) < R && Math.abs(z - b.cz) < R && Math.hypot(x - b.cx, z - b.cz) < R) door = nearRing(b.ring, x, z, 1); }
+        else if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+        else if (what === -1) lift = lift || nearRing(b.ring, x, z, 3);
+        else if (k < 2 && onStair(b.ring, stairs[what].path)) k = stairs[what].build === 'under' ? 2 : 1;
+      }
+      return (lift ? 3 : k) + (door ? 4 : 0);
+    }
+    function onStair(ring, L) {
+      for (var i = 0; i < L.length; i++) if (nearRing(ring, L[i].x, L[i].z, 3) || (i && nearRing(ring, (L[i].x + L[i - 1].x) / 2, (L[i].z + L[i - 1].z) / 2, 3))) return true;
+      return false;
+    }
+    // Does b stand by itself? The buildings whose circle comes within 1.5 m of that of b are listed in the square of 50 m that holds its middle:
+    // every building is listed in the squares that its circle reaches with the largest that is asked for here (below 45 m2) around it
+    function alone(b) {
+      var i, o, r, most = 0;
+      if (!squares) {
+        squares = new Squares(50, BOX);
+        for (i = 0; i < blds.length; i++) if (blds[i].guess && blds[i].area * AREAL < 45) most = Math.max(most, blds[i].rad);
+        for (i = 0; i < blds.length; i++) { o = blds[i]; r = o.rad + most + 1.5; squares.span(o.cx - r, o.cz - r, o.cx + r, o.cz + r, i); }
+      }
+      for (i = squares.first(Math.floor(b.cx / 50), Math.floor(b.cz / 50)); i >= 0; i = squares.next[i]) {
+        o = blds[squares.what[i]]; r = o.rad + b.rad + 1.5;
+        if (o !== b && Math.abs(o.cx - b.cx) < r && Math.abs(o.cz - b.cz) < r && Math.hypot(o.cx - b.cx, o.cz - b.cz) < r && !(gapOver(b.ring, o.ring, 1.5) && gapOver(o.ring, b.ring, 1.5))) return false;
       }
       return true;
     }
+    function small(b) {
+      var what = wayIn(b, b.rad + 3), door = what > 3;
+      if (what & 3) { b.h = (what & 3) === 2 ? -2 : -1; gone++; return; }
+      if ((b.h <= 5.9 * HF && !door) || !alone(b)) return;
+      if (door) { b.h = -2; gone++; }     // (the entrance of an underground station on the pavement: js/entrances.js)
+      else b.h = Math.max(3, (3 + hash01(b.cx, b.cz) * 1.2) * HF);
+    }
+    for (a = 0; a < blds.length; a++) if (blds[a].guess && blds[a].area * AREAL < 45) small(blds[a]);
+    if (gone) for (a = 0, u = 0; a <= blds.length; a++) if (a === blds.length) { blds.length = u; break; } else if (blds[a].h > 0) blds[u++] = blds[a]; else if (blds[a].h < -1) roofs.push(blds[a]);
   })();
   // Mountain valleys (奥多摩, 檜原 …): hardly any buildings, mostly forest. Undivided national and prefectural roads
   // there are plain two-lane roads and the lanes between the houses are single-track, unlike the streets of the city.
@@ -987,11 +1052,13 @@ function processTile(buf, tx, ty, known) {
     }
     if (f.type !== 2) continue;
     var rc = classifyRoad(p, rural);
-    var nr = [];                                   // (numbers of its lines among all of them)
-    if (known) for (j = 0; j < f.geom.length; j++) {
+    var nr = [], courses = [];                     // (numbers of its lines among all of them; their courses)
+    for (j = 0; j < f.geom.length; j++) {
       var kl = toWorld(f.geom[j], false);
       if (kl.length < 4) continue;
       if (+p.oneway === -1) { var kr = []; for (k = kl.length - 2; k >= 0; k -= 2) kr.push(kl[k], kl[k + 1]); kl = kr; }
+      courses[j] = kl;
+      if (!known) continue;
       lines.push({ pts: kl, 'class': p['class'], subclass: p.subclass, brunnel: p.brunnel, layer: p.layer, oneway: +p.oneway === 1 || +p.oneway === -1 ? 1 : 0, ramp: p.ramp });
       nr[j] = lines.length - 1;
     }
@@ -1001,26 +1068,25 @@ function processTile(buf, tx, ty, known) {
     if ((rc.cls === 'rail' || rc.cls === 'transit') && layer < 0) tunnel = true;
     var oneway = +p.oneway === 1 || +p.oneway === -1;
     for (j = 0; j < f.geom.length; j++) {
-      var lw = toWorld(f.geom[j], false);
-      if (lw.length < 4) continue;
-      if (+p.oneway === -1) { var rv = []; for (k = lw.length - 2; k >= 0; k -= 2) rv.push(lw[k], lw[k + 1]); lw = rv; }
+      var lw = courses[j];
+      if (!lw) continue;
       var ci = CLSI[rc.cls];
-      roads.push({
+      roads.push(new Road({
         pts: lw, n: lw.length >> 1, cum: null, cls: rc.cls, ci: ci, sub: rc.sub, width: rc.width, hw: rc.width / 2,
         sw: tunnel ? 0 : rc.sidewalk, swSide: rc.swSide, bridge: bridge, tunnel: tunnel, oneway: oneway, layer: layer,
         name: null, ys: null, elevated: ci === 0 && bridge, surf: p.surface === 'unpaved' ? 16 : p.surface === 'paved' ? 32 : 0,
-        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null, 
+        veh: ci <= 5 && !tunnel && !(ci === 0 && bridge), cutL: null, cutR: null,
         line: known ? nr[j] : -1, sw0: rc.sidewalk, prof: null, kind: -1        // (prof: its measured heights { s, y } along it, kind: what the data says it is; js/waysplit.js)
-      });
+      }));
     }
   }
-  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine, box: [TX0, TZ0, TX1, TZ1] });
+  if (known) roads = self.TWWays.byData(known, lines, roads, { cumLen: cumLen, sliceLine: sliceLine, copy: copyRoad, box: [TX0, TZ0, TX1, TZ1] });
   // Platforms of underground stations are often mapped without a layer. One that lies along a track in a tunnel, with none
   // on the surface beside it, belongs to that station and not on the street above it.
   if (platforms.length) (function () {
     var up = new SegGrid(16), down = new SegGrid(16), i;
     for (i = 0; i < roads.length; i++) if (roads[i].ci >= 8) (roads[i].tunnel ? down : up).addRoad(roads[i], i);
-    if (!down.s.length) return;
+    if (!down.n) return;
     // share of an outline that has a track of grid g beside it (one that leads across the platform is on another level)
     function beside(g, r) {
       var m = r.length >> 1, all = 0, by = 0, x, z, hit, B = bbox(r, m, [0, 0, 0, 0]), S = g.s, across = {};
@@ -1128,8 +1194,7 @@ function processTile(buf, tx, ty, known) {
       if (at.length === 1) { out.push(R); continue; }
       at.push(L);
       for (q = 0; q < at.length - 1; q++) {
-        var P = {}, pts = sliceLine(R.pts, R.cum, R.n, at[q], at[q + 1]);
-        for (var key in R) P[key] = R[key];
+        var P = new Road(R), pts = sliceLine(R.pts, R.cum, R.n, at[q], at[q + 1]);
         P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
         if (R.prof) P.prof = self.TWWays.slice(R.prof, at[q], at[q + 1]);
         if (R.deep) P.deep = self.TWWays.slice(R.deep, at[q], at[q + 1]);
@@ -1150,8 +1215,7 @@ function processTile(buf, tx, ty, known) {
     var out = [], a, q, k, WETMIN = 0.6, BANK = 2, JOIN = 6;
     function num(x, y) { return x - y; }
     function part(R, s0, s1) {
-      var P = {}, pts = sliceLine(R.pts, R.cum, R.n, s0, s1);
-      for (var key in R) P[key] = R[key];
+      var P = new Road(R), pts = sliceLine(R.pts, R.cum, R.n, s0, s1);
       P.pts = pts; P.n = pts.length >> 1; P.cum = cumLen(pts, P.n);
       if (R.prof) P.prof = self.TWWays.slice(R.prof, s0, s1);
       if (R.deep) P.deep = self.TWWays.slice(R.deep, s0, s1);
@@ -1244,7 +1308,7 @@ function processTile(buf, tx, ty, known) {
     }
     roads = out;
     // the graph
-    var ids = new Map(), up = [];
+    var ids = new Map(), up = [], some = new Uint8Array(4096);      // some: may there be a node in a square of 2 m (its place mod 64)?
     function key(x, z) { return Math.round(x * 20) * 1e8 + Math.round(z * 20); }
     function find(n) { while (up[n] !== n) n = up[n] = up[up[n]]; return n; }
     function node(x, z) {
@@ -1257,6 +1321,7 @@ function processTile(buf, tx, ty, known) {
       var E = 1e-3, border = Math.abs(x - TX0) < E || Math.abs(x - TX1) < E || Math.abs(z - TZ0) < E || Math.abs(z - TZ1) < E;
       dnodes.push({ x: x, z: z, deg: 0, border: border, land: 0, comp: 0 }); up.push(id);
       ids.set(key(x, z), id);
+      for (ox = -1; ox <= 1; ox += 2) for (oz = -1; oz <= 1; oz += 2) some[(Math.floor((x + ox * 0.2) / 2) & 63) * 64 + (Math.floor((z + oz * 0.2) / 2) & 63)] = 1;
       return id;
     }
     for (a = 0; a < roads.length; a++) {
@@ -1275,6 +1340,7 @@ function processTile(buf, tx, ty, known) {
       R = roads[a];
       if (R.deck || R.tunnel || R.elevated) continue;
       for (q = 0; q < R.n; q++) {
+        if (!some[(Math.floor(R.pts[q * 2] / 2) & 63) * 64 + (Math.floor(R.pts[q * 2 + 1] / 2) & 63)]) continue;
         var kx = Math.round(R.pts[q * 2] * 20), kz = Math.round(R.pts[q * 2 + 1] * 20);
         for (var ox = -1; ox <= 1; ox++) for (var oz = -1; oz <= 1; oz++) {
           var id = ids.get((kx + ox) * 1e8 + kz + oz);
@@ -1345,8 +1411,9 @@ function processTile(buf, tx, ty, known) {
   //      centre or a corner on the pedestrian area of a square: the shelter of a bus stop (赤羽).
   (function () {
     var L = roads.filter(function (r) { return r.sub === 'platform' && !r.tunnel; }), a, i, k, any = false;
-    var T = new SegGrid(16), S = T.s, nT = 0, x, z, d;
+    var T = new SegGrid(16), S, nT = 0, x, z, d;
     for (i = 0; i < roads.length; i++) if (roads[i].ci >= 8 && !roads[i].tunnel && roads[i].sub !== 'platform' && !(roads[i].layer > 0)) { T.addRoad(roads[i], i); nT++; }
+    S = T.s;
     var squares = areas.filter(function (q) { return q.kind === 'pedestrian'; });
     if (!platforms.length && !L.length && !nT && !squares.length) return;
     function dist(o) { d = Math.min(d, segDist(x, z, S[o], S[o + 1], S[o + 2], S[o + 3])); }
@@ -1373,7 +1440,7 @@ function processTile(buf, tx, ty, known) {
     for (a = 0; a < blds.length; a++) {
       var B = blds[a];
       if (B.est !== 1 || B.minH > 0 || meanWidth(B.src) > 12 * WS) continue;
-      var near = nT ? beside(B.src.o) : [0, 9];
+      var b = bbox(B.src.o, B.src.o.length >> 1, BB), near = T.any(b[0] - 5, b[1] - 5, b[2] + 5, b[3] + 5) ? beside(B.src.o) : [0, 9];
       if (near[0] < 0.6 && !onPlatform(B.cx, B.cz) && !busStop(B)) continue;
       if (near[1] < 1.9 * WS) { B.minH = 4.7; B.h = 5.1; } else { B.minH = 2.9; B.h = 3.2; }
       B.guess = false;
@@ -1452,29 +1519,26 @@ function processTile(buf, tx, ty, known) {
   //      room than its share up to the median, the half is narrowed and a paved median remains between the two.
   //      The water's edge bounds a street like a frontage, except right before a bridge, where the bank runs across.
   (function () {
-    if (!fronts.length && !shoreGrid.s.length) return;
-    var G = 16, grid = new Map(), fgrid = new Map(), bgrid = new Map(), W = [], Wr = [], a, q, gx, gz;
-    function put(m, key, v) { var l = m.get(key); if (!l) m.set(key, l = []); l.push(v); }
-    function num(x, y) { return x - y; }
+    if (!fronts.length && !shoreGrid.n) return;
+    var G = 16, grid = new Squares(G, BOX), fgrid = null, bgrid = new Squares(G, BOX), FB = new Float64Array(fronts.length * 4), W, Wr, wn = 0, a, q, gx, gz, e;
+    for (a = 0; a < fronts.length; a++) wn += fronts[a].length >> 1;
+    W = new Float64Array(wn * 4); Wr = new Int32Array(wn); wn = 0;
     for (a = 0; a < fronts.length; a++) {
       var ring = fronts[a], n = ring.length >> 1;
       bbox(ring, n, BB);
-      for (gx = Math.floor(BB[0] / G); gx <= Math.floor(BB[2] / G); gx++) for (gz = Math.floor(BB[1] / G); gz <= Math.floor(BB[3] / G); gz++) put(bgrid, gx * 100003 + gz, a);
+      bgrid.span(BB[0], BB[1], BB[2], BB[3], a); FB.set(BB, a * 4);
       for (q = 0; q < n; q++) {
-        var ax = ring[q * 2], az = ring[q * 2 + 1], k2 = (q + 1) % n, bx = ring[k2 * 2], bz = ring[k2 * 2 + 1], id = W.length;
-        W.push(ax, az, bx, bz); Wr.push(a);
-        var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
-        for (gx = gx0; gx <= gx1; gx++) for (gz = gz0; gz <= gz1; gz++) put(grid, gx * 100003 + gz, id);
+        var ax = ring[q * 2], az = ring[q * 2 + 1], k2 = (q + 1) % n, bx = ring[k2 * 2], bz = ring[k2 * 2 + 1], id = wn * 4;
+        W[id] = ax; W[id + 1] = az; W[id + 2] = bx; W[id + 3] = bz; Wr[wn++] = a;
+        grid.span(ax, az, bx, bz, id);
       }
     }
     // free-standing small structures: no wall of another footprint within 1.5 m of their outline, and not inside one
     var FREE = 1.5, free = new Uint8Array(fronts.length), nfree = 0;
     function lonely(a, x, z) {
       for (var gx = Math.floor((x - FREE) / G); gx <= Math.floor((x + FREE) / G); gx++) for (var gz = Math.floor((z - FREE) / G); gz <= Math.floor((z + FREE) / G); gz++) {
-        var l = grid.get(gx * 100003 + gz);
-        if (!l) continue;
-        for (var i = 0; i < l.length; i++) {
-          var o = l[i];
+        for (var i = grid.first(gx, gz); i >= 0; i = grid.next[i]) {
+          var o = grid.what[i];
           if (Wr[o >> 2] === a) continue;
           var ex = W[o + 2] - W[o], ez = W[o + 3] - W[o + 1], l2 = ex * ex + ez * ez, t = l2 > 0 ? ((x - W[o]) * ex + (z - W[o + 1]) * ez) / l2 : 0;
           t = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -1482,9 +1546,7 @@ function processTile(buf, tx, ty, known) {
           if (dx * dx + dz * dz < FREE * FREE) return false;
         }
       }
-      var lb = bgrid.get(Math.floor(x / G) * 100003 + Math.floor(z / G));
-      if (lb) for (i = 0; i < lb.length; i++) if (lb[i] !== a && pointInRing(fronts[lb[i]], fronts[lb[i]].length >> 1, x, z)) return false;
-      return true;
+      return !indoors(x, z, a);
     }
     for (a = 0; a < fronts.length; a++) {
       if (frontArea[a] >= 30) continue;
@@ -1497,35 +1559,43 @@ function processTile(buf, tx, ty, known) {
       if (alone) { free[a] = 1; nfree++; }
     }
     if (nfree) {              // their walls move to a grid of their own
-      var g2 = new Map();
-      grid.forEach(function (l, key) {
-        var keep = [], fr = [];
-        for (var i = 0; i < l.length; i++) (free[Wr[l[i] >> 2]] ? fr : keep).push(l[i]);
-        if (keep.length) g2.set(key, keep);
-        if (fr.length) fgrid.set(key, fr);
-      });
-      grid = g2;
+      grid = new Squares(G, BOX); fgrid = new Squares(G, BOX);
+      for (a = 0; a < Wr.length; a++) (free[Wr[a]] ? fgrid : grid).span(W[a * 4], W[a * 4 + 1], W[a * 4 + 2], W[a * 4 + 3], a * 4);
     }
-    function indoors(x, z) {
-      var l = bgrid.get(Math.floor(x / G) * 100003 + Math.floor(z / G));
-      if (l) for (var i = 0; i < l.length; i++) { var r = fronts[l[i]]; if (pointInRing(r, r.length >> 1, x, z)) return true; }
+    // is a place inside a house (not number but)?
+    function indoors(x, z, but) {
+      for (var i = bgrid.first(Math.floor(x / G), Math.floor(z / G)); i >= 0; i = bgrid.next[i]) {
+        var b = bgrid.what[i], o = b * 4;
+        if (x >= FB[o] && x <= FB[o + 2] && z >= FB[o + 1] && z <= FB[o + 3] && b !== but && pointInRing(fronts[b], fronts[b].length >> 1, x, z)) return true;
+      }
       return false;
     }
     // distance from (px,pz) to the first wall in grid g, at most `max`: along the unit vector (dx,dz) into RL, against it into RR
     var RL = 0, RR = 0;
-    function reach2(g, px, pz, dx, dz, max) {
-      var l1 = max, l2 = max, hx = Math.abs(dx) * max, hz = Math.abs(dz) * max, gx1 = Math.floor((px + hx) / G), gz1 = Math.floor((pz + hz) / G);
-      for (var gx = Math.floor((px - hx) / G); gx <= gx1; gx++) for (var gz = Math.floor((pz - hz) / G); gz <= gz1; gz++) {
-        var l = g.get(gx * 100003 + gz);
-        if (!l) continue;
-        for (var i = 0; i < l.length; i++) {
-          var o = l[i], wx = W[o + 2] - W[o], wz = W[o + 3] - W[o + 1], den = dx * wz - dz * wx;
-          if (den > -1e-9 && den < 1e-9) continue;
-          var rx = W[o] - px, rz = W[o + 1] - pz, t = (rx * wz - rz * wx) / den;
-          if (t >= 0 ? t >= l1 && t !== 0 : -t >= l2) continue;
-          var u = (rx * dz - rz * dx) / den;
-          if (u >= 0 && u <= 1) { if (t >= 0) { if (t < l1) l1 = t; if (t === 0) l2 = 0; } else l2 = -t; }
-        }
+    // (first gather(): the walls that can be met from a stretch of road, with the part of it across from which they stand)
+    var near = new Float64Array(256), nn = 0;
+    function gather(g, sx, sz, ux, uz, len, max) {
+      var ex = sx + ux * len, ez = sz + uz * len, M = max + 0.1, x0 = Math.min(sx, ex) - M, x1 = Math.max(sx, ex) + M, z0 = Math.min(sz, ez) - M, z1 = Math.max(sz, ez) + M, gx1 = Math.floor(x1 / G), gz1 = Math.floor(z1 / G), next = g.next, what = g.what;
+      nn = 0;
+      for (var gx = Math.floor(x0 / G); gx <= gx1; gx++) for (var gz = Math.floor(z0 / G); gz <= gz1; gz++) for (var i = g.first(gx, gz); i >= 0; i = next[i]) {
+        var o = what[i], ax = W[o] - sx, az = W[o + 1] - sz, bx = W[o + 2] - sx, bz = W[o + 3] - sz, a = ax * uz - az * ux, b = bx * uz - bz * ux;
+        if ((a > M && b > M) || (a < -M && b < -M)) continue;
+        a = ax * ux + az * uz; b = bx * ux + bz * uz;
+        if ((a < -0.1 && b < -0.1) || (a > len + 0.1 && b > len + 0.1)) continue;
+        if (nn + 3 > near.length) near = longer(near);
+        near[nn] = o; near[nn + 1] = (a < b ? a : b) - 0.01; near[nn + 2] = (a < b ? b : a) + 0.01; nn += 3;
+      }
+    }
+    function reach2(px, pz, dx, dz, at, max) {
+      var l1 = max, l2 = max;
+      for (var i = 0; i < nn; i += 3) {
+        if (at < near[i + 1] || at > near[i + 2]) continue;
+        var o = near[i], wx = W[o + 2] - W[o], wz = W[o + 3] - W[o + 1], den = dx * wz - dz * wx;
+        if (den > -1e-9 && den < 1e-9) continue;
+        var rx = W[o] - px, rz = W[o + 1] - pz, t = (rx * wz - rz * wx) / den;
+        if (t >= 0 ? t >= l1 && t !== 0 : -t >= l2) continue;
+        var u = (rx * dz - rz * dx) / den;
+        if (u >= 0 && u <= 1) { if (t >= 0) { if (t < l1) l1 = t; if (t === 0) l2 = 0; } else l2 = -t; }
       }
       RL = l1; RR = l2;
     }
@@ -1538,13 +1608,13 @@ function processTile(buf, tx, ty, known) {
       });
       return best;
     }
-    var STEP = 2.5, MARGIN = 0.2, NEAR = 8, cl = [], cr = [], both = [];
+    var STEP = 2.5, MARGIN = 0.2, NEAR = 8, cl = new Float64Array(1024), cr = new Float64Array(1024), both = new Float64Array(1024), nc = 0, nb = 0;
     for (a = 0; a < roads.length; a++) {
       var R = roads[a];
       if (R.deck || R.ci > 7 || R.ci === 0 || R.tunnel || R.bridge || R.elevated || R.layer > 0 || R.sub === 'platform' || R.sub === 'pier') continue;
       var ped = R.ci === 7 && R.sub === 'pedestrian', H0 = R.hw, S0 = R.ci <= 6 ? R.sw : 0, max = ped ? 8 : H0 + S0 + MARGIN + 0.05;
       var half1 = R.swSide === 1 && S0 > 0;                // half of a divided road: only its left side has a sidewalk
-      cl.length = 0; cr.length = 0; both.length = 0;
+      nc = nb = 0;
       var hF = max;                                        // nearest free-standing small structure
       bbox(R.pts, R.n, BB);
       var wet = shoreGrid.any(BB[0] - max, BB[1] - max, BB[2] + max, BB[3] + max);
@@ -1553,19 +1623,25 @@ function processTile(buf, tx, ty, known) {
         var sx = R.pts[q * 2], sz = R.pts[q * 2 + 1], dx2 = R.pts[q * 2 + 2] - sx, dz2 = R.pts[q * 2 + 3] - sz, len = Math.sqrt(dx2 * dx2 + dz2 * dz2);
         if (len < 0.05) continue;
         var ux = dx2 / len, uz = dz2 / len, m = Math.max(1, Math.round(len / STEP));
+        gather(grid, sx, sz, ux, uz, len, max);
         for (var k = 0; k < m; k++) {
           var px = sx + dx2 * (k + 0.5) / m, pz = sz + dz2 * (k + 0.5) / m;
           if (indoors(px, pz)) continue;       // a passage through or under a building mapped without a height says nothing
-          reach2(grid, px, pz, uz, -ux, max);
+          reach2(px, pz, uz, -ux, len * (k + 0.5) / m, max);
           var dl = RL, dr = RR, sm = R.cum[q] + len * (k + 0.5) / m;
           if (wet && !(R.deckAt0 && sm < NEAR) && !(R.deckAt1 && sm > R.cum[R.n - 1] - NEAR)) {
             dl = Math.min(dl, shoreAt(px, pz, uz, -ux, dl)); dr = Math.min(dr, shoreAt(px, pz, -uz, ux, dr));
           }
-          cl.push(dl); cr.push(dr); both.push(dl < dr ? dl : dr);
-          if (nfree) { reach2(fgrid, px, pz, uz, -ux, hF); hF = Math.min(RL, RR); }
+          if (nb === both.length) { cl = longer(cl); cr = longer(cr); both = longer(both); }
+          cl[nb] = dl; cr[nb] = dr; both[nb++] = dl < dr ? dl : dr;
+        }
+        if (nfree && fgrid.n) {
+          gather(fgrid, sx, sz, ux, uz, len, hF);
+          for (k = 0; k < m && nn; k++) { px = sx + dx2 * (k + 0.5) / m; pz = sz + dz2 * (k + 0.5) / m; if (indoors(px, pz)) continue; reach2(px, pz, uz, -ux, len * (k + 0.5) / m, hF); hF = Math.min(RL, RR); }
         }
       }
-      var ns = both.length;
+      var ns = nb;
+      nc = nb;
       if (!ns) continue;
       // … plus every corner of a footprint that reaches into the nominal corridor between two samples
       if (!ped) for (q = 0; q < R.n - 1; q++) {
@@ -1575,19 +1651,20 @@ function processTile(buf, tx, ty, known) {
         var ex2 = sx + dx2, ez2 = sz + dz2;
         var cx0 = Math.floor((Math.min(sx, ex2) - max) / G), cx1 = Math.floor((Math.max(sx, ex2) + max) / G), cz0 = Math.floor((Math.min(sz, ez2) - max) / G), cz1 = Math.floor((Math.max(sz, ez2) + max) / G);
         for (gx = cx0; gx <= cx1; gx++) for (gz = cz0; gz <= cz1; gz++) {
-          var wl = grid.get(gx * 100003 + gz);
-          if (!wl) continue;
-          for (k = 0; k < wl.length; k++) {
-            var vx = W[wl[k]] - sx, vz = W[wl[k] + 1] - sz, along = vx * ux + vz * uz;
+          e = grid.first(gx, gz);
+          if (e < 0) continue;
+          for (; e >= 0; e = grid.next[e]) {
+            k = grid.what[e];
+            var vx = W[k] - sx, vz = W[k + 1] - sz, along = vx * ux + vz * uz;
             if (along < 0 || along > len) continue;
             var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
             if (dv >= max || dv < 0.02) continue;
-            both.push(dv);
-            if (lat > 0) cl.push(dv);
+            if (nb === both.length) { cl = longer(cl); cr = longer(cr); both = longer(both); }
+            both[nb++] = dv;
+            if (lat > 0) cl[nc++] = dv;
           }
-          wl = nfree ? fgrid.get(gx * 100003 + gz) : null;
-          if (wl) for (k = 0; k < wl.length; k++) {
-            vx = W[wl[k]] - sx; vz = W[wl[k] + 1] - sz; along = vx * ux + vz * uz;
+          if (nfree) for (e = fgrid.first(gx, gz); e >= 0; e = fgrid.next[e]) {
+            k = fgrid.what[e]; vx = W[k] - sx; vz = W[k + 1] - sz; along = vx * ux + vz * uz;
             if (along < 0 || along > len) continue;
             lat = vx * uz - vz * ux; dv = lat < 0 ? -lat : lat;
             if (dv < hF && dv >= 0.02) hF = dv;
@@ -1597,9 +1674,9 @@ function processTile(buf, tx, ty, known) {
       hF -= MARGIN;
       // the nearest frontage of the block; one stray 2.5 m sample per 50 m is not taken for the building line
       var skip = Math.floor(ns * 0.05), hw = H0, sw = S0;
-      both.sort(num);
+      both.subarray(0, nb).sort();
       var hC = both[skip] - MARGIN, hS = hC;
-      if (half1) { cl.sort(num); hS = cl[skip] - MARGIN; }
+      if (half1) { cl.subarray(0, nc).sort(); hS = cl[skip] - MARGIN; }
       if (ped) {
         var cov = 0;
         for (q = 0; q < ns; q++) if (cl[q] < max && cr[q] < max) cov++;
@@ -1637,13 +1714,20 @@ function processTile(buf, tx, ty, known) {
   // ---- railings along the water: where a street or a path runs beside a river or a canal with nothing built in between, and
   //      all along the narrow channels of the city, but for buildings that stand right on the wall (js/meshers.js puts them
   //      up where the bank really is a wall with level land behind it). Not across the end of a bridge.
-  var rails = [];
+  var rails = [], houseWalls = null;
+  // the outlines of the houses in squares of 16 m
+  function frontWalls() {
+    if (houseWalls) return houseWalls;
+    houseWalls = new SegGrid(16);
+    for (var a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i = 0, j = n - 1; i < n; j = i++) houseWalls.add(r[j * 2], r[j * 2 + 1], r[i * 2], r[i * 2 + 1], a);
+    return houseWalls;
+  }
   (function () {
-    var a, q, k, ways = new SegGrid(16), walls = new SegGrid(16), any = false, SIDE = 8, STEP = 4;
+    var a, q, k, ways = new SegGrid(16), walls, any = false, SIDE = 8, STEP = 4;
     for (a = 0; a < shore.length && !any; a++) any = bodies[shore[a].b].cls === 0 && !rural;
     if (!any) return;
     for (a = 0; a < roads.length; a++) if ((roads[a].ci <= 7 || roads[a].deck) && !roads[a].tunnel && !roads[a].elevated) ways.addRoad(roads[a], a);
-    for (a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i = 0, j = n - 1; i < n; j = i++) walls.add(r[j * 2], r[j * 2 + 1], r[i * 2], r[i * 2 + 1], a);
+    walls = frontWalls();
     for (a = 0; a < shore.length; a++) {
       if (bodies[shore[a].b].cls !== 0 || bodies[shore[a].b].moat) continue;
       var p = shore[a].p, m = p.length >> 1, cum = cumLen(p, m), L = cum[m - 1], cnt = Math.max(1, Math.round(L / STEP)), from = -1, last = -1, miss = -1, start = false, was = 0;
@@ -1703,11 +1787,11 @@ function processTile(buf, tx, ty, known) {
   //      kind 0 nothing within REACH, 1 a street or a path (its edge), 2 a building, 3 the point lies under a bridge.
   var REACH = 24;
   (function () {
-    var a, q, i, j, k, ways = new SegGrid(16), walls = new SegGrid(16), any = false;
+    var a, q, i, j, k, ways = new SegGrid(16), walls, any = false;
     for (a = 0; a < bodies.length && !any; a++) any = bodies[a].cls === 4;
     if (!any) return;
     for (a = 0; a < roads.length; a++) if (roads[a].ci !== 0 && !roads[a].tunnel && !roads[a].elevated) ways.addRoad(roads[a], a);
-    for (a = 0; a < fronts.length; a++) for (var r = fronts[a], n = r.length >> 1, i2 = 0, j2 = n - 1; i2 < n; j2 = i2++) walls.add(r[j2 * 2], r[j2 * 2 + 1], r[i2 * 2], r[i2 * 2 + 1], a);
+    walls = frontWalls();
     for (a = 0; a < bodies.length; a++) {
       var B = bodies[a], src = B.line;
       if (!src) continue;
@@ -1807,7 +1891,7 @@ function processTile(buf, tx, ty, known) {
   // ---- where at-grade vehicle roads meet (service roads excluded: driveways do not break kerbs). Returns the hits as
   //      parallel lists: position, road index, arc length along that road (two entries per meeting point).
   function roadHits() {
-    var G = 24, TOL = 0.6, grid = new Map(), sf = [], sidx = [];
+    var G = 24, TOL = 0.6, grid = new Squares(G, BOX), order = [], sf = [], sidx = [], box = new Float64Array(4096);      // order: the squares, as they came into use
     var hx = [], hz = [], hf = [], hs = [];
     for (var r = 0; r < roads.length; r++) {
       var rd = roads[r];
@@ -1815,13 +1899,11 @@ function processTile(buf, tx, ty, known) {
       for (var s = 0; s < rd.n - 1; s++) {
         var id = sf.length; sf.push(r); sidx.push(s);
         var ax = rd.pts[s * 2], az = rd.pts[s * 2 + 1], bx = rd.pts[s * 2 + 2], bz = rd.pts[s * 2 + 3];
+        if (id * 4 + 4 > box.length) box = longer(box);
+        box[id * 4] = Math.min(ax, bx); box[id * 4 + 1] = Math.min(az, bz); box[id * 4 + 2] = Math.max(ax, bx); box[id * 4 + 3] = Math.max(az, bz);
         var gx0 = Math.floor((Math.min(ax, bx) - TOL) / G), gx1 = Math.floor((Math.max(ax, bx) + TOL) / G);
         var gz0 = Math.floor((Math.min(az, bz) - TOL) / G), gz1 = Math.floor((Math.max(az, bz) + TOL) / G);
-        for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-          var key = gx * 100003 + gz, l = grid.get(key);
-          if (!l) grid.set(key, l = []);
-          l.push(id);
-        }
+        for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) { if (grid.first(gx, gz) < 0) order.push(gx, gz); grid.put(gx, gz, id); }
       }
     }
     // two ways whose heights are known, where these pieces of them come together: does one lie above the other?
@@ -1848,31 +1930,34 @@ function processTile(buf, tx, ty, known) {
       }
       hit(px, pz, pr, A.cum[pvi], qr, B.cum[qs] + Math.sqrt(L2) * t);
     }
-    grid.forEach(function (l) {
-      for (var a = 0; a < l.length; a++) for (var b = a + 1; b < l.length; b++) {
-        var ra = sf[l[a]], rb = sf[l[b]];
-        if (ra === rb) continue;
-        var A = roads[ra], B = roads[rb], sa = sidx[l[a]], sb = sidx[l[b]];
-        var a1x = A.pts[sa * 2], a1z = A.pts[sa * 2 + 1], a2x = A.pts[sa * 2 + 2], a2z = A.pts[sa * 2 + 3];
-        var b1x = B.pts[sb * 2], b1z = B.pts[sb * 2 + 1], b2x = B.pts[sb * 2 + 2], b2z = B.pts[sb * 2 + 3];
-        if (Math.max(a1x, a2x) + TOL < Math.min(b1x, b2x) || Math.max(b1x, b2x) + TOL < Math.min(a1x, a2x) ||
-            Math.max(a1z, a2z) + TOL < Math.min(b1z, b2z) || Math.max(b1z, b2z) + TOL < Math.min(a1z, a2z)) continue;
-        var same = A.bridge === B.bridge && (A.layer === B.layer || !!(A.prof && B.prof));
-        if (A.prof && B.prof && apartAt(A, sa, B, sb)) continue;       // (one passes over the other)
-        if (same) {
-          var d1x = a2x - a1x, d1z = a2z - a1z, d2x = b2x - b1x, d2z = b2z - b1z, den = d1x * d2z - d1z * d2x;
-          if (Math.abs(den) > 1e-9) {
-            var t = ((b1x - a1x) * d2z - (b1z - a1z) * d2x) / den, u = ((b1x - a1x) * d1z - (b1z - a1z) * d1x) / den;
-            if (t > 0 && t < 1 && u > 0 && u < 1) {
-              hit(a1x + d1x * t, a1z + d1z * t, ra, A.cum[sa] + Math.sqrt(d1x * d1x + d1z * d1z) * t, rb, B.cum[sb] + Math.sqrt(d2x * d2x + d2z * d2z) * u);
-              continue;
-            }
+    // do the boxes of two pieces come within TOL of each other?
+    function close(a, b) {
+      a *= 4; b *= 4;
+      return !(box[a + 2] + TOL < box[b] || box[b + 2] + TOL < box[a] || box[a + 3] + TOL < box[b + 1] || box[b + 3] + TOL < box[a + 1]);
+    }
+    function meet(ia, ib) {
+      var ra = sf[ia], rb = sf[ib], A = roads[ra], B = roads[rb], sa = sidx[ia], sb = sidx[ib];
+      var a1x = A.pts[sa * 2], a1z = A.pts[sa * 2 + 1], a2x = A.pts[sa * 2 + 2], a2z = A.pts[sa * 2 + 3];
+      var b1x = B.pts[sb * 2], b1z = B.pts[sb * 2 + 1], b2x = B.pts[sb * 2 + 2], b2z = B.pts[sb * 2 + 3];
+      var same = A.bridge === B.bridge && (A.layer === B.layer || !!(A.prof && B.prof));
+      if (A.prof && B.prof && apartAt(A, sa, B, sb)) return;       // (one passes over the other)
+      if (same) {
+        var d1x = a2x - a1x, d1z = a2z - a1z, d2x = b2x - b1x, d2z = b2z - b1z, den = d1x * d2z - d1z * d2x;
+        if (Math.abs(den) > 1e-9) {
+          var t = ((b1x - a1x) * d2z - (b1z - a1z) * d2x) / den, u = ((b1x - a1x) * d1z - (b1z - a1z) * d1x) / den;
+          if (t > 0 && t < 1 && u > 0 && u < 1) {
+            hit(a1x + d1x * t, a1z + d1z * t, ra, A.cum[sa] + Math.sqrt(d1x * d1x + d1z * d1z) * t, rb, B.cum[sb] + Math.sqrt(d2x * d2x + d2z * d2z) * u);
+            return;
           }
         }
-        vertexOnSeg(a1x, a1z, ra, sa, rb, sb, same); vertexOnSeg(a2x, a2z, ra, sa + 1, rb, sb, same);
-        vertexOnSeg(b1x, b1z, rb, sb, ra, sa, same); vertexOnSeg(b2x, b2z, rb, sb + 1, ra, sa, same);
       }
-    });
+      vertexOnSeg(a1x, a1z, ra, sa, rb, sb, same); vertexOnSeg(a2x, a2z, ra, sa + 1, rb, sb, same);
+      vertexOnSeg(b1x, b1z, rb, sb, ra, sa, same); vertexOnSeg(b2x, b2z, rb, sb + 1, ra, sa, same);
+    }
+    for (r = 0; r < order.length; r += 2) for (var a = grid.first(order[r], order[r + 1]); a >= 0; a = grid.next[a]) for (var b = grid.next[a]; b >= 0; b = grid.next[b]) {
+      var ia = grid.what[a], ib = grid.what[b];
+      if (sf[ia] !== sf[ib] && close(ia, ib)) meet(ia, ib);
+    }
     return { x: hx, z: hz, f: hf, s: hs };
   }
 
@@ -2297,7 +2382,7 @@ function processTile(buf, tx, ty, known) {
       return c;
     }
     // pass 1: every place where a street or path crosses a track → opening radius along the track + a paved plate
-    var xs = [], xg = new Map(), XG = 32, XS = 8;
+    var xs = [], XG = 32, XS = 8, xg = new Squares(XG, BOX);
     for (var ri = 0; ri < rails.length; ri++) {
       var R1 = roads[rails[ri]];
       for (var sg = 0; sg < R1.n - 1; sg++) {
@@ -2313,10 +2398,9 @@ function processTile(buf, tx, ty, known) {
             var ux = (bx - ax) / sl, uz = (bz - az) / sl, sn = Math.abs(ux * wz - uz * wx), cs = Math.abs(ux * wx + uz * wz);
             if (sn < 0.2) sn = 0.2;
             var half = W.hw + (W.ci <= 6 ? W.sw : 0) + 0.6, ix = ax + (bx - ax) * t, iz = az + (bz - az) * t;
-            var id = xs.length / XS, key = Math.floor(ix / XG) * 100003 + Math.floor(iz / XG), l = xg.get(key), cn = crossOf(rails[ri], S[o + 4], ix, iz);
+            var id = xs.length / XS, cn = crossOf(rails[ri], S[o + 4], ix, iz);
             xs.push(ix, iz, Math.min(14, (half + OFF * cs) / sn + 0.3), ux, uz, rails[ri], S[o + 4], cn);
-            if (!l) xg.set(key, l = []);
-            l.push(id);
+            xg.put(Math.floor(ix / XG), Math.floor(iz / XG), id);
             if (inTile(ix, iz)) plates.push(ix, iz, wx, wz, W.hw, Math.min(9, (W_RAIL / 2 + 0.2) / sn), W.ci <= 6 ? 0 : 1, cn);
           });
         })(R1.pts[sg * 2], R1.pts[sg * 2 + 1], R1.pts[sg * 2 + 2], R1.pts[sg * 2 + 3]);
@@ -2325,10 +2409,8 @@ function processTile(buf, tx, ty, known) {
     function inOpening(x, z, slack, skipWay) {
       var gx = Math.floor(x / XG), gz = Math.floor(z / XG);
       for (var ox = -2; ox <= 2; ox++) for (var oz = -2; oz <= 2; oz++) {
-        var l = xg.get((gx + ox) * 100003 + gz + oz);
-        if (!l) continue;
-        for (var k = 0; k < l.length; k++) {
-          var o = l[k] * XS, dx = xs[o] - x, dz = xs[o + 1] - z, g = xs[o + 2] - slack;
+        for (var k = xg.first(gx + ox, gz + oz); k >= 0; k = xg.next[k]) {
+          var o = xg.what[k] * XS, dx = xs[o] - x, dz = xs[o + 1] - z, g = xs[o + 2] - slack;
           if (xs[o + 6] !== skipWay && dx * dx + dz * dz < g * g) return true;
         }
       }
@@ -2340,9 +2422,8 @@ function processTile(buf, tx, ty, known) {
       var out = null, hard = false, gx = Math.floor(x / XG), gz = Math.floor(z / XG);
       function add(c) { if (c < 0) hard = true; else if (!out) out = [c]; else if (out.indexOf(c) < 0) out.push(c); }
       for (var ox = -2; ox <= 2 && !hard; ox++) for (var oz = -2; oz <= 2 && !hard; oz++) {
-        var l = xg.get((gx + ox) * 100003 + gz + oz);
-        if (l) for (var k = 0; k < l.length; k++) {
-          var o = l[k] * XS, dx = xs[o] - x, dz = xs[o + 1] - z;
+        for (var k = xg.first(gx + ox, gz + oz); k >= 0; k = xg.next[k]) {
+          var o = xg.what[k] * XS, dx = xs[o] - x, dz = xs[o + 1] - z;
           if (dx * dx + dz * dz < xs[o + 2] * xs[o + 2]) add(xs[o + 5] === r ? xs[o + 7] : crossOf(r, xs[o + 6], x, z));
         }
       }
@@ -2686,10 +2767,7 @@ function processTile(buf, tx, ty, known) {
   });
   wt.pf = pf; wt.pfi = pfi; wt.tl = tl;
   // retaining walls that would stand in one of these streets (js/wallfit.js)
-  if (known && known.walls && self.TWWallFit) { try { self.TWWallFit.yards(known.walls, roads.filter(function (R) { return !R.tunnel && (R.cls === 'rail' || R.cls === 'transit') && R.sub !== 'platform'; })); self.TWWallFit.join(known.walls); self.TWWallFit.fronts(known.walls, fronts); self.TWWallFit.heads(known.walls, bridgeHeads());
-    self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: R.sw, swSide: R.swSide, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.cls === 'path' }; }));
-    self.TWWallFit.fit(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, sw: 0, swSide: 0, skip: R.bridge || R.tunnel || R.sub !== 'steps' }; }));      // (a wall beside a flight of stairs stands at its edge)
-    self.TWWallFit.gaps(known.walls, roads.map(function (R) { return { pts: R.pts, n: R.n, width: R.width, skip: R.bridge || R.tunnel || R.cls === 'rail' || R.cls === 'transit' || R.sub === 'platform' }; })); } catch (e) { /* (they stay where they are) */ } }
+  if (known && known.walls && self.TWWallFit) { try { standWalls(known.walls, roads, fronts, bridgeHeads()); } catch (e) { /* (they stay where they are) */ } }
   for (k in wt) if (wt[k].length !== undefined) wt[k] = new Float64Array(wt[k]);
 
   // green: landcover + park
