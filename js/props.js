@@ -1673,7 +1673,7 @@ export class Props {
         if (p.to.length >= 4) continue;
         for (const L of [poles, near]) for (const q of L) {
           const x = q.x - p.x, z = q.z - p.z, d = Math.hypot(x, z);
-          if (q !== p && d < 48 && d > 5 && q.to.length < 6 && free(p, x / d, z / d, 0.35) && free(q, -x / d, -z / d, 0.7)) C.push([d, q, L === near]);
+          if (q !== p && d < 36 && d > 5 && q.to.length < 6 && free(p, x / d, z / d, 0.35) && free(q, -x / d, -z / d, 0.7)) C.push([d, q, L === near]);
         }
         C.sort((a, b) => a[0] - b[0]);
         for (let k = 0, n = 0; k < C.length && k < 6 && n < (p.to.length ? 1 : 2); k++) {
