@@ -242,6 +242,32 @@ function Road(r) {
   this.e1 = r.e1;
 }
 function copyRoad(r) { return new Road(r); }
+// Squares of G metres over the map tile (box: [x0, z0, x1, z1]), each with a list of numbers in the order they came. For the entries of square
+// (u, v) = (floor(x / G), floor(z / G)):  for (e = g.first(u, v); e >= 0; e = g.next[e]) … g.what[e]
+function Squares(G, box) {
+  this.G = G; this.u0 = Math.floor(box[0] / G) - 2; this.v0 = Math.floor(box[1] / G) - 2;
+  this.w = Math.floor(box[2] / G) + 3 - this.u0; this.h = Math.floor(box[3] / G) + 3 - this.v0;
+  this.head = new Int32Array(this.w * this.h); this.tail = new Int32Array(this.w * this.h);      // number of an entry + 1; 0: nothing
+  this.next = []; this.what = [];
+}
+Squares.prototype.first = function (u, v) { u -= this.u0; v -= this.v0; return u >= 0 && v >= 0 && u < this.w && v < this.h ? this.head[v * this.w + u] - 1 : -1; };
+Squares.prototype.put = function (u, v, what) {
+  if (u < this.u0 || v < this.v0 || u >= this.u0 + this.w || v >= this.v0 + this.h) this.grow(u, v);
+  var c = (v - this.v0) * this.w + u - this.u0, e = this.next.length;
+  this.next.push(-1); this.what.push(what);
+  if (this.head[c]) this.next[this.tail[c] - 1] = e; else this.head[c] = e + 1;
+  this.tail[c] = e + 1;
+};
+Squares.prototype.grow = function (u, v) {      // (something lies beyond the box)
+  var u0 = Math.min(this.u0, u - 8), v0 = Math.min(this.v0, v - 8), w = Math.max(this.u0 + this.w, u + 9) - u0, h = Math.max(this.v0 + this.h, v + 9) - v0, H = new Int32Array(w * h), T = new Int32Array(w * h);
+  for (var r = 0; r < this.h; r++) for (var c = 0; c < this.w; c++) { var a = r * this.w + c, b = (r + this.v0 - v0) * w + c + this.u0 - u0; H[b] = this.head[a]; T[b] = this.tail[a]; }
+  this.u0 = u0; this.v0 = v0; this.w = w; this.h = h; this.head = H; this.tail = T;
+};
+// enters a number in all squares that the box of the line a … b touches
+Squares.prototype.span = function (ax, az, bx, bz, what) {
+  var G = this.G, u0 = Math.floor(Math.min(ax, bx) / G), u1 = Math.floor(Math.max(ax, bx) / G), v0 = Math.floor(Math.min(az, bz) / G), v1 = Math.floor(Math.max(az, bz) / G);
+  for (var u = u0; u <= u1; u++) for (var v = v0; v <= v1; v++) this.put(u, v, what);
+};
 function hash01(x, z) { // deterministic 0..1 from a world position (≈0.1 m lattice)
   var a = Math.round(x * 10) | 0, b = Math.round(z * 10) | 0;
   var h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
@@ -443,35 +469,29 @@ function processTile(buf, tx, ty, known) {
   var BB = [0, 0, 0, 0];
 
   // ---- segment grids (water, viaduct profile, railways)
-  function SegGrid(G) { this.G = G; this.m = new Map(); this.s = []; this.seen = []; this.qid = 0; }
+  var BOX = [TX0 - 200, TZ0 - 200, TX1 + 200, TZ1 + 200];      // (the ways and houses of a tile reach a little beyond it)
+  function SegGrid(G) { this.G = G; this.g = new Squares(G, BOX); this.s = []; this.seen = []; this.qid = 0; }
   SegGrid.prototype.add = function (ax, az, bx, bz, r) {
-    var G = this.G, id = this.s.length / 5;
+    var id = this.s.length / 5;
     this.s.push(ax, az, bx, bz, r); this.seen.push(0);
-    var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
-    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-      var key = gx * 100003 + gz, l = this.m.get(key);
-      if (!l) this.m.set(key, l = []);
-      l.push(id);
-    }
+    this.g.span(ax, az, bx, bz, id);
   };
   SegGrid.prototype.addRoad = function (R, r) { for (var q = 0; q < R.n - 1; q++) this.add(R.pts[q * 2], R.pts[q * 2 + 1], R.pts[q * 2 + 2], R.pts[q * 2 + 3], r); };
   // calls fn(segOffset) once for every stored segment whose grid cells touch the box
   SegGrid.prototype.each = function (x0, z0, x1, z1, fn) {
-    var G = this.G, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = this.seen, id = ++this.qid;
-    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) {
-      var l = this.m.get(gx * 100003 + gz);
-      if (!l) continue;
-      for (var q = 0; q < l.length; q++) {
-        if (seen[l[q]] === id) continue;
-        seen[l[q]] = id;
-        fn(l[q] * 5);
-      }
+    if (!this.s.length) return;
+    var G = this.G, g = this.g, next = g.next, what = g.what, gx0 = Math.floor(x0 / G), gx1 = Math.floor(x1 / G), gz0 = Math.floor(z0 / G), gz1 = Math.floor(z1 / G), seen = this.seen, id = ++this.qid;
+    for (var gx = gx0; gx <= gx1; gx++) for (var gz = gz0; gz <= gz1; gz++) for (var e = g.first(gx, gz); e >= 0; e = next[e]) {
+      var q = what[e];
+      if (seen[q] === id) continue;
+      seen[q] = id;
+      fn(q * 5);
     }
   };
   // true when a stored segment may touch the box
   SegGrid.prototype.any = function (x0, z0, x1, z1) {
     var G = this.G;
-    if (this.s.length) for (var gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (var gz = Math.floor(z0 / G); gz <= Math.floor(z1 / G); gz++) if (this.m.get(gx * 100003 + gz)) return true;
+    if (this.s.length) for (var gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (var gz = Math.floor(z0 / G); gz <= Math.floor(z1 / G); gz++) if (this.g.first(gx, gz) >= 0) return true;
     return false;
   };
   // proper intersection of segment a with segment b: returns the parameter along a (0..1) or -1; IU receives the parameter along b
@@ -1465,28 +1485,25 @@ function processTile(buf, tx, ty, known) {
   //      The water's edge bounds a street like a frontage, except right before a bridge, where the bank runs across.
   (function () {
     if (!fronts.length && !shoreGrid.s.length) return;
-    var G = 16, grid = new Map(), fgrid = new Map(), bgrid = new Map(), W = [], Wr = [], a, q, gx, gz;
-    function put(m, key, v) { var l = m.get(key); if (!l) m.set(key, l = []); l.push(v); }
+    var G = 16, grid = new Squares(G, BOX), fgrid = null, bgrid = new Squares(G, BOX), W = [], Wr = [], a, q, gx, gz, e;
     function num(x, y) { return x - y; }
     for (a = 0; a < fronts.length; a++) {
       var ring = fronts[a], n = ring.length >> 1;
       bbox(ring, n, BB);
-      for (gx = Math.floor(BB[0] / G); gx <= Math.floor(BB[2] / G); gx++) for (gz = Math.floor(BB[1] / G); gz <= Math.floor(BB[3] / G); gz++) put(bgrid, gx * 100003 + gz, a);
+      bgrid.span(BB[0], BB[1], BB[2], BB[3], a);
       for (q = 0; q < n; q++) {
         var ax = ring[q * 2], az = ring[q * 2 + 1], k2 = (q + 1) % n, bx = ring[k2 * 2], bz = ring[k2 * 2 + 1], id = W.length;
         W.push(ax, az, bx, bz); Wr.push(a);
-        var gx0 = Math.floor(Math.min(ax, bx) / G), gx1 = Math.floor(Math.max(ax, bx) / G), gz0 = Math.floor(Math.min(az, bz) / G), gz1 = Math.floor(Math.max(az, bz) / G);
-        for (gx = gx0; gx <= gx1; gx++) for (gz = gz0; gz <= gz1; gz++) put(grid, gx * 100003 + gz, id);
+        grid.span(ax, az, bx, bz, id);
       }
     }
+    W = new Float64Array(W);
     // free-standing small structures: no wall of another footprint within 1.5 m of their outline, and not inside one
     var FREE = 1.5, free = new Uint8Array(fronts.length), nfree = 0;
     function lonely(a, x, z) {
       for (var gx = Math.floor((x - FREE) / G); gx <= Math.floor((x + FREE) / G); gx++) for (var gz = Math.floor((z - FREE) / G); gz <= Math.floor((z + FREE) / G); gz++) {
-        var l = grid.get(gx * 100003 + gz);
-        if (!l) continue;
-        for (var i = 0; i < l.length; i++) {
-          var o = l[i];
+        for (var i = grid.first(gx, gz); i >= 0; i = grid.next[i]) {
+          var o = grid.what[i];
           if (Wr[o >> 2] === a) continue;
           var ex = W[o + 2] - W[o], ez = W[o + 3] - W[o + 1], l2 = ex * ex + ez * ez, t = l2 > 0 ? ((x - W[o]) * ex + (z - W[o + 1]) * ez) / l2 : 0;
           t = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -1494,8 +1511,7 @@ function processTile(buf, tx, ty, known) {
           if (dx * dx + dz * dz < FREE * FREE) return false;
         }
       }
-      var lb = bgrid.get(Math.floor(x / G) * 100003 + Math.floor(z / G));
-      if (lb) for (i = 0; i < lb.length; i++) if (lb[i] !== a && pointInRing(fronts[lb[i]], fronts[lb[i]].length >> 1, x, z)) return false;
+      for (i = bgrid.first(Math.floor(x / G), Math.floor(z / G)); i >= 0; i = bgrid.next[i]) { var lb = bgrid.what[i]; if (lb !== a && pointInRing(fronts[lb], fronts[lb].length >> 1, x, z)) return false; }
       return true;
     }
     for (a = 0; a < fronts.length; a++) {
@@ -1509,29 +1525,20 @@ function processTile(buf, tx, ty, known) {
       if (alone) { free[a] = 1; nfree++; }
     }
     if (nfree) {              // their walls move to a grid of their own
-      var g2 = new Map();
-      grid.forEach(function (l, key) {
-        var keep = [], fr = [];
-        for (var i = 0; i < l.length; i++) (free[Wr[l[i] >> 2]] ? fr : keep).push(l[i]);
-        if (keep.length) g2.set(key, keep);
-        if (fr.length) fgrid.set(key, fr);
-      });
-      grid = g2;
+      grid = new Squares(G, BOX); fgrid = new Squares(G, BOX);
+      for (a = 0; a < Wr.length; a++) (free[Wr[a]] ? fgrid : grid).span(W[a * 4], W[a * 4 + 1], W[a * 4 + 2], W[a * 4 + 3], a * 4);
     }
     function indoors(x, z) {
-      var l = bgrid.get(Math.floor(x / G) * 100003 + Math.floor(z / G));
-      if (l) for (var i = 0; i < l.length; i++) { var r = fronts[l[i]]; if (pointInRing(r, r.length >> 1, x, z)) return true; }
+      for (var i = bgrid.first(Math.floor(x / G), Math.floor(z / G)); i >= 0; i = bgrid.next[i]) { var r = fronts[bgrid.what[i]]; if (pointInRing(r, r.length >> 1, x, z)) return true; }
       return false;
     }
     // distance from (px,pz) to the first wall in grid g, at most `max`: along the unit vector (dx,dz) into RL, against it into RR
     var RL = 0, RR = 0;
     function reach2(g, px, pz, dx, dz, max) {
-      var l1 = max, l2 = max, hx = Math.abs(dx) * max, hz = Math.abs(dz) * max, gx1 = Math.floor((px + hx) / G), gz1 = Math.floor((pz + hz) / G);
+      var next = g.next, what = g.what, l1 = max, l2 = max, hx = Math.abs(dx) * max, hz = Math.abs(dz) * max, gx1 = Math.floor((px + hx) / G), gz1 = Math.floor((pz + hz) / G);
       for (var gx = Math.floor((px - hx) / G); gx <= gx1; gx++) for (var gz = Math.floor((pz - hz) / G); gz <= gz1; gz++) {
-        var l = g.get(gx * 100003 + gz);
-        if (!l) continue;
-        for (var i = 0; i < l.length; i++) {
-          var o = l[i], wx = W[o + 2] - W[o], wz = W[o + 3] - W[o + 1], den = dx * wz - dz * wx;
+        for (var i = g.first(gx, gz); i >= 0; i = next[i]) {
+          var o = what[i], wx = W[o + 2] - W[o], wz = W[o + 3] - W[o + 1], den = dx * wz - dz * wx;
           if (den > -1e-9 && den < 1e-9) continue;
           var rx = W[o] - px, rz = W[o + 1] - pz, t = (rx * wz - rz * wx) / den;
           if (t >= 0 ? t >= l1 && t !== 0 : -t >= l2) continue;
@@ -1587,19 +1594,19 @@ function processTile(buf, tx, ty, known) {
         var ex2 = sx + dx2, ez2 = sz + dz2;
         var cx0 = Math.floor((Math.min(sx, ex2) - max) / G), cx1 = Math.floor((Math.max(sx, ex2) + max) / G), cz0 = Math.floor((Math.min(sz, ez2) - max) / G), cz1 = Math.floor((Math.max(sz, ez2) + max) / G);
         for (gx = cx0; gx <= cx1; gx++) for (gz = cz0; gz <= cz1; gz++) {
-          var wl = grid.get(gx * 100003 + gz);
-          if (!wl) continue;
-          for (k = 0; k < wl.length; k++) {
-            var vx = W[wl[k]] - sx, vz = W[wl[k] + 1] - sz, along = vx * ux + vz * uz;
+          e = grid.first(gx, gz);
+          if (e < 0) continue;
+          for (; e >= 0; e = grid.next[e]) {
+            k = grid.what[e];
+            var vx = W[k] - sx, vz = W[k + 1] - sz, along = vx * ux + vz * uz;
             if (along < 0 || along > len) continue;
             var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
             if (dv >= max || dv < 0.02) continue;
             both.push(dv);
             if (lat > 0) cl.push(dv);
           }
-          wl = nfree ? fgrid.get(gx * 100003 + gz) : null;
-          if (wl) for (k = 0; k < wl.length; k++) {
-            vx = W[wl[k]] - sx; vz = W[wl[k] + 1] - sz; along = vx * ux + vz * uz;
+          if (nfree) for (e = fgrid.first(gx, gz); e >= 0; e = fgrid.next[e]) {
+            k = fgrid.what[e]; vx = W[k] - sx; vz = W[k + 1] - sz; along = vx * ux + vz * uz;
             if (along < 0 || along > len) continue;
             lat = vx * uz - vz * ux; dv = lat < 0 ? -lat : lat;
             if (dv < hF && dv >= 0.02) hF = dv;
