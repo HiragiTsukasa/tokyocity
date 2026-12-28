@@ -13,6 +13,7 @@ const shade = (side) => { let m = shades.get(side); if (!m) shades.set(side, m =
 // what else decides which program a material is drawn with
 const kindOf = (o) => 1 << ((o.isInstancedMesh ? o.instanceColor ? 2 : 1 : 0) + (o.isSkinnedMesh ? 3 : 0));
 const EMPTY = new THREE.BufferGeometry();
+const since = new WeakMap();           // program → when it was first seen
 const known = new WeakSet();           // programs whose variables have been looked up
 let at = 0, target = null, small = false;
 
@@ -46,9 +47,17 @@ export function prepare(G, t, coming) {
     R.setRenderTarget(null);
   }
 }
-/** Has the driver made everything it was asked for? What is asked of a program before its first use is asked here, too: a few ms each. */
-export const prepared = (G) => {
+/** Has the driver made everything it was asked for? What is asked of a program before its first use is asked here, too: a few ms each, for about
+    `ms`; age: only of those that were asked for so many ms ago (where the driver does not say how far it is, asking for a new one would wait for it). */
+export const prepared = (G, ms, age = 0) => {
   let all = true;
-  for (const p of G.renderer.info.programs) if (!p.isReady()) all = false; else if (!known.has(p)) { known.add(p); p.getUniforms(); p.getAttributes(); }
+  const t = performance.now();
+  for (const p of G.renderer.info.programs) {
+    if (known.has(p)) continue;
+    if (age) { const s = since.get(p); if (s === undefined) since.set(p, t); if (!(t - s > age)) { all = false; continue; } }
+    if (!p.isReady()) { all = false; continue; }
+    if (performance.now() - t > ms) return false;
+    known.add(p); p.getUniforms(); p.getAttributes();
+  }
   return all;
 };

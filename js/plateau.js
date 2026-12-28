@@ -78,6 +78,8 @@ export function meteredConnection() {
 let phoneDefault = false;   // the last answer was yes only because the browser of this phone / tablet does not say how it is connected
 const TEX_BYTES = 4 * 1.34;            // RGBA8 with mipmaps, bytes per pixel
 const SETTLE_R = 80;                   // tiles this near an arrival point are waited for
+const CLOSE_MS = 24;                   // … a frame, for opening those and finding their walls (nobody sees anything yet)
+const REST_MS = 3000;                  // … and for so long the others are left alone after that, until the first picture is there
 const COVER = 0.35;                    // a generated building is hidden when this share of its footprint is under real roofs
 const HS = CONFIG.HEIGHT_SCALE || 1;    // building heights are scaled by this (1 at true scale): height thresholds follow
 const OPEN_FRAME_H = 77 * HS;          // m: models at least this tall can count as open frames (lattice towers)
@@ -228,6 +230,37 @@ function railDeck(w, x, z, roof = Infinity) {      // (roof: of a model over it.
   return over;
 }
 
+// The triangles u … e of a building laid on the cells of a height map (_ownStep), about 4000 cells at a time → the triangle to go on with (O.r: its row).
+// A plain function: the engine runs what stands inside a generator that is called once a building in its slowest way.
+function roofTris(O, X, P, u, e, seat) {
+  const { G, E, nc, nr, ox, oz, res, m } = O, I = X.I, L = X.list;
+  let work = 0;
+  for (; u < e; u++) {
+    const f = L[u] * 3, ia = (I ? I[f] : f) * 3, ib = (I ? I[f + 1] : f + 1) * 3, ic = (I ? I[f + 2] : f + 2) * 3;
+    const ax = P[ia], az = P[ia + 2]; let bx = P[ib], bz = P[ib + 2], cx = P[ic], cz = P[ic + 2], d = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    const d2 = d < 0, area = Math.abs(d);
+    if (d2) { d = bx; bx = cx; cx = d; d = bz; bz = cz; cz = d; } else if (d < 1e-6) continue;      // (a wall)
+    const c1 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - m - ox) / res)), c2 = Math.min(nc - 1, Math.floor((Math.max(ax, bx, cx) + m - ox) / res)), r1 = Math.max(0, Math.ceil((Math.min(az, bz, cz) - m - oz) / res)), r2 = Math.min(nr - 1, Math.floor((Math.max(az, bz, cz) + m - oz) / res));
+    const ay = P[ia + 1] - seat, y1 = P[d2 ? ic + 1 : ib + 1] - seat - ay, y2 = P[d2 ? ib + 1 : ic + 1] - seat - ay, lo = Math.min(0, y1, y2), hi = Math.max(0, y1, y2), m1 = m * Math.hypot(bx - ax, bz - az), m2 = m * Math.hypot(cx - bx, cz - bz), m3 = m * Math.hypot(ax - cx, az - cz);
+    for (let r = O.r < 0 ? r1 : O.r; r <= r2; r++) {
+      if (work > 4000) { O.r = r; return u; }
+      work += c2 - c1 + 8;
+      for (let c = c1, q = r * nc + c1; c <= c2; c++, q++) {
+        const x = ox + c * res, z = oz + r * res;
+        const e1 = (bx - ax) * (z - az) - (bz - az) * (x - ax); if (e1 <= -m1) continue;
+        const e2 = (cx - bx) * (z - bz) - (cz - bz) * (x - bx); if (e2 <= -m2) continue;
+        const e3 = (ax - cx) * (z - cz) - (az - cz) * (x - cx); if (e3 <= -m3) continue;
+        const in1 = e1 >= 0 && e2 >= 0 && e3 >= 0 ? 2 : 1, was = E[q];      // (beside its edge only where nothing else of it lies over the middle of the cell)
+        if (in1 < was) continue;
+        let y = (e3 * y1 + e1 * y2) / area; y = ay + (y < lo ? lo : y > hi ? hi : y);
+        if (in1 > was || y > G[q]) { G[q] = y; E[q] = in1; }
+      }
+    }
+    O.r = -1;
+  }
+  return e;
+}
+
 export class Plateau {
   constructor(G, opts = {}) {
     this.G = G;
@@ -247,11 +280,14 @@ export class Plateau {
     this._queue = [];                 // finished worker results waiting to be put on screen (one step per frame)
     this._shown = [];                 // tiles on screen
     this._cellDirty = new Set();      // map cells whose generated buildings must be re-checked against the real ones
+    this._cellSoon = new Set();       // … those of them that an arrival waits for (see _settledAt)
     this._wallDirty = new Set();      // tiles whose collision walls must be re-derived
     this._seatDirty = new Set();      // tiles with buildings standing on ground that has been drawn anew (see _seat)
     this._gc = null; this._geoid = false;
     this._groundRev = 0;              // counts the changes of the ground and of the elevation data (see _seat)
     this._applyEnd = 0;               // performance.now() at which this frame's work on arriving tiles ends (see _apply)
+    this._close = false;              // nobody sees anything yet, and models right at the place of an arrival still have to be opened
+    this._rest = 0;                   // performance.now() until which only what an arrival still waits for goes on (see whenSettled)
     this._setJobs = new Map(); this._restarts = 0; this._hooked = false; this._propT = 0;
     this._fading = []; this._ft = 0; this._waited = this._upkeepFirst = false;   // tiles dissolving in
   }
@@ -275,7 +311,7 @@ export class Plateau {
     if (G.world && !this._hooked) {
       this._hooked = true;
       G.world.onCellBuilt((cell) => { this._cellDirty.add(cell.key); for (const t of this._shown) if (overlap(t.hm, cell, 2)) { t.came = (t.came | 0) + 1; this._wallDirty.add(t); } this._groundChanged(cell); });
-      G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
+      G.world.onCellDisposed((cell) => { this._cellDirty.delete(cell.key); this._cellSoon.delete(cell.key); for (const b of cell.buildings || []) if (b.hidden) this.stats.hidden--; });
       if (G.world.setSolid) G.world.setSolid((x, z) => this.solidAt(x, z), (x, z) => this.escape(x, z));
     }
     // back on line / back in the foreground: do not sit out a back-off that a dropped connection caused
@@ -408,6 +444,9 @@ export class Plateau {
     this._reseat(t0);
     // Putting tiles on screen and the upkeep take turns at going first. Once this frame has used APPLY_MS the other one waits for
     // the next frame, and so does the first (but never twice in a row): the long steps of a slow phone do not add up in one frame.
+    // (somebody is about to arrive and what he waits for stands: the rest of it, his place and the first picture go before tiles farther away)
+    if (this._rest > t0 && this.G.noRender && !(this.G.world && this.G.world.awaited)) return;
+    this._close = this.G.noRender && this._nearWalls(px, pz);
     const hurry = this.G.noRender || this.G.paused, late = () => !hurry && performance.now() - tb > APPLY_MS;
     if (this._waited || !late()) {
       const up = !hurry && this._upkeepFirst;
@@ -606,7 +645,9 @@ export class Plateau {
   // Put finished tiles on screen in small steps (APPLY_MS per frame, seating included, and at least one step): build
   // the meshes, upload the textures one at a time, work out where the buildings stand, then swap the tile in.
   _apply(t0) {
-    this._applyEnd = t0 + (this.G.noRender ? DARK_MS : APPLY_MS);
+    if (this.G.noRender && this._queue.length > 1) this._queue.sort((a, b) => a.t.d - b.t.d);      // (the nearest first)
+    // (what an arrival waits for goes before tiles that only stand farther away)
+    this._applyEnd = t0 + (!this.G.noRender ? APPLY_MS : this._close && this._queue.length && this._queue[0].t.d > SETTLE_R ? 3 : DARK_MS);
     for (let k = 0; k < this._queue.length; ) {
       if (!this._applyStep(this._queue[k])) k++;       // (its ground is still to come: the next one)
       if (performance.now() >= this._applyEnd) break;
@@ -688,7 +729,7 @@ export class Plateau {
     t.fading = false;
     for (const mesh of t.meshes) { mesh.visible = !mesh.userData.empty; const f = mesh.material.userData.fade; if (f) f.value = 1; }
     t.state = SHOWN; this._shown.push(t); this.stats.loaded++;
-    this._markCells(t.hm); this._wallDirty.add(t);
+    this._markCells(t.hm, true); this._wallDirty.add(t);
   }
   _build(t, m) {
     const shadow = !!(CONFIG.q && CONFIG.q.shadow), an = this._aniso();
@@ -953,7 +994,7 @@ export class Plateau {
     const t0 = performance.now(), limit = ms || this.q.settleMs;
     return new Promise((resolve) => {
       const iv = setInterval(() => {
-        if (!this.enabled || !this.worker || performance.now() - t0 > limit || this._settledAt(x, z)) { clearInterval(iv); resolve(); }
+        if (!this.enabled || !this.worker || performance.now() - t0 > limit || this._settledAt(x, z)) { clearInterval(iv); if (this.G.noRender) this._rest = performance.now() + REST_MS; resolve(); }
       }, 120);
     });
   }
@@ -978,7 +1019,14 @@ export class Plateau {
         if (!tile || tile.state !== SHOWN) return false;
       }
     }
-    return this._cellDirty.size === 0 && this._seatDirty.size === 0;
+    // (tiles farther away go on being opened and seated after the arrival, as they do while one walks; what they hide of the map has been hidden)
+    for (const d of this._seatDirty) if (rectDist(x, z, d.leaf) <= SETTLE_R) return false;
+    return this._cellSoon.size === 0 && !this._nearWalls(x, z);
+  }
+  // do models of a tile right around (x, z) still have to be opened, or their walls be found?
+  _nearWalls(x, z) {
+    for (const t of this._wallDirty) if (t.state === SHOWN && rectDist(x, z, t.leaf) <= SETTLE_R) return true;
+    return false;
   }
 
   /**
@@ -1335,29 +1383,37 @@ export class Plateau {
   }
 
   // ---- coexistence with the map layer ---------------------------------------------------------------------------
-  _markCells(r) {
+  // soon: an arrival waits until they have been compared, or the tile r stands right there
+  _markCells(r, soon) {
     const world = this.G.world;
     if (!world || !r) return;
-    for (const c of world.cells.values()) if (overlap(r, c, 2)) this._cellDirty.add(c.key);
+    for (const c of world.cells.values()) if (overlap(r, c, 2)) { this._cellDirty.add(c.key); if (this.G.noRender && (soon || rectDist(this._px, this._pz, r) <= SETTLE_R)) this._cellSoon.add(c.key); }
   }
   _housekeeping(t0) {
     const world = this.G.world;
     if (!world) return;
     // collision walls of the real models (first: a generated building hidden below must not leave a gap in the collision)
     // (behind a loading screen there is more time)
-    const until = t0 + (this.G.paused || this.G.noRender ? 10 : 3);
-    for (const t of this._wallDirty) {
+    const until = t0 + (this._close ? CLOSE_MS : this.G.paused || this.G.noRender ? 10 : 3);
+    // generated buildings under a real model are hidden (and shown again when the model goes away)
+    const cells = (S, end) => {
+      while (S.size && performance.now() < end) {
+        const key = S.values().next().value, cell = world.cells.get(key);
+        this._cellSoon.delete(key);
+        if (S === this._cellDirty) S.delete(key);
+        if (cell && cell.meshes) this._refreshCell(cell, S === this._cellSoon);
+      }
+    };
+    // (at an arrival as soon as the models right there are done, and once more when all are)
+    if (this._cellSoon.size && this._wallDirty.size && this.G.noRender && !this._close) cells(this._cellSoon, until);
+    // (the nearest first: an arrival waits for those, the walk begins among them)
+    const walls = this._wallDirty.size > 1 ? [...this._wallDirty].sort((a, b) => a.d - b.d) : this._wallDirty;
+    for (const t of walls) {
       if (performance.now() >= until) break;
       if (t.state === SHOWN && this._groundToCome(t.hm)) continue;
       if (t.state !== SHOWN || !this._refreshWalls(t, until)) this._wallDirty.delete(t);
     }
-    // generated buildings under a real model are hidden (and shown again when the model goes away)
-    while (this._cellDirty.size && !this._wallDirty.size && performance.now() - t0 < 3) {
-      const key = this._cellDirty.values().next().value;
-      this._cellDirty.delete(key);
-      const cell = world.cells.get(key);
-      if (cell && cell.meshes) this._refreshCell(cell);
-    }
+    if (!this._wallDirty.size) cells(this._cellDirty, t0 + 3);
     // wall-mounted props (shop signs, service wires) near the player are re-placed once the buildings they hang on have settled
     const tn = now();
     if (tn - this._propT > 0.7 && !this._cellDirty.size && !this._queue.length) {
@@ -1371,12 +1427,13 @@ export class Plateau {
       }
     }
   }
-  _refreshCell(cell) {
+  // early: only the models within SETTLE_R of the player have their walls yet; farther away the footprints of the map go on blocking
+  _refreshCell(cell, early) {
     const bs = cell.buildings, on = this.enabled && this._shown.length > 0;
     let any = false;
     for (let i = 0; i < bs.length; i++) {
       const b = bs[i], c = on ? this._covers(b.src || b) : 0, hide = c > 0;
-      b.pass = c >= 2;   // the real model brings its own collision here (2), or is a roof opened below with nothing drawn under it (3); under any other roof the map's footprint keeps blocking
+      b.pass = c >= 2 && !(early && Math.hypot(b.cx - this._px, b.cz - this._pz) > SETTLE_R);   // the real model brings its own collision here (2), or is a roof opened below with nothing drawn under it (3); under any other roof the map's footprint keeps blocking
       if (hide !== !!b.hidden) { b.hidden = hide; any = true; this.stats.hidden += hide ? 1 : -1; }
     }
     if (any || cell._bIdx) applyHiddenBuildings(cell);
@@ -1482,7 +1539,7 @@ export class Plateau {
     if (!L) {
       let busy = 0;
       for (const o of this._shown) if (o.look && o.look.slip && !o.look.slip.done) busy++;
-      if (busy >= SURVEYS) return true;
+      if (busy >= SURVEYS || (busy && this.G.noRender && rectDist(this._px, this._pz, t.leaf) > SETTLE_R && this._nearWalls(this._px, this._pz))) return true;      // (at an arrival those right there do not queue behind others)
       const B = t.bld, ask = [], small = [];
       for (let i = 0; i < t.cv.length; i++) {
         if (t.seen[i] === ALL) continue;
@@ -1880,32 +1937,12 @@ export class Plateau {
   *_ownStep(t, i) {
     const h = t.hm, res = h.res, B = t.bld, o = i * BST, m = res * 0.75, c0 = Math.max(0, Math.floor((B[o] - h.x0) / res) - 1), r0 = Math.max(0, Math.floor((B[o + 1] - h.z0) / res) - 1), nc = Math.min(h.nx - 1, Math.floor((B[o + 2] - h.x0) / res) + 1) - c0 + 1, nr = Math.min(h.nz - 1, Math.floor((B[o + 3] - h.z0) / res) + 1) - r0 + 1;
     const G = new Float32Array(Math.max(0, nc) * Math.max(0, nr)).fill(-Infinity), E = new Uint8Array(G.length), ox = h.x0 + (c0 + 0.5) * res - t.ox, oz = h.z0 + (r0 + 0.5) * res - t.oz;
-    let work = 0;
+    const O = { G, E, nc, nr, ox, oz, res, m, r: -1 };
     for (let k = 0; k < t.meshes.length; k++) {
       if (due()) yield;
       const X = yield* this._trisStep(t, k), P = t.meshes[k].geometry.attributes.position.array;
-      for (let u = X.off[i]; u < X.off[i + 1]; u++) {
-        if (!(u & 31) && due()) yield;
-        const f = X.list[u] * 3, ia = (X.I ? X.I[f] : f) * 3, ib = (X.I ? X.I[f + 1] : f + 1) * 3, ic = (X.I ? X.I[f + 2] : f + 2) * 3;
-        const ax = P[ia], az = P[ia + 2]; let area = 0, bx = P[ib], bz = P[ib + 2], cx = P[ic], cz = P[ic + 2], d = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-        const d2 = d < 0, seat = t.seat ? t.seat[i] : 0; area = Math.abs(d);
-        if (d < 0) { d = bx; bx = cx; cx = d; d = bz; bz = cz; cz = d; } else if (d < 1e-6) continue;      // (a wall)
-        const c1 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - m - ox) / res)), c2 = Math.min(nc - 1, Math.floor((Math.max(ax, bx, cx) + m - ox) / res)), r1 = Math.max(0, Math.ceil((Math.min(az, bz, cz) - m - oz) / res)), r2 = Math.min(nr - 1, Math.floor((Math.max(az, bz, cz) + m - oz) / res));
-        const ay = P[ia + 1] - seat, y1 = P[d2 ? ic + 1 : ib + 1] - seat - ay, y2 = P[d2 ? ib + 1 : ic + 1] - seat - ay, lo = Math.min(0, y1, y2), hi = Math.max(0, y1, y2), m1 = m * Math.hypot(bx - ax, bz - az), m2 = m * Math.hypot(cx - bx, cz - bz), m3 = m * Math.hypot(ax - cx, az - cz);
-        for (let r = r1; r <= r2; r++) {
-          if ((work += c2 - c1 + 8) > 4000) { work = 0; if (due()) yield; }
-          for (let c = c1, q = r * nc + c1; c <= c2; c++, q++) {
-            const x = ox + c * res, z = oz + r * res;
-            const e1 = (bx - ax) * (z - az) - (bz - az) * (x - ax); if (e1 <= -m1) continue;
-            const e2 = (cx - bx) * (z - bz) - (cz - bz) * (x - bx); if (e2 <= -m2) continue;
-            const e3 = (ax - cx) * (z - cz) - (az - cz) * (x - cx); if (e3 <= -m3) continue;
-            const in1 = e1 >= 0 && e2 >= 0 && e3 >= 0 ? 2 : 1, e = E[q];      // (beside its edge only where nothing else of it lies over the middle of the cell)
-            if (in1 < e) continue;
-            let y = (e3 * y1 + e1 * y2) / area; y = ay + (y < lo ? lo : y > hi ? hi : y);
-            if (in1 > e || y > G[q]) { G[q] = y; E[q] = in1; }
-          }
-        }
-      }
+      for (let u = X.off[i], e = X.off[i + 1]; u < e;) { u = roofTris(O, X, P, u, Math.min(e, u + 32), t.seat ? t.seat[i] : 0);      // (it may be seated anew between two pieces)
+        if (due()) yield; }
     }
     const own = (x, z) => { const c = Math.floor((x - h.x0) / res) - c0, r = Math.floor((z - h.z0) / res) - r0; return c >= 0 && r >= 0 && c < nc && r < nr ? G[r * nc + c] + (t.seat ? t.seat[i] : 0) : -Infinity; };
     (t.own || (t.own = new Map())).set(i, own);      // (kept until the model is moved: _slide)
