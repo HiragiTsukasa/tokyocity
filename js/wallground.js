@@ -27,7 +27,7 @@
 
   /** Height of the ground at a place, a wall being a step along its upper edge. Without a wall within reach: the terrace there. at.near = its distance or 1e9 */
   // (n: what F.wall(x, z, FAR) says, if that is known already)
-  var HV = new Uint8Array(1024), CD = new Float64Array(1024), CK = new Int32Array(1024);      // (for surface(): work space of a small square)
+  var HV = new Uint8Array(1024), CD = new Float64Array(1024), CK = new Int32Array(1024), ED = new Float64Array(0), EK = new Int32Array(0);      // (for surface(): work space of a small square)
   function level(F, x, z, n) {
     if (n === undefined) n = F.wall(x, z, FAR); var v = F.terrace(x, z), r, a, b, e, w, T, p; level.near = n ? n.d : 1e9; level.slope = false; if (!n) return v; T = n.tile; p = n.part; r = T.run[p] / 2; if (r < 0.13) r = 0; a = n.side > 0 ? n.d : -n.d; if (n.t > 0 && n.t < 1) a = n.across;
     if (T.bank(p)) {      // on the slope, or beyond one of its ends (e: how far)
@@ -164,7 +164,10 @@
         for (j = j0; j <= j1; j++) for (i = i0; i <= i1; i++) if (!out[j * n + i] && inBox(ax, az, bx, bz, rect.x0 + i * sx - M, rect.z0 + j * sz - M, rect.x0 + (i + 1) * sx + M, rect.z0 + (j + 1) * sz + M)) out[j * n + i] = 1; } }); })(F.tiles[q], F.ok[q]);
     return out;
   }
-  var T0 = 0, T1 = 0; function inBox(ax, az, bx, bz, x0, z0, x1, z1) { var t0 = 0, t1 = 1, d = [ax - bx, bx - ax, az - bz, bz - az], r = [ax - x0, x1 - ax, az - z0, z1 - az], i, t; for (i = 0; i < 4; i++) { if (d[i] === 0) { if (r[i] < 0) return false; } else { t = r[i] / d[i]; if (d[i] < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t; if (t0 > t1) return false; } } T0 = t0; T1 = t1; return true; }
+  var T0 = 0, T1 = 0; function inBox(ax, az, bx, bz, x0, z0, x1, z1) {
+    var t0 = 0, t1 = 1, i, t, d, r; if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (az < z0 && bz < z0) || (az > z1 && bz > z1)) return false;
+    for (i = 0; i < 4; i++) { if (i === 0) { d = ax - bx; r = ax - x0; } else if (i === 1) { d = bx - ax; r = x1 - ax; } else if (i === 2) { d = az - bz; r = az - z0; } else { d = bz - az; r = z1 - az; } if (d === 0) { if (r < 0) return false; } else { t = r / d; if (d < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t; if (t0 > t1) return false; } } T0 = t0; T1 = t1; return true;
+  }
 
   /**
    * Heights of the lattice's free nodes near a wall: the ground on the node's own side of the wall. For buildLattice's adjust step.
@@ -236,8 +239,10 @@
     function through(a, b) { var ex = px[b] - px[a], ez = pz[b] - pz[a], l = ex * ex + ez * ez, i, t, d; for (i = 0; i < np; i++) { if (i === a || i === b) continue; t = ((px[i] - px[a]) * ex + (pz[i] - pz[a]) * ez) / l; if (t <= 0 || t >= 1) continue; d = (px[i] - px[a]) * ez - (pz[i] - pz[a]) * ex; if (d * d < 1e-10 * l) return i; } return -1; }      // a point that lies on the edge a, b
     // what CD and CK hold, by CD (equal ones stay in their order)
     function byKey(l) {
-      var i, j, d, k; if (l > 48) { var O = [], D = CD.slice(0, l), I = CK.slice(0, l); for (i = 0; i < l; i++) O.push(i); O.sort(function (p, q) { return D[p] - D[q] || p - q; }); for (i = 0; i < l; i++) { CD[i] = D[O[i]]; CK[i] = I[O[i]]; } return; }
-      for (i = 1; i < l; i++) { d = CD[i]; k = CK[i]; for (j = i - 1; j >= 0 && CD[j] > d; j--) { CD[j + 1] = CD[j]; CK[j + 1] = CK[j]; } CD[j + 1] = d; CK[j + 1] = k; }
+      var i, j, d, k, s, e, w, a, b, D = CD, K = CK, t; for (s = 0; s < l; s += 12) { e = s + 12 < l ? s + 12 : l; for (i = s + 1; i < e; i++) { d = D[i]; k = K[i]; for (j = i - 1; j >= s && D[j] > d; j--) { D[j + 1] = D[j]; K[j + 1] = K[j]; } D[j + 1] = d; K[j + 1] = k; } }
+      if (l <= 12) return; if (ED.length < CD.length) { ED = new Float64Array(CD.length); EK = new Int32Array(CD.length); } var D2 = ED, K2 = EK;
+      for (w = 12; w < l; w *= 2) { for (s = 0; s < l; s += 2 * w) { a = s; e = s + w < l ? s + w : l; b = e; j = b + w < l ? b + w : l; for (i = s; i < j; i++) if (a < e && (b >= j || D[a] <= D[b])) { D2[i] = D[a]; K2[i] = K[a++]; } else { D2[i] = D[b]; K2[i] = K[b++]; } } t = D; D = D2; D2 = t; t = K; K = K2; K2 = t; }
+      if (D !== CD) { CD.set(D.subarray(0, l)); CK.set(K.subarray(0, l)); }
     }
     function square(a, b, list) {
       var x0 = X[a], x1 = X[a + 1], z0 = Z[b], z1 = Z[b + 1], i, j, e, edge = 0, on = [[0, 1], [1, 2], [3, 2], [0, 3]], rims = [[], [], [], []]; np = 0; EA.length = EB.length = 0; add(x0, z0, 0, b * (m + 1) + a); add(x0, z1, 0, (b + 1) * (m + 1) + a); add(x1, z1, 0, (b + 1) * (m + 1) + a + 1); add(x1, z0, 0, b * (m + 1) + a + 1);      // NW SW SE NE

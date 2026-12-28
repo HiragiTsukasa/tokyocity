@@ -411,10 +411,10 @@ class TileWater {
   // ------------------------------------------------------------------------------------------------ banks
   // raw elevation (world y) at a place, bilinear over the pixels that hold ground; PV = share of them. NaN: all of it water
   _raw(x, z) {
-    const t = this.t, u = t._u(x, z), v = t._v(x, z), i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+    const t = this.t, u = t._u(x, z), v = t._v(x, z), i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, one = (i & 255) < 255 && (j & 255) < 255 ? t._tile(i >> 8, j >> 8) : undefined;      // (nearly always all four pixels lie in one tile)
     let s = 0, w = 0;
     for (let q = 0; q < 4; q++) {
-      const a = i + (q & 1), b = j + (q >> 1), T = t._tile(a >> 8, b >> 8);
+      const a = i + (q & 1), b = j + (q >> 1), T = one !== undefined ? one : t._tile(a >> 8, b >> 8);
       if (!T) { PR.ok = false; continue; }
       const k = (b & 255) * 256 + (a & 255);
       if (T.flags[k] & 128) continue;
@@ -662,6 +662,16 @@ class TileWater {
     r.T = Math.max(W + FREEBOARD, HV[e] ? HP[e] : W + FREEBOARD);
     return r;
   }
+  // Half width and bank there, as _halfWidth and _top say; kept like the channel itself (every piece of every cell asks again)
+  _sideAt(l, q, k) {
+    const A = this.sideOf || (this.sideOf = []), F = A[l] || (A[l] = new Array(this.w.line[l * LINE + 1] * 2)), old = F[q * 2 + k];
+    if (old && (!old.open || old.serial === this.h.serial)) { if (old.open) this.open = true; return old; }
+    const had = this.open;
+    this.open = false;
+    const w = this._halfWidth(l, q, k), [T0, D, wall] = this._top(l, q, k), r = F[q * 2 + k] = { w, T0, D, wall, open: this.open, serial: this.h.serial };
+    this.open = this.open || had;
+    return r;
+  }
   // The bank beside it: [T height of its top, D how far out the ground is lifted to that, wall]. A wall goes on where the
   // data shows none or one of another height at a single point (a bridge pier, a ramp, trees).
   _top(l, q, k) {
@@ -742,7 +752,7 @@ class TileWater {
       this.open = false;
       const S = { b, n: m, p: new Float64Array(m * 2), T: new Float32Array(m), D: new Float32Array(m), W: new Float32Array(m), wall: new Uint8Array(m), rail: new Uint8Array(m), R: new Float32Array(m), ok: true };
       for (let i = 0; i < m; i++) {
-        const q = q0 + i, c = this._channel(l, q, k), w = this._halfWidth(l, q, k), s = k ? -1 : 1, [T0, D, wall] = this._top(l, q, k);
+        const q = q0 + i, c = this._channel(l, q, k), { w, T0, D, wall } = this._sideAt(l, q, k), s = k ? -1 : 1;
         let T = T0;
         if (this.rural && !wall) { const e = Math.min(29, Math.floor(w / WS)), a = c.h[e], b = c.h[e + 1], h = a === a && b === b ? a + (b - a) * (w / WS - e) : a === a ? a : b; T = Math.max(c.W + FREEBOARD, h === h ? h : 0); }
         // mitre at the point
@@ -932,7 +942,15 @@ class TileWater {
       }
     }
     const B = this.boxes;
-    for (let i = 0; i < this.nd; i++) {
+    // (which decks come near a square of 32 m, the largest pad included, in their order: a cell asks thousands of times)
+    let L = null;
+    if (pad <= 1) {
+      const M = this.nearDecks || (this.nearDecks = new Map()), u = Math.floor(x / 32), v = Math.floor(z / 32), q = u * 1048576 + v;
+      L = M.get(q);
+      if (!L) { L = []; const m = 1.01 + MATE, x0 = u * 32 - m, x1 = u * 32 + 32 + m, z0 = v * 32 - m, z1 = v * 32 + 32 + m; for (let i = 0; i < this.nd; i++) if (!(x1 < B[i * 4] || z1 < B[i * 4 + 1] || x0 > B[i * 4 + 2] || z0 > B[i * 4 + 3])) L.push(i); M.set(q, L); }
+    }
+    for (let j = 0, e = L ? L.length : this.nd; j < e; j++) {
+      const i = L ? L[j] : j;
       if (i === d || x < B[i * 4] - pad - MATE || z < B[i * 4 + 1] - pad - MATE || x > B[i * 4 + 2] + pad + MATE || z > B[i * 4 + 3] + pad + MATE) continue;
       const m = this._beside(i);
       if (m && m.in) continue;                             // (it is the pavement of that bridge)
@@ -1262,7 +1280,7 @@ class TileWater {
     const T = this.h.w.tracks, rail = !!T && D[o + 8] >= 8, had = T && T.open, B = KN ? null : this._beside(d);
     const near = [2, 3].map((e) => (this.w.node[D[o + e] * NODE + 2] === 0 ? 6 : -1));      // (where the next bridge begins there is no bank)
     let k = 0, final = this.wets[d].final;
-    for (let i = 0; i <= m; i++) {
+    const sample = (i) => {      // (not a part of the generator: there the engine never makes it fast)
       const at = S[i];
       while (k < n - 2 && c[k + 1] < at) k++;
       const f = c[k + 1] > c[k] ? (at - c[k]) / (c[k + 1] - c[k]) : 0, x = C[a + k * 2] + (C[a + k * 2 + 2] - C[a + k * 2]) * f, z = C[a + k * 2 + 1] + (C[a + k * 2 + 3] - C[a + k * 2 + 1]) * f;
@@ -1303,8 +1321,8 @@ class TileWater {
         if (P && (P.final || P.serial === this.h.serial)) { h[i] = Math.max(TileWater.yAt(P, B.at[i]), g[i]); tie[i] = 1; ok = P.final; } else if (own) ok = false;
       }
       if (ok) fin[i] = 1; else final = false;
-      if (due()) { if (T) T.open = had; yield; }
-    }
+    };
+    for (let i = 0; i <= m; i++) { sample(i); if (due()) { if (T) T.open = had; yield; } }
     if (T) T.open = had;
     if (!rail) for (let e = 0; e < 2; e++) {
       const N = this.w.node, k = D[o + 2 + e] * NODE, i = e ? m : 0;

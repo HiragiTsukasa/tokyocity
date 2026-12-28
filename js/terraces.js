@@ -53,8 +53,9 @@ export const terraceAt = (x, z, y) => Math.abs(terraceY(x, z) - y) < 0.7;
 function passes(cell, x, z, y) {
   for (const rd of cell.roads) {
     if (rd.tunnel) continue;
-    const p = rd.pts, m = rd.width / 2 + rd.sidewalk + BELOW;
+    const p = rd.pts, m = rd.width / 2 + rd.sidewalk + BELOW, far = m + 0.01;
     for (let i = 0; i + 3 < p.length; i += 2) {
+      if ((p[i] < x - far && p[i + 2] < x - far) || (p[i] > x + far && p[i + 2] > x + far) || (p[i + 1] < z - far && p[i + 3] < z - far) || (p[i + 1] > z + far && p[i + 3] > z + far)) continue;
       if (rd.on && rd.on[i >> 1] && rd.ey && Math.min(rd.ey[i >> 1], rd.ey[(i >> 1) + 1]) > y - 2) continue;      // (it leads on to the terrace, or over it)
       const ex = p[i + 2] - p[i], ez = p[i + 3] - p[i + 1], l = ex * ex + ez * ez, t = l > 0 ? Math.max(0, Math.min(1, ((x - p[i]) * ex + (z - p[i + 1]) * ez) / l)) : 0;
       if (Math.hypot(p[i] + ex * t - x, p[i + 1] + ez * t - z) < m) return true;

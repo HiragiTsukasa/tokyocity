@@ -21,6 +21,7 @@ export const hasWalls = () => !!(globalThis.TWWalls && globalThis.TWWallGround);
 export class CellWalls {
   /** tiles: the wall files that are here around the cell; win: its elevation window; rect: of the cell; R: how far around it questions are asked (m) */
   constructor(tiles, win, rect, R) {
+    this.found = new Map();
     this.tiles = tiles; this.rect = rect; this.win = win;
     this.F = globalThis.TWWalls.field(tiles, { i0: win.i0, j0: win.j0, w: win.w, h: win.h, data: win.data }, stands);
     this.street = this.F.tiles.map((t, q) => this.F._notHouse(q));
@@ -64,15 +65,15 @@ export class CellWalls {
   }
   /** Marks the squares of a cell (its rectangle; SIDE of them along its side) that need triangles of their own; → the marks, or null */
   squares(rect, into) {
-    const M = globalThis.TWWallGround.touch(this.F, rect, SIDE);
-    let any = false;
-    for (let k = 0; k < M.length; k++) if (M[k]) { any = true; if (into) into[k] = 1; }
-    return any ? M : null;
+    let M = this.found.get(rect);      // (asked for twice: for the division into blocks, and for the marks)
+    if (M === undefined) { M = globalThis.TWWallGround.touch(this.F, rect, SIDE); if (!M.includes(1)) M = null; this.found.set(rect, M); }
+    if (M && into) for (let k = 0; k < M.length; k++) if (M[k]) into[k] = 1;
+    return M;
   }
   /** Gives the finished surface of the cell its steps. adjust: (x, z, y) → height of the ground where a street goes through the end of a wall. */
   * steps(lat, adjust) {
     if (lat.n < SIDE) return;
-    const M = this.squares(this.rect, null);
+    const M = this.marks ? this.marks[0] && this.marks[0].slice() : this.squares(this.rect, null);      // (marks: js/cellbuilder.js _surface, the cell first)
     if (!M) return;
     // (the corners of the squares: every wz-th node of the lattice)
     const z = lat.n / SIDE, N = SIDE + 1, h = new Float32Array(N * N);

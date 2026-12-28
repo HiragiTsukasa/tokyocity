@@ -417,9 +417,12 @@ function buildShelter(g, b, ox, oz, tb, cell) {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
   const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
+  let T = null;      // (the pieces of the tracks: [x, z, x, z, …])
   const toTrack = (x, z) => {   // m to the middle of the nearest track
     let d = 99;
-    for (const rd of cell.roads) if ((rd.cls === 'rail' || rd.cls === 'transit') && !rd.tunnel) for (let i = 0, p = rd.pts; i + 3 < p.length; i += 2) {
+    if (!T) { T = []; for (const rd of cell.roads) if ((rd.cls === 'rail' || rd.cls === 'transit') && !rd.tunnel) for (let i = 0, p = rd.pts; i + 3 < p.length; i += 2) T.push(p[i], p[i + 1], p[i + 2], p[i + 3]); }
+    for (let i = 0, p = T; i < p.length; i += 4) {
+      if ((p[i] < x - d && p[i + 2] < x - d) || (p[i] > x + d && p[i + 2] > x + d) || (p[i + 1] < z - d && p[i + 3] < z - d) || (p[i + 1] > z + d && p[i + 3] > z + d)) continue;      // (not nearer than what is found)
       const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (dx * dx + dz * dz || 1)));
       d = Math.min(d, Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t));
     }
@@ -1799,6 +1802,8 @@ function stopLine(g, st, i, ox, oz) {
  *   cell.tracks, cell.beds   tracks at their own level, and what the ground opens for along them (js/beds.js, CellBuilder._tracks)
  */
 const ORDER_ROADS = 20, ORDER_GROUND = 21;   // after everything that may hide them (0), the ground after the roads on it; decals on roads: 22
+// (not inside the generator: there the engine never makes a loop fast)
+function raise(g, v0, y) { for (let k = v0 * 3 + 1, e = g.nv * 3, P = g.p; k < e; k += 3) P[k] += y; }
 export function* buildCellMeshes(cell) {
   const ox = cell.ox, oz = cell.oz, lat = cell.lat;
   cell.meshes = [];
@@ -1817,6 +1822,7 @@ export function* buildCellMeshes(cell) {
     yield;
     const cover = makeCover(lat);
     if (sf.ni) yield* drape(sf, gg, lat, ox, oz, { cover, skip });
+    sf.free();
     emitGround(gg, lat, ox, oz, cover, cell.tw && cell.tw.rural ? C.meadow : C.base, skip);
     emit(cell, 'ground', gg, { mat: cut ? 'cut' : 'ground', receive: true, order: ORDER_GROUND });
   }
@@ -1855,6 +1861,7 @@ export function* buildCellMeshes(cell) {
       const so = new GB(false, 128);
       fillPoly(so, ar.ring, null, ox, oz, y, c, false);
       yield* drape(so, ge, ar.lat || lat, ox, oz);
+      so.free();
       continue;
     }
     fillPoly(sf, ar.ring, null, ox, oz, y, c, false);
@@ -1899,6 +1906,7 @@ export function* buildCellMeshes(cell) {
     const gf = new GB(false, 8192);
     let roadsNear = 0;
     yield* drape(sf, gf, lat, ox, oz, { skip });
+    sf.free();
     // tracks and their fences have heights of their own: with the roads, or outside of the mask where the ground is open for them
     const g = beds ? ge : gf;
     if (cell.tracks) for (const L of cell.tracks) if (L.kind !== 'paved') { buildTrack(L.kind === 'air' || L.kind === 'flat' ? ge : g, L, cell); if ((++t & 15) === 0) yield; }
@@ -1932,7 +1940,7 @@ export function* buildCellMeshes(cell) {
     const base = b.baseY = buildingBase(cell, b, tb);
     if (b.at) { if (b.at[0] === b.at[0]) b.minH = b.at[0] - base; if (b.at[1] === b.at[1]) b.h = Math.max(b.at[1] - base, b.minH + 0.3); }      // (js/railhouses.js)
     buildBuilding(gb, b, ox, oz, tb, urban, cell, SKIRT);
-    for (let k = v0 * 3 + 1, e = gb.nv * 3, P = gb.p; k < e; k += 3) P[k] += base;
+    raise(gb, v0, base);
     b._i1 = gb.ni;   // index range of this building in the cell's building mesh (js/meshers.js: applyHiddenBuildings)
     if ((i & 15) === 15) yield;
   }
