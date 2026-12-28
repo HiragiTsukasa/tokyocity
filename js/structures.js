@@ -10,7 +10,8 @@
 import * as THREE from '../lib/three.module.min.js';
 import './structdata.js?v=8';
 import './structshapes.js?v=8';
-import { pointInRing } from './grid.js?v=8';
+import { pointInRing, rectDist } from './grid.js?v=8';
+import { piece } from './meshers.js?v=8';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
 const LAY_UNDER = 0.05, LAY_OVER = 0.3;         // m: how far the slab of a bridge goes below the ground at its ends, and where it lies no higher than this above it
@@ -57,11 +58,20 @@ vec3 lmSurface(vec3 col, vec3 p, float m, float dist) {
 `;
 const LM_MAT = { steel: 1, concrete: 2, stone: 3, brick: 3 };
 
+// Puts the pieces that lie one after another in A from `from` on, in the order `was`, into the order `next` (both: their numbers; size(k): how long piece k is) → next
+function reorder(A, from, was, next, size) {
+  const at = []; let all = 0;
+  for (const k of was) { at[k] = all; all += size(k); }
+  const old = A.slice(from, from + all);
+  let o = from;
+  for (const k of next) { const n = size(k); A.set(old.subarray(at[k], at[k] + n), o); o += n; }
+  return next;
+}
 export class Structures {
   constructor(G) {
     this.G = G;
     this.items = new Map();                    // key -> { item, state: 0 asked | 1 here | 2 none, mesh, far, boxes }
-    this.pending = 0; this._t = 0; this._d = 0; this._far = [];
+    this.pending = 0; this._t = 0; this._d = 0; this._dx = this._dz = NaN; this._far = [];
     this._jobs = []; this._hi = 0; this._nf = 1; this._ci = 0; this._rbb = new WeakMap();
     this.stats = { shown: 0, tris: 0, details: 0, loaded: 0 };
     this.group = new THREE.Group(); this.group.name = 'landmarks';
@@ -181,6 +191,7 @@ export class Structures {
     let any = false;
     for (const b of boxes) if (b.x >= cell.x0 && b.x < cell.x1 && b.z >= cell.z0 && b.z < cell.z1 && !cell.columns.includes(b) && !this._wayThrough(cell, b)) { cell.columns.push(b); any = true; }
     if (!any) return;
+    this.G.world._bars++;
     const cb = cell._cbb || (cell._cbb = [Infinity, Infinity, -Infinity, -Infinity]);
     for (const c of cell.columns) { const e = c.a + c.w; cb[0] = Math.min(cb[0], c.x - e); cb[1] = Math.min(cb[1], c.z - e); cb[2] = Math.max(cb[2], c.x + e); cb[3] = Math.max(cb[3], c.z + e); }
   }
@@ -235,6 +246,7 @@ export class Structures {
   }
   _drop(key, e) {
     if (e.mesh) { this.group.remove(e.mesh); e.mesh.geometry.dispose(); e.mesh.material.dispose(); }
+    this.G.world._bars++;
     if (e.boxes) for (const c of this.G.world.cells.values()) { const n = c.columns.length; c.columns = c.columns.filter((b) => !e.boxes.includes(b)); if (c.columns.length !== n && !c.columns.length) c._cbb = null; }
     this.items.delete(key);
   }
@@ -242,7 +254,8 @@ export class Structures {
   update(dt, x, z) {
     const G = this.G, cam = G.camera;
     this._d += dt;
-    if (this._d > 0.25) { this._d = 0; this._details(cam); }
+    const C = cam.position;
+    if (this._d > 0.25 || !(Math.abs(C.x - this._dx) + Math.abs(C.z - this._dz) < 4)) { this._d = 0; this._dx = C.x; this._dz = C.z; this._details(cam); }      // (at once after a jump)
     if (!this.L) return;
     if (this._jobs.length) {
       const t0 = performance.now();
@@ -366,42 +379,37 @@ export class Structures {
     const x = cam.position.x, z = cam.position.z;
     let n = 0;
     const R = this.G.config.q.detail || 70;               // (m: how near the details are drawn, js/config.js)
+    // (a piece that lies wholly beyond the end of the haze is nothing but sky, unless it is high: js/sky.js twFar. 6 m: more than the camera moves until it is looked at again)
+    const F = this.G.scene.fog, end = F ? F.far + 6 : Infinity, high = F ? F.color.g + 28 : 0;
     for (const cell of this.G.world.cells.values()) {
+      if (cell.pieces) for (const p of cell.pieces) { const on = p.top > high || rectDist(p, x, z) < end; if (p.mesh.visible !== on) p.mesh.visible = on; }
       const m = cell.elevMesh === undefined ? (cell.elevMesh = (cell.meshes && cell.meshes.find && cell.meshes.find((o) => o.isMesh && o.name === 'elevated' && (o.userData.near || o.userData.roofEnd))) || null) : cell.elevMesh;
       const w = this._wallMesh(cell);
       if (!m && !w) continue;
       const dx = Math.max(cell.x0 - x, 0, x - cell.x1), dz = Math.max(cell.z0 - z, 0, z - cell.z1), here = dx * dx + dz * dz < R * R;
-      if (w) { const all = here ? this._quads(w, cell, x, z, R) : w.userData.near; if (w.geometry.drawRange.count !== all) w.geometry.setDrawRange(0, all); }
+      if (w) this._quads(w, cell, x, z, here ? R : 0);
       if (!m) continue;
-      const u = m.userData, on = !u.near || here;
-      if (u.roofEnd) this._roofs(m, cell);
-      const start = u.start || 0, count = (on ? this._quads(m, cell, x, z, R) : u.near) - start, r = m.geometry.drawRange;
-      if (r.start !== start || r.count !== count) m.geometry.setDrawRange(start, count);
-      if (on && u.near) n++;
+      const u = m.userData;
+      if (u.near) { this._quads(m, cell, x, z, here ? R : 0); if (here) n++; }
+      if (!u.roofEnd) continue;
+      this._roofs(m, cell);
+      const h = u.roofMesh || m, s = u.start || 0, e = u.roofMesh ? u.roofEnd : u.near || m.geometry.index.count;      // (a small mesh draws its roofs and its body in one)
+      if (h.geometry.drawRange.start !== s || h.geometry.drawRange.count !== e - s) { h.geometry.setDrawRange(s, e - s); h.visible = e > s; }
     }
     this.stats.details = n;
   }
-  // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads). Those the camera is near to are
-  // moved to the front of it (when it comes to another square: up to some 100 KB in a large station), so one range draws them. → where the drawing ends
+  // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads): a mesh of its own for each square that the
+  // camera is nearer to than R (made when it first is)
   _quads(m, cell, x, z, R) {
-    const u = m.userData, Q = u.quads, ix = m.geometry.index;
-    if (!Q) return ix.count;
-    const n = Math.round(Math.sqrt(Q.length)), sx = (cell.x1 - cell.x0) / n, sz = (cell.z1 - cell.z0) / n;
-    let mask = 0, all = 0, sum = 0;
-    for (let q = 0; q < Q.length; q++) {
-      all += Q[q];
+    const u = m.userData, Q = u.quads; if (!Q || (!R && !u.shown)) return;
+    const n = Math.round(Math.sqrt(Q.length)), sx = (cell.x1 - cell.x0) / n, sz = (cell.z1 - cell.z0) / n, S = u.squares || (u.squares = []);
+    u.shown = false;
+    for (let q = 0, from = u.near; q < Q.length; from += Q[q++]) {
       if (!Q[q]) continue;
-      const x0 = cell.x0 + (q % n) * sx, z0 = cell.z0 + Math.floor(q / n) * sz, dx = Math.max(x0 - x, 0, x - x0 - sx), dz = Math.max(z0 - z, 0, z - z0 - sz);
-      if (dx * dx + dz * dz < R * R) { mask |= 1 << q; sum += Q[q]; }
+      const x0 = cell.x0 + (q % n) * sx, z0 = cell.z0 + Math.floor(q / n) * sz, dx = Math.max(x0 - x, 0, x - x0 - sx), dz = Math.max(z0 - z, 0, z - z0 - sz), on = dx * dx + dz * dz < R * R;
+      if (on) { if (!S[q]) S[q] = piece(m, from, Q[q], u.quadB, q * 4, ' near'); u.shown = true; }
+      if (S[q]) S[q].visible = on;
     }
-    const from = ix.count - all;
-    if (u.mask !== mask) {
-      const A = ix.array;
-      if (!u.tail) u.tail = A.slice(from);
-      for (let pass = 0, o = from; pass < 2; pass++) for (let q = 0, a = 0; q < Q.length; a += Q[q++]) if ((mask >> q & 1) !== pass) { A.set(u.tail.subarray(a, a + Q[q]), o); o += Q[q]; }
-      ix.addUpdateRange(from, all); ix.needsUpdate = true; u.mask = mask;
-    }
-    return from + sum;
   }
   // rails, posts and plants of retaining walls, in a cell without any rigid thing: at the end of its mesh of the streets (js/wallfaces.js)
   _wallMesh(cell) {
@@ -412,12 +420,12 @@ export class Structures {
   _roofs(m, cell) {
     // the pieces a model holds are moved to the head of the roof block and the drawing starts behind them: what is not drawn costs nothing
     const u = m.userData, R = u.roofs, ix = m.geometry.index, A = ix.array, n = R.length / 6;
-    if (!u.held) { u.held = new Uint8Array(n); u.block = A.slice(0, u.roofEnd); u.start = 0; }
+    if (!u.held) { u.held = new Uint8Array(n); u.start = 0; }
     let changed = false, off = 0;
     for (let i = 0, k = 0; k < n; i += 6, k++) { const h = this.modelRoof(R[i], R[i + 1], R[i + 4]) || (R[i + 5] && this._mapRoof(cell, R[i], R[i + 1])) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
     if (!changed) return;
-    let a = 0, b = off;
-    for (let i = 0, k = 0; k < n; i += 6, k++) { const part = u.block.subarray(R[i + 2], R[i + 3]); if (u.held[k]) { A.set(part, a); a += part.length; } else { A.set(part, b); b += part.length; } }
+    const next = []; for (let pass = 1; pass >= 0; pass--) for (let k = 0; k < n; k++) if (u.held[k] === pass) next.push(k);
+    u.roofOrder = reorder(A, 0, u.roofOrder || Array.from(u.held, (h, k) => k), next, (k) => R[k * 6 + 3] - R[k * 6 + 2]);
     ix.addUpdateRange(0, u.roofEnd); ix.needsUpdate = true; u.start = off;
   }
 }
