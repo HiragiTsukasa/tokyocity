@@ -8,7 +8,7 @@ const PITCH_MIN = -0.62, PITCH_MAX = 1.25;
 const DIST_MIN = 2.4, DIST_MAX = 13;
 const SENS = 0.0052;          // rad per dragged px
 const PIVOT_H = 1.5;          // m above the player's feet
-const CAM_MIN_Y = 0.35;
+const CAM_MIN_Y = 0.5;         // … and above the ground (kerbs, low walls and the edges of track beds are lower)
 const PROBE_R = 0.32;         // clearance kept between the boom and walls (player radius is 0.35)
 const PROBE_STEP = 0.5;       // horizontal march step; with PROBE_R the samples overlap, so no wall is skipped
 const NEAR_FAR = 0.3;         // near plane in the open
@@ -18,8 +18,7 @@ const HIDE_AT = 0.75, FADE_AT = 1.25;   // boom lengths: avatar hidden below / f
 const RAISE = 0.42;           // extra camera height when the boom is squeezed (look over the head)
 const TERRAIN_CLEAR = 0.3;    // clearance kept between the boom and the ground along its whole run
 const SIDE = 0.45, SIDE_LEAST = 0.2;   // … and it is kept above the ground this far to its left and right, too (higher ground beside it: at least this far away)
-const ROOF_CLEAR = 0.3, BEAM = 0.7;       // clearance kept below a bridge overhead, and what its beams may hang down below its slab (where there is height enough: a man and BEAM_FREE)
-const BEAM_FREE = 2.4;
+const ROOF_CLEAR = 0.3;       // clearance kept below a bridge overhead
 const FACE = 0.3;             // … and off the faces of the real models, along the boom
 const HOLD = 0.2;             // s that the boom stays short after a wall has come into the way, before it gets longer again
 const RAMP = 0.25;            // a bridge the player walks down may rise this steeply behind him and still be the floor, not a roof
@@ -29,45 +28,66 @@ function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
 function wrapPi(a) { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; }
 
 /**
- * The faces of the real building models around the player (js/plateau.js keeps them, by building), for the question how far a line gets before it meets
- * one: what hangs over the street (a canopy, an upper floor, the roof of a station) has no wall on the ground that would tell. They are gathered anew
- * when he has walked some metres or something about the models has changed, into one list that is used again and again.
+ * The faces around the player, of the real building models (js/plateau.js keeps them, by building) and of the raised structures (js/world.js facesNear),
+ * for the question how far a line gets before it meets one: what hangs over the way (a canopy, an upper floor, the beam of a viaduct, a stair) has no
+ * wall on the ground that would tell. They are gathered anew when he has walked some metres or something there has changed, into one list that is used
+ * again and again.
  */
 const NEAR_STEP = 5, LENS = 0.24;       // m he walks before they are gathered again; how far beside its middle the lens still looks
+const NONE = [];
 class Faces {
   constructor() { this.P = new Float32Array(9 * 1024); this.n = 0; this.x = this.z = Infinity; this.y = 0; this.R = 0; this.rev = -1; this.t = 0; }
   /** Those within R of (x, z) that reach below the height top. */
   gather(pl, W, x, y, z, R, now) {
-    if (!pl || !pl._shown || !pl._tris) { this.n = 0; return; }
-    const moved = Math.abs(x - this.x) > NEAR_STEP || Math.abs(z - this.z) > NEAR_STEP || R > this.R || Math.abs(y - this.y) > 2, rev = W._wrev + pl._shown.length * 4096 + ((pl._coverRev | 0) + (pl._passRev | 0)) * 1048576;
+    const shown = pl && pl._shown && pl._tris ? pl._shown : NONE;
+    const moved = Math.abs(x - this.x) > NEAR_STEP || Math.abs(z - this.z) > NEAR_STEP || R > this.R || Math.abs(y - this.y) > 2, rev = W._wrev + W._rev + (W._faceRev || 0) + shown.length * 4096 + (pl ? (pl._coverRev | 0) + (pl._passRev | 0) : 0) * 1048576;
     if (!moved && (rev === this.rev || now - this.t < 250)) return;       // (while the models around him arrive: four times a second at most)
     this.x = x; this.y = y; this.z = z; this.R = R; this.rev = rev; this.t = now; this.n = 0;
     R += NEAR_STEP;
-    const top = y + R, low = y - R;
-    for (const t of pl._shown) {
+    if (W.facesNear) W.facesNear(x, z, R, (Q, mx, my, mz) => {
+      const lx = (x - mx) * 128, ly = (y - my) * 128, lz = (z - mz) * 128, r = R * 128;
+      for (let o = 0; o < Q.length; o += 12) {
+        const ax = Q[o] - lx, bx = Q[o + 3] - lx, cx = Q[o + 6] - lx, dx = Q[o + 9] - lx;
+        if ((ax > r && bx > r && cx > r && dx > r) || (ax < -r && bx < -r && cx < -r && dx < -r)) continue;
+        this._put(Q, o / 3, o / 3 + 1, o / 3 + 2, lx, ly, lz, r, 1 / 128);
+        if (cx !== dx || Q[o + 8] !== Q[o + 11] || Q[o + 7] !== Q[o + 10]) this._put(Q, o / 3, o / 3 + 2, o / 3 + 3, lx, ly, lz, r, 1 / 128);
+      }
+    });
+    for (const t of shown) {
       const B = t.bld, h = t.hm;
       if (!t.group || !B || x + R < h.x0 || x - R > h.x1 || z + R < h.z0 || z - R > h.z1) continue;
-      const lx = x - t.ox, lz = z - t.oz;
+      const lx = x - t.ox, lz = z - t.oz, cut = t.cut && t.cut.size ? t.cut : null;
       for (let o = 0, i = 0; o < B.length; o += 12, i++) {
         if (B[o] > x + R || B[o + 2] < x - R || B[o + 1] > z + R || B[o + 3] < z - R) continue;
+        const C = cut && cut.get(i);
         for (let k = 0; k < t.meshes.length; k++) {
+          if (C && C.res && C.res.get(k)) continue;
           const X = pl._tris(t, k), Q = t.meshes[k].geometry.attributes.position.array;
-          for (let u = X.off[i]; u < X.off[i + 1]; u++) {
-            const f = X.list[u] * 3, a = (X.I ? X.I[f] : f) * 3, b = (X.I ? X.I[f + 1] : f + 1) * 3, c = (X.I ? X.I[f + 2] : f + 2) * 3;
-            const ax = Q[a], bx = Q[b], cx = Q[c];
-            if ((ax < lx - R && bx < lx - R && cx < lx - R) || (ax > lx + R && bx > lx + R && cx > lx + R)) continue;
-            const az = Q[a + 2], bz = Q[b + 2], cz = Q[c + 2];
-            if ((az < lz - R && bz < lz - R && cz < lz - R) || (az > lz + R && bz > lz + R && cz > lz + R)) continue;
-            const ay = Q[a + 1], by = Q[b + 1], cy = Q[c + 1];
-            if ((ay > top && by > top && cy > top) || (ay < low && by < low && cy < low)) continue;
-            if (this.n * 9 + 9 > this.P.length) { const P = new Float32Array(this.P.length * 2); P.set(this.P); this.P = P; }
-            // (relative to the middle of the list: a corner, and the two edges from it)
-            const P = this.P, w = this.n++ * 9;
-            P[w] = ax - lx; P[w + 1] = ay - y; P[w + 2] = az - lz; P[w + 3] = bx - ax; P[w + 4] = by - ay; P[w + 5] = bz - az; P[w + 6] = cx - ax; P[w + 7] = cy - ay; P[w + 8] = cz - az;
-          }
+          for (let u = X.off[i]; u < X.off[i + 1]; u++) { const f = X.list[u] * 3; if (X.I) this._put(Q, X.I[f], X.I[f + 1], X.I[f + 2], lx, y, lz, R); else this._put(Q, f, f + 1, f + 2, lx, y, lz, R); }
         }
       }
+      if (cut) for (let k = 0; k < t.meshes.length; k++) {      // (what is left of the models that have been opened stands at the end of the mesh: js/plateau.js _compileStep)
+        const g = t.meshes[k].geometry, I = g.index && g.index.array, Q = g.attributes.position.array, bid = t.bids[k];
+        for (let f = I ? I.length - 3 : -1; f >= 0; f -= 3) { const b = bid[I[f]], C = cut.get(b); if (!C || !C.res || !C.res.get(k)) break; this._put(Q, I[f], I[f + 1], I[f + 2], lx, y, lz, R); }
+      }
+      if (t.liner) {      // (the ceilings and walls of the ways through them)
+        const g = t.liner.geometry, I = g.index && g.index.array, Q = g.attributes.position.array;
+        for (let f = 0, e = I ? I.length : Q.length / 3; f < e; f += 3) if (I) this._put(Q, I[f], I[f + 1], I[f + 2], lx, y, lz, R); else this._put(Q, f, f + 1, f + 2, lx, y, lz, R);
+      }
     }
+  }
+  // one triangle, if it reaches into the box of half size R around (x, y, z): a corner relative to the middle, and the two edges from it
+  _put(Q, a, b, c, x, y, z, R, s = 1) {
+    a *= 3; b *= 3; c *= 3;
+    const ax = Q[a] - x, bx = Q[b] - x, cx = Q[c] - x;
+    if ((ax < -R && bx < -R && cx < -R) || (ax > R && bx > R && cx > R)) return;
+    const az = Q[a + 2] - z, bz = Q[b + 2] - z, cz = Q[c + 2] - z;
+    if ((az < -R && bz < -R && cz < -R) || (az > R && bz > R && cz > R)) return;
+    const ay = Q[a + 1] - y, by = Q[b + 1] - y, cy = Q[c + 1] - y;
+    if ((ay > R && by > R && cy > R) || (ay < -R && by < -R && cy < -R)) return;
+    if (this.n * 9 + 9 > this.P.length) { const P = new Float32Array(this.P.length * 2); P.set(this.P); this.P = P; }
+    const P = this.P, w = this.n++ * 9;
+    P[w] = ax * s; P[w + 1] = ay * s; P[w + 2] = az * s; P[w + 3] = (bx - ax) * s; P[w + 4] = (by - ay) * s; P[w + 5] = (bz - az) * s; P[w + 6] = (cx - ax) * s; P[w + 7] = (cy - ay) * s; P[w + 8] = (cz - az) * s;
   }
   /** How far (0 … 1) does the way from A to B get, and four more beside it that end at the corners of the lens, before one of them meets a face? */
   reach(ax, ay, az, bx, by, bz) {
@@ -167,8 +187,8 @@ export class FollowCamera {
     const floor = this._py - PIVOT_H, sp = Math.sin(this.pitch);
     // (the height is that of the lens at the end of a boom of this length, or of the line to it, whichever is worse: a short boom is raised, see _ideal)
     const shut = (x, z, t) => {
-      const line = this._py + sp * t, top = this._ideal(t, sp), roof = w.roofY ? w.roofY(x, z, floor + t * RAMP) : Infinity;
-      if (roof < top + ROOF_CLEAR + Math.max(0, Math.min(BEAM, roof - floor - BEAM_FREE))) return true;
+      const g = w.floorY ? w.floorY(x, z, floor + t * RAMP) + CAM_MIN_Y : -Infinity, line = Math.max(g, this._py + sp * t), top = Math.max(g, this._ideal(t, sp)), roof = w.roofY ? w.roofY(x, z, floor + t * RAMP) : Infinity;
+      if (roof < top + ROOF_CLEAR) return true;
       return w.shuts(x, z, PROBE_R, line, floor, high) || (top > line + 0.2 && w.shuts(x, z, PROBE_R, top, floor, high));
     };
     // (on a raised way the houses beside it count; not if he stands so close to one of them, or in the room it has been given, that there is no telling)
@@ -191,7 +211,7 @@ export class FollowCamera {
         const m = (free + hit) * 0.5;
         if (shut(this._px + hx * m, this._pz + hz * m, m)) hit = m; else free = m;
       }
-    } catch (e) { return want; }
+    } catch (e) { if (!this._told) { this._told = true; console.error(e); } return want; }
     return free;                 // a probed, free position
   }
 
