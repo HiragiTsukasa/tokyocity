@@ -61,6 +61,9 @@ const now = () => performance.now();
 
 // What is kept with a cell for the questions below, made when it is first asked (all in one object that looks the same for every cell)
 class Look { constructor() { this.dsq = this.fsq = this.csq = this.shb = this.shut = this.ssq = this.nb = null; } }
+// The standing cells around one (World._around), and what of them is asked for so often that it is worth a list of its own: at = which of them
+// it is itself (−1: there is none), shut = those with closed rooms under a viaduct, walls = the extra walls that reach into it (and when that was looked up)
+class Around extends Array { constructor(rev, own) { super(); this.rev = rev; this.own = own; this.at = -1; this.shut = null; this.walls = null; this.wrev = -1; } }
 const look = (cell) => cell._look || (cell._look = new Look());
 // What a cell is asked most often, how it is looked through fastest: the boxes [x0, z0, x1, z1] of its decks, after one around all of them, …
 function deckBoxes(cell) {
@@ -167,7 +170,7 @@ export class World {
     this._solid = null; this._escape = null;   // real building models (see setSolid)
     this._lastCell = null;             // most recent answer of _cellAt
     this._nDecks = 0;                  // decks in all standing cells
-    this._rev = 0; this._deep = 0;     // counts up with every cell that comes or goes; see _around
+    this._rev = 0; this._deep = 0; this._wrev = 0; this._nbAt = { x: NaN, z: NaN, list: null };     // counts up with every cell that comes or goes; see _around
     this._dk = { top: 0, deck: null, street: 0, roof: 0, slab: 0, over: null };   // answer of _decksAt
     this._da = new Float64Array(5).fill(NaN);   // what it was asked
     this._do = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };   // scratch of deckAt
@@ -497,7 +500,7 @@ export class World {
    * (the generated buildings they replace are marked `pass` and stop blocking). set = { x0,z0,x1,z1 (world bounds), ox, oz, items: Float64Array [x0,z0,x1,z1,first,count]×n
    * (world bounds of one building + its range in segs), segs: Float32Array [x0,z0,x1,z1]×m relative to ox/oz }; null removes.
    */
-  setWalls(key, set) { if (set && set.items.length) this._walls.set(key, set); else this._walls.delete(key); }
+  setWalls(key, set) { this._wrev++; if (set && set.items.length) this._walls.set(key, set); else this._walls.delete(key); }
   /** Distance from (x, z) to the nearest wall of a real building model, at most `most`. */
   wallDist(x, z, most) {
     let m = most * most;
@@ -518,7 +521,13 @@ export class World {
   }
   // does a circle touch one of the extra walls?
   _wallHit(x, z, rr) {
-    for (const w of this._walls.values()) {
+    const L = this._around(x, z);
+    if (L.wrev !== this._wrev) {
+      const c = L.own; L.wrev = this._wrev; L.walls = [];
+      for (const w of this._walls.values()) if (!c || (c.x0 - REACH <= w.x1 && c.x1 + REACH >= w.x0 && c.z0 - REACH <= w.z1 && c.z1 + REACH >= w.z0)) L.walls.push(w);
+    }
+    for (let q = 0; q < L.walls.length; q++) {
+      const w = L.walls[q];
       if (x + rr < w.x0 || x - rr > w.x1 || z + rr < w.z0 || z - rr > w.z1) continue;
       const it = w.items, sg = w.segs, S = wallSquares(w), sq = S.at(x, z);
       if (sq < 0) continue;
@@ -971,13 +980,19 @@ export class World {
   }
   // The standing cells around a place, its own among them, row by row; _deep: how far the place is from the border of its own cell (0: it has none).
   _around(x, z) {
-    const c = this._cellAt(x, z);
-    const l = c && look(c), was = l && l.nb;
-    if (was && was.rev === this._rev) { this._deep = Math.min(x - c.x0, c.x1 - x, z - c.z0, c.z1 - z); return was; }
-    const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy, L = [];
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const o = this.cells.get((gx + dx) * KEYM + gy + dy); if (o) L.push(o); }
-    this._deep = 0; L.rev = this._rev;
-    if (l) l.nb = L;
+    const M = this._nbAt;              // (one question of somebody's asks this several times over)
+    if (M.x === x && M.z === z && M.list !== null && M.list.rev === this._rev) return M.list;
+    const c = this._cellAt(x, z), l = c && look(c);
+    let L = l && l.nb;
+    if (L && L.rev === this._rev) this._deep = Math.min(x - c.x0, c.x1 - x, z - c.z0, c.z1 - z);
+    else {
+      const g = this._cellCoord(x, z), gx = g.gx, gy = g.gy;
+      L = new Around(this._rev, c);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const o = this.cells.get((gx + dx) * KEYM + gy + dy); if (o) { if (o === c) L.at = L.length; L.push(o); } }
+      this._deep = 0;
+      if (l) l.nb = L;
+    }
+    M.x = x; M.z = z; M.list = L;
     return L;
   }
   _cellRect(gx, gy) { return cellRect(gx, gy); }
@@ -1096,7 +1111,7 @@ export class World {
   _disposeCell(cell) {
     if (this.cells.get(cell.key) === cell) { this._nDecks -= cell.decks.length; if (!cell.next) this._gone.push(cell.key, cell.id); }
     this.cells.delete(cell.key); this._rev++;
-    cell._look = null; for (const c of this.cells.values()) look(c).nb = null;      // (nobody holds on to it)
+    cell._look = null; this._nbAt.list = null; for (const c of this.cells.values()) look(c).nb = null;      // (nobody holds on to it)
     if (this._lastCell === cell) this._lastCell = null;
     for (const fn of this._disposedCbs) { try { fn(cell); } catch (e) { console.error('[world] onCellDisposed handler failed', e); } }
     disposeCellMeshes(cell);
@@ -1180,8 +1195,9 @@ export class World {
   // Its lines stop who comes from outside; who is inside (he started there) may leave. Not for somebody 2 m above or below its ground.
   _inShut(x, z, y) {
     const L = this._around(x, z);
-    for (let q = 0; q < L.length; q++) {
-      const cell = L[q], B = look(cell).shb || shutBox(cell);
+    if (L.shut === null) { L.shut = []; for (let q = 0; q < L.length; q++) { if (!look(L[q]).shb) shutBox(L[q]); if (look(L[q]).shut.length) L.shut.push(L[q]); } }
+    for (let q = 0; q < L.shut.length; q++) {
+      const cell = L.shut[q], B = look(cell).shb;
       if (x < B[0] || x > B[2] || z < B[1] || z > B[3] || rectDist(cell, x, z) > 20) continue;
       const S = look(cell).ssq || (look(cell).ssq = new Squares(look(cell).shut.length, (i, put) => ringBox(look(cell).shut[i], put))), sq = S.at(x, z);
       for (let j = sq < 0 ? 1 : S.start[sq], e = sq < 0 ? 0 : S.start[sq + 1]; j < e; j++) if (pointInRing(look(cell).shut[S.items[j]], x, z)) return y === undefined || Math.abs(this.terrainY(x, z) - y) <= 2;
@@ -1200,7 +1216,7 @@ export class World {
    *  walker's wall depends on where his feet are; the lens may be higher than its foot, or beside a bridge that he does not reach. */
   wallAt(x, z, r, y) {
     const O = WA, L = this._around(x, z), own = this._deep > r + 2 ? this._cellAt(x, z) : null;
-    for (let q = 0; q < L.length; q++) {
+    for (let q = own ? L.at : 0, n = own ? q + 1 : L.length; q < n; q++) {
       const cell = L[q];
       if (own ? cell !== own : rectDist(cell, x, z) > r + 2) continue;
       const fs = cell.barriers, fb = cell._fbb, SF = fb && r <= REACH ? fenceSquares(cell) : null, qf = SF ? SF.at(x, z) : 0;
@@ -1230,8 +1246,9 @@ export class World {
   _fencePush(x, z, r, y) {
     const L = this._around(x, z), rr = r + FENCE_R, own = this._deep > rr ? this._cellAt(x, z) : null;      // (own: the only one of these cells he is near to)
     let hit = false, px = x, pz = z, low, shut;      // (low: he is on a stair, on a bridge or in a way below the ground, whose own edges hold him: the retaining wall of the survey runs on across its mouth and ends at the height of the bridge; shut: he is inside a closed room under a viaduct)
-    for (let q = 0; q < L.length; q++) {
+    for (let q = own ? L.at : 0; q < L.length; q++) {
       const cell = L[q];
+      if (own && !hit && q !== L.at) break;
       if (!cell._fbb || (own && !hit ? cell !== own : rectDist(cell, px, pz) > rr)) continue;
       const fs = cell.barriers, fb = cell._fbb, S = rr <= REACH && !hit ? fenceSquares(cell) : null, sq = S ? S.at(px, pz) : 0;
       if (sq < 0) continue;
