@@ -1609,6 +1609,40 @@ function processTile(buf, tx, ty, known) {
       return best;
     }
     var STEP = 2.5, MARGIN = 0.2, NEAR = 8, cl = new Float64Array(1024), cr = new Float64Array(1024), both = new Float64Array(1024), nc = 0, nb = 0;
+    // the corners of footprints beside a stretch of road; → hF, or the distance of a nearer corner of a free-standing small structure
+    function corners(sx, sz, dx, dz, ux, uz, len, max, hF) {
+      var ex = sx + dx, ez = sz + dz, w = W, next = grid.next, what = grid.what;
+      var cx0 = Math.floor((Math.min(sx, ex) - max) / G), cx1 = Math.floor((Math.max(sx, ex) + max) / G), cz0 = Math.floor((Math.min(sz, ez) - max) / G), cz1 = Math.floor((Math.max(sz, ez) + max) / G);
+      for (var gx = cx0; gx <= cx1; gx++) for (var gz = cz0; gz <= cz1; gz++) {
+        var e = grid.first(gx, gz);
+        if (e < 0) continue;
+        for (; e >= 0; e = next[e]) {
+          var k = what[e], vx = w[k] - sx, vz = w[k + 1] - sz, along = vx * ux + vz * uz;
+          if (along < 0 || along > len) continue;
+          var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
+          if (dv >= max || dv < 0.02) continue;
+          if (nb === both.length) { cl = longer(cl); cr = longer(cr); both = longer(both); }
+          both[nb++] = dv;
+          if (lat > 0) cl[nc++] = dv;
+        }
+        if (nfree) hF = small(fgrid.first(gx, gz), sx, sz, ux, uz, len, hF);
+      }
+      return hF;
+    }
+    function small(e, sx, sz, ux, uz, len, hF) {
+      for (; e >= 0; e = fgrid.next[e]) {
+        var k = fgrid.what[e], vx = W[k] - sx, vz = W[k + 1] - sz, along = vx * ux + vz * uz;
+        if (along < 0 || along > len) continue;
+        var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;
+        if (dv < hF && dv >= 0.02) hF = dv;
+      }
+      return hF;
+    }
+    // the number at place k of the first n numbers of A in rising order
+    function lowest(A, n, k) {
+      if (k) { A.subarray(0, n).sort(); return A[k]; }
+      var m = A[0]; for (var i = 1; i < n; i++) if (A[i] < m) m = A[i]; return m;
+    }
     for (a = 0; a < roads.length; a++) {
       var R = roads[a];
       if (R.deck || R.ci > 7 || R.ci === 0 || R.tunnel || R.bridge || R.elevated || R.layer > 0 || R.sub === 'platform' || R.sub === 'pier') continue;
@@ -1648,35 +1682,14 @@ function processTile(buf, tx, ty, known) {
         sx = R.pts[q * 2]; sz = R.pts[q * 2 + 1]; dx2 = R.pts[q * 2 + 2] - sx; dz2 = R.pts[q * 2 + 3] - sz; len = Math.sqrt(dx2 * dx2 + dz2 * dz2);
         if (len < 0.05) continue;
         ux = dx2 / len; uz = dz2 / len;
-        var ex2 = sx + dx2, ez2 = sz + dz2;
-        var cx0 = Math.floor((Math.min(sx, ex2) - max) / G), cx1 = Math.floor((Math.max(sx, ex2) + max) / G), cz0 = Math.floor((Math.min(sz, ez2) - max) / G), cz1 = Math.floor((Math.max(sz, ez2) + max) / G);
-        for (gx = cx0; gx <= cx1; gx++) for (gz = cz0; gz <= cz1; gz++) {
-          e = grid.first(gx, gz);
-          if (e < 0) continue;
-          for (; e >= 0; e = grid.next[e]) {
-            k = grid.what[e];
-            var vx = W[k] - sx, vz = W[k + 1] - sz, along = vx * ux + vz * uz;
-            if (along < 0 || along > len) continue;
-            var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
-            if (dv >= max || dv < 0.02) continue;
-            if (nb === both.length) { cl = longer(cl); cr = longer(cr); both = longer(both); }
-            both[nb++] = dv;
-            if (lat > 0) cl[nc++] = dv;
-          }
-          if (nfree) for (e = fgrid.first(gx, gz); e >= 0; e = fgrid.next[e]) {
-            k = fgrid.what[e]; vx = W[k] - sx; vz = W[k + 1] - sz; along = vx * ux + vz * uz;
-            if (along < 0 || along > len) continue;
-            lat = vx * uz - vz * ux; dv = lat < 0 ? -lat : lat;
-            if (dv < hF && dv >= 0.02) hF = dv;
-          }
-        }
+        hF = corners(sx, sz, dx2, dz2, ux, uz, len, max, hF);
       }
       hF -= MARGIN;
       // the nearest frontage of the block; one stray 2.5 m sample per 50 m is not taken for the building line
       var skip = Math.floor(ns * 0.05), hw = H0, sw = S0;
-      both.subarray(0, nb).sort();
-      var hC = both[skip] - MARGIN, hS = hC;
-      if (half1) { cl.subarray(0, nc).sort(); hS = cl[skip] - MARGIN; }
+      if (ped) both.subarray(0, nb).sort();
+      var hC = (ped ? both[skip] : lowest(both, nb, skip)) - MARGIN, hS = hC;
+      if (half1) hS = lowest(cl, nc, skip) - MARGIN;
       if (ped) {
         var cov = 0;
         for (q = 0; q < ns; q++) if (cl[q] < max && cr[q] < max) cov++;
