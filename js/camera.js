@@ -161,8 +161,10 @@ export class FollowCamera {
    * view then becomes first-person.
    */
   _limit(want) {
-    const d = this._clear(want);
-    return this._short(d, Math.sin(this.pitch), Math.cos(this.pitch), 0);
+    const sp = Math.sin(this.pitch), cp = Math.cos(this.pitch), d = this._clear(want), k = this._short(d, sp, cp, 0);
+    if (k >= d || k < 0.05) return k;
+    const c = this._clear(k);       // (ends now where nothing was asked before: not in the corner of a house)
+    return c < k ? this._short(c, sp, cp, 0) : k;
   }
   // The same length, or as much of it as keeps clear of the faces of the real models (up: the lens is lifted by this much)
   _short(d, sp, cp, up) {
