@@ -485,7 +485,9 @@ export class Traffic {
   }
 
   // drop everything and repopulate around the (new) player position
-  reset() {
+  reset() { const g = this.resetSteps(); while (!g.next().done); }
+  // (the same bit by bit, for an arrival: 60 steps at most of a few milliseconds each)
+  * resetSteps() {
     for (const c of this.cars) { c.st = S_OFF; c.seg = null; c.nSeg = null; }
     for (const p of this.peds) { p.st = S_OFF; p.seg = null; }
     for (const t of this.trains) this._killTrain(t);
@@ -496,7 +498,7 @@ export class Traffic {
     if (this.segs.veh.length + this.segs.ped.length === 0) return;
     if (this.G.camera) this.G.camera.updateMatrixWorld();       // (it has been put in its new place already, but no picture has been drawn from there yet)
     this._burst = true; this._moreCars = this._morePeds = -1;
-    for (let k = 0; k < 60 && (this._moreCars < 0 || this._morePeds < 0); k++) this.update(1 / 60);
+    for (let k = 0; k < 60 && (this._moreCars < 0 || this._morePeds < 0); k++) { this.update(1 / 60); yield; }
     this._burst = false;
   }
 

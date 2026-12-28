@@ -11,6 +11,7 @@ import './platforms.js?v=8';
 import './railhouses.js?v=8';
 import './clearhouses.js?v=8';
 import './leads.js?v=8';
+import './onward.js?v=8';
 import './housedata.js?v=8';
 import './housetops.js?v=8';
 import './signals.js?v=8';

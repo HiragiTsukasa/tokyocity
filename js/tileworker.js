@@ -1609,6 +1609,40 @@ function processTile(buf, tx, ty, known) {
       return best;
     }
     var STEP = 2.5, MARGIN = 0.2, NEAR = 8, cl = new Float64Array(1024), cr = new Float64Array(1024), both = new Float64Array(1024), nc = 0, nb = 0;
+    // the corners of footprints beside a stretch of road; → hF, or the distance of a nearer corner of a free-standing small structure
+    function corners(sx, sz, dx, dz, ux, uz, len, max, hF) {
+      var ex = sx + dx, ez = sz + dz, w = W, next = grid.next, what = grid.what;
+      var cx0 = Math.floor((Math.min(sx, ex) - max) / G), cx1 = Math.floor((Math.max(sx, ex) + max) / G), cz0 = Math.floor((Math.min(sz, ez) - max) / G), cz1 = Math.floor((Math.max(sz, ez) + max) / G);
+      for (var gx = cx0; gx <= cx1; gx++) for (var gz = cz0; gz <= cz1; gz++) {
+        var e = grid.first(gx, gz);
+        if (e < 0) continue;
+        for (; e >= 0; e = next[e]) {
+          var k = what[e], vx = w[k] - sx, vz = w[k + 1] - sz, along = vx * ux + vz * uz;
+          if (along < 0 || along > len) continue;
+          var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
+          if (dv >= max || dv < 0.02) continue;
+          if (nb === both.length) { cl = longer(cl); cr = longer(cr); both = longer(both); }
+          both[nb++] = dv;
+          if (lat > 0) cl[nc++] = dv;
+        }
+        if (nfree) hF = small(fgrid.first(gx, gz), sx, sz, ux, uz, len, hF);
+      }
+      return hF;
+    }
+    function small(e, sx, sz, ux, uz, len, hF) {
+      for (; e >= 0; e = fgrid.next[e]) {
+        var k = fgrid.what[e], vx = W[k] - sx, vz = W[k + 1] - sz, along = vx * ux + vz * uz;
+        if (along < 0 || along > len) continue;
+        var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;
+        if (dv < hF && dv >= 0.02) hF = dv;
+      }
+      return hF;
+    }
+    // the number at place k of the first n numbers of A in rising order
+    function lowest(A, n, k) {
+      if (k) { A.subarray(0, n).sort(); return A[k]; }
+      var m = A[0]; for (var i = 1; i < n; i++) if (A[i] < m) m = A[i]; return m;
+    }
     for (a = 0; a < roads.length; a++) {
       var R = roads[a];
       if (R.deck || R.ci > 7 || R.ci === 0 || R.tunnel || R.bridge || R.elevated || R.layer > 0 || R.sub === 'platform' || R.sub === 'pier') continue;
@@ -1648,35 +1682,14 @@ function processTile(buf, tx, ty, known) {
         sx = R.pts[q * 2]; sz = R.pts[q * 2 + 1]; dx2 = R.pts[q * 2 + 2] - sx; dz2 = R.pts[q * 2 + 3] - sz; len = Math.sqrt(dx2 * dx2 + dz2 * dz2);
         if (len < 0.05) continue;
         ux = dx2 / len; uz = dz2 / len;
-        var ex2 = sx + dx2, ez2 = sz + dz2;
-        var cx0 = Math.floor((Math.min(sx, ex2) - max) / G), cx1 = Math.floor((Math.max(sx, ex2) + max) / G), cz0 = Math.floor((Math.min(sz, ez2) - max) / G), cz1 = Math.floor((Math.max(sz, ez2) + max) / G);
-        for (gx = cx0; gx <= cx1; gx++) for (gz = cz0; gz <= cz1; gz++) {
-          e = grid.first(gx, gz);
-          if (e < 0) continue;
-          for (; e >= 0; e = grid.next[e]) {
-            k = grid.what[e];
-            var vx = W[k] - sx, vz = W[k + 1] - sz, along = vx * ux + vz * uz;
-            if (along < 0 || along > len) continue;
-            var lat = vx * uz - vz * ux, dv = lat < 0 ? -lat : lat;   // lat > 0: left of the way's direction
-            if (dv >= max || dv < 0.02) continue;
-            if (nb === both.length) { cl = longer(cl); cr = longer(cr); both = longer(both); }
-            both[nb++] = dv;
-            if (lat > 0) cl[nc++] = dv;
-          }
-          if (nfree) for (e = fgrid.first(gx, gz); e >= 0; e = fgrid.next[e]) {
-            k = fgrid.what[e]; vx = W[k] - sx; vz = W[k + 1] - sz; along = vx * ux + vz * uz;
-            if (along < 0 || along > len) continue;
-            lat = vx * uz - vz * ux; dv = lat < 0 ? -lat : lat;
-            if (dv < hF && dv >= 0.02) hF = dv;
-          }
-        }
+        hF = corners(sx, sz, dx2, dz2, ux, uz, len, max, hF);
       }
       hF -= MARGIN;
       // the nearest frontage of the block; one stray 2.5 m sample per 50 m is not taken for the building line
       var skip = Math.floor(ns * 0.05), hw = H0, sw = S0;
-      both.subarray(0, nb).sort();
-      var hC = both[skip] - MARGIN, hS = hC;
-      if (half1) { cl.subarray(0, nc).sort(); hS = cl[skip] - MARGIN; }
+      if (ped) both.subarray(0, nb).sort();
+      var hC = (ped ? both[skip] : lowest(both, nb, skip)) - MARGIN, hS = hC;
+      if (half1) hS = lowest(cl, nc, skip) - MARGIN;
       if (ped) {
         var cov = 0;
         for (q = 0; q < ns; q++) if (cl[q] < max && cr[q] < max) cov++;
@@ -2933,36 +2946,73 @@ function owe(m, buf) {
   })();
 }
 self.__processTile = processTile; // exposed for the main-thread fallback / tooling
+// Tiles that are here are worked out in the order in which they were asked for (the first one is where somebody waits), one at a time, and between
+// two of them the messages are heard. One that was asked for earlier and is still on its way is waited for no longer than FIRST ms.
+var FIRST = 300, come = [], turn = 0;
+function next() { if (!turn && come.length) turn = setTimeout(work, 0); }
+function work() {
+  turn = 0;
+  if (!come.length) return;
+  come.sort(function (a, b) { return a.m.id - b.m.id; });
+  var c = come[0], left = c.t + FIRST - Date.now(), k;
+  if (left > 0) for (k in jobs) if (+k < c.m.id) { turn = setTimeout(work, Math.min(left, 25)); return; }
+  come.shift(); c.go(); next();
+}
+
 self.onmessage = function (e) {
   var m = e.data;
   if (m.type === 'port') { peer = e.ports[0]; peer.onmessage = self.onmessage; return; }
   if (m.type === 'init') {
+    var same = known && m.structBase === CFG.structBase;
     for (var k in m) if (k !== 'type' && m[k] != null) CFG[k] = m[k];
     applyScale();
-    if (CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=8', news: news });
+    if (!same && CFG.structBase && self.TWStruct && self.TWWays && WS === 1) known = self.TWStruct.worker({ base: CFG.structBase, query: '?v=8', news: news });
     return;
   }
   if (m.type === 'cancel') {
     if (owed[m.id]) { clearTimeout(owed[m.id]); delete owed[m.id]; if (known) known.drop(m.tx, m.ty); }
+    for (var q = 0; q < come.length; q++) if (come[q].m.id === m.id) { come.splice(q, 1); if (known) known.drop(m.tx, m.ty); break; }
     if (jobs[m.id]) { jobs[m.id].abort(); if (known) known.drop(m.tx, m.ty); }
     return;
   }
+  if (m.type === 'ahead') { if (!asked) load(ahead = { id: 0, tx: m.tx, ty: m.ty, held: [] }); return; }
   if (m.type === 'load') {
-    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    if (ctl) jobs[m.id] = ctl;
-    if (known) known.begin(m.tx, m.ty);
-    fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
-      return known ? known.ready(m.tx, m.ty, KNOW_WAIT).then(function (t) { return [buf, t]; }, function () { return [buf, null]; }) : [buf, null];
-    }).then(function (r) {
-      delete jobs[m.id];
-      var data;
-      try { data = processTile(r[0], m.tx, m.ty, r[1]); } catch (e) { if (!r[1]) throw e; data = processTile(r[0], m.tx, m.ty, null); }      // (nothing in the structure data may cost the tile)
-      var g = r[1] ? known.give(m.tx, m.ty) : null;
-      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: true, owed: r[1] === undefined, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
-      if (r[1] === undefined) owe(m, r[0]);
-    }).catch(function (err) {
-      delete jobs[m.id];
-      peer.postMessage({ type: 'tile', id: m.id, tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
-    });
+    var a = ahead;
+    ahead = null; asked = true;
+    if (a && a.tx === m.tx && a.ty === m.ty) {
+      a.id = m.id;
+      if (jobs[0]) { jobs[m.id] = jobs[0]; delete jobs[0]; }
+      for (var h = 0; h < a.held.length; h++) tell(a, a.held[h][0], a.held[h][1]);
+      a.held = null;
+      if (a.buf !== undefined) { owe(a, a.buf); a.buf = undefined; }
+      return;
+    }
+    if (a) { if (jobs[0]) jobs[0].abort(); for (var n = 0; n < come.length; n++) if (come[n].m === a) { come.splice(n, 1); break; } if (known) known.drop(a.tx, a.ty); }
+    load(m);
   }
 };
+// The page asks for the tile the game begins in before the cell worker is there to do it (js/early.js, 'ahead'): its answers wait for the request
+// that names it.
+var ahead = null, asked = false;      // (asked: the cell worker was quicker)
+function tell(m, d, list) { d.id = m.id; if (m.id) peer.postMessage(d, list || []); else if (m === ahead) m.held.push([d, list]); }
+function load(m) {
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  if (ctl) jobs[m.id] = ctl;
+  if (known) known.begin(m.tx, m.ty);
+  fetchTile(m.tx, m.ty, ctl && ctl.signal).then(function (buf) {
+    return known ? known.ready(m.tx, m.ty, KNOW_WAIT).then(function (t) { return [buf, t]; }, function () { return [buf, null]; }) : [buf, null];
+  }).then(function (r) {
+    delete jobs[m.id];
+    tell(m, { type: 'here', tx: m.tx, ty: m.ty });
+    return new Promise(function (go) { come.push({ m: m, t: Date.now(), go: function () { go(r); } }); next(); });
+  }).then(function (r) {
+    var data;
+    try { data = processTile(r[0], m.tx, m.ty, r[1]); } catch (e) { if (!r[1]) throw e; data = processTile(r[0], m.tx, m.ty, null); }      // (nothing in the structure data may cost the tile)
+    var g = r[1] ? known.give(m.tx, m.ty) : null;
+    tell(m, { type: 'tile', tx: m.tx, ty: m.ty, ok: true, owed: r[1] === undefined, data: data, struct: g && g.data }, transferList(data).concat(g ? g.buffers : []));
+    if (r[1] === undefined) { if (m.id) owe(m, r[0]); else m.buf = r[0]; }
+  }).catch(function (err) {
+    delete jobs[m.id];
+    tell(m, { type: 'tile', tx: m.tx, ty: m.ty, ok: false, error: String((err && err.message) || err) });
+  });
+}

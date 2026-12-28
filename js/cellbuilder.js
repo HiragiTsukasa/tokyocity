@@ -20,8 +20,7 @@
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
 import { CONFIG } from './config.js?v=8';
-import { LON0, LAT0 } from './geo.js?v=8';
-import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=8';
+import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, STRUCT, tilesInit, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=8';
 import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=8';
 import { begin, due } from './step.js?v=8';
 import { Terrain, windowHeight } from './terrain.js?v=8';
@@ -50,8 +49,6 @@ import './walldata.js?v=8';
 import './stationdata.js?v=8';
 import { CellWalls, hasWalls } from './cellwalls.js?v=8';
 import { softenGreen, roughGreen } from './greenedge.js?v=8';
-
-const STRUCT = new URL('../data/struct/', import.meta.url).href;      // their files
 
 const MAX_TILES = 8;
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
@@ -142,6 +139,7 @@ export class CellBuilder {
     this._reqId = 0;
     this._netAt = 0; this._tileAt = 0;
     this._worker = null;
+    this._spare = null; this._more = 0;      // a second tile worker, while somebody waits for several tiles (js/celllink.js); 1: asked for, 2: here, −1: there is none to be had
     this._mode = 'none';               // where map tiles are decoded: 'worker' | 'here'
     this._dirty = true; this._scanAt = 0;
     this._wanted = [];                 // [{gx,gy,key,d}] cells to build sorted by priority
@@ -175,6 +173,7 @@ export class CellBuilder {
     else if (m.type === 'retry') this.retry(m.round);
     else if (m.type === 'online') this.G.terrain.wake();
     else if (m.type === 'adopt') { for (const l of m.lats) Object.setPrototypeOf(l, Lattice.prototype); this.adopt(m.data, m.last); }
+    else if (m.type === 'spare') this._spareHere(m.port);
     else if (m.type === 'lost') { if (m.what === 'tiles') this.tilesHere(); else this.G.terrain.lost(); }
   }
   /**
@@ -317,7 +316,7 @@ export class CellBuilder {
       const list = [];
       this._tiles.forEach((tile) => { if (tile.state === 'ready' && !needTiles.has(tile.key)) list.push(tile); });
       list.sort((a, b) => a.used - b.used);
-      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }); this._tiles.delete(list[i].key); this.o.send({ type: 'places', key: list[i].key, list: null }); }
+      for (let i = 0; i < list.length && ready > MAX_TILES; i++, ready--) { if (list[i].owed) this._post({ type: 'cancel', id: list[i].req, tx: list[i].tx, ty: list[i].ty }, list[i].w); this._tiles.delete(list[i].key); this.o.send({ type: 'places', key: list[i].key, list: null }); }
     }
   }
 
@@ -1345,23 +1344,24 @@ export class CellBuilder {
   }
 
   // tells the main thread how things stand, when that has changed: { loading: map tiles and cells still to come, pending: map tiles
-  // among them, failed: a tile that is needed now could not be had, error, bad: [key, error, …] of all that failed, round: the
+  // among them that are still being downloaded, failed: a tile that is needed now could not be had, error, bad: [key, error, …] of all that failed, round: the
   // last retry() this knows of, seen: the last want() it rests on, net / dem: bytes of map and elevation data so far, busy: elevation data is on its way, stats }
   _updateStatus() {
-    let pendingTiles = 0, failed = false, err = null;
+    let pendingTiles = 0, come = 0, failed = false, err = null;
     const need = this._needTiles, bad = [];
     // tiles that are only being fetched ahead of time (score ≥ 5000) are neither "loading" nor a failure yet
     this._tiles.forEach((t) => {
       if (t.state === 'failed') bad.push(t.key, t.error);
       const sc = need.get(t.key);
       if (sc === undefined || sc >= 5000) return;
-      if (t.state === 'queued' || t.state === 'loading') pendingTiles++;
+      if (t.state === 'queued' || t.state === 'loading') { pendingTiles++; if (t.here) come++; }
       else if (t.state === 'failed') { failed = true; err = t.error; }
     });
     let pendingCells = this._builder ? 1 : 0;
     for (const w of this._wanted) { const t = this._tiles.get(w.tkey); if (t && t.state !== 'failed') pendingCells++; }
     this._pending = pendingTiles;
-    const t = this.G.terrain, m = { type: 'state', loading: pendingTiles + pendingCells, pending: pendingTiles, failed, error: failed ? (err || '地図データを取得できませんでした') : null, bad, round: this._round, seen: this._seenNeed,
+    const away = pendingTiles - come;
+    const t = this.G.terrain, m = { type: 'state', loading: pendingTiles + pendingCells, pending: away, failed, error: failed ? (err || '地図データを取得できませんでした') : null, bad, round: this._round, seen: this._seenNeed,
       net: this.netBytes, dem: t ? t.netBytes : 0, busy: !!(t && t.busy), tiles: this._tiles.size };
     const s = m.loading + ' ' + m.pending + ' ' + m.error + ' ' + bad.length + ' ' + m.round + ' ' + m.net + ' ' + m.dem + ' ' + m.busy + ' ' + m.tiles + ' ' + m.seen;
     if (s === this._told) return;
@@ -1372,7 +1372,15 @@ export class CellBuilder {
 
   // ------------------------------------------------------------------ tiles / worker
   _pumpTiles() {
-    while (this._inflight < 2 && this._queue.length) {
+    if (this.need.waiting && !this._more && this._mode !== 'here' && this.o.tiles && this._inflight + this._queue.length > 1) { this._more = 1; this._moreAt = now(); this.o.send({ type: 'more', on: true }); }
+    else if (this._more > 0 && !this.need.waiting && !this._queue.length && !this._wanted.length && !this._inflight) {
+      let used = false;
+      if (this._spare) this._tiles.forEach((t) => { if (t.w === this._spare && t.owed && t.state === 'ready') used = true; });
+      if (!used) { this._more = 0; this._spare = null; this.o.send({ type: 'more', on: false }); }
+    }
+    // (the first one goes to the first worker; the others wait a moment for the second one)
+    const most = this._more === 1 && now() - this._moreAt < 1500 ? 1 : this._spare ? 4 : 2;
+    while (this._inflight < most && this._queue.length) {
       const tile = this._queue.shift();
       if (tile.state !== 'queued' || this._tiles.get(tile.key) !== tile) continue;
       tile.state = 'loading';
@@ -1383,18 +1391,28 @@ export class CellBuilder {
   }
   _ensureWorker() {
     if (this._mode !== 'none') return;
-    this._hello = { type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE, structBase: STRUCT };
+    this._hello = tilesInit();
     const w = this.o.tiles;
     if (!w) { this._startHere(false); return; }
     w.onmessage = (e) => this._onTile(e.data);
     this._worker = w; this._mode = 'worker';
     w.postMessage(this._hello);
   }
+  _spareHere(port) {
+    const old = this._spare;
+    this._spare = null;
+    if (this._more !== 1 && port) { port.close(); return; }      // (no longer needed)
+    this._more = port ? 2 : -1;
+    if (port) { port.onmessage = (e) => this._onTile(e.data); port.postMessage(this._hello); this._spare = port; }
+    // (it broke: what it had is asked for again)
+    if (old) this._tiles.forEach((t) => { if (t.w === old) { if (t.state === 'loading') this._load(t); else t.w = this._worker; } });
+  }
   /** The tile worker could not be started: the same code runs in this thread instead. */
   tilesHere() {
     if (this._mode === 'here') return;
     if (this._mode === 'none') { this.o.tiles = null; return; }
     console.warn('[world] tile worker unavailable, decoding without it');
+    this._spare = null; this._more = -1; this.o.send({ type: 'more', on: false });
     this._startHere(true);
   }
   _startHere(resend) {
@@ -1421,9 +1439,15 @@ export class CellBuilder {
       this._tiles.forEach((t) => { if (t.state === 'loading') this._load(t); });
     }
   }
-  _post(m) { this._worker.postMessage(m); }
-  _drop(tile) { this._post({ type: 'cancel', id: tile.req, tx: tile.tx, ty: tile.ty }); this._inflight = Math.max(0, this._inflight - 1); this._tiles.delete(tile.key); }
-  _load(tile) { tile.req = ++this._reqId; tile.since = now(); this._post({ type: 'load', id: tile.req, tx: tile.tx, ty: tile.ty }); }
+  _post(m, w) { (w && w === this._spare ? w : this._worker).postMessage(m); }
+  _drop(tile) { this._post({ type: 'cancel', id: tile.req, tx: tile.tx, ty: tile.ty }, tile.w); this._inflight = Math.max(0, this._inflight - 1); this._tiles.delete(tile.key); }
+  _load(tile) { tile.req = ++this._reqId; tile.since = now(); tile.here = false; tile.w = this._idler(tile); this._post({ type: 'load', id: tile.req, tx: tile.tx, ty: tile.ty }, tile.w); }
+  // the tile worker that has less to do
+  _idler(tile) {
+    let n = 0;
+    if (this._spare) this._tiles.forEach((t) => { if (t !== tile && t.state === 'loading') n += t.w === this._spare ? -1 : 1; });
+    return n > 0 ? this._spare : this._worker;
+  }
   // The structure data of a tile that was built without it has come (js/tileworker.js: owe): its cells, and those beside it that asked it for its
   // decks, walls and tracks, are built anew, as after better elevation data. Until then they stay as they stand
   _onLate(old, m) {
@@ -1436,7 +1460,7 @@ export class CellBuilder {
       const key = (old.tx + dx) * KEYM + old.ty + dy, t = this._tiles.get(key);
       this.hydro.levels.delete(key);
       if (!t || t.state !== 'ready') continue;
-      const n = { key, tx: t.tx, ty: t.ty, state: 'ready', data: t.data, error: null, used: t.used, req: t.req, since: t.since, owed: t.owed, walls: t.walls };
+      const n = { key, tx: t.tx, ty: t.ty, state: 'ready', data: t.data, error: null, used: t.used, req: t.req, since: t.since, owed: t.owed, walls: t.walls, w: t.w };
       if (t === old) { n.data = m.data; n.owed = false; n.walls = s && hasWalls() ? s.walls : null; }
       this._tiles.set(key, n);
     }
@@ -1448,9 +1472,10 @@ export class CellBuilder {
   }
   _onTile(m) {
     if (m && m.type === 'net') { this._netAt = now(); this.netBytes += m.bytes; }
-    if (!m || m.type !== 'tile') return;
+    if (!m || (m.type !== 'tile' && m.type !== 'here')) return;
     this._wake();
     const key = m.tx * KEYM + m.ty, tile = this._tiles.get(key);
+    if (m.type === 'here') { if (tile && tile.state === 'loading' && m.id === tile.req) { tile.here = true; this._netAt = now(); } return; }      // (downloaded; working it out takes a while)
     if (m.late) { if (tile && tile.state === 'ready' && m.id === tile.req) this._onLate(tile, m); return; }
     if (!tile || tile.state !== 'loading' || m.id !== tile.req) return; // answer to a request that was made again (main-thread fallback, retry)
     this._inflight = Math.max(0, this._inflight - 1);

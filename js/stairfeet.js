@@ -8,7 +8,7 @@
 // Where the map has a walkway in the open that goes on from the foot, that way is followed farther (FOLLOW), piece by piece.
 //
 // Calculation only: no three.js, no DOM.
-import { onward } from './leads.js?v=8';
+import { onward } from './onward.js?v=8';
 
 export const LEAD_ROOM = 2.75;           // m of head room; also the mark by which js/deckcut.js knows these ways
 const FOLLOW = 16;                       // m along the walkway of the map

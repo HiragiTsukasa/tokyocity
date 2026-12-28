@@ -1,0 +1,28 @@
+// The tile worker of a checkout in Node, driven by its real messages: node w.cjs <root> <place|tx,ty;tx,ty> [hash|cpu]
+// TILES=directory of cached map tiles (14_<x>_<y>.pbf, as the map host sends them, unpacked). hash: checksums of the messages; cpu: ms of the thread, one fresh process per arrival.
+// MOD=1: ms per function, MOD=2: also inside the search for ways. STRUCT=late|fail|gone: the structure files come 4 s late, fail once, never come.
+const fs=require('fs'),path=require('path'),vm=require('vm'),crypto=require('crypto');
+const [root,place,mode='cpu']=process.argv.slice(2), js=root+'/js/', TD=(process.env.TILES||'tiles').replace(/\/?$/,'/');
+const tid=process.pid, cpu=()=>+fs.readFileSync(`/proc/self/task/${tid}/schedstat`,'utf8').split(' ')[0]/1e6;
+const P={tokyo:[35.681236,139.767125],shibuya:[35.6580,139.7016],shinjuku:[35.6905,139.6985],akihabara:[35.6984,139.7731],setagaya:[35.6460,139.6530],okutama:[35.8090,139.0960],nihombashi:[35.6840,139.7744],ueno:[35.7138,139.7773],nakameguro:[35.6443,139.6990],tachikawa:[35.6980,139.4137],mejirodai:[35.7170,139.7240]};
+const N=16384,D=Math.PI/180,MX=111319.49*Math.cos(35.6812*D),MZ=110946,tf=(lo,la)=>{const r=la*D;return[(lo+180)/360*N,(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*N];};
+const tilesOf=(k)=>{if(!P[k])return k.split(';').map(s=>s.split(',').map(Number));const[la,lo]=P[k],R=600,a=tf(lo-R/MX,la+R/MZ),b=tf(lo+R/MX,la-R/MZ),c=tf(lo,la),l=[];for(let y=Math.floor(a[1]);y<=Math.floor(b[1]);y++)for(let x=Math.floor(a[0]);x<=Math.floor(b[0]);x++)l.push([x,y,Math.hypot(Math.max(x-c[0],0,c[0]-x-1),Math.max(y-c[1],0,c[1]-y-1))]);return l.sort((p,q)=>p[2]-q[2]);};
+exports.tilesOf=tilesOf;
+const hash=(o)=>{const h=crypto.createHash('sha1');(function f(o,d){if(o===null||o===undefined)return h.update('n');if(typeof o==='number'||typeof o==='string'||typeof o==='boolean')return h.update((Object.is(o,-0)?'-0':String(o))+';');if(typeof o==='function')return;if(ArrayBuffer.isView(o)){h.update(o.constructor.name+o.length+':');return h.update(new Uint8Array(o.buffer,o.byteOffset,o.byteLength));}if(d>14)throw new Error('deep');if(Array.isArray(o)){h.update('['+o.length);return o.forEach(v=>f(v,d+1));}if(o instanceof Map)return f([...o],d+1);if(o instanceof Set)return f([...o],d+1);const scratch='now' in o&&'mark' in o&&'grp' in o;for(const k of Object.keys(o).sort()){if(scratch&&(k==='now'||k==='mark'))continue;h.update(k+'=');f(o[k],d+1);}})(o,0);return h.digest('hex').slice(0,12);};
+globalThis.self=globalThis;globalThis.importScripts=(...a)=>{for(const u of a){const f=u.replace(/\?.*/,'');vm.runInThisContext(fs.readFileSync(js+f,'utf8'),{filename:js+f});}};
+const L=tilesOf(place),blob=new Map();for(const[x,y]of L){const f=TD+`14_${x}_${y}.pbf`;blob.set(x+'/'+y,fs.existsSync(f)?fs.readFileSync(f):null);}
+const sd=root+'/data/struct/';
+globalThis.fetch=async(u)=>{const mk=(b)=>b?new Response(b,{status:200}):new Response(null,{status:204});if(/tilejson/.test(u))return mk(JSON.stringify({tiles:['T/{z}/{x}/{y}']}));if(u.startsWith('T/')){const[,,x,y]=u.split('/');return mk(blob.get(x+'/'+y));}const f=u.replace(/\?.*/,'');const X=process.env.STRUCT;if(X==='late')await new Promise(r=>setTimeout(r,4000));if(X==='fail'&&(global.FN=(global.FN||0)+1)<=L.length)throw new TypeError('Failed to fetch');if(X==='gone')throw new TypeError('Failed to fetch');return fs.existsSync(f)?mk(fs.readFileSync(f)):new Response(null,{status:404});};
+let got;globalThis.postMessage=(m,tr)=>{const c=structuredClone(m,{transfer:tr});if(c.type==='tile')got(c);};
+const c0=cpu();vm.runInThisContext(fs.readFileSync(js+'tileworker.js','utf8'),{filename:js+'tileworker.js'});
+const TM={};if(process.env.MOD){const w=(o,k,n)=>{if(!o||!o[k])return;const f=o[k];o[k]=function(...a){const t=cpu();try{return f.apply(this,a)}finally{const d=cpu()-t;TM[n]=(TM[n]||0)+d;if(process.env.MOD>2)(global.PC=global.PC||{})[n]=(global.PC[n]||'')+' '+d.toFixed(1)}}};const L=TWLevels.Tile.prototype;w(TWStruct.Tile.prototype,'ways','ways');w(L,'matchAll','matchAll');if(process.env.MOD==2){w(L,'trace','trace');w(L,'build','build');w(L,'index','index')}w(TWWays,'byData','byData');for(const k in TWWallFit)w(TWWallFit,k,'wf.'+k);for(const k of['TWWalls','TWLevels','TWShapes','TWStations'])w(globalThis[k],'decode','dec.'+k);w(globalThis,'__processTile','process');w(TWStruct,'open','open');}
+const c1=cpu();let insp,res=[];
+(async()=>{
+  onmessage({data:{type:'init',tilejson:'tilejson',CELLS:8,LON0:139.7671,LAT0:35.6812,WORLD_SCALE:1,structBase:sd}});
+  let left=L.length*(/late|fail/.test(process.env.STRUCT||'')?2:1),done;const all=new Promise(r=>done=r),msgs=[];got=(m)=>{res.push([m.tx,m.ty,cpu()]);if(mode==='hash')msgs.push(m);if(!--left)done();};
+  L.forEach(([tx,ty],i)=>onmessage({data:{type:'load',id:i+1,tx,ty}}));
+  await all;const c2=cpu();
+  if(mode==='hash'){msgs.sort((a,b)=>a.tx-b.tx||a.ty-b.ty||(a.struct?1:0)-(b.struct?1:0));if(process.env.DUMP){const W={};for(const m of msgs){const f=(o,p,d)=>{for(const k in o){const v=o[k];if(v&&typeof v==='object'&&!ArrayBuffer.isView(v)&&d<4&&!(Array.isArray(v)&&v.length>60))f(v,p+'.'+k,d+1);else W[p+'.'+k]=hash(v)+(v&&v.length!==undefined?' n'+v.length:'');}};f({d:m.data,s:m.struct},m.tx+'',0);}fs.writeFileSync(process.env.DUMP,JSON.stringify(W,null,0).replace(/,/g,'\n'));}for(const m of msgs)console.log(place,m.tx,m.ty,m.ok,m.ok?hash(m.data):m.error,m.struct?hash(m.struct):'-');}
+  else console.log(JSON.stringify({place,n:L.length,TM:Object.fromEntries(Object.entries(TM).map(([k,v])=>[k,+v.toFixed(0)])),load:+(c1-c0).toFixed(1),tiles:+(c2-c1).toFixed(1),each:res.map((r,i)=>[r[0]+'/'+r[1],+(r[2]-(i?res[i-1][2]:c1)).toFixed(0)])}));
+  if(global.PC)console.log(global.PC);process.exit(0);
+})();
