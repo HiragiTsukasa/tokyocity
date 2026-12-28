@@ -721,7 +721,7 @@ export class Props {
    * of the other cells too if there is time (all). The rest follows in update().
    */
   work(x, z, all) {
-    const t0 = nowMs(), pl = this.G.plateau, until = this.G.world.hurry ? 8 : 4;       // (the train ride is drawn meanwhile)
+    const t0 = nowMs(), pl = this.G.plateau, until = !this.G.world.hurry ? 4 : this._waited ? 16 : 8;       // (the train ride is drawn meanwhile; _waited: somebody waits for nothing else any more)
     this._fresh = false; this._skips = 0;
     if (this._seats.length) this._seatSome(until / 2);
     while (nowMs() - t0 < until) {

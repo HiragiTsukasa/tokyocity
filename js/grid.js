@@ -1,8 +1,9 @@
 // The grid of the map cells: a z14 map tile is split into K × K of them. Shared by the builder of the cells (js/cellbuilder.js, in
 // the cell worker) and the main thread (js/world.js), with the few things about outlines that both need. No three.js, no DOM.
 import { CONFIG } from './config.js?v=8';
-import { worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=8';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=8';
 
+export const STRUCT = new URL('../data/struct/', import.meta.url).href;      // the files of the structure data (js/structdata.js)
 export const K = CONFIG.CELLS;
 // The key of a square of a look-up grid as a small whole number (these a Map finds much faster): unique within 32768 squares each way
 export const sq = (u, v) => ((u & 32767) << 15) | (v & 32767);
@@ -11,6 +12,8 @@ export const BUCKET = 8;                     // side of a square of the collisio
 export const PREFETCH = 48;                  // cells are built this far beyond the view radius (m)
 export const DEM_PAD = 8;                    // a cell brings the elevation data under it along, and this many pixels (31 m) more on every side
 
+/** What the worker for map tiles (js/tileworker.js) has to know first. */
+export const tilesInit = () => ({ type: 'init', tilejson: CONFIG.TILEJSON, CELLS: K, LON0, LAT0, WORLD_SCALE: CONFIG.WORLD_SCALE, structBase: STRUCT });
 /** The cell a place lies in, written to out { gx, gy }. */
 export function cellCoord(x, z, out) {
   const ll = worldToLonLat(x, z);

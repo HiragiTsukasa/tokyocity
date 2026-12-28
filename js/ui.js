@@ -4,7 +4,7 @@ import { CONFIG, QUALITY, setQuality } from './config.js?v=8';
 import { worldToLonLat } from './geo.js?v=8';
 import { Minimap } from './minimap.js?v=8';
 import { TrainRide } from './trainride.js?v=8';
-import { due, run } from './step.js?v=8';
+import { due, run, spread } from './step.js?v=8';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -488,20 +488,22 @@ export class UI {
     return null;
   }
 
+  _inTokyo(px, pz) { const P = this.G.places; if (!P) return true; const l = worldToLonLat(px, pz); return !!P.wardAt(l.lon, l.lat); }
   /**
    * Where a trip to a freely chosen map point (x,z) ends: on or beside a street, the standing place of that street;
    * on open ground that is not walled in, the point itself; otherwise the nearest pavement, path or open ground.
    * Never inside buildings, water or railway land, never on the carriageway of a main road and never outside Tokyo.
    * null if nothing suitable is loaded around the point.
    */
-  _pointSpot(x, z, known) {
+  // street: what _streetSpot says there, if that is known already.
+  _pointSpot(x, z, known, street) {
     const G = this.G, world = G.world;
     if (!world || !world.cells || !world.cells.forEach) return null;
     const up = this._deckSpot(x, z);
     if (up) return up;
-    const inTokyo = (px, pz) => { if (!G.places) return true; const l = worldToLonLat(px, pz); return !!G.places.wardAt(l.lon, l.lat); };
+    const inTokyo = (px, pz) => this._inTokyo(px, pz);
     try {
-      const s = this._streetSpot(x, z, inTokyo, known);
+      const s = street !== undefined ? street : this._streetSpot(x, z, inTokyo, known);
       const ds = s ? Math.hypot(s.x - x, s.z - z) : Infinity;
       if (ds <= 8) return s;
       // ---- the ground around the point: railway tracks, carriageways of main roads, ways a person can walk along
@@ -629,21 +631,25 @@ export class UI {
    */
   async _settle(target, wopt) {
     const G = this.G, world = G.world, aim = target.alt || target;
-    const look = (known) => target.point ? this._pointSpot(aim.x, aim.z, known) : this._streetSpot(aim.x, aim.z, null, known);
+    const look = async (known) => {
+      if (target.point && this._deckSpot(aim.x, aim.z)) return this._pointSpot(aim.x, aim.z, known);
+      const s = await spread(this._streetSpotSteps(aim.x, aim.z, target.point ? (px, pz) => this._inTokyo(px, pz) : null, known));
+      return target.point ? this._pointSpot(aim.x, aim.z, known, s) : s;
+    };
     // The ground close to the place mostly tells already where the trip ends: then only what lies around that spot is waited for.
     if (!(await this.waitWorld(aim.x, aim.z, Object.assign(wopt, { reach: LOOK })))) return null;
     wopt.reach = undefined;
-    let spot = look(LOOK - 35);                                             // (a spot is judged by what lies up to 35 m around it)
+    let spot = await look(LOOK - 35);                                             // (a spot is judged by what lies up to 35 m around it)
     if (spot && spot.sure) {
       G.focus = { x: spot.x, z: spot.z };
       if (!(await this.waitWorld(spot.x, spot.z, wopt))) return null;
-      spot = look(LOOK - 35);                                               // (the real buildings are there now, one of them perhaps on that spot)
+      spot = await look(LOOK - 35);                                               // (the real buildings are there now, one of them perhaps on that spot)
       if (spot && spot.sure && world.isReadyAt(spot.x, spot.z)) return { spot };
       G.focus = { x: aim.x, z: aim.z };
     }
     if (!(await this.waitWorld(aim.x, aim.z, wopt))) return null;
     for (let i = 0; i < 3; i++) {
-      spot = look();
+      spot = await look();
       if (!spot || world.isReadyAt(spot.x, spot.z)) break;
       // the spot lies towards the edge of what is loaded: load around it, then look again with the full picture
       G.focus = { x: spot.x, z: spot.z };
@@ -661,9 +667,12 @@ export class UI {
   }
 
   /** Find a standing spot near (x,z) and put the player there, facing away from it. */
-  placePlayerNear(x, z, heading, spot) {
+  placePlayerNear(x, z, heading, spot) { return run(this._placeSteps(x, z, heading, spot)); }
+  /** The same in small pieces, while nobody sees anything yet. Resolves with the place. */
+  arriveNear(x, z, heading, spot) { return spread(this._placeSteps(x, z, heading, spot)); }
+  * _placeSteps(x, z, heading, spot) {
     const G = this.G, world = G.world;
-    let p = spot || this._streetSpot(x, z);
+    let p = spot || (yield* this._streetSpotSteps(x, z));
     if (!p) {
       let w = null;
       try { w = world.nearestWalkable(x, z); } catch (e) { w = null; }
@@ -693,6 +702,7 @@ export class UI {
       try {
         const y0 = p.low ? world.terrainY(p.x, p.z) : world.floorY(p.x, p.z);
         for (let k = 0; k < 16; k++) {
+          if (due()) yield;
           const hh = h + k * Math.PI / 8, fx = Math.sin(hh), fz = -Math.cos(hh);
           let boom = 0;
           for (const dd of [2, 4, 6]) {
@@ -721,10 +731,12 @@ export class UI {
       } catch (e) { best = h; }
       h = best;
     }
+    yield;
     G.player.teleport(p.x, p.z, h, p.low ? world.terrainY(p.x, p.z) : undefined);
-    try { G.player._free(); if (G.player.pos.x !== p.x || G.player.pos.z !== p.z) { p = { x: G.player.pos.x, z: G.player.pos.z, low: p.low }; G.player.teleport(p.x, p.z, h, G.player.terrainY); } } catch (e) { console.error(e); }      // (shut in there)
+    try { yield* G.player._freeSteps(G.player.heading); if (G.player.pos.x !== p.x || G.player.pos.z !== p.z) { p = { x: G.player.pos.x, z: G.player.pos.z, low: p.low }; G.player.teleport(p.x, p.z, h, G.player.terrainY); } } catch (e) { console.error(e); }      // (shut in there)
     if (G.followCam) { G.followCam.yaw = h; if (G.followCam.snap) G.followCam.snap(); }
-    try { if (G.traffic && G.traffic.reset) G.traffic.reset(); } catch (e) { console.error(e); }
+    yield;
+    try { if (G.traffic && G.traffic.resetSteps) yield* G.traffic.resetSteps(); } catch (e) { console.error(e); }
     this._lpx = p.x; this._lpz = p.z;
     this.minimap.bearing = h;
     this._acc = 1;
@@ -776,7 +788,7 @@ export class UI {
       const [res] = await Promise.all([readyP, rideDone]);
       if (res && res.none) nowhere = true;
       else if (res) {
-        const p = this.placePlayerNear(aim.x, aim.z, null, res.spot);
+        const p = await this.arriveNear(aim.x, aim.z, null, res.spot);
         if (target.station) this.setArrival(target.station);
         if (target.point) moved = Math.hypot(p.x - target.x, p.z - target.z) / (CONFIG.WORLD_SCALE || 1);
         ok = true;

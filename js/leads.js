@@ -9,6 +9,7 @@
 // Runs in the cell worker: no three.js, no DOM.
 import { floorAt } from './footways.js?v=8';
 import { pointInRing, bounds } from './grid.js?v=8';
+import { onward } from './onward.js?v=8';
 
 const LOW = 0.45, HIGH = 2.4;     // m between the floor and the ground that a slope makes up for
 const SLOPES = [1 / 12, 1 / 8, 1 / 5], STEEP = 0.55, FAR = 16, STEP = 0.5, GAP = 8;
@@ -28,28 +29,6 @@ function onLane(cell, x, z, half) {
   }
   return false;
 }
-// the way of the map that goes on from the end (x, z) of a floor, not back along (ux, uz): its points from there on, or null; tunnel: it is one inside a building
-export function onward(cell, x, z, ux, uz, self) {
-  let best = null, bc = -0.3;
-  for (const r of cell.roads) {
-    if (r === self || r.cls !== 'path' || r.parts || r.ey || r.sub === 'platform' || r.sub === 'corridor' || x < r.x0 - 1 || x > r.x1 + 1 || z < r.z0 - 1 || z > r.z1 + 1) continue;
-    const p = r.pts, n = p.length;
-    for (let a = 0; a < n; a += 2) {
-      const off = Math.abs(p[a] - x) + Math.abs(p[a + 1] - z);
-      if (off > (a && a < n - 2 ? 0.4 : 1)) continue;
-      for (const s of [-2, 2]) {
-        const b = a + s;
-        if (b < 0 || b >= n) continue;
-        const ex = p[b] - x, ez = p[b + 1] - z, l = Math.hypot(ex, ez), c = l > 0.05 ? (ex * ux + ez * uz) / l : -1;
-        if (c <= bc) continue;
-        bc = c; best = { r, q: [] };
-        for (let k = b; k >= 0 && k < n; k += s) best.q.push(p[k], p[k + 1]);
-      }
-    }
-  }
-  return best;
-}
-
 export function leadOn(cell) {
   const made = [], ground = (x, z) => cell.lat.heightAt(x, z), M = 0.3, inCell = (x, z) => x > cell.x0 + M && x < cell.x1 - M && z > cell.z0 + M && z < cell.z1 - M;
   for (const rd of cell.roads) {

@@ -14,6 +14,8 @@
 const ASK = 5000, DEAD = 15000;      // ms without a word until the cell worker is asked for a sign of life, and until it counts as dead
 const LOAD = 90000;                  // … while it has not said hello yet (it is being downloaded)
 const now = () => performance.now();
+// What js/tileworker.js loads with importScripts, one after the other: asked for here all at once, it finds them in the cache of the browser.
+const PARTS = ['structdata', 'structlevels', 'structshapes', 'walldata', 'stationdata', 'waysplit', 'wallfit'];
 
 export class CellLink {
   constructor() {
@@ -21,6 +23,7 @@ export class CellLink {
     this.say = (m) => this._early.push(m); this.standing = null; this.codec = null;
     this.mode = 'off';                       // 'worker', 'here' (the builder runs on this thread), 'lost' (it could not even be loaded)
     this.worker = this.tiles = this.dem = null;
+    this.spare = null;                       // a second worker for map tiles while the builder has a use for one (_more)
     this.builder = null;                     // … on this thread
     this.restarts = 0;
     this._queue = [];                        // for a builder that is still being loaded
@@ -39,12 +42,15 @@ export class CellLink {
     if (this.mode !== 'off') return;
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', this._online);
     this._begin(false);
+    for (const f of PARTS) fetch(new URL('./' + f + '.js?v=8', import.meta.url)).then((r) => r.blob()).catch(() => { /* the worker asks itself */ });
   }
   stop() {
     this._end();
     this.mode = 'off'; this.builder = null; this._queue.length = 0;
     if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('online', this._online);
   }
+  /** The map tile the game begins in, asked for before the builder is there to do it (init: what it tells the tile worker). */
+  ahead(init, tx, ty) { if (this.tiles) { this.tiles.postMessage(init); this.tiles.postMessage({ type: 'ahead', tx, ty }); } }
   post(m) {
     if (this.mode === 'worker') this.worker.postMessage(m);
     else if (this.builder) this.builder.hear(m);
@@ -95,6 +101,22 @@ export class CellLink {
     w.postMessage({ type: 'port' }, [c.port2]);
     return c.port1;
   }
+  // The builder waits for more than one map tile (on), or has no more use for the second worker: each takes seconds of work on a phone, and they
+  // do not need each other.
+  _more(on) {
+    const old = this.spare;
+    this.spare = null;
+    if (old) { old.onerror = null; old.terminate(); }
+    if (!on) return;
+    let port = null;
+    try {
+      const w = this.spare = new Worker(new URL('./tileworker.js?v=8', import.meta.url));
+      w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this.spare === w) { this._more(false); this.post({ type: 'spare', port: null }); } };
+      port = this._line(w);
+    } catch (e) { this.spare = null; }
+    const m = { type: 'spare', port };
+    if (this.mode === 'worker') this.worker.postMessage(m, port ? [port] : []); else this.post(m);
+  }
   _adopt() {
     this.say({ type: 'anew' });
     if (!this.standing) return;              // (nobody has been here yet)
@@ -105,6 +127,7 @@ export class CellLink {
   _hear(m) {
     this._still = 0; this._asked = false;
     if (m.type === 'hello') this._up = true;
+    else if (m.type === 'more') this._more(m.on);
     else if (m.type === 'broken') this._gone(m.error);
     else if (m.type === 'cell' && this.codec) this.say({ type: 'cell', cell: this.codec.unpack(m), step: m.step });
     else if (m.type !== 'pong') this.say(m);
@@ -121,7 +144,7 @@ export class CellLink {
   _stopWorker() { const w = this.worker; this.worker = null; this._up = false; if (w) { w.onmessage = w.onerror = null; w.terminate(); } }
   _end() {
     this._stopWorker();
-    for (const k of ['tiles', 'dem']) { const w = this[k]; this[k] = null; if (w) { w.onerror = null; w.terminate(); } }
+    for (const k of ['tiles', 'dem', 'spare']) { const w = this[k]; this[k] = null; if (w) { w.onerror = null; w.terminate(); } }
   }
   // the builder on this thread
   _here(again) {
@@ -129,7 +152,7 @@ export class CellLink {
     if (again) this._adopt();
     import('./cellbuilder.js?v=8').then((M) => {
       if (this.mode !== 'here' || this.builder) return;
-      const send = (m) => { if (m.type !== 'cell') { this.say(m); return; } const C = this.codec, p = C.packCell(m.cell); this.say({ type: 'cell', cell: C.unpack(p), step: m.step }); };
+      const send = (m) => { if (m.type === 'more') { this._more(m.on); return; } if (m.type !== 'cell') { this.say(m); return; } const C = this.codec, p = C.packCell(m.cell); this.say({ type: 'cell', cell: C.unpack(p), step: m.step }); };
       const B = this.builder = M.startBuilder({ send, wake: null, tiles: this._line(this.tiles), dem: this._line(this.dem) });
       for (const m of this._queue.splice(0)) B.hear(m);
     }).catch((e) => {

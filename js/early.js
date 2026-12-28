@@ -4,6 +4,7 @@
 // have to say is kept until the world is there (World.start).
 import { CONFIG, QUALITY, defaultQuality } from './config.js?v=8';
 import { lonLatToWorld } from './geo.js?v=8';
+import { K, cellCoord, tilesInit } from './grid.js?v=8';
 import { readSave } from './save.js?v=8';
 import { CellLink } from './celllink.js?v=8';
 
@@ -16,6 +17,8 @@ try {
   const R = (QUALITY[qs.get('q')] || QUALITY[save.quality] || QUALITY[defaultQuality()]).viewRadius;
   link = new CellLink();
   link.start();
+  const g = cellCoord(p.x, p.z, {});
+  link.ahead(tilesInit(), Math.floor(g.gx / K), Math.floor(g.gy / K));
   link.post({ type: 'want', n: 0, pts: [p.x, p.z, R], R, px: p.x, pz: p.z, here: true, waiting: true, round: 0,
     textured: typeof WebGL2RenderingContext !== 'undefined' });
 } catch (e) { console.warn('[early]', e); }
