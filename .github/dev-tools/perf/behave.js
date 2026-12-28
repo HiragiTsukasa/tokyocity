@@ -8,16 +8,18 @@ const PL = { tokyo: [35.6812, 139.7671], shibuya: [35.6590, 139.7016], shinjuku:
   pg.on('pageerror', (e) => errs.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
   await pg.goto(N.base + `?autostart=1&nosave=1&q=${q}&lat=${L[0]}&lon=${L[1]}`);
   let last = '', since = Date.now(); const t0 = Date.now();
-  while (Date.now() - t0 < 120000) { await sleep(500); const s = await pg.evaluate(STAT).catch(() => null); if (!s) continue; const key = [s.cells, s.loading, s.pl && [s.pl.loaded, s.pl.rebuilt, s.pl.tris]].join('|'); if (key !== last || s.loading || !s.cells) { last = key; since = Date.now(); } else if (Date.now() - since > 6000) break; }
+  while (Date.now() - t0 < 140000) { await sleep(500); const s = await pg.evaluate(STAT).catch(() => null); if (!s) continue; const key = [s.cells, s.loading, s.pl && [s.pl.loaded, s.pl.rebuilt, s.pl.tris]].join('|'); if (key !== last || s.loading || !s.cells) { last = key; since = Date.now(); } else if (Date.now() - since > 15000) break; }
   const out = await pg.evaluate(() => {
     const G = window.__tw, W = G.world, T = G.traffic, C = G.followCam, P = G.player, o = {}; let s = 11; const chance = Math.random, rnd = () => (s = s * 16807 % 2147483647) / 2147483647; Math.random = rnd;
     const X = P.pos.x, Z = P.pos.z, up = T.update.bind(T);
-    // three minutes of traffic, from empty streets
-    for (const c of T.cars) T._off(c); for (const p of T.peds) p.st = 0; T._tick = T._time = 0; T._burst = true; up(1 / 30); T._burst = false;
-    const cars = { seen: 0, inColumn: 0, onBarrier: 0, moved: 0 }, peds = { seen: 0, inColumn: 0, onBarrier: 0, inHouse: 0 };
-    for (let i = 0; i < 5400; i++) { up(1 / 30); if (i % 10 || i < 300) continue;
-      for (const c of T.cars) { if (!c.seg || !(c.scale > 0.9)) continue; cars.seen++; cars.moved += c.v; let col = 0, bar = 0; for (let a = -0.4; a < 0.5; a += 0.2) { const x = c.x + c.hx * c.len * a, z = c.z + c.hz * c.len * a; if (W._columnPush(x, z, c.hw * 0.9, c.y, true)) col = 1; if (W._fencePush(x, z, c.hw * 0.9, c.y)) bar = 1; } cars.inColumn += col; cars.onBarrier += bar; }
+    // six times a minute and a half of traffic, from empty streets
+    const cars = { seen: 0, inColumn: 0, onBarrier: 0, moved: 0, each: [] }, peds = { seen: 0, inColumn: 0, onBarrier: 0, inHouse: 0 };
+    for (let turn = 0; turn < 6; turn++) { s = 11 + turn * 1000; let v = 0, k = 0;
+    for (const c of T.cars) T._off(c); for (const p of T.peds) p.st = 0; T._tick = T._time = 0; T._burst = true; G.time = 0; up(1 / 30); T._burst = false;
+    for (let i = 0; i < 2700; i++) { G.time += 1 / 30; up(1 / 30); if (i % 10 || i < 300) continue;
+      for (const c of T.cars) { if (!c.seg || !(c.scale > 0.9)) continue; cars.seen++; cars.moved += c.v; v += c.v; k++; let col = 0, bar = 0; for (let a = -0.4; a < 0.5; a += 0.2) { const x = c.x + c.hx * c.len * a, z = c.z + c.hz * c.len * a; if (W._columnPush(x, z, c.hw * 0.9, c.y, true)) col = 1; if (W._fencePush(x, z, c.hw * 0.9, c.y)) bar = 1; } cars.inColumn += col; cars.onBarrier += bar; }
       for (const p of T.peds) { if (!p.seg || !(p.scale > 0.9)) continue; peds.seen++; if (W._columnPush(p.x, p.z, 0.2, p.fy, true)) peds.inColumn++; if (W._fencePush(p.x, p.z, 0.2, p.fy)) peds.onBarrier++; if (W.isBlocked(p.x, p.z, 0.05, false, p.fy)) peds.inHouse++; } }
+    cars.each.push(Math.round(v / Math.max(1, k) * 100) / 100); }
     cars.moved = Math.round(cars.moved / Math.max(1, cars.seen) * 100) / 100; o.cars = cars; o.peds = peds;
     // the camera behind somebody at 3000 places
     s = 99; const cam = { n: 0, inHouse: 0, inWall: 0, inColumn: 0, belowGround: 0, sum: 0 }, was = [P.pos.x, P.pos.z, P.groundY];
