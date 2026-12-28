@@ -1,0 +1,4 @@
+# rally1-arrive: findings 3 (place of arrival) and 4 (camera) of round 1 — hand-over log
+- 15:04 start on ff75e45. Tool without a browser: `.github/dev-tools/rally/spots.mjs` (on what does one stand after arriving; all 650 stations, 2.5 s each). Outputs in `<scratch>/rally/arrive/spots_{ref,new}.txt`.
+- Cause of 3: js/ui.js `_streetSpotSteps` (js/world.js nearestWalkable is only the last resort) knows no squares, and offers for a street without a pavement a place 0.9 m INSIDE its edge ("minor") for a detour of only 14 m: 恵比寿 and 祖師ヶ谷大蔵 both CARRIAGEWAY.
+- New js/ui.js `_stationSpotSteps`: squares (detour 0), middle of a pavement (25 m), footway (40), ground beside a street (60); all others are refused. Used for travel to a station, trains, first spawn (js/main.js). Today's rule where it finds nothing.
