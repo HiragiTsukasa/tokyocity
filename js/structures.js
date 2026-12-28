@@ -10,7 +10,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import './structdata.js?v=8';
 import './structshapes.js?v=8';
-import { pointInRing, rectDist } from './grid.js?v=8';
+import { pointInRing } from './grid.js?v=8';
 import { piece } from './meshers.js?v=8';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
@@ -80,7 +80,6 @@ export class Structures {
     this.P = TW && TW.page ? TW.page({ base: STRUCT, query: '?v=8', marks: 16 }) : null;
     this.L = this.P ? this.P.landmarks : null;
     if (G.world && G.world.onCellBuilt) G.world.onCellBuilt((c) => this._cellBuilt(c));
-    G.scene.onBeforeRender = (r, scene, cam) => this._beyond(cam);
   }
   // painted in the colours of the files; hazed by their own distances (uLm: how much nearer it is drawn, where the haze begins, where it is full)
   _material() {
@@ -396,16 +395,6 @@ export class Structures {
       if (h.geometry.drawRange.start !== s || h.geometry.drawRange.count !== e - s) { h.geometry.setDrawRange(s, e - s); h.visible = e > s; }
     }
     this.stats.details = n;
-  }
-  // Before each picture: the pieces (js/meshers.js) that lie wholly beyond the end of the haze AND below the level of the camera are left out. They have the
-  // colour of the horizon there, and so has all that comes behind them on the same lines of sight, which lead down: ground, houses, towers (pale only from
-  // 28 m on, js/sky.js twFar), dome. What rises above the camera's level is drawn although it is hazed: it covers clouds and towers. (0.5 m: js/meshers.js
-  // lifts the layers of the ground a little.) A bridge that is seen beyond the haze has a haze of its own: as long as one is there nothing is left out
-  _beyond(cam) {
-    const F = this.G.scene.fog, C = cam.position, x = C.x, z = C.z; if (!F) return;
-    let end = F.far + 0.5; const high = Math.min(F.color.g + 28, C.y - 0.5);
-    for (const e of this.items.values()) if (e.mesh && e.mesh.visible && Math.hypot(e.item.x - x, e.item.z - z) + e.item.r > F.far) { end = Infinity; break; }
-    for (const cell of this.G.world.cells.values()) if (cell.pieces) for (const p of cell.pieces) { const on = p.top > high || rectDist(p, x, z) < end; if (p.mesh.visible !== on) p.mesh.visible = on; }
   }
   // The end of a mesh holds what is seen from near by only, square by square (js/wallfaces.js: byQuads): a mesh of its own for each square that the
   // camera is nearer to than R (made when it first is)
