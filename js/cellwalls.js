@@ -29,12 +29,15 @@ export class CellWalls {
     this.any = false;
     this.F.tiles.forEach((T, q) => {
       const ok = this.F.ok[q], P = T.P;
+      let i0 = 0, i1 = -1, j0 = 0, j1 = -1;
       T.pieces(this.x0 - NEAR, this.z0 - NEAR, this.x0 + this.w * HOT + NEAR, this.z0 + this.h * HOT + NEAR, (k, p) => {
         if (!ok(p)) return;
         const ax = P[k * 2], az = P[k * 2 + 1], ex = P[k * 2 + 2] - ax, ez = P[k * 2 + 3] - az, m = Math.max(1, Math.ceil(Math.sqrt(ex * ex + ez * ez) / 4)), r = NEAR + 2 + T.run[p] / 2;
         for (let s = 0; s <= m; s++) {
           const x = ax + ex * s / m - this.x0, z = az + ez * s / m - this.z0;
-          const i0 = Math.max(0, Math.floor((x - r) / HOT)), i1 = Math.min(this.w - 1, Math.floor((x + r) / HOT)), j0 = Math.max(0, Math.floor((z - r) / HOT)), j1 = Math.min(this.h - 1, Math.floor((z + r) / HOT));
+          const a0 = Math.max(0, Math.floor((x - r) / HOT)), a1 = Math.min(this.w - 1, Math.floor((x + r) / HOT)), b0 = Math.max(0, Math.floor((z - r) / HOT)), b1 = Math.min(this.h - 1, Math.floor((z + r) / HOT));
+          if (a0 === i0 && a1 === i1 && b0 === j0 && b1 === j1) continue;      // (the same squares as a moment ago)
+          i0 = a0; i1 = a1; j0 = b0; j1 = b1;
           for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { this.near[j * this.w + i] = 1; this.any = true; }
         }
       });
@@ -48,7 +51,7 @@ export class CellWalls {
   /** The ground at a place, walls taken out of the elevation data; y: what that says itself, returned where no wall is near. */
   at(x, z, y) { return this.hot(x, z) ? this.F.at(x, z) : y; }
   /** … as a node of the surface: a step at the upper edge of a wall, a slope on a bank */
-  node(x, z, y) { return this.hot(x, z) && this.F.wall(x, z, NEAR) ? globalThis.TWWallGround.level(this.F, x, z) : y; }
+  node(x, z, y) { if (!this.hot(x, z)) return y; const n = this.F.wall(x, z, NEAR); return n ? globalThis.TWWallGround.level(this.F, x, z, n) : y; }      // (NEAR is as far as level() looks, too)
   /** Does a wall stand between two places? (one inside of a building does not count) */
   between(ax, az, bx, bz) {
     if (!this.hot(ax, az) && !this.hot(bx, bz)) return false;

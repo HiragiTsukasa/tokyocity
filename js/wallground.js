@@ -26,8 +26,9 @@
   var REACH = 3, FAR = 9, SNAP = 0.7, NEAR = 0.3, ARM = 0.7, ARMS = 6, WIDE = 12.1, CLOSE = 0.05, TINY = 0.004, LOOP = 3;      // the ground runs to the foot or head within REACH m; nodes farther than FAR from a wall keep the lattice's own height; 
 
   /** Height of the ground at a place, a wall being a step along its upper edge. Without a wall within reach: the terrace there. at.near = its distance or 1e9 */
-  function level(F, x, z) {
-    var n = F.wall(x, z, FAR), v = F.terrace(x, z), r, a, b, e, w, T, p; level.near = n ? n.d : 1e9; level.slope = false; if (!n) return v; T = n.tile; p = n.part; r = T.run[p] / 2; if (r < 0.13) r = 0; a = n.side > 0 ? n.d : -n.d; if (n.t > 0 && n.t < 1) a = n.across;
+  // (n: what F.wall(x, z, FAR) says, if that is known already)
+  function level(F, x, z, n) {
+    if (n === undefined) n = F.wall(x, z, FAR); var v = F.terrace(x, z), r, a, b, e, w, T, p; level.near = n ? n.d : 1e9; level.slope = false; if (!n) return v; T = n.tile; p = n.part; r = T.run[p] / 2; if (r < 0.13) r = 0; a = n.side > 0 ? n.d : -n.d; if (n.t > 0 && n.t < 1) a = n.across;
     if (T.bank(p)) {      // on the slope, or beyond one of its ends (e: how far)
       e = (n.t <= 0 && n.k === T.first[p] && T.end0[p] !== 7) || (n.t >= 1 && n.k === T.first[p] + T.count[p] - 2 && T.end1[p] !== 7) ? Math.sqrt(Math.max(0, n.d * n.d - n.across * n.across)) : 0; if (e) a = n.across;
       b = Math.max(0, Math.abs(a) - r); level.slope = !b && e < 0.3; w = n.foot + (n.head - n.foot) * Math.max(0, Math.min(1, (a + r) / (2 * r))); e = Math.sqrt(e * e + b * b) / REACH; return e >= 1 ? v : w + (v - w) * e;
