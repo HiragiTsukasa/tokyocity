@@ -20,6 +20,7 @@ module.exports = () => {
     for (const c of W.cells.values()) { let hid = 0, near = 0, tri = 0; for (const b of c.buildings) if (b.hidden) hid++; const nm = {};
       for (const m of c.meshes || []) { const u = m.userData, all = m.geometry.index ? m.geometry.index.count : 0; nm[m.name] = (nm[m.name] || 0) + all / 3; if (u.near) { const r = m.geometry.drawRange; if (m.visible) near += Math.max(0, Math.min(all, r.start + r.count) - u.near); for (const q of u.pieces || []) if (q.visible && q.geometry.drawRange.start >= u.near) near += q.geometry.drawRange.count; } }
       o.c[c.key] = [D(c), hid, c.meshes ? 1 : 0, near / 3, JSON.stringify(nm)]; }
+    { let n = 0, d = 9999; for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) { const r = Math.hypot(i, j) * 30; if (r > 360) continue; const c = W._cellAt(p.x + i * 30, p.z + j * 30); if (!c || !c.meshes) { n++; if (r < d) d = r; } } o.none = [n, n ? Math.round(d) : null]; }      // (places within 360 m without ground, and the nearest)
     o.pos = [+G.player.pos.x.toFixed(3), +G.player.pos.z.toFixed(3), +G.player.groundY.toFixed(3), +G.player.heading.toFixed(4)]; o.cam = [G.camera.position.x, G.camera.position.y, G.camera.position.z, G.followCam.yaw].map((v) => +v.toFixed(3)); o.q = G.config.quality; o.fog = G.scene.fog.far;
     return o;
   };
