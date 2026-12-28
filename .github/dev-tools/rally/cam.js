@@ -5,7 +5,7 @@
 const { open, settle, sleep } = require('../perf/lib.js'), fs = require('fs');
 const A = process.argv.slice(2), [root, list] = A, opt = (k, d) => { const i = A.indexOf('--' + k); return i >= 0 ? A[i + 1] : d; };
 const P = { tokyo: ['s:ueno', 's:tokyo'], sakuragaoka: [35.65695, 139.70120], under246: [35.65655, 139.70190], scramble: [35.65950, 139.70055], ebisu: ['s:ebisu'], soshigaya: ['s:soshigaya-okura'], yurakucho: [35.67480, 139.76270], setagaya: [35.64600, 139.65300],
-  shibuyadeck: [35.65800, 139.70300], nishishinjuku: [35.69060, 139.69850], akihabara: [35.69840, 139.77310], nihombashi: [35.68400, 139.77440], okutama: ['s:okutama'], kanda: ['s:kanda'], ueno: ['s:ueno'], tachikawa: ['s:tachikawa'], asakusabashi: ['s:asakusabashi'], nakameguro: ['s:naka-meguro'], ginza: ['s:ginza'], roppongi: [35.66280, 139.73150], tokyopt: [35.68140, 139.76555] };
+  shibuyadeck: [35.65800, 139.70300], nishishinjuku: [35.69060, 139.69850], akihabara: [35.69840, 139.77310], nihombashi: [35.68400, 139.77440], okutama: ['s:oku-tama'], kanda: ['s:kanda'], ueno: ['s:ueno'], tachikawa: ['s:tachikawa'], asakusabashi: ['s:asakusabashi'], nakameguro: ['s:naka-meguro'], ginza: ['s:ginza'], roppongi: [35.66280, 139.73150], tokyopt: [35.68140, 139.76555] };
 const lib = async () => {
   const T = await import(new URL('lib/three.module.min.js', document.baseURI).href), G = window.__tw, R = G.renderer, N = 8;
   const rt = new T.WebGLRenderTarget(N, N, { depthTexture: new T.DepthTexture(N, N), minFilter: T.NearestFilter, magFilter: T.NearestFilter }), out = new T.WebGLRenderTarget(N, N, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
