@@ -49,7 +49,7 @@ class Dense {
     this.todo = []; this.frame = 0;   // builds whose walls are still to be gathered
     this.quality = CONFIG.quality; this.tick = 0; this.said = new Set();
     this.still = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-    this.stats = { takeMs: 0, readyMs: 0, placedMs: 0, updateMs: 0, matched: 0, walls: 0, late: 0, page: 0 };      // (the longest of each)
+    this.stats = { wakeMs: 0, takeMs: 0, readyMs: 0, placedMs: 0, updateMs: 0, matched: 0, walls: 0, late: 0, page: 0 };      // (the longest of each)
     const qs = new URLSearchParams(location.search);
     if (qs.get('densesrc') === '1') shared.src.value = 1;
     setQuality(this.quality);
@@ -124,6 +124,7 @@ class Dense {
       let r = null;
       try { r = D.g.next(); } catch (e) { r = { done: true, value: null }; this._say('take', 'as published:', e); }
       if (r.done) { this.todo.shift(); p.dress = r.value; if (r.value && r.value.job) this._ask(r.value); }
+      else if (r.value === 'next' && !G.noRender) break;
       if (performance.now() - t0 > (G.noRender ? 4 * PIECE_MS : PIECE_MS)) break;
     }
     this._time('takeMs', t0);
@@ -141,6 +142,9 @@ class Dense {
     }
     this.stats.matched = Math.max(this.stats.matched, who.length);
     if (!who.length) return null;
+    yield 'next';
+    this._wake();                  // (starting a worker takes some milliseconds: a frame of its own)
+    yield 'next';
     const pos = [], own = [], keep = [], gone = [];
     for (let k = 0; k < B.meshes.length; k++) {
       const geo = B.meshes[k].geometry, bid = B.bids[k], P = geo.attributes.position.array, K = [], O = [];
@@ -157,6 +161,7 @@ class Dense {
     if (!own.length) return null;
     const N = joined(own), low = CONFIG.quality === 'low', side = Math.min(2048, this.G.renderer.capabilities.maxTextureSize || 2048);
     this.stats.walls = Math.max(this.stats.walls, N.length);
+    yield 'next';
     return { since, who, recs: mine, keep, gone, low, value: null, error: null, id: 0, job: { ox: t.ox, oz: t.oz, n: N.length, pos: joined(pos), own: N, recs: mine, low, px: [low ? Math.min(1024, side) : side, Math.min(1024, side)] },
       ok: false, paint: null, body: null, boards: null, small: null, seat: null, rev: -1, skc: null, pub: [] };
   }
@@ -258,7 +263,8 @@ class Dense {
   }
 
   // ---- the worker ---------------------------------------------------------------------------------------------------
-  _ask(D) {
+  _wake() {
+    this.used = performance.now();
     if (!this.worker && !this.noWorker) {
       try {
         const w = this.worker = new Worker(new URL('./denseworker.js' + VER, import.meta.url), { type: 'module' });
@@ -266,6 +272,10 @@ class Dense {
         w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); this._alone(); };
       } catch (e) { this.worker = null; this.noWorker = true; }
     }
+    this._time('wakeMs', this.used);
+  }
+  _ask(D) {
+    this._wake();
     D.id = ++this.seq; this.used = performance.now();
     this.asked.set(D.id, D);
     if (this.worker) this.worker.postMessage({ id: D.id, job: D.job });      // (a copy: without an answer the page works it out itself)
