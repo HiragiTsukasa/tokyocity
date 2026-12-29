@@ -1,6 +1,7 @@
 // On what does somebody stand who arrives at a station? (no browser; map data and heights out of the local caches; without the real building models)
 //   ROOT=<checkout whose rule is asked> [SAY=1] [WALK=1] node spots.mjs [station id …] > a.txt      (none: all stations of data/rail.json; PART=0/2: every second one)
-// A line: id, name, kind of ground, metres from the station's point, metres from the middle of the nearest carriageway less its half width (below 0: on it), kerb, x, z, time of the search.
+// A line: id, name, where the rule of the street puts him (kind of ground, m to the edge of the nearest carriageway: below 0 = on it, x, z) > where he arrives (the same; how it was found: stay, near = beside that place, wide = around
+// the station's point, last), m between the two, tracks on the ground crossed on the way, m to the nearest track, times of the search (all, of it for the new part)
 import { readFileSync } from 'fs'; import { V } from '../perf/ver.mjs';
 const H = await import('../structures/levels/game/h.mjs'), ROOT = process.env.ROOT, v = V(ROOT), imp = (f) => import(ROOT + '/js/' + f + '.js?v=' + v);
 globalThis.window = globalThis.window || globalThis; globalThis.location = globalThis.location || { search: '' };
@@ -17,9 +18,11 @@ export function judge(W, x, z) {
   }
   const g = W.terrainY(x, z), kerb = W.kerbAt(x, z, g), roof = W.roofY(x, z, g) - g;
   const kind = W.isBlocked(x, z, 0.3) ? 'WALL' : W.isWater(x, z) ? 'WATER' : rail < 2.2 ? 'TRACK' : W.platformAt(x, z) ? 'PLATFORM' : car < 0 ? 'CARRIAGEWAY' : stair ? 'STAIR' : roof < 6 ? 'UNDER' : sq ? 'square' : kerb > 0.1 ? 'pavement' : path ? 'footway' : 'beside';
-  return { kind, car, kerb };
+  return { kind, car, kerb, rail };
 }
-const n = {}, dist = [], ms = []; let far = 0;
+const cross = (W, a, b) => { let n = 0; for (const c of W.cells.values()) for (const r of c.roads) { if (r.tunnel || r.bridge || !(r.cls === 'rail' || r.cls === 'transit')) continue; const p = r.pts;
+  for (let i = 0; i + 3 < p.length; i += 2) { if (r.on && r.on[i >> 1]) continue; const o = (ax, az, bx, bz, cx, cz) => (bx - ax) * (cz - az) - (bz - az) * (cx - ax) > 0; if (o(a.x, a.z, b.x, b.z, p[i], p[i + 1]) !== o(a.x, a.z, b.x, b.z, p[i + 2], p[i + 3]) && o(p[i], p[i + 1], p[i + 2], p[i + 3], a.x, a.z) !== o(p[i], p[i + 1], p[i + 2], p[i + 3], b.x, b.z)) n++; } } return n; };
+const old = {}, now = {}, hows = {}, moves = [], ms = [], add = []; let tracks = 0, same = 0;
 for (const s of st) {
   try {
     const { cells, w } = await H.place(s.lat + ',' + s.lon, 300);
@@ -29,14 +32,14 @@ for (const s of st) {
     W.isReadyAt = (x, z) => !!W.cellAt(x, z);
     const pl = Object.create(Player.prototype); pl.G = G; pl.radius = 0.35; pl.pos = { x: w.x, z: w.z }; G.player = pl;
     const ui = Object.create(UI.prototype); ui.G = G;
-    const f = () => step.run(ui._stationSteps ? ui._stationSteps(w.x, w.z, 1e9) : ui._streetSpotSteps(w.x, w.z, null, 1e9));
-    let t = performance.now(); let p = f(); t = performance.now() - t; ms.push(t);
-    if (!p) { p = W.nearestWalkable(w.x, w.z); if (p) far++; }
-    if (!p) { console.log(s.id, s.name, 'NOTHING'); n.NOTHING = (n.NOTHING || 0) + 1; continue; }
-    const j = judge(W, p.x, p.z), d = Math.hypot(p.x - w.x, p.z - w.z); n[j.kind] = (n[j.kind] || 0) + 1; dist.push(d);
-    console.log(s.id, s.name, j.kind, d.toFixed(0), j.car.toFixed(1), j.kerb.toFixed(2), p.x.toFixed(1), p.z.toFixed(1), t.toFixed(1), p.kind === undefined ? 'old' : 'k' + p.kind);
+    let t = performance.now(); const p = step.run(ui._streetSpotSteps(w.x, w.z, null, 1e9)) || W.nearestWalkable(w.x, w.z); t = performance.now() - t;
+    let t2 = performance.now(); const q = ui._stationSteps ? step.run(ui._stationSteps(w.x, w.z, 1e9)) : p; t2 = performance.now() - t2; ms.push(t2); add.push(Math.max(0, t2 - t));
+    if (!p || !q) { console.log(s.id, s.name, 'NOTHING', !!p, !!q); now.NOTHING = (now.NOTHING || 0) + 1; continue; }
+    const a = judge(W, p.x, p.z), b = judge(W, q.x, q.z), d = Math.hypot(p.x - q.x, p.z - q.z), how = d === 0 ? 'stay' : ['near', 'wide', 'any'][q.how] || 'last', n = cross(W, p, q);
+    old[a.kind] = (old[a.kind] || 0) + 1; now[b.kind] = (now[b.kind] || 0) + 1; hows[how] = (hows[how] || 0) + 1; if (d) { moves.push(d); if (n) tracks++; } else same++;
+    console.log(s.id, s.name, a.kind, a.car.toFixed(1), p.x.toFixed(1), p.z.toFixed(1), '>', b.kind, b.car.toFixed(1), q.x.toFixed(1), q.z.toFixed(1), how, d.toFixed(1), 'tracks', n, a.rail.toFixed(0), b.rail.toFixed(0), 'ms', t2.toFixed(0), (t2 - t).toFixed(0));
   } catch (e) { console.log(s.id, s.name, 'ERROR', String(e.stack).slice(0, 300).replace(/\n/g, ' ')); }
 }
-dist.sort((a, b) => a - b); ms.sort((a, b) => a - b); const q = (l, k) => (l[Math.min(l.length - 1, Math.floor(l.length * k))] || 0).toFixed(1);
-console.log('SUM', JSON.stringify(n), 'distance median', q(dist, 0.5), '90 %', q(dist, 0.9), 'most', q(dist, 1), '| ms median', q(ms, 0.5), '90 %', q(ms, 0.9), 'most', q(ms, 1), '| by nearestWalkable', far);
+for (const l of [moves, ms, add]) l.sort((a, b) => a - b); const q = (l) => [0.5, 0.9, 1].map((k) => (l[Math.min(l.length - 1, Math.floor(l.length * k))] || 0).toFixed(1)).join(' / ');
+console.log('SUM street rule', JSON.stringify(old), '| arrival', JSON.stringify(now), '| same place', same, 'moved', moves.length, JSON.stringify(hows), '| moved by (median / 90 % / most) m', q(moves), '| a track between', tracks, '| ms', q(ms), 'of it new', q(add));
 process.exit(0);

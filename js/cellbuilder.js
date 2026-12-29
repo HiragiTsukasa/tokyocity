@@ -19,40 +19,40 @@
 //   buildCellMeshes (js/cellmesh.js)   the arrays of its meshes: cell.meshes, cell.mask
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
-import { CONFIG } from './config.js?v=9';
-import { restDrape } from './drape.js?v=9';
-import { restWriters } from './meshwriter.js?v=9';
-import { restMask } from './opening.js?v=9';
-import { restStreets } from './streets.js?v=9';
-import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, STRUCT, tilesInit, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=9';
-import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=9';
-import { begin, due } from './step.js?v=9';
-import { Terrain, windowHeight } from './terrain.js?v=9';
-import { Hydro, seatDeck } from './water.js?v=9';
-import { Tracks } from './tracks.js?v=9';
-import { trackBeds, fenceOn } from './beds.js?v=9';
-import { Streets, REACH } from './streets.js?v=9';
-import { lowWays } from './lowways.js?v=9';
-import { plates } from './plates.js?v=9';
-import { terraces } from './terraces.js?v=9';
-import { stairSteps } from './stairs.js?v=9';
-import { clearHouses } from './clearhouses.js?v=9';
-import { leadOn } from './leads.js?v=9';
-import { measureHouses, keepOff } from './housetops.js?v=9';
-import { railHouses, streetHouses, closeUp } from './railhouses.js?v=9';
-import { hallsOf, stopsOf, platformBridges } from './platforms.js?v=9';
-import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=9';
-import { setupSurfaces } from './surfaces.js?v=9';
-import { buildCellMeshes } from './cellmesh.js?v=9';
-import { planSpans } from './spans.js?v=9';
+import { CONFIG } from './config.js?v=10';
+import { restDrape } from './drape.js?v=10';
+import { restWriters } from './meshwriter.js?v=10';
+import { restMask } from './opening.js?v=10';
+import { restStreets } from './streets.js?v=10';
+import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, STRUCT, tilesInit, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=10';
+import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=10';
+import { begin, due } from './step.js?v=10';
+import { Terrain, windowHeight } from './terrain.js?v=10';
+import { Hydro, seatDeck } from './water.js?v=10';
+import { Tracks } from './tracks.js?v=10';
+import { trackBeds, fenceOn } from './beds.js?v=10';
+import { Streets, REACH } from './streets.js?v=10';
+import { lowWays } from './lowways.js?v=10';
+import { plates } from './plates.js?v=10';
+import { terraces } from './terraces.js?v=10';
+import { stairSteps } from './stairs.js?v=10';
+import { clearHouses } from './clearhouses.js?v=10';
+import { leadOn } from './leads.js?v=10';
+import { measureHouses, keepOff } from './housetops.js?v=10';
+import { railHouses, streetHouses, closeUp } from './railhouses.js?v=10';
+import { hallsOf, stopsOf, platformBridges } from './platforms.js?v=10';
+import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=10';
+import { setupSurfaces } from './surfaces.js?v=10';
+import { buildCellMeshes } from './cellmesh.js?v=10';
+import { planSpans } from './spans.js?v=10';
 // (the structures of the real city: ordinary scripts that put TWStruct and its readers on globalThis)
-import './structdata.js?v=9';
-import './structlevels.js?v=9';
-import './structshapes.js?v=9';
-import './walldata.js?v=9';
-import './stationdata.js?v=9';
-import { CellWalls, hasWalls } from './cellwalls.js?v=9';
-import { softenGreen, roughGreen } from './greenedge.js?v=9';
+import './structdata.js?v=10';
+import './structlevels.js?v=10';
+import './structshapes.js?v=10';
+import './walldata.js?v=10';
+import './stationdata.js?v=10';
+import { CellWalls, hasWalls } from './cellwalls.js?v=10';
+import { softenGreen, roughGreen } from './greenedge.js?v=10';
 
 const MAX_TILES = 8;
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
@@ -163,7 +163,7 @@ export class CellBuilder {
     this._areaKey = '';                // what the terrain was last asked for
     this._baseSerial = 0;              // counts the arrivals of coarse stand-in data (see _startRebuild)
     // what is known about the structures of a map tile that has come in: this.struct.tile(tx, ty), near(x, z, r), deckAt(x, z, y) (js/structdata.js)
-    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=9', marks: 12 }) : null;
+    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=10', marks: 12 }) : null;
     // water and decks
     this.hydro = new Hydro(this);
     this.tracks = new Tracks(this);
@@ -1440,8 +1440,8 @@ export class CellBuilder {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=9', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=9'), import('./waysplit.js?v=9').catch(() => null), import('./wallfit.js?v=9').catch(() => null),
+      fetch(new URL('./tileworker.js?v=10', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=10'), import('./waysplit.js?v=10').catch(() => null), import('./wallfit.js?v=10').catch(() => null),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT; fake.TWStruct = globalThis.TWStruct; fake.TWWays = globalThis.TWWays; fake.TWWallFit = globalThis.TWWallFit;
       new Function('self', src)(fake);

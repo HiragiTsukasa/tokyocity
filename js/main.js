@@ -1,26 +1,26 @@
 // Tokyo Walk — boot sequence and main loop.
-import { link } from './early.js?v=9';
+import { link } from './early.js?v=10';
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=9';
-import { lonLatToWorld } from './geo.js?v=9';
-import { World } from './world.js?v=9';
-import { Elevation } from './elevation.js?v=9';
-import { Props } from './props.js?v=9';
-import { Traffic } from './traffic.js?v=9';
-import { Player } from './player.js?v=9';
-import { Input } from './input.js?v=9';
-import { FollowCamera } from './camera.js?v=9';
-import { Sky } from './sky.js?v=9';
-import { Skyline } from './skyline.js?v=9';
-import { UI } from './ui.js?v=9';
-import { Rail } from './rail.js?v=9';
-import { Places } from './places.js?v=9';
-import { Save } from './save.js?v=9';
-import { Plateau, meteredConnection } from './plateau.js?v=9';
-import { Structures } from './structures.js?v=9';
-import { texturesReady, cellMaterials } from './meshers.js?v=9';
-import { spread } from './step.js?v=9';
-import { prepare, prepared } from './programs.js?v=9';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=10';
+import { lonLatToWorld } from './geo.js?v=10';
+import { World } from './world.js?v=10';
+import { Elevation } from './elevation.js?v=10';
+import { Props } from './props.js?v=10';
+import { Traffic } from './traffic.js?v=10';
+import { Player } from './player.js?v=10';
+import { Input } from './input.js?v=10';
+import { FollowCamera } from './camera.js?v=10';
+import { Sky } from './sky.js?v=10';
+import { Skyline } from './skyline.js?v=10';
+import { UI } from './ui.js?v=10';
+import { Rail } from './rail.js?v=10';
+import { Places } from './places.js?v=10';
+import { Save } from './save.js?v=10';
+import { Plateau, meteredConnection } from './plateau.js?v=10';
+import { Structures } from './structures.js?v=10';
+import { texturesReady, cellMaterials } from './meshers.js?v=10';
+import { spread } from './step.js?v=10';
+import { prepare, prepared } from './programs.js?v=10';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -323,12 +323,16 @@ async function boot() {
   if (start.exact && !G.world.isBlocked(start.x, start.z, CONFIG.PLAYER_RADIUS, false, low) && !G.world.barred(start.x, start.z, CONFIG.PLAYER_RADIUS - 0.05, floor + 0.1) && !G.world.isAstray(start.x, start.z, floor) && !G.player._penned(start.x, start.z, floor)
     && (floor > G.world.terrainY(start.x, start.z) + 0.5 || ui._offTracks(start.x, start.z, 2.2))) {      // (not between rails: they are fenced in now)
     G.player.teleport(start.x, start.z, start.heading, low);
-    await spread(G.world.faceSteps(G.player.pos.x, G.player.pos.z, 24), 40);
     G.followCam.yaw = G.player.heading; G.followCam.snap();
     await spread(G.traffic.resetSteps(), 40);
   } else if (start.away) {
-    // in front of the station, as somebody who arrives there (js/ui.js), looking away from it into the open
-    await ui.arriveNear(start.away.x, start.away.z, null, await ui.startSpot(start.x, start.z, waited.trip.slow, true));
+    // stand on the street in front of the station, looking away from it
+    const p = G.world.nearestWalkable(start.x, start.z) || G.world.collide(start.x, start.z, CONFIG.PLAYER_RADIUS) || start;
+    const dx = p.x - start.away.x, dz = p.z - start.away.z;
+    const h = dx * dx + dz * dz > 4 ? Math.atan2(dx, -dz) : Math.PI * 1.5;
+    G.player.teleport(p.x, p.z, h); G.player._free();
+    G.followCam.yaw = h; G.followCam.snap();
+    await spread(G.traffic.resetSteps(), 40);
     if (tokyoSt) ui.setArrival(tokyoSt);
   } else await ui.arriveNear(start.x, start.z, start.heading, await ui.startSpot(start.x, start.z, waited.trip.slow));   // no heading: it picks one with a free view
   G.focus = null;

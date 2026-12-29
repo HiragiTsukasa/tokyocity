@@ -1,7 +1,7 @@
 // The grid of the map cells: a z14 map tile is split into K × K of them. Shared by the builder of the cells (js/cellbuilder.js, in
 // the cell worker) and the main thread (js/world.js), with the few things about outlines that both need. No three.js, no DOM.
-import { CONFIG } from './config.js?v=9';
-import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=9';
+import { CONFIG } from './config.js?v=10';
+import { LON0, LAT0, worldToLonLat, lonLatToWorld, lonToTileX, latToTileY, tileXToLon, tileYToLat } from './geo.js?v=10';
 
 export const STRUCT = new URL('../data/struct/', import.meta.url).href;      // the files of the structure data (js/structdata.js)
 export const K = CONFIG.CELLS;

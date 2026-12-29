@@ -1,6 +1,6 @@
 // Small writers that the builders of stairs (js/stairs.js) and of low ways (js/lowways.js) share: they put faces, boxes and railings into a
 // mesh of js/meshwriter.js. Places are local to the cell, heights absolute.
-import { railPiece } from './cellmesh.js?v=9';
+import { railPiece } from './cellmesh.js?v=10';
 
 export const KEYM = 1048576, K = 8;
 export const inside = (c, x, z) => x >= c.x0 && x < c.x1 && z >= c.z0 && z < c.z1;

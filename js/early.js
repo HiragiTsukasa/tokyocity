@@ -2,11 +2,11 @@
 // that build the map (js/celllink.js) and tells them where the game will begin (js/main.js goes by the same rules: the address, the saved
 // position, 東京駅): their code, the map and the elevation data are on their way at once, and the first cells are being built. What they
 // have to say is kept until the world is there (World.start).
-import { CONFIG, QUALITY, defaultQuality } from './config.js?v=9';
-import { lonLatToWorld } from './geo.js?v=9';
-import { K, cellCoord, tilesInit } from './grid.js?v=9';
-import { readSave } from './save.js?v=9';
-import { CellLink } from './celllink.js?v=9';
+import { CONFIG, QUALITY, defaultQuality } from './config.js?v=10';
+import { lonLatToWorld } from './geo.js?v=10';
+import { K, cellCoord, tilesInit } from './grid.js?v=10';
+import { readSave } from './save.js?v=10';
+import { CellLink } from './celllink.js?v=10';
 
 /** The link to the builder of the map cells, already at work; null if something went wrong (js/world.js then makes its own). */
 export let link = null;

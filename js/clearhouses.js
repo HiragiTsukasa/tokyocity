@@ -6,7 +6,7 @@
 // Houses of known height, and the real models that take the place of a house, stay as they are. But the box that stands in for a station until its real
 // model is there does not stop who walks on a raised floor or a stair through it (thru, js/world.js collide): the floor is measured, the box is not the building.
 //    So a low small one of known height is the roof over the stairs that end in it, too, and so is one over stairs that lead down into the ground.
-import { pointInRing } from './grid.js?v=9';
+import { pointInRing } from './grid.js?v=10';
 
 const SMALL = 130, LARGE = 2500, ROOM = 2.7, STOREY = 2.8;     // m², m²; m of head room under a roof; m, the lowest house
 
