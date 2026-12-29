@@ -24,6 +24,7 @@ const PUSH = 0.2;             // m by which it is pushed in at once: something h
 const HOLD = 0.3, HOLD_ROW = 1.5;     // s that the boom stays as short as it had to be, before it gets longer again; the latter when it was pushed in twice within ROW s:
 const ROW = 2.5, ROW_ON = 3;          // … he walks past a row of beams or posts, and it stays in between them (for ROW_ON s after the last one)
 const HOLD_EYES = 0.9, OUT = 1.5;     // with less room than HIDE_AT he sees with his own eyes, until there have been OUT m of it for HOLD_EYES s
+const OUT_V = 5;              // m/s: no faster than this does it get longer
 const SLOT = 0.1, SLOTS = 16;         // (what is remembered of that: the least room in each of the last tenths of a second)
 const RAMP = 0.25;            // a bridge the player walks down may rise this steeply behind him and still be the floor, not a roof
 const LIFT_MAX = 2.2, LIFT_PER = 0.9;   // the camera is lifted over rising ground by at most this, and this much per metre of boom; beyond it the boom shortens
@@ -98,10 +99,10 @@ class Faces {
     P[w] = ax * s; P[w + 1] = ay * s; P[w + 2] = az * s; P[w + 3] = (bx - ax) * s; P[w + 4] = (by - ay) * s; P[w + 5] = (bz - az) * s; P[w + 6] = (cx - ax) * s; P[w + 7] = (cy - ay) * s; P[w + 8] = (cz - az) * s;
   }
   /** How far (0 … 1) does the way from A to B get, and four more beside it that end at the corners of the lens, before one of them meets a face? */
-  reach(ax, ay, az, bx, by, bz, W = LENS) {
+  reach(ax, ay, az, bx, by, bz) {
     if (!this.n) return 1;
     ax -= this.x; ay -= this.y; az -= this.z; bx -= this.x; by -= this.y; bz -= this.z;
-    const P = this.P, dx = bx - ax, dy = by - ay, dz = bz - az, h = Math.sqrt(dx * dx + dz * dz), sx = h > 1e-6 ? dz / h * W : W, sz = h > 1e-6 ? -dx / h * W : 0;
+    const P = this.P, dx = bx - ax, dy = by - ay, dz = bz - az, h = Math.sqrt(dx * dx + dz * dz), sx = h > 1e-6 ? dz / h * LENS : LENS, sz = h > 1e-6 ? -dx / h * LENS : 0;
     const x0 = Math.min(ax, bx) - 0.4, x1 = Math.max(ax, bx) + 0.4, y0 = Math.min(ay, by) - 0.4, y1 = Math.max(ay, by) + 0.4, z0 = Math.min(az, bz) - 0.4, z1 = Math.max(az, bz) + 0.4;
     let best = 1;
     for (let w = 0, e = this.n * 9; w < e; w += 9) {
@@ -110,7 +111,7 @@ class Faces {
         || (py > y1 && py + uy > y1 && py + vy > y1) || (py < y0 && py + uy < y0 && py + vy < y0)) continue;
       const tx = ax - px, ty = ay - py, tz = az - pz, qx = ty * uz - tz * uy, qy = tz * ux - tx * uz, qz = tx * uy - ty * ux, num = vx * qx + vy * qy + vz * qz;
       for (let k = 0; k < 5; k++) {
-        const s = k === 0 ? 0 : k < 3 ? 1 : -1, ex = dx + sx * s, ey = dy + (k === 0 ? 0 : k & 1 ? W : -W), ez = dz + sz * s;
+        const s = k === 0 ? 0 : k < 3 ? 1 : -1, ex = dx + sx * s, ey = dy + (k === 0 ? 0 : k & 1 ? LENS : -LENS), ez = dz + sz * s;
         const hx = ey * vz - ez * vy, hy = ez * vx - ex * vz, hz = ex * vy - ey * vx, det = ux * hx + uy * hy + uz * hz;
         if (det < 1e-9 && det > -1e-9) continue;
         const a = (tx * hx + ty * hy + tz * hz) / det;
@@ -199,7 +200,7 @@ export class FollowCamera {
     const F = this._faces, hx = -Math.sin(this.yaw) * cp, hz = Math.cos(this.yaw) * cp;
     if (!F.n) return d;
     for (let i = 0; i < 8 && d > 0.05; i++) {
-      const L = d + FACE, k = L / d, f = F.reach(this._px, this._py, this._pz, this._px + hx * L, this._py + (this._ideal(d, sp) + up - this._py) * k, this._pz + hz * L, LENS * Math.min(k, 1.5));
+      const L = d + FACE, k = L / d, f = F.reach(this._px, this._py, this._pz, this._px + hx * L, this._py + (this._ideal(d, sp) + up - this._py) * k, this._pz + hz * L);
       if (f >= 1 || L * f - FACE > d - 0.01) return d;
       d = Math.max(0, L * f - FACE);      // (shorter, it runs a little differently: once more)
       up = Math.min(up, d * LIFT_PER);
@@ -413,7 +414,7 @@ export class FollowCamera {
     this._near();
     const lim = this._lim = this._limit(this._distNow()), to = this._calm(lim, dt);
     if (to < this._cur) this._cur = to;      // never leave the camera behind a wall, not even for a frame
-    else this._cur += (to - this._cur) * (1 - Math.exp(-3.2 * dt));
+    else this._cur += Math.min((to - this._cur) * (1 - Math.exp(-3.2 * dt)), OUT_V * dt);
 
     this._apply();
   }
