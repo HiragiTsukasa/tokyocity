@@ -14,8 +14,8 @@
 //   buildPlatforms(pen, det, cell, S)   the bodies; det: what is seen from near by only (tactile strips, the panels of the doors)
 // A platform on the ground keeps the flat area of the map (js/cellmesh.js): to be more it needs a way up (roadmap 12–13). The way up
 // to a raised platform is not built either: its floor is closed (no open holes), walls stand at every edge without a track.
-import { C, GROUND, surfaceTint } from './surfaces.js?v=9';
-import { triangulate } from './meshwriter.js?v=9';
+import { C, GROUND, surfaceTint } from './surfaces.js?v=10';
+import { triangulate } from './meshwriter.js?v=10';
 
 const WALL_H = 1.15, NOSE = 0.22, INSET = 0.3;     // wall at an edge without a track; the lip of the floor over the track and how far the face below stands back
 const POST_STEP = 7.5, POST = 0.24, ROOF_T = 0.14, FASCIA = 0.32, SCREEN_H = 1.3;

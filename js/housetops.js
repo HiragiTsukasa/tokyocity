@@ -8,9 +8,9 @@
 //           3 the same as 1, and the house goes on above the deck
 //   kind 4  a windowless body round a court whose planted roof climbs once round it, with an expressway inside (Ohashi junction): its roof line
 // A measured height that is hardly above the ground says that nothing stands there. js/railhouses.js goes on from here where tracks run through.
-import { COUNT, HOUSES } from './housedata.js?v=9';
-import { part, floorOf } from './railhouses.js?v=9';
-import { pointInRing } from './grid.js?v=9';
+import { COUNT, HOUSES } from './housedata.js?v=10';
+import { part, floorOf } from './railhouses.js?v=10';
+import { pointInRing } from './grid.js?v=10';
 
 const LOW = 2.2, ROOM = 2.6;           // m: lower than this is no house; the lowest room under a deck
 const SLAB = 1.6, OVER = 5.2;          // m from the road or rail on a deck down to what may stand under it, and up to the floor of what is built over it

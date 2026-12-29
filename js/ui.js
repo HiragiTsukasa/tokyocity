@@ -1,12 +1,12 @@
 // UI: HUD (place name, station hint, minimap, compass, buttons), menus (fast travel, help, quality, credits),
 // train boarding flow, loading / error overlays, toasts.
-import { CONFIG, QUALITY, setQuality } from './config.js?v=9';
-import { worldToLonLat } from './geo.js?v=9';
-import { pointInRing } from './grid.js?v=9';
-import { Minimap } from './minimap.js?v=9';
-import { WALLS_R } from './plateau.js?v=9';
-import { TrainRide } from './trainride.js?v=9';
-import { due, run, spread } from './step.js?v=9';
+import { CONFIG, QUALITY, setQuality } from './config.js?v=10';
+import { worldToLonLat } from './geo.js?v=10';
+import { pointInRing } from './grid.js?v=10';
+import { Minimap } from './minimap.js?v=10';
+import { WALLS_R } from './plateau.js?v=10';
+import { TrainRide } from './trainride.js?v=10';
+import { due, run, spread } from './step.js?v=10';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -1128,7 +1128,7 @@ export class UI {
     const t = this._mapTry || (this._mapTry = [0, 0]);
     const again = (i) => (t[i] ? '&r=' + t[i] : '');
     const got = (i, p) => p.catch((e) => { t[i]++; throw e; });
-    return Promise.all([got(0, import('./mapview.js?v=9' + again(0))), got(1, import('./mapstyle.js?v=9' + again(1)))]);
+    return Promise.all([got(0, import('./mapview.js?v=10' + again(0))), got(1, import('./mapstyle.js?v=10' + again(1)))]);
   }
 
   /** The panel over the map: wait = true shows a spinner, false a message with 「一覧からえらぶ」「再試行」; no title hides it. */

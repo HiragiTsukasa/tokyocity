@@ -9,13 +9,13 @@
 // The map draws a stair as a line with a width; the data knows where its flights begin and end, how high they are and how many steps they have.
 // Somebody walks on the line through the middle of the treads, so his feet are on the steps without a jolt at each of them.
 // A stair whose end hangs in the air, or lies in the ground, is led on in its own direction until it meets the ground.
-import { mappedEntrances } from './entrances.js?v=9';
-import { deckAt, profileY } from './levels.js?v=9';
-import { lowKind } from './lowways.js?v=9';
-import { railRun, inWay } from './footways.js?v=9';
-import { due } from './step.js?v=9';
-import { RAIL_COL, paint } from './surfaces.js?v=9';
-import { inside, face, box, tint, strip, railing, KEYM, K } from './waysteps.js?v=9';
+import { mappedEntrances } from './entrances.js?v=10';
+import { deckAt, profileY } from './levels.js?v=10';
+import { lowKind } from './lowways.js?v=10';
+import { railRun, inWay } from './footways.js?v=10';
+import { due } from './step.js?v=10';
+import { RAIL_COL, paint } from './surfaces.js?v=10';
+import { inside, face, box, tint, strip, railing, KEYM, K } from './waysteps.js?v=10';
 
 const REACH = 70;             // stairs that begin this far outside of a cell may reach into it (m)
 const RISE = 0.166, TREAD = 0.3;    // steps that the data does not know

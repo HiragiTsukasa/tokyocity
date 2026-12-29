@@ -2,8 +2,8 @@
 // They lie 4 mm above each other, and from a hundred metres on the renderer cannot tell reliably which of two such layers is the upper one:
 // the lawn that the map has below a wood came through it in light streaks and dots. Only squares on the rim of an area hold two layers.
 // In the cell worker; no three.js.
-import { clipRing } from './grid.js?v=9';
-import { fillPoly } from './meshwriter.js?v=9';
+import { clipRing } from './grid.js?v=10';
+import { fillPoly } from './meshwriter.js?v=10';
 
 const LEVELS = 5;            // down to 1/32 of a cell: 7.75 m, a square of the ground
 const area = (r) => { let a = 0; for (let n = r.length, i = 0, j = n - 2; i < n; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; return a / 2; };

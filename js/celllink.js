@@ -42,7 +42,7 @@ export class CellLink {
     if (this.mode !== 'off') return;
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', this._online);
     this._begin(false);
-    for (const f of PARTS) fetch(new URL('./' + f + '.js?v=9', import.meta.url)).then((r) => r.blob()).catch(() => { /* the worker asks itself */ });
+    for (const f of PARTS) fetch(new URL('./' + f + '.js?v=10', import.meta.url)).then((r) => r.blob()).catch(() => { /* the worker asks itself */ });
   }
   stop() {
     this._end();
@@ -72,7 +72,7 @@ export class CellLink {
     this._data();
     if (this.restarts > 1) { this.mode = 'here'; this._here(again); return; }
     try {
-      const w = this.worker = new Worker(new URL('./cellworker.js?v=9', import.meta.url), { type: 'module' });
+      const w = this.worker = new Worker(new URL('./cellworker.js?v=10', import.meta.url), { type: 'module' });
       w.onmessage = (e) => { if (this.worker === w) this._hear(e.data); };
       w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this.worker === w && !this._up) this._gone(String((e && e.message) || 'not loaded')); };
       const a = this._line(this.tiles), b = this._line(this.dem);
@@ -85,7 +85,7 @@ export class CellLink {
   _data() {
     const make = (name) => {
       try {
-        const w = new Worker(new URL(name === 'dem' ? './terrainworker.js?v=9' : './tileworker.js?v=9', import.meta.url));
+        const w = new Worker(new URL(name === 'dem' ? './terrainworker.js?v=10' : './tileworker.js?v=10', import.meta.url));
         // (it could not be loaded, or something went wrong in it. The builder then decodes map tiles itself; the elevation it can only do
         // without, so that worker is left alone: if it runs at all, it goes on after an error, see Terrain.lost)
         w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this[name] !== w) return; if (name === 'tiles') { this.tiles = null; w.terminate(); } this.post({ type: 'lost', what: name }); };
@@ -110,7 +110,7 @@ export class CellLink {
     if (!on) return;
     let port = null;
     try {
-      const w = this.spare = new Worker(new URL('./tileworker.js?v=9', import.meta.url));
+      const w = this.spare = new Worker(new URL('./tileworker.js?v=10', import.meta.url));
       w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (this.spare === w) { this._more(false); this.post({ type: 'spare', port: null }); } };
       w.postMessage({ type: 'spare' });
       port = this._line(w);
@@ -151,7 +151,7 @@ export class CellLink {
   _here(again) {
     this.builder = null; this._queue.length = 0;
     if (again) this._adopt();
-    import('./cellbuilder.js?v=9').then((M) => {
+    import('./cellbuilder.js?v=10').then((M) => {
       if (this.mode !== 'here' || this.builder) return;
       const send = (m) => { if (m.type === 'more') { this._more(m.on); return; } if (m.type !== 'cell') { this.say(m); return; } const C = this.codec, p = C.packCell(m.cell); this.say({ type: 'cell', cell: C.unpack(p), step: m.step }); };
       const B = this.builder = M.startBuilder({ send, wake: null, tiles: this._line(this.tiles), dem: this._line(this.dem) });
