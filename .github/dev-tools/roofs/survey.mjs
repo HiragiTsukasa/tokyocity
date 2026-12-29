@@ -31,7 +31,7 @@ for (const P of places) {
         const Xk = pl._tris(t, k), Pk = t.meshes[k].geometry.attributes.position.array;
         const I = t.cv[i] >= 3 && t.meshes[k].geometry.index ? t.meshes[k].geometry.index.array : Xk.I;
         for (let u = Xk.off[i]; u < Xk.off[i + 1]; u++) {
-          const f = Xk.list[u] * 3, a = (I ? I[f] : f) * 3, b = (I ? I[f + 1] : f + 1) * 3, c = (I ? I[f + 2] : f + 2) * 3;
+          const f = u * 3, a = (I ? I[f] : f) * 3, b = (I ? I[f + 1] : f + 1) * 3, c = (I ? I[f + 2] : f + 2) * 3;
           const ux = Pk[b] - Pk[a], uy = Pk[b + 1] - Pk[a + 1], uz = Pk[b + 2] - Pk[a + 2], vx = Pk[c] - Pk[a], vy = Pk[c + 1] - Pk[a + 1], vz = Pk[c + 2] - Pk[a + 2];
           const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, s = Math.sqrt(nx * nx + ny * ny + nz * nz) * 0.5;
           if (!(s > 1e-6)) continue;
