@@ -1819,23 +1819,23 @@ function byQuarters(m, cell) {
 
 /**
  * For the camera (js/camera.js): the faces of the mesh 'elevated' that it can come near to, small: its corners go to the graphics card and are let go.
- *   cell.faces = { y, Q, parts }   Q: Int16Array, faces of four corners [x, y, z] × 4 (the last two the same: a triangle) in 1/64 m from the middle of the
+ *   cell.faces = { y, Q, runs }   Q: Int16Array, faces of four corners [x, y, z] × 4 (the last two the same: a triangle) in 1/64 m from the middle of the
  *                                  cell and the height y
- *     parts: Int32Array [from, to (in Q), x0, z0, x1, z1 (1/64 m), roof] × n: up to PART_MAX faces and the box around them. roof: the number of the roof
+ *     runs: Int32Array [from, to (in Q), x0, z0, x1, z1 (1/64 m), roof] × n: up to 2 PART_MAX faces and the box around them. roof: the number of the roof
  *            over a platform they belong to (mesh.roofs), −1: none. A roof that a real model holds is not drawn (js/structures.js), nor does it stop the camera
  * Left out: what lies on the ground, what begins more than FACES_TOP above it and above every raised way, slivers, and what is drawn from near by only (railings, wires).
  */
 const FACES_TOP = 7, FACES_LOW = 0.4, PART_MAX = 128, UP_S = 4;
 export function* lowFaces(m, cell) {
   const I = m.a.index, n = m.near === undefined ? I.length : m.near, head = m.roofEnd || 0, R = m.roofs, lat = cell.lat;
-  const w = { P: m.a.position, I, lat, ox: cell.ox, oz: cell.oz, hx: (cell.x1 - cell.x0) / 2 - 0.01, hz: (cell.z1 - cell.z0) / 2 - 0.01, lo: Infinity, hi: -Infinity, y: Math.round(lat.heightAt(cell.ox, cell.oz)), up: raisedBy(cell), Q: new Int16Array(3072), k: 0, last: -1, parts: [], roof: -1 };
+  const w = { P: m.a.position, I, lat, ox: cell.ox, oz: cell.oz, hx: (cell.x1 - cell.x0) / 2 - 0.01, hz: (cell.z1 - cell.z0) / 2 - 0.01, lo: Infinity, hi: -Infinity, y: Math.round(lat.heightAt(cell.ox, cell.oz)), up: raisedBy(cell), Q: new Int16Array(3072), k: 0, last: -1, runs: [], roof: -1 };
   // (about how high the ground lies in the cell: only near its limits every place is looked up)
   for (let i = 0, h = lat.h; i < h.length; i++) { if (h[i] < w.lo) w.lo = h[i]; if (h[i] > w.hi) w.hi = h[i]; }
   if (lat.wt) for (let i = 1; i < lat.wt.length; i += 3) { if (lat.wt[i] < w.lo) w.lo = lat.wt[i]; if (lat.wt[i] > w.hi) w.hi = lat.wt[i]; }
   for (let k = 0; head && k * 6 < R.length; k++) { w.roof = k; keepLow(w, R[k * 6 + 2], R[k * 6 + 3]); if (due()) yield; }
   w.roof = -1;
   for (let f = head; f < n; f += PART_MAX * 6) { keepLow(w, f, Math.min(n, f + PART_MAX * 6)); if (due()) yield; }
-  return w.k ? { y: w.y, Q: w.Q.slice(0, w.k), parts: Int32Array.from(w.parts) } : null;
+  return w.k ? { y: w.y, Q: w.Q.slice(0, w.k), runs: Int32Array.from(w.runs) } : null;
 }
 // the triangles from … to of the index: one part
 function keepLow(w, from, to) {
@@ -1860,7 +1860,7 @@ function keepLow(w, from, to) {
   if (k === k0) return;
   let x0 = 32767, z0 = 32767, x1 = -32767, z1 = -32767;
   for (let i = k0; i < k; i += 3) { const x = Q[i], z = Q[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
-  w.parts.push(k0, k, x0, z0, x1, z1, w.roof); w.k = k;
+  w.runs.push(k0, k, x0, z0, x1, z1, w.roof); w.k = k;
 }
 // How high the ways above the ground lie on which somebody may walk, in squares of UP_S m, FACES_TOP around them (those of the cell, and of its neighbours: cell.raised)
 function raisedBy(cell) {

@@ -1303,7 +1303,7 @@ export class World {
     for (const c of this.cells.values()) {
       const F = c.faces;
       if (!F) continue;
-      const mx = (c.x0 + c.x1) / 2, mz = (c.z0 + c.z1) / 2, P = F.parts, held = c.elevMesh && c.elevMesh.userData.held, x0 = (x - R - mx) * 64, x1 = (x + R - mx) * 64, z0 = (z - R - mz) * 64, z1 = (z + R - mz) * 64;
+      const mx = (c.x0 + c.x1) / 2, mz = (c.z0 + c.z1) / 2, P = F.runs, held = c.elevMesh && c.elevMesh.userData.held, x0 = (x - R - mx) * 64, x1 = (x + R - mx) * 64, z0 = (z - R - mz) * 64, z1 = (z + R - mz) * 64;
       for (let i = 0; i < P.length; i += 7) if (P[i + 2] < x1 && P[i + 4] > x0 && P[i + 3] < z1 && P[i + 5] > z0 && !(P[i + 6] >= 0 && held && held[P[i + 6]])) fn(F.Q, P[i], P[i + 1], mx, F.y, mz);
     }
   }
