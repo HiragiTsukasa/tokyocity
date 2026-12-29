@@ -17,8 +17,8 @@
 const SP = process.env.SCRATCH || '/tmp/claude-0/s/543019230490/scratchpad/', TO = SP + 'perfab/tools/', fs = require('fs'), path = require('path');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RING = [0, 45, 90, 135, 180, 225, 270, 315].map((a) => ['yaw' + a, 0, 0, 2.2, a, 22, 75]);
-// (metres from the crossing; found from the faces of the inventory)
-const FRONTS = [['B27_near', 9, -3, 1.7, 45, 8], ['B27_far', -6, 12, 1.7, 45, 20], ['B23_near', -8, -23, 1.7, 335, 8], ['B23_far', 0, -2, 1.7, 335, 30], ['B10_near', -42, 21, 1.7, 235, 8], ['B10_far', -25, 5, 1.7, 235, 30], ['B18_near', -36, -29, 1.7, 285, 8], ['B18_far', -18, -20, 1.7, 285, 25]];
+// (metres from the crossing, 5 and 25 m in front of the face of each building that looks at it: from the inventory)
+const FRONTS = [['B27_near', 19.9, -11.3, 1.7, 44, 8], ['B27_far', 5.9, 3, 1.7, 44, 20], ['B23_near', -13.5, -24.7, 1.7, 353, 8], ['B23_far', -11.1, -4.8, 1.7, 353, 28], ['B10_near', -45.8, 12.1, 1.7, 230, 8], ['B10_far', -30.6, -0.8, 1.7, 230, 28], ['B18_near', -37.5, -27, 1.7, 282, 8], ['B18_far', -18, -22.8, 1.7, 282, 25]];
 const VIEWS = { ring: RING, fronts: FRONTS };
 
 /** Starts the game and waits until it is settled → { pg, errs, asked (addresses asked of the site), logs, settle(most, quiet), view(v), shot(file), look(dressed), info(), time() (s since the start), end() } */
