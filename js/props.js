@@ -71,8 +71,13 @@ const NEAR = 130;                     // m around the place of an arrival within
 const ITEM = 11;                      // numbers per prop in rec.items: kind, x, z, height of its foot, the same again when that is on
                                       // a bridge (else NaN), and its vertices [from, to) in the solid, the lamp and the board mesh
 // Utility poles stand along the smaller streets of the map (minor and tertiary); in the built-up centre only along those without a pavement and not within
-// 15 m of a main road, not at all where most of what is built is higher than 20 m, and nowhere on a paved square: there the lines lie in the ground.
+// 15 m of a main road nor 50 m of a station platform, not at all where most of what is built is higher than 20 m, and nowhere on a paved square: there the
+// lines lie in the ground.
 const POLE_STEP = 31.6, REACH = 38, SPAN = 48;       // m from pole to pole in a row, from the end of a row to the next pole, and at most
+function besideRing(r, x, z, d) {
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const ex = r[j] - r[i], ez = r[j + 1] - r[i + 1], t = Math.max(0, Math.min(1, ((x - r[i]) * ex + (z - r[i + 1]) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(r[i] + ex * t - x, r[i + 1] + ez * t - z) < d) return true; }
+  return false;
+}
 function streetLines(cell) {         // 0: every smaller street has them; 1: only the narrow ones; 2: none
   let all = 0, tall = 0, mid = 0, n = 0;
   for (const b of cell.buildings || []) if (!(b.minH > 0.5)) { const h = b.h / (CONFIG.HEIGHT_SCALE || 1); n++; all += b.area; if (h > 20) tall += b.area; if (h > 11) mid += b.area; }
@@ -1382,7 +1387,7 @@ export class Props {
     const trees = [];                                  // collected first, emitted last (lowest priority for the triangle budget)
     const vend = [], maxVend = Math.round(12 * dens);
     let guardN = 0; const maxGuard = Math.round(26 * dens);
-    const lined = streetLines(cell), main = Q.RD.filter((e) => e.kind === 0 && (e.r.cls === 'trunk' || e.r.cls === 'primary' || e.r.cls === 'secondary')), squares = (cell.areas || []).filter((a) => a.kind === 'pedestrian');
+    const lined = streetLines(cell), main = Q.RD.filter((e) => e.kind === 0 && (e.r.cls === 'trunk' || e.r.cls === 'primary' || e.r.cls === 'secondary')), squares = (cell.areas || []).filter((a) => a.kind === 'pedestrian'), halts = lined ? (cell.areas || []).filter((a) => a.kind === 'platform') : [];
     for (const e of ownRD) {
       if (e.kind !== 0) continue;
       const r = e.r, cls = r.cls, hw = e.hw, sw = r.sidewalk || 0;
@@ -1459,7 +1464,7 @@ export class Props {
         if ((len > 10 || r.pts.length > 4) && lined < 2 && !(lined && sw > 0)) {
           const s0 = rh < 0.5 ? 1 : -1, o = hw + (sw > 0 ? 0.5 : 0.32);
           let prev = null;
-          const okAt = (x, z) => clear(x, z, 0.25) && !bldNear(x, z, 0.2) && !deck(x, z, 2.5) && occFree(x, z, 0.6) && firm(x, z, 0.4, 0.9) && !(lined && segHit(main, x, z, 15, 1)) && !squares.some((a) => pointInRing(a.ring, x, z));
+          const okAt = (x, z) => clear(x, z, 0.25) && !bldNear(x, z, 0.2) && !deck(x, z, 2.5) && occFree(x, z, 0.6) && firm(x, z, 0.4, 0.9) && !(lined && segHit(main, x, z, 15, 1)) && !squares.some((a) => pointInRing(a.ring, x, z)) && !halts.some((a) => besideRing(a.ring, x, z, 50));
           walk(r, 4 + rh * 9, POLE_STEP, (x, z, tx, tz) => {
             let px = x + tz * s0 * o, pz = z - tx * s0 * o, ok = okAt(px, pz);
             if (!ok) { px = x - tz * s0 * o; pz = z + tx * s0 * o; ok = okAt(px, pz); }
