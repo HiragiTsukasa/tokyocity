@@ -1784,7 +1784,7 @@ export class Props {
         yield;
       }
       if (pc.length > maxPark) { pc.sort((a, b) => a.h - b.h); pc.length = maxPark; }
-      for (const t of pc) trees.push(t.x, t.z, t.wood ? (t.h * 97 % 1 < 0.6 ? 2 : 1) : Math.floor(t.h * 97 % 1 * 3), 0.8 + (t.h * 31 % 1) * 0.55, 0, 0, 0);
+      for (const t of pc) trees.push(t.x, t.z, t.wood ? (t.h * 97 % 1 < 0.6 ? 2 : 1) : Math.floor(t.h * 97 % 1 * 3), 0.8 + (t.h * 31 % 1) * 0.55, squares.some((a) => pointInRing(a.ring, t.x, t.z)) ? 0.6 : 0, 1, 0);      // (on a paved square: in a bed, too)
     }
 
     // ================= emit trees (within the triangle budget): clear of every post, sized to the room they have
