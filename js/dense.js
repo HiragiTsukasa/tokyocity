@@ -44,6 +44,7 @@ class Dense {
     this.redone = new WeakMap();
     this.hide = [];                  // x, z of map houses to leave out
     this.worker = null; this.noWorker = false; this.asked = new Map(); this.seq = 0; this.used = 0;
+    this.todo = []; this.frame = 0;   // builds whose walls are still to be gathered
     this.quality = CONFIG.quality; this.tick = 0; this.said = new Set();
     this.still = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
     this.stats = { takeMs: 0, readyMs: 0, placedMs: 0, updateMs: 0, matched: 0, walls: 0, late: 0, page: 0 };      // (the longest of each)
@@ -107,9 +108,14 @@ class Dense {
   // ---- a tile on its way ------------------------------------------------------------------------------------------
   /** The meshes of a tile have been built (p.built), in memory only: note its buildings that are described, send their walls off. */
   take(t, p) {
-    p.dress = null;
-    const t0 = performance.now();
-    try { this._take(t, p, t0); } catch (e) { p.dress = null; this._say('take', 'as published:', e); }
+    if (this.index.state > 1 && !this.packs.some((k) => meets(k.box, hmBox(p.m.hm)))) { p.dress = null; return; }
+    p.dress = { todo: true, since: performance.now(), frame: this.frame };      // (building the meshes was enough work for this frame: see update)
+    this.todo.push(p);
+  }
+  _now(p) {
+    const t0 = performance.now(), j = this.todo.indexOf(p);
+    if (j >= 0) this.todo.splice(j, 1);
+    try { this._take(p.t, p, p.dress.since); } catch (e) { p.dress = null; this._say('take', 'as published:', e); }
     this._time('takeMs', t0);
   }
   _take(t, p, since) {
@@ -137,6 +143,7 @@ class Dense {
   ready(p) {
     const D = p.dress;
     if (!D || D.ok) return true;
+    if (D.todo) { this._now(p); return !p.dress; }
     const t0 = performance.now();
     try {
       if (D.wait) {
@@ -204,13 +211,14 @@ class Dense {
   /** A tile that was built is thrown away before it came on screen. */
   dropped(p) {
     if (!p.dress) return;
+    if (p.dress.todo) this.todo.splice(this.todo.indexOf(p), 1);
     try { this._forget(p.dress); } catch (e) { this._say('dropped', e); }
     p.dress = null;
   }
   _forget(D) {
-    this.asked.delete(D.id);
+    if (D.id) this.asked.delete(D.id);
     D.value = D.job = D.keep = null;
-    if (!D.body) return;
+    if (!D.body) return;      // (nothing has been made yet)
     for (const m of this._own(D)) { if (m.parent) m.parent.remove(m); dispose(m); }
     // (they share their corners with the meshes of the tile, which are released in the same moment)
     for (const m of D.pub) if (m) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); }
@@ -329,6 +337,8 @@ class Dense {
   update(dt) {
     const t0 = performance.now(), G = this.G;
     if (!this.still.matches) shared.time.value += dt;
+    this.frame++;
+    if (this.todo.length && (G.noRender || this.todo[0].dress.frame < this.frame - 1)) this._now(this.todo[0]);
     if (this.noWorker && this.asked.size) this._here();
     if (t0 - this.tick > 1000) {
       this.tick = t0; this._near(); if (this.redo.size) this._repost();
