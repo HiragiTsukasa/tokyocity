@@ -141,6 +141,7 @@ export class FollowCamera {
     this._inited = false;
     this._faces = new Faces();
     this._fit = { d: 0, need: 0, side: false };
+    this._cut = { x: Infinity, y: 0, z: 0, yaw: 0, pitch: 0, d: 0 };
   }
 
   /**
@@ -159,7 +160,7 @@ export class FollowCamera {
     this._lift = 0;
     this._apply();
   }
-  _forget() { this._room.fill(this._cur); this._since = 9; this._row = 0; this._eyes = this._cur < HIDE_AT; }
+  _forget() { this._cut.x = Infinity; this._room.fill(this._cur); this._since = 9; this._row = 0; this._eyes = this._cur < HIDE_AT; }
   // The length the boom may have now, when lim is what there is room for: as long as there was room for all the time of late
   _calm(lim, dt) {
     const R = this._room, was = this._cur;
@@ -412,10 +413,15 @@ export class FollowCamera {
 
     // boom length with collision: pull in at once, ease back out slowly
     this._near();
-    const lim = this._lim = this._limit(this._distNow()), to = this._calm(lim, dt);
+    const lim = this._lim = this._limit(this._distNow()); let to = this._calm(lim, dt);
+    // (what the ground and the lift over it took off its length in the last frame is not tried again before he moves or looks elsewhere: it would go to and fro)
+    const c = this._cut;
+    if (Math.abs(c.x - this._px) + Math.abs(c.z - this._pz) + Math.abs(c.y - this._py) < 0.03 && Math.abs(c.yaw - this.yaw) + Math.abs(c.pitch - this.pitch) < 0.01) { if (c.d < to) to = c.d; } else c.x = Infinity;
     if (to < this._cur) this._cur = to;      // never leave the camera behind a wall, not even for a frame
     else this._cur += Math.min((to - this._cur) * (1 - Math.exp(-3.2 * dt)), OUT_V * dt);
 
+    const was = this._cur;
     this._apply();
+    if (this._cur < was - 0.01) { c.d = this._cur; if (c.x === Infinity) { c.x = this._px; c.y = this._py; c.z = this._pz; c.yaw = this.yaw; c.pitch = this.pitch; } }
   }
 }
