@@ -1494,7 +1494,8 @@ export class Props {
             const k = Math.floor(hash(mx, mz, 34) * 4);
             stand(P_VENDING, fx, fz);
             if (fy - lo > 0.01) { S.c(0x8f8f8a); S.hbox(mx, lo - fy - 0.1, mz, wl.ex, wl.ez, 0.51, fy - lo + 0.1, 0.35); }
-            S.c(VEND_BODY[k]); S.hbox(mx, 0, mz, wl.ex, wl.ez, 0.5, 1.83, 0.36);
+            const dn = fy - lo > 0.01 ? 0 : 0.1;      // (its feet a little below the pavement, which is not quite level)
+            S.c(VEND_BODY[k]); S.hbox(mx, -dn, mz, wl.ex, wl.ez, 0.5, 1.83 + dn, 0.36);
             S.c(0xffffff); S.panel(mx + wl.nx * 0.366, 0.915, mz + wl.nz * 0.366, wl.nx, wl.nz, 0.97, 1.8, [k / 4 + 0.002, 0.998, (k + 1) / 4 - 0.002, 0.998, k / 4 + 0.002, 0.502, (k + 1) / 4 - 0.002, 0.502]);
             stood();
           }
