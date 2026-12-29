@@ -1,0 +1,15 @@
+// The standing set of pictures: every item near, at 25 m and at 150 m, steeply upwards, the low version, a dissolve.
+module.exports = async (pg, save, log) => {
+  const sheet = async (name, list, cols, k = 1) => { save(name, await pg.evaluate(([l, c, s]) => window.bench.sheet(l, c, s), [list, cols, k])); log(name); };
+  const P = (n, o, t) => [n, o, t || `${n} ${o.d} m${o.q ? ' ' + o.q : ''}`], wide = { w: 900, h2: 506 };
+  await sheet('house.jpg', [P('house', { d: 28, at: [0, 11] }), P('house', { nopost: true, d: 6, x: -6, at: [-3, 2.6] }), P('house', { d: 5, x: 3, at: [1, 16] }, 'upwards'), P('house', { d: 28, at: [0, 11], q: 'low' })], 4);
+  await sheet('materials.jpg', [P('materials', { ...wide, d: 16, at: [0, 6], h: 5 }), P('materials', { ...wide, d: 25, x: 20, at: [0, 6] }), P('materials', { ...wide, d: 5, x: -13, at: [-13, 9], h: 7 }), P('materials', { ...wide, d: 5, x: 0, at: [0, 3.5] }), P('materials', { ...wide, d: 5, x: 13, at: [13, 3.5] }), P('materials', { ...wide, d: 16, at: [0, 6], h: 5, q: 'low' })], 2, 0.9);
+  await sheet('windows.jpg', ['windows', 'curtain'].flatMap((n) => [P(n, { d: 5, x: 1, at: [0, 3] }), P(n, { d: 25, at: [0, 12] }), P(n, { d: 150, at: [0, 12] }), P(n, { d: 4, x: 3, at: [1, 14] }, 'upwards'), P(n, { d: 25, at: [0, 12], q: 'low' })]), 5, 0.8);
+  await sheet('shop.jpg', [P('shop', { nopost: true, d: 5, x: -5, at: [-4, 1.9] }), P('shop', { nopost: true, d: 5, x: 5, at: [6.2, 1.9] }), P('shop', { d: 12, x: 6, at: [-2, 3] }), P('shop', { d: 25, at: [0, 5] }), P('shop', { nopost: true, d: 5, x: -5, at: [-4, 1.9], q: 'low' })], 5, 0.8);
+  await sheet('doors_rooms.jpg', [P('doors', { ...wide, d: 9, at: [0, 2.2] }), P('others', { ...wide, d: 10, x: 2, at: [0, 2] }), P('rooms', { ...wide, d: 17, at: [0, 4] }), P('rooms', { ...wide, d: 6, x: -9, at: [-7, 2.4] }), P('rooms', { ...wide, d: 6, x: 9, at: [7, 2.4] }), P('rooms', { ...wide, d: 14, x: -14, at: [0, 4] })], 2, 0.9);
+  await sheet('boards.jpg', [P('boards', { ...wide, d: 14, at: [0, 7], h: 6 }), P('boards', { ...wide, d: 5, x: -10, at: [-9.5, 3.5] }), P('screens', { ...wide, d: 24, at: [0, 10] }), P('screens', { ...wide, d: 24, at: [0, 10], t: 18 }, '8 s later'), P('parts', { ...wide, d: 9, at: [0, 4] }), P('parts', { ...wide, d: 7, x: 9, at: [3, 4] })], 2, 0.9);
+  await sheet('read.jpg', [P('boards', { d: 40, x: 9, at: [9, 8], fov: 71.7 }, '1.2 m board at 40 m'), P('boards', { d: 80, x: 0, at: [0, 8] }, '6 m down boards at 80 m'), P('house', { d: 150, at: [0, 14] }), P('house', { d: 40, at: [0, 14], fade: 0.5 }, 'dissolving'), P('house', { d: 28, at: [0, 11], src: 1 }, 'origin')], 5, 0.8);
+  const two = { w: 780, h2: 1688, fov: 71.7 };
+  await sheet('read2.jpg', [P('boards', { ...two, d: 40, x: 9, at: [9, 0] }, '1.2 m board at 40 m, two pixels to a point as on a phone'), P('boards', { ...two, d: 80, x: 0, at: [0, 0] }, '6 m down boards at 80 m')], 2);
+  const L = await pg.evaluate(() => window.bench.lettersOf('boards')); save('letters.png', L.url); delete L.url; log('letters', JSON.stringify(L));
+};
