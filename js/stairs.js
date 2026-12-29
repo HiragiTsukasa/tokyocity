@@ -195,7 +195,7 @@ export function* stairSteps(B, cell, tile) {
         if (o > 0) { if (e) path.push(v); else { path.unshift(v); path[1].steps = 0; } }
         if (o) (st.base = st.base || []).push([p.x + ux * 0.6 * o, p.z + uz * 0.6 * o, ux, uz, p.y]);
       };
-      if (far >= FAR || (inHouse(cell, p.x + ux * far, p.z + uz * far) && (under || !sameHouse(cell, p, ux, uz, far)))) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
+      if (far >= FAR || (inHouse(cell, p.x + ux * far, p.z + uz * far) && (under || !(p.y - g < 2.3 && Math.abs(y - g) < 0.5 && sameHouse(cell, p, ux, uz, far))))) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       const c = Math.max(1, Math.round(Math.abs(y - p.y) / RISE)), w = { x: p.x + ux * far, z: p.z + uz * far, y, steps: c };
       if (Math.abs(y - p.y) / far > slope * 1.4) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       if (e) path.push(w); else { path.unshift(w); path[1].steps = c; w.steps = 0; }
