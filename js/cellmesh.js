@@ -1825,13 +1825,18 @@ function byQuarters(m, cell) {
  *            over a platform they belong to (mesh.roofs), −1: none. A roof that a real model holds is not drawn (js/structures.js), nor does it stop the camera
  * Left out: what lies on the ground, what begins more than FACES_TOP above it and above every raised way, slivers, and what is drawn from near by only (railings, wires).
  */
-const FACES_TOP = 7, FACES_LOW = 0.4, PART_MAX = 128, UP_S = 4;
+const FACES_TOP = 7, FACES_LOW = 0.4, PART_MAX = 128, UP_S = 4, GQ = 12;
 export function* lowFaces(m, cell) {
   const I = m.a.index, n = m.near === undefined ? I.length : m.near, head = m.roofEnd || 0, R = m.roofs, lat = cell.lat;
-  const w = { P: m.a.position, I, lat, ox: cell.ox, oz: cell.oz, hx: (cell.x1 - cell.x0) / 2 - 0.01, hz: (cell.z1 - cell.z0) / 2 - 0.01, lo: Infinity, hi: -Infinity, y: Math.round(lat.heightAt(cell.ox, cell.oz)), up: raisedBy(cell), Q: new Int16Array(3072), k: 0, last: -1, runs: [], roof: -1 };
-  // (about how high the ground lies in the cell: only near its limits every place is looked up)
-  for (let i = 0, h = lat.h; i < h.length; i++) { if (h[i] < w.lo) w.lo = h[i]; if (h[i] > w.hi) w.hi = h[i]; }
-  if (lat.wt) for (let i = 1; i < lat.wt.length; i += 3) { if (lat.wt[i] < w.lo) w.lo = lat.wt[i]; if (lat.wt[i] > w.hi) w.hi = lat.wt[i]; }
+  const w = { P: m.a.position, I, lat, ox: cell.ox, oz: cell.oz, hx: (cell.x1 - cell.x0) / 2 - 0.01, hz: (cell.z1 - cell.z0) / 2 - 0.01, lo: null, hi: null, y: Math.round(lat.heightAt(cell.ox, cell.oz)), up: raisedBy(cell), Q: new Int16Array(3072), k: 0, last: -1, runs: [], roof: -1 };
+  // (how high the ground lies in each of GQ × GQ squares of the cell: only between those limits a place is looked up)
+  const h = lat.h, ln = lat.n, lo = w.lo = new Float32Array(GQ * GQ).fill(Infinity), hi = w.hi = new Float32Array(GQ * GQ).fill(-Infinity);
+  let wl = Infinity, wh = -Infinity;
+  if (lat.wt) for (let i = 1; i < lat.wt.length; i += 3) { const y = lat.wt[i]; if (y < wl) wl = y; if (y > wh) wh = y; }
+  for (let j = 0; j < ln; j++) for (let i = 0; i < ln; i++) {
+    const k = j * (ln + 1) + i, a = h[k], b = h[k + 1], c = h[k + ln + 1], d = h[k + ln + 2], y0 = Math.min(a, b, c, d, wl), y1 = Math.max(a, b, c, d, wh);
+    for (let v = Math.floor(j * GQ / ln), v1 = Math.min(GQ - 1, Math.floor((j + 1) * GQ / ln)); v <= v1; v++) for (let u = Math.floor(i * GQ / ln), u1 = Math.min(GQ - 1, Math.floor((i + 1) * GQ / ln)); u <= u1; u++) { const q = v * GQ + u; if (y0 < lo[q]) lo[q] = y0; if (y1 > hi[q]) hi[q] = y1; }
+  }
   for (let k = 0; head && k * 6 < R.length; k++) { w.roof = k; keepLow(w, R[k * 6 + 2], R[k * 6 + 3]); if (due()) yield; }
   w.roof = -1;
   for (let f = head; f < n; f += PART_MAX * 6) { keepLow(w, f, Math.min(n, f + PART_MAX * 6)); if (due()) yield; }
@@ -1842,7 +1847,13 @@ function keepLow(w, from, to) {
   const { P, I, lat, ox, oz, hx, hz, y, up } = w, k0 = w.k;
   if (w.k + (to - from) * 4 > w.Q.length) { const Q = new Int16Array(Math.max(w.Q.length * 2, w.k + (to - from) * 4)); Q.set(w.Q); w.Q = Q; }
   const Q = w.Q, at = (v) => (v > 32767 ? 32767 : v < -32767 ? -32767 : Math.round(v)), put = (k, v) => { v *= 3; Q[k] = at(P[v] * 64); Q[k + 1] = at((P[v + 1] - y) * 64); Q[k + 2] = at(P[v + 2] * 64); };
-  const ground = (v) => { const x = P[v], z = P[v + 2]; return lat.heightAt(ox + (x < -hx ? -hx : x > hx ? hx : x), oz + (z < -hz ? -hz : z > hz ? hz : z)); };
+  // is y more than d above the ground under the corner v?
+  const sx = GQ / (2 * hx + 0.02), sz = GQ / (2 * hz + 0.02);
+  const above = (v, y, d) => {
+    let x = P[v], z = P[v + 2]; x = x < -hx ? -hx : x > hx ? hx : x; z = z < -hz ? -hz : z > hz ? hz : z;
+    const q = Math.min(GQ - 1, Math.floor((z + hz) * sz)) * GQ + Math.min(GQ - 1, Math.floor((x + hx) * sx)), g = y - d;
+    return g > w.hi[q] + 0.01 || (g > w.lo[q] - 0.01 && g > lat.heightAt(ox + x, oz + z));
+  };
   let k = w.k, last = -1;      // (last: the triangle before this one, if it was kept and has no partner yet)
   for (let f = from; f < to; f += 3) {
     const ia = I[f], ib = I[f + 1], ic = I[f + 2], a = ia * 3, b = ib * 3, c = ic * 3;
@@ -1851,8 +1862,8 @@ function keepLow(w, from, to) {
       if (I[last + 1] === ic) { put(k - 9, ib); put(k - 6, ic); put(k - 3, I[last + 2]); last = -1; continue; }
     }
     const lo = Math.min(P[a + 1], P[b + 1], P[c + 1]), hi = Math.max(P[a + 1], P[b + 1], P[c + 1]);
-    if (hi < w.hi + FACES_LOW && hi < ground(a) + FACES_LOW) continue;
-    if (lo > w.lo + FACES_TOP && lo > ground(a) + FACES_TOP && lo > ground(b) + FACES_TOP && lo > ground(c) + FACES_TOP && !(up && nearRaised(up, Math.min(P[a], P[b], P[c]), Math.min(P[a + 2], P[b + 2], P[c + 2]), Math.max(P[a], P[b], P[c]), Math.max(P[a + 2], P[b + 2], P[c + 2]), lo - FACES_TOP))) continue;
+    if (!above(a, hi, FACES_LOW)) continue;
+    if (above(a, lo, FACES_TOP) && above(b, lo, FACES_TOP) && above(c, lo, FACES_TOP) && !(up && nearRaised(up, Math.min(P[a], P[b], P[c]), Math.min(P[a + 2], P[b + 2], P[c + 2]), Math.max(P[a], P[b], P[c]), Math.max(P[a + 2], P[b + 2], P[c + 2]), lo - FACES_TOP))) continue;
     const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     if (nx * nx + ny * ny + nz * nz < 0.0025) continue;      // (less than 0.025 m²)
     put(k, ia); put(k + 3, ib); put(k + 6, ic); put(k + 9, ic); k += 12; last = f;
