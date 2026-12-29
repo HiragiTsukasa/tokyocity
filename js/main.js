@@ -93,7 +93,7 @@ function watchFrameRate(realDt) {
   if (slow < 0.8) return;
   const to = CONFIG.quality === 'high' ? 'mid' : 'low';
   setQuality(to);
-  if (G.save) G.save.setQuality(to);
+  if (G.save && !G.dense) G.save.setQuality(to);
   applyQuality();
   ui._markQuality();
   ui.toast(`画質を「${to === 'mid' ? '中' : '低'}」に下げました`, '動作が重いため ・ メニューで変更できます', 4200);
@@ -143,6 +143,7 @@ function frame(now) {
   if (world.terrainStats.rebuilds !== swaps) player.reseat();
   if (G.plateau) guard('plateau', () => G.plateau.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z));
   if (G.structures) guard('structures', () => G.structures.update(dt, f ? f.x : player.pos.x, f ? f.z : player.pos.z));
+  if (G.dense) guard('dense', () => G.dense.update(dt));
 
   if (!G.noRender) {
     G.followCam.update(dt);
@@ -158,7 +159,7 @@ function frame(now) {
   watchFrameRate(real);
 }
 // what a cell, or the things standing in it, may be drawn with, whether there is any at the start or not (js/programs.js)
-const coming = () => cellMaterials().concat(G.props && G.props.mats ? Object.values(G.props.mats) : []);
+const coming = () => cellMaterials().concat(G.props && G.props.mats ? Object.values(G.props.mats) : [], G.dense ? G.dense.materials() : []);
 // everything the first picture is drawn with is there: the painted textures, the programs (after READY_MS it starts without)
 const READY_MS = 8000;
 async function drawable() {
@@ -273,6 +274,8 @@ async function boot() {
   // (the data saver follows the saved choice; without one it is on for metered connections; ?lite=1 / ?lite=0 force it)
   const lite = qs.has('lite') ? qs.get('lite') !== '0' : save.plateauLite != null ? save.plateauLite : meteredConnection();
   G.plateau = new Plateau(G, { enabled: save.plateau !== false && qs.get('plateau') !== '0', lite });
+  // (?dense=1: some of them with walls drawn anew, for comparing: js/dense.js, loaded for that only)
+  if (qs.get('dense') === '1') { try { G.plateau.dense = G.dense = (await import('./dense.js?v=10')).start(G); } catch (e) { G.dense = null; } }
   G.plateau.init().catch(() => { G.plateau.failed = true; /* index unavailable: generated buildings only */ });
   ui.onPlateau = (on) => { G.plateau.setEnabled(on); };
   applyQuality();
