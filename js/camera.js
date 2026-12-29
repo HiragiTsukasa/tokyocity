@@ -21,7 +21,7 @@ const SIDE = 0.45, SIDE_LEAST = 0.2;   // … and it is kept above the ground th
 const ROOF_CLEAR = 0.3;       // clearance kept below a bridge overhead
 const FACE = 0.3;             // … and off the faces of the real models, along the boom
 const PUSH = 0.2;             // m by which it is pushed in at once: something has come into the way
-const HOLD = 0.3, HOLD_ROW = 1.5;     // s that the boom stays as short as it had to be, before it gets longer again; the latter when it was pushed in twice within ROW s:
+const HOLD = 0.5, HOLD_ROW = 1.5;     // s that the boom stays as short as it had to be, before it gets longer again; the latter when it was pushed in twice within ROW s:
 const ROW = 2.5, ROW_ON = 3;          // … he walks past a row of beams or posts, and it stays in between them (for ROW_ON s after the last one)
 const HOLD_EYES = 0.9, OUT = 1.5;     // with less room than HIDE_AT he sees with his own eyes, until there have been OUT m of it for HOLD_EYES s
 const OUT_V = 5;              // m/s: no faster than this does it get longer
