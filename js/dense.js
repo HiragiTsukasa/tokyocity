@@ -163,7 +163,8 @@ class Dense {
     const V = D.value;
     if (!V.letters && V.plan && !D.painted) {       // (no canvas away from the page)
       if (!D.paint) D.paint = lettersHere(V.plan);
-      for (;;) { const r = D.paint.next(); if (r.done) { V.letters = r.value; D.painted = true; break; } if (performance.now() - t0 > PIECE_MS) return false; }
+      try { for (;;) { const r = D.paint.next(); if (r.done) { V.letters = r.value; D.painted = true; break; } if (performance.now() - t0 > PIECE_MS) return false; } }
+      catch (e) { V.letters = null; D.painted = true; this._say('letters', 'boards without letters:', e); }
       return false;
     }
     if (!D.body) {
