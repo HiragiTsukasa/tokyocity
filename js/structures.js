@@ -422,6 +422,7 @@ export class Structures {
     let changed = false, off = 0;
     for (let i = 0, k = 0; k < n; i += 6, k++) { const h = this.modelRoof(R[i], R[i + 1], R[i + 4]) || (R[i + 5] && this._mapRoof(cell, R[i], R[i + 1])) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
     if (!changed) return;
+    this.heldRev = (this.heldRev | 0) + 1;      // (for the camera: World.facesNear)
     const next = []; for (let pass = 1; pass >= 0; pass--) for (let k = 0; k < n; k++) if (u.held[k] === pass) next.push(k);
     u.roofOrder = reorder(A, 0, u.roofOrder || Array.from(u.held, (h, k) => k), next, (k) => R[k * 6 + 3] - R[k * 6 + 2]);
     ix.addUpdateRange(0, u.roofEnd); ix.needsUpdate = true; u.start = off;

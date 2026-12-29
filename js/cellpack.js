@@ -12,7 +12,7 @@ const KEEP = ['key', 'id', 'tx', 'ty', 'cx', 'cy', 'gx', 'gy', 'x0', 'z0', 'x1',
   'buildings', 'laned', 'roads', 'nodes', 'pois', 'places', 'green', 'landuse', 'areas', 'walks', 'junctionBoxes',
   'patches', 'patchesUp', 'stopLines', 'stopLinesUp', 'railCrossings', 'railCrossingsUp', 'fences', 'barriers', 'columns', 'plates',
   'water', 'waterBody', 'levels', 'covered', 'shores', 'decks', 'halls', 'stops', 'tracks', 'beds',
-  'lat', 'dem', 'terrainQuality', 'demScore', 'settled', 'overMissing', '_col', '_fbb', '_cbb', 'meshes', 'mask'];
+  'lat', 'dem', 'terrainQuality', 'demScore', 'settled', 'overMissing', '_col', '_fbb', '_cbb', 'meshes', 'mask', 'faces'];
 // What stays there of the records in them: only the builder reads it (ways cut into parts, whole shore lines, drawing data of the surface).
 const LOCAL = new Set(['parts', 'pr', 'carried', 'P', 'room', 'nrm', 'eb', 'ebn', 'free']);
 
@@ -25,6 +25,7 @@ export function packCell(cell) {
   o.decks = cell.decks.map((d) => (d.rd ? Object.assign({}, d, { rd: { width: d.rd.width, di: d.rd.di, low: d.rd.lowPart } }) : d));
   for (const m of cell.meshes || []) for (const k in m.a) if (ArrayBuffer.isView(m.a[k])) own.add(m.a[k]);
   if (cell.mask) own.add(cell.mask.data);
+  if (cell.faces) own.add(cell.faces.Q);
   if (cell.dem) own.add(cell.dem);
   return pack(o, own);
 }

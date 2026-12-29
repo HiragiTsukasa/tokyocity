@@ -371,7 +371,7 @@ export class CellBuilder {
     yield;
     if (relief) yield* planSpans(this, cell);                // (the bodies of viaducts and bridges that the measured data holds: js/spans.js)
     yield* buildCellMeshes(cell);
-    cell.over = null;
+    cell.over = cell.raised = null;
     yield;
     this._collision(cell);
     if (cell.tw) cell.tw.keep(cell);
@@ -381,7 +381,7 @@ export class CellBuilder {
     this._builder = null;
     const cell = b.cell, key = cell.key;
     if (b.failed) {
-      cell.meshes = []; cell.mask = null; cell.over = null;
+      cell.meshes = []; cell.mask = null; cell.faces = cell.over = cell.raised = null;
       if (!cell.lat) cell.lat = flatLattice(this._cellRect(cell.gx, cell.gy));
       try { this._collision(cell); } catch (e) { console.error('[world] cell collision failed', e); cell._col = null; }
     }
@@ -1169,12 +1169,13 @@ export class CellBuilder {
   // Flat-layer records of the eight neighbours that reach into the cell (a carriageway along the border, a pavement,
   // a junction corner …): the cell lays them on its own surface, cut at its border (js/cellmesh.js).
   _overhang(cell) {
-    const out = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1, relief = !!cell.tw;
+    const out = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1, relief = !!cell.tw, up = cell.raised = [];      // (raised: their ways above the ground around it, js/cellmesh.js: lowFaces)
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const gx = cell.gx + dx, gy = cell.gy + dy, tkey = Math.floor(gx / K) * KEYM + Math.floor(gy / K), tile = this._tiles.get(tkey);
       if (!tile || tile.state !== 'ready') { this._missing(cell, tkey); continue; }
       const R = this._split(tile, this._records(tile, gx, gy)), G = R.ground, W = R.walksGround;
+      for (const d of R.raised || []) if (d.x1 + 60 > x0 && d.x0 - 60 < x1 && d.z1 + 60 > z0 && d.z0 - 60 < z1) up.push(d);
       const o = { ctx: { ox: cell.ox, oz: cell.oz, junctionBoxes: R.junctionBoxes, areas: R.areas, green: R.green, roads: G }, src: R, roads: [], walks: [], patches: [], crossings: [], stops: [] };
       for (let i = 0; i < G.length; i++) {
         const rd = G[i];
@@ -1210,17 +1211,17 @@ export class CellBuilder {
     if (!h.terrain) { R.ground = R.roads; R.walksGround = R.walks; R.flat = this._flat(null, R); return R; }
     let final = true;
     for (const r of R.roads) if (r.tun) { this._through(r); if (r.throughAt !== Infinity) final = false; }
-    const ups = [], walks = [];
+    const ups = [], walks = [], raised = [];
     const ground = (list) => {
       const out = [];
       for (const r of list) {
         if (r.di < 0) { out.push(r); continue; }
         if (!tw.deck(r.di).final) final = false;
-        for (const p of tw.cut(r)) if (!p.ey) out.push(p === r ? r : bounds(p, p.pts)); else (r.cls !== 'path' ? ups : walks).push(p.pts);
+        for (const p of tw.cut(r)) if (!p.ey) out.push(p === r ? r : bounds(p, p.pts)); else { (r.cls !== 'path' ? ups : walks).push(p.pts); if (list === R.roads && !isTrack(r) && r.cls !== 'motorway') raised.push(bounds({ pts: p.pts, ey: p.ey, l: r.width / 2 + r.sidewalk }, p.pts)); }
       }
       return out;
     };
-    R.ground = ground(R.roads); R.walksGround = ground(R.walks);
+    R.ground = ground(R.roads); R.walksGround = ground(R.walks); R.raised = raised;
     // where a way on the ground goes over into a bridge (cap: 1 at its first point, 2 at its last)
     const key = (x, z) => Math.round(x * 4) * 1e8 + Math.round(z * 4), ends = (list) => {
       const at = new Set();
@@ -1542,7 +1543,7 @@ export class CellBuilder {
       stairs: null, lifts: [], shapes: null, low: { cut: { rings: [], quads: [], edges: [] }, gates: [], ways: [], roofs: [] }, plates: [],
       tileRect: { x0: d.xb[0], z0: d.zb[0], x1: d.xb[K], z1: d.zb[K] }, _col: null, _fbb: null, _cbb: null, buildMs: 0,
       // the result (js/cellmesh.js): the arrays of its meshes, the mask of what is open in its ground
-      meshes: null, mask: null,
+      meshes: null, mask: null, faces: null,      // (faces: what the camera keeps clear of)
       // relief (see _surface): the height surface, the elevation data under it, how good that was (terrain QUALITY 0 … 3), and
       // what the mesher needs to seat viaducts and buildings
       lat: null, dem: null, terrainQuality: 0, demScore: 0, baseSerial: -1, demY: null, beyond: null, waysBy: null, over: null, overMissing: null, overRedo: false,

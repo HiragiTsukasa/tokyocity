@@ -20,7 +20,11 @@ const TERRAIN_CLEAR = 0.3;    // clearance kept between the boom and the ground 
 const SIDE = 0.45, SIDE_LEAST = 0.2;   // … and it is kept above the ground this far to its left and right, too (higher ground beside it: at least this far away)
 const ROOF_CLEAR = 0.3;       // clearance kept below a bridge overhead
 const FACE = 0.3;             // … and off the faces of the real models, along the boom
-const HOLD = 0.2;             // s that the boom stays short after a wall has come into the way, before it gets longer again
+const PUSH = 0.2;             // m by which it is pushed in at once: something has come into the way
+const HOLD = 0.3, HOLD_ROW = 1.5;     // s that the boom stays as short as it had to be, before it gets longer again; the latter when it was pushed in twice within ROW s:
+const ROW = 2.5, ROW_ON = 3;          // … he walks past a row of beams or posts, and it stays in between them (for ROW_ON s after the last one)
+const HOLD_EYES = 0.9, OUT = 1.5;     // with less room than HIDE_AT he sees with his own eyes, until there have been OUT m of it for HOLD_EYES s
+const SLOT = 0.1, SLOTS = 16;         // (what is remembered of that: the least room in each of the last tenths of a second)
 const RAMP = 0.25;            // a bridge the player walks down may rise this steeply behind him and still be the floor, not a roof
 const LIFT_MAX = 2.2, LIFT_PER = 0.9;   // the camera is lifted over rising ground by at most this, and this much per metre of boom; beyond it the boom shortens
 
@@ -33,21 +37,24 @@ function wrapPi(a) { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI 
  * wall on the ground that would tell. They are gathered anew when he has walked some metres or something there has changed, into one list that is used
  * again and again.
  */
-const NEAR_STEP = 5, LENS = 0.24;       // m he walks before they are gathered again; how far beside its middle the lens still looks
+const NEAR_STEP = 5, NEAR_ZOOM = 3, LENS = 0.24;       // m he walks, and zooms out, before they are gathered again; how far beside its middle the lens still looks
 const NONE = [];
 class Faces {
   constructor() { this.hung = []; this.P = new Float32Array(9 * 1024); this.n = 0; this.x = this.z = Infinity; this.y = 0; this.R = 0; this.rev = -1; this.t = 0; }
-  /** Those within R of (x, z) that reach below the height top. */
-  gather(pl, W, x, y, z, R, now) {
+  clear() { this.n = 0; this.hung.length = 0; this.x = this.z = Infinity; }
+  /** Those within R of the point. (All of it is there ready made: it came with the cell or the tile.) */
+  gather(pl, W, S, x, y, z, R, now) {
     const shown = pl && pl._shown && pl._tris ? pl._shown : NONE;
-    const moved = Math.abs(x - this.x) > NEAR_STEP || Math.abs(z - this.z) > NEAR_STEP || R > this.R || Math.abs(y - this.y) > 2, rev = W._wrev + W._rev + (W._faceRev || 0) + shown.length * 4096 + (pl ? (pl._coverRev | 0) + (pl._passRev | 0) : 0) * 1048576;
+    let rev = W._wrev + W._rev + (S && S.heldRev || 0) + shown.length * 4096 + (pl ? (pl._coverRev | 0) + (pl._passRev | 0) : 0) * 1048576;
+    for (let i = 0; i < shown.length; i++) rev += (shown[i].rev | 0) * 64;
+    const moved = Math.abs(x - this.x) > NEAR_STEP || Math.abs(z - this.z) > NEAR_STEP || R > this.R || Math.abs(y - this.y) > 2;
     if (!moved && (rev === this.rev || now - this.t < 250)) return;       // (while the models around him arrive: four times a second at most)
     this.x = x; this.y = y; this.z = z; this.R = R; this.rev = rev; this.t = now; this.n = 0;
     R += NEAR_STEP;
     if (W.hungNear) W.hungNear(x, z, R, this.hung);
-    if (W.facesNear) W.facesNear(x, z, R, (Q, mx, my, mz) => {
+    if (W.facesNear) W.facesNear(x, z, R, (Q, from, to, mx, my, mz) => {
       const lx = (x - mx) * 64, ly = (y - my) * 64, lz = (z - mz) * 64, r = R * 64;
-      for (let o = 0; o < Q.length; o += 12) {
+      for (let o = from; o < to; o += 12) {
         const ax = Q[o] - lx, bx = Q[o + 3] - lx, cx = Q[o + 6] - lx, dx = Q[o + 9] - lx;
         if ((ax > r && bx > r && cx > r && dx > r) || (ax < -r && bx < -r && cx < -r && dx < -r)) continue;
         this._put(Q, o / 3, o / 3 + 1, o / 3 + 2, lx, ly, lz, r, 1 / 64);
@@ -64,7 +71,7 @@ class Faces {
         for (let k = 0; k < t.meshes.length; k++) {
           if (C && C.res && C.res.get(k)) continue;
           const X = pl._tris(t, k), Q = t.meshes[k].geometry.attributes.position.array;
-          for (let u = X.off[i]; u < X.off[i + 1]; u++) { const f = X.list[u] * 3; if (X.I) this._put(Q, X.I[f], X.I[f + 1], X.I[f + 2], lx, y, lz, R); else this._put(Q, f, f + 1, f + 2, lx, y, lz, R); }
+          for (let u = X.off[i]; u < X.off[i + 1]; u++) { const f = u * 3; if (X.I) this._put(Q, X.I[f], X.I[f + 1], X.I[f + 2], lx, y, lz, R); else this._put(Q, f, f + 1, f + 2, lx, y, lz, R); }
         }
       }
       if (cut) for (let k = 0; k < t.meshes.length; k++) {      // (what is left of the models that have been opened stands at the end of the mesh: js/plateau.js _compileStep)
@@ -91,10 +98,10 @@ class Faces {
     P[w] = ax * s; P[w + 1] = ay * s; P[w + 2] = az * s; P[w + 3] = (bx - ax) * s; P[w + 4] = (by - ay) * s; P[w + 5] = (bz - az) * s; P[w + 6] = (cx - ax) * s; P[w + 7] = (cy - ay) * s; P[w + 8] = (cz - az) * s;
   }
   /** How far (0 … 1) does the way from A to B get, and four more beside it that end at the corners of the lens, before one of them meets a face? */
-  reach(ax, ay, az, bx, by, bz) {
+  reach(ax, ay, az, bx, by, bz, W = LENS) {
     if (!this.n) return 1;
     ax -= this.x; ay -= this.y; az -= this.z; bx -= this.x; by -= this.y; bz -= this.z;
-    const P = this.P, dx = bx - ax, dy = by - ay, dz = bz - az, h = Math.sqrt(dx * dx + dz * dz), sx = h > 1e-6 ? dz / h * LENS : LENS, sz = h > 1e-6 ? -dx / h * LENS : 0;
+    const P = this.P, dx = bx - ax, dy = by - ay, dz = bz - az, h = Math.sqrt(dx * dx + dz * dz), sx = h > 1e-6 ? dz / h * W : W, sz = h > 1e-6 ? -dx / h * W : 0;
     const x0 = Math.min(ax, bx) - 0.4, x1 = Math.max(ax, bx) + 0.4, y0 = Math.min(ay, by) - 0.4, y1 = Math.max(ay, by) + 0.4, z0 = Math.min(az, bz) - 0.4, z1 = Math.max(az, bz) + 0.4;
     let best = 1;
     for (let w = 0, e = this.n * 9; w < e; w += 9) {
@@ -103,7 +110,7 @@ class Faces {
         || (py > y1 && py + uy > y1 && py + vy > y1) || (py < y0 && py + uy < y0 && py + vy < y0)) continue;
       const tx = ax - px, ty = ay - py, tz = az - pz, qx = ty * uz - tz * uy, qy = tz * ux - tx * uz, qz = tx * uy - ty * ux, num = vx * qx + vy * qy + vz * qz;
       for (let k = 0; k < 5; k++) {
-        const s = k === 0 ? 0 : k < 3 ? 1 : -1, ex = dx + sx * s, ey = dy + (k === 0 ? 0 : k & 1 ? LENS : -LENS), ez = dz + sz * s;
+        const s = k === 0 ? 0 : k < 3 ? 1 : -1, ex = dx + sx * s, ey = dy + (k === 0 ? 0 : k & 1 ? W : -W), ez = dz + sz * s;
         const hx = ey * vz - ez * vy, hy = ez * vx - ex * vz, hz = ex * vy - ey * vx, det = ux * hx + uy * hy + uz * hz;
         if (det < 1e-9 && det > -1e-9) continue;
         const a = (tx * hx + ty * hy + tz * hz) / det;
@@ -127,23 +134,43 @@ export class FollowCamera {
     this._cur = 5.4;           // actual boom length after collision
     this._px = 0; this._py = PIVOT_H; this._pz = 0;
     this._idle = 0;            // seconds since the last look input
-    this._hold = 0;
+    this._room = new Float32Array(SLOTS); this._slot = 0; this._slotT = 0;      // the room of late, see _calm
+    this._since = 9; this._row = 0; this._eyes = false; this._dark = false;
     this._fov = 0; this._aspect = 0;
     this._inited = false;
     this._faces = new Faces();
     this._fit = { d: 0, need: 0, side: false };
   }
 
-  /** Jump straight to the ideal position (after teleports). */
+  /**
+   * Jump straight to the ideal position (after teleports). While nobody sees anything, what stands around is not looked at: it is not all there yet, and
+   * the start and the trips have other things to do. The first frame that is drawn does it (update).
+   */
   snap() {
     const p = this.G.player;
     if (p) { this._px = p.pos.x; this._pz = p.pos.z; this._py = PIVOT_H + (p.groundY || 0); }
-    this._near();
+    this._dark = !!this.G.noRender;
+    if (this._dark) this._faces.clear(); else this._near();
     this._cur = this._limit(this._distNow());
+    this._forget();
     this._idle = 0;
     this._inited = true;
     this._lift = 0;
     this._apply();
+  }
+  _forget() { this._room.fill(this._cur); this._since = 9; this._row = 0; this._eyes = this._cur < HIDE_AT; }
+  // The length the boom may have now, when lim is what there is room for: as long as there was room for all the time of late
+  _calm(lim, dt) {
+    const R = this._room, was = this._cur;
+    for (this._slotT += dt; this._slotT >= SLOT; this._slotT -= SLOT) { this._slot = (this._slot + 1) % SLOTS; R[this._slot] = lim; }
+    if (lim < R[this._slot]) R[this._slot] = lim;
+    this._since += dt; this._row -= dt;
+    if (was - lim > PUSH) { if (this._since > 0.15 && this._since < ROW) this._row = ROW_ON; this._since = 0; }
+    if (lim < HIDE_AT) this._eyes = true;
+    const least = (s) => { let m = lim; for (let k = 0, n = Math.round(s / SLOT); k <= n; k++) m = Math.min(m, R[(this._slot + SLOTS - k) % SLOTS]); return m; };
+    if (this._eyes && least(HOLD_EYES) < OUT) return Math.min(lim, was);
+    this._eyes = false;
+    return least(this._row > 0 ? HOLD_ROW : HOLD);
   }
 
   /** Height of the lens at the end of a boom of the length len (sp: the sine of the pitch): a squeezed boom is raised, so that it looks over the character's head instead of into the back. */
@@ -166,18 +193,21 @@ export class FollowCamera {
     const c = this._clear(k);       // (ends now where nothing was asked before: not in the corner of a house)
     return c < k ? this._short(c, sp, cp, 0) : k;
   }
-  // The same length, or as much of it as keeps clear of the faces of the real models (up: the lens is lifted by this much)
+  // The same length, or as much of it as keeps clear of the faces of the real models by FACE (up: the lens is lifted by this much). The line goes on behind
+  // the lens by as much: so the length changes evenly while he walks towards a face, and a boom that gets longer stops in front of one.
   _short(d, sp, cp, up) {
     const F = this._faces, hx = -Math.sin(this.yaw) * cp, hz = Math.cos(this.yaw) * cp;
-    for (let i = 0; i < 4 && d > 0.05; i++) {
-      const f = F.reach(this._px, this._py, this._pz, this._px + hx * d, this._ideal(d, sp) + up, this._pz + hz * d);
-      if (f >= 1) return d;
-      d = Math.max(0, d * f - FACE);      // (shorter, it runs a little differently: once more)
+    if (!F.n) return d;
+    for (let i = 0; i < 8 && d > 0.05; i++) {
+      const L = d + FACE, k = L / d, f = F.reach(this._px, this._py, this._pz, this._px + hx * L, this._py + (this._ideal(d, sp) + up - this._py) * k, this._pz + hz * L, LENS * Math.min(k, 1.5));
+      if (f >= 1 || L * f - FACE > d - 0.01) return d;
+      d = Math.max(0, L * f - FACE);      // (shorter, it runs a little differently: once more)
       up = Math.min(up, d * LIFT_PER);
     }
     return d > 0.05 && F.reach(this._px, this._py, this._pz, this._px + hx * d, this._ideal(d, sp) + up, this._pz + hz * d) < 1 ? 0 : d;
   }
-  _near() { const G = this.G; this._faces.gather(G.plateau, G.world, this._px, this._py, this._pz, this._distNow() + 1.5, performance.now()); }
+  // (as far as the boom may get, in steps: while he zooms out they are gathered a few times and not in every frame)
+  _near() { const G = this.G; this._faces.gather(G.plateau, G.world, G.structures, this._px, this._py, this._pz, Math.ceil((this._distNow() + 1.5) / NEAR_ZOOM) * NEAR_ZOOM, performance.now()); }
   _clear(want) {
     const w = this.G.world;
     if (!w || typeof w.isBlocked !== 'function') return want;
@@ -340,7 +370,7 @@ export class FollowCamera {
     const G = this.G, p = G.player, inp = G.input;
     if (!p) return;
     dt = Math.min(dt || 0, 0.1);
-    if (!this._inited) { this.snap(); }
+    if (!this._inited || (this._dark && !G.noRender)) { const i = this._idle; this.snap(); this._idle = i; }
 
     // look / zoom input
     this._idle += dt;
@@ -371,7 +401,7 @@ export class FollowCamera {
     // follow the player (slight lag for a soft feel; large jumps snap)
     const tx = p.pos.x, tz = p.pos.z, ty = PIVOT_H + (p.groundY || 0);
     const ex = tx - this._px, ez = tz - this._pz;
-    if (ex * ex + ez * ez > 400) { this._px = tx; this._pz = tz; this._py = ty; this._cur = this._limit(this._distNow()); }
+    if (ex * ex + ez * ez > 400) { this._px = tx; this._pz = tz; this._py = ty; this._near(); this._cur = this._limit(this._distNow()); this._forget(); }
     else {
       const k = 1 - Math.exp(-14 * dt);
       this._px += ex * k; this._pz += ez * k;
@@ -381,10 +411,9 @@ export class FollowCamera {
 
     // boom length with collision: pull in at once, ease back out slowly
     this._near();
-    const lim = this._limit(this._distNow());
-    if (lim < this._cur) { this._cur = lim; this._hold = HOLD; }      // never leave the camera behind a wall, not even for a frame
-    else if ((this._hold -= dt) > 0);      // (it does not start back at once: past a row of posts it would tremble)
-    else this._cur += (lim - this._cur) * (1 - Math.exp(-3.2 * dt));
+    const lim = this._lim = this._limit(this._distNow()), to = this._calm(lim, dt);
+    if (to < this._cur) this._cur = to;      // never leave the camera behind a wall, not even for a frame
+    else this._cur += (to - this._cur) * (1 - Math.exp(-3.2 * dt));
 
     this._apply();
   }

@@ -20,9 +20,10 @@
 //   { type:'set',  id, ok, rects:Float64Array [x0,z0,x1,z1]×n (world), uris:[string]×n } | { type:'set', id, ok:false, error, status }
 //   { type:'tile', id, ok:true,
 //       groups:[{ pos:Float32Array, nrm:Int8Array, uv:Float32Array, index, image:ImageBitmap (null: in strips), strips:[ImageBitmap] (null: whole), iw, ih, repeat, box:[x0,y0,z0,x1,y1,z1], lum,
-//                 gain:Uint8Array|null (per vertex, 32 = ×1: photos taken in deep shadow are lifted), bid:Uint16Array (building per vertex) }],
+//                 gain:Uint8Array|null (per vertex, 32 = ×1: photos taken in deep shadow are lifted), bid:Uint16Array (building per vertex),
+//                 off:Uint32Array (its triangles stand building by building: those of building b are the ones numbered off[b] … off[b + 1] − 1) }],
 //                                                                                   photo-textured (lum: mean linear luminance, 0 = unknown)
-//       plain:{ pos, nrm, col:Uint8Array, fuv:Float32Array, box, bid, skirt } | null,   no photo: facade-shader attributes, not indexed.
+//       plain:{ pos, nrm, col:Uint8Array, fuv:Float32Array, box, bid, off (as above), skirt } | null,   no photo: facade-shader attributes, not indexed.
 //                 The first skirt × 6 vertices are room for the foundation walls (js/plateau.js: _skirt), bid 65535, never part of box
 //       bld:Float64Array [x0,z0,x1,z1,top,px,pz,area,segOffset,segCount,base,0]×buildings   (world; px,pz = a point inside the
 //                 footprint; top = height above the building's own lowest vertex; base = ellipsoidal height of that vertex, m)
@@ -682,7 +683,7 @@ async function load(m, sig) {
     const pos = new Float32Array(g.nv * 3), nrm = new Int8Array(g.nv * 3), uv = new Float32Array(g.nv * 2), bid = new Uint16Array(g.nv);
     const index = g.nv > 65535 ? new Uint32Array(keep * 3) : new Uint16Array(keep * 3);
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    let vo = 0, io = 0;
+    let vo = 0;
     for (const p of g.prims) {
       const W = p.W;
       for (let i = 0; i < p.nv; i++) {
@@ -703,17 +704,26 @@ async function load(m, sig) {
         uv[(vo + i) * 2] = p.T[i * 2]; uv[(vo + i) * 2 + 1] = p.T[i * 2 + 1];
         bid[vo + i] = p.B ? p.B[i] : 0;
       }
-      const I = p.index, dk = p.dark;
+      vo += p.nv;
+    }
+    // building by building, the triangles of each in the order they came in
+    const off = new Uint32Array(nb + 1), at = new Uint32Array(nb + 1);
+    for (const p of g.prims) { const I = p.index, B = p.B, dk = p.dark; for (let k = 0, ti = 0; k < I.length; k += 3, ti++) if (!dk || !dk[ti]) at[B ? B[I[k]] | 0 : 0]++; }
+    for (let b = 0, n = 0; b <= nb; b++) { off[b] = n; n += at[b]; at[b] = off[b] * 3; }
+    vo = 0;
+    for (const p of g.prims) {
+      const I = p.index, B = p.B, dk = p.dark;
       for (let k = 0, ti = 0; k < I.length; k += 3, ti++) {
         if (dk && dk[ti]) continue;
-        index[io++] = I[k] + vo; index[io++] = I[k + 1] + vo; index[io++] = I[k + 2] + vo;
+        const b = B ? B[I[k]] | 0 : 0, io = at[b]; at[b] = io + 3;
+        index[io] = I[k] + vo; index[io + 1] = I[k + 1] + vo; index[io + 2] = I[k + 2] + vo;
       }
       vo += p.nv;
     }
     tris += keep;
     if (darkTris) for (const p of g.prims) if (p.dark) darkPrims.push(p);
-    out.push({ pos, nrm, uv, index, image, strips, iw, ih, repeat: rep, box, lum: lm ? lm.mean : 0, gain, bid });
-    transfer.push(pos.buffer, nrm.buffer, uv.buffer, index.buffer, bid.buffer);
+    out.push({ pos, nrm, uv, index, image, strips, iw, ih, repeat: rep, box, lum: lm ? lm.mean : 0, gain, bid, off });
+    transfer.push(pos.buffer, nrm.buffer, uv.buffer, index.buffer, bid.buffer, off.buffer);
     if (gain) transfer.push(gain.buffer);
   }
 
@@ -728,6 +738,14 @@ async function load(m, sig) {
   const nWhole = srcK.length;   // from here on: single faces of photo-textured buildings whose own photo is black
   for (const p of new Set(darkPrims)) for (let k = 0, ti = 0; k < p.index.length; k += 3, ti++) if (p.dark[ti]) { srcP.push(p); srcK.push(k); }
   ptris = srcK.length;
+  // (building by building, too: ord[ti] = the one that comes as number ti)
+  const ord = new Uint32Array(ptris), poff = new Uint32Array(nb + 1);
+  {
+    const at = new Uint32Array(nb + 1), of = (q) => { const p = srcP[q]; return p.B ? p.B[p.index[srcK[q]]] | 0 : 0; };
+    for (let q = 0; q < ptris; q++) at[of(q)]++;
+    for (let b = 0, n = 0; b <= nb; b++) { poff[b] = n + skirt * 2; const c = at[b]; at[b] = n; n += c; }
+    for (let q = 0; q < ptris; q++) ord[at[of(q)]++] = q;
+  }
   if (ptris || skirt) {
     const F = CFG.fac, ws2 = CFG.ws * CFG.ws;
     // built-up core (many mid/high-rise footprints): small low buildings there are shops, not detached houses
@@ -752,7 +770,7 @@ async function load(m, sig) {
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     let ti = 0;
     for (; ti < ptris; ti++) {
-      const p = srcP[ti], k = srcK[ti];
+      const p = srcP[ord[ti]], k = srcK[ord[ti]];
       const X = p.X, Z = p.Z, Y = p.Y, I = p.index, B = p.B;
       {
         const a = I[k], b2 = I[k + 1], c = I[k + 2], bi = B ? B[a] | 0 : 0;
@@ -784,7 +802,7 @@ async function load(m, sig) {
     for (const w of walls.values()) { const L = w.hi - w.lo; if (L > longest[w.b]) { longest[w.b] = L; doorWall[w.b] = w; } }
     const bxr = Math.floor(ox / F.roofFlatP) * F.roofFlatP, bzr = Math.floor(oz / F.roofFlatP) * F.roofFlatP, PP = F.plain;
     for (ti = 0; ti < ptris; ti++) {
-      const p = srcP[ti], k = srcK[ti];
+      const p = srcP[ord[ti]], k = srcK[ord[ti]];
       const X = p.X, Z = p.Z, Y = p.Y, I = p.index, B = p.B;
       {
         const bi = B ? B[I[k]] | 0 : 0, w = triWall[ti], o = sv * 3 + ti * 9, s = style[bi];
@@ -798,7 +816,7 @@ async function load(m, sig) {
           } else if (w === 2) {
             fuv[oo] = (x - bxr) / PP; fuv[oo + 1] = (z - bzr) / PP; fuv[oo + 2] = -1;
             col[oo] = F.soffit[0]; col[oo + 1] = F.soffit[1]; col[oo + 2] = F.soffit[2];
-          } else if (ti >= nWhole && lit[bi * 4 + 3] > 0) { // the unseen side of a photographed building: plain, in its own colour
+          } else if (ord[ti] >= nWhole && lit[bi * 4 + 3] > 0) { // the unseen side of a photographed building: plain, in its own colour
             const lo = bi * 4, lw = lit[lo + 3] / 255;
             fuv[oo] = (x * w.tx + z * w.tz - w.lo) / PP; fuv[oo + 1] = y / PP; fuv[oo + 2] = -1;
             col[oo] = Math.min(255, lit[lo] / lw); col[oo + 1] = Math.min(255, lit[lo + 1] / lw); col[oo + 2] = Math.min(255, lit[lo + 2] / lw);
@@ -817,8 +835,8 @@ async function load(m, sig) {
       }
     }
     tintOf = (b) => (style[b] >= 0 ? tint : null);
-    plain = { pos, nrm, col, fuv, box, bid, skirt };
-    transfer.push(pos.buffer, nrm.buffer, col.buffer, fuv.buffer, bid.buffer);
+    plain = { pos, nrm, col, fuv, box, bid, off: poff, skirt };
+    transfer.push(pos.buffer, nrm.buffer, col.buffer, fuv.buffer, bid.buffer, poff.buffer);
     tris += ptris;
   }
   // foundation walls: the colour of the building's own walls (its sunlit photographed walls, else its generated facade),
