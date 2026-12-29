@@ -28,6 +28,7 @@ function get(name) {
   g.userData.body = body; scene.add(g); made.set(name, g); g.visible = false;
   return g;
 }
+const plain = new THREE.MeshLambertMaterial({ color: 0xb0aca4 }); plain.userData.fade = { value: 1 };
 let W = 390, H = 844, q = '';
 function size(w, h) { W = w; H = h; renderer.setPixelRatio(1); renderer.setSize(w, h); camera.aspect = w / h; const a = w / h; camera.fov = a >= 1.3 ? 56 : a >= 1 ? 56 + (1.3 - a) / 0.3 * 6 : Math.min(72, 62 + (1 - a) * 18); camera.updateProjectionMatrix(); }
 /** d: metres before the wall, h: height of the eye, x: aside, at: [x, y] looked at, q: quality, t: s on the screens, fade, src, fov. */
@@ -52,22 +53,25 @@ const shot = (name, o, type = 'image/png') => { look(name, o); return canvas.toD
 function sheet(list, cols, k = 1) {
   const c = document.createElement('canvas'), g = c.getContext('2d'), w0 = (list[0][1].w || 390) * k, h0 = (list[0][1].h2 || 844) * k;
   c.width = cols * w0; c.height = Math.ceil(list.length / cols) * h0; g.font = '13px sans-serif';
-  list.forEach(([n, o, title], i) => { look(n, o); const x = (i % cols) * w0, y = Math.floor(i / cols) * h0; g.drawImage(canvas, x, y, w0, h0); if (title) { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x, y, g.measureText(title).width + 10, 18); g.fillStyle = '#fff'; g.fillText(title, x + 5, y + 13); } });
+  list.forEach(([n, o, title], i) => { look(n, o); const x = (i % cols) * w0, y = Math.floor(i / cols) * h0; const z = o.zoom || 1; g.imageSmoothingEnabled = z === 1; g.drawImage(canvas, W * (0.5 - 0.5 / z), H * (0.5 - 0.5 / z), W / z, H / z, x, y, w0, h0); if (title) { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x, y, g.measureText(title).width + 10, 18); g.fillStyle = '#fff'; g.fillText(title, x + 5, y + 13); } });
   return c.toDataURL('image/jpeg', 0.9);
 }
 function pixels() { const gl = renderer.getContext(), p = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, p); const l = new Float32Array(W * H); for (let i = 0; i < l.length; i++) l[i] = 0.2126 * p[i * 4] + 0.7152 * p[i * 4 + 1] + 0.0722 * p[i * 4 + 2]; return l; }
 /** Same wall from n places `step` m apart (sideways and a third of it upwards). Each picture is compared with the one before, the pixels of the wall only (a box in
  *  the middle that lies on it at all places): mean and 99th percentile of the difference in brightness (0 … 255), and how much 8 × 8 blocks change. raw: without averaging. */
-function calm(name, d, { n = 8, step = 0.04, raw = false, box = [0.35, 0.65, 0.42, 0.52], at = [0, 12], ...o } = {}) {
+function calm(name, d, { n = 8, step = 0.04, raw = false, fine = 1, box = [0.35, 0.65, 0.42, 0.52], at = [0, 12], ...o } = {}) {
   const g = get(name), m = g.userData.body.material;
   if (raw) { m.defines.TW_RAW = ''; m.needsUpdate = true; }
+  size(390 * fine, 844 * fine);                // (fine: drawn so many times finer and brought down: what an ideal picture would change)
+  if (fine > 1) o = { ...o, w: W, h2: H };
   let last = null, lastB = null, sum = 0, cnt = 0, hist = new Uint32Array(256), bs = 0, bc = 0, bm = 0;
-  const x0 = Math.floor(box[0] * W), x1 = Math.floor(box[1] * W), y0 = Math.floor(box[2] * H), y1 = Math.floor(box[3] * H);
+  const w = 390, h = 844, x0 = Math.floor(box[0] * w), x1 = Math.floor(box[1] * w), y0 = Math.floor(box[2] * h), y1 = Math.floor(box[3] * h);
   for (let i = 0; i < n; i++) {
     look(name, { d, x: i * step, h: 1.7 + i * step / 3, at: [at[0] + i * step, at[1] + i * step / 3], nopost: true, ...o });
-    const l = pixels(), B = [];
-    for (let y = y0; y + 8 <= y1; y += 8) for (let x = x0; x + 8 <= x1; x += 8) { let s = 0; for (let j = 0; j < 8; j++) for (let k = 0; k < 8; k++) s += l[(y + j) * W + x + k]; B.push(s / 64); }
-    if (last) { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const e = Math.abs(l[y * W + x] - last[y * W + x]); sum += e; cnt++; hist[Math.min(255, Math.round(e))]++; } B.forEach((b, j) => { const e = Math.abs(b - lastB[j]); bs += e; bc++; bm = Math.max(bm, e); }); }
+    let l = pixels(); const B = [];
+    if (fine > 1) { const q = new Float32Array(w * h); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) q[Math.floor(y / fine) * w + Math.floor(x / fine)] += l[y * W + x] / fine / fine; l = q; }
+    for (let y = y0; y + 8 <= y1; y += 8) for (let x = x0; x + 8 <= x1; x += 8) { let s = 0; for (let j = 0; j < 8; j++) for (let k = 0; k < 8; k++) s += l[(y + j) * w + x + k]; B.push(s / 64); }
+    if (last) { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const e = Math.abs(l[y * w + x] - last[y * w + x]); sum += e; cnt++; hist[Math.min(255, Math.round(e))]++; } B.forEach((b, j) => { const e = Math.abs(b - lastB[j]); bs += e; bc++; bm = Math.max(bm, e); }); }
     last = l; lastB = B;
   }
   if (raw) { delete m.defines.TW_RAW; m.needsUpdate = true; }
@@ -80,6 +84,7 @@ function cost(list, rounds = 6) {
   for (const n of names) out[n] = [];
   for (let r = 0; r <= rounds; r++) for (const n of names) {
     const [name, o, defs = []] = list[n], m = get(name).userData.body.material;
+    if (defs[0] === 'LAMBERT') { const b = get(name).userData.body, was = b.material; b.material = plain; look(name, o); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one); const t = performance.now(); look(name, o); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one); if (r) out[n].push(performance.now() - t); b.material = was; continue; }
     const change = Object.keys(m.defines).filter((k) => k !== 'TW_LOW').sort().join() !== [...defs].sort().join();
     if (change) { for (const k of Object.keys(m.defines)) if (k !== 'TW_LOW') delete m.defines[k]; defs.forEach((k) => { m.defines[k] = ''; }); m.needsUpdate = true; look(name, o); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one); }
     const t = performance.now(); look(name, o); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);

@@ -167,4 +167,7 @@ S.house = () => {
   s.part('pipe', 4.6, 17, 0.08, [0.14, 25, 0.14], '#a8a498');
   return s;
 };
+/** The shop turned to the east by so many degrees, until the sun only just reaches the wall: do shadows stay clean? */
+const turned = (deg) => () => { const s = S.shop(), a = deg * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), out = s.result(); for (const g of [out.body, out.boards]) for (const A of [g.pos, g.nrm]) for (let i = 0; i < A.length; i += 3) { const x = A[i], z = A[i + 2]; A[i] = x * c + z * n; A[i + 2] = z * c - x * n; } return { result: () => out }; };
+S.turned20 = turned(20); S.turned40 = turned(40);
 export const SCENES = S;

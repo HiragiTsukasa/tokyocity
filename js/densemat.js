@@ -23,25 +23,25 @@ const all = new Set();       // the materials that are in use
 
 // ---- the kinds of rooms: rows that are added below the table of every tile, by number (a record's `room`, INTERFACES: 0 office … 9 store)
 // light: of a lit room · back: 0 bare, 1 shelves with goods, 2 pictures and screens, 3 curtains · lamps: 0 none, 1 rows of tubes, 2 spots, 3 panels
-// box: the one piece of furniture: [from, to: share of the width, turned round where the door is on that side], [front, depth: m behind the glass], height, 1: goods on its front
+// box: the one piece of furniture: [from, to: share of the width, turned round where the door is on that side], [front, depth: m behind the glass], height, 1: goods on its front · item: width and height of a place on the shelves
 const ROOM = [
-  { floor: '#8d8f8e', wall: '#d9d8d2', ceil: '#e6e6e2', light: 0.50, back: 0, lamps: 1, box: [0.28, 0.88, 1.6, 1.5, 0.95, 0], c: '#b9b2a4', goods: '#9aa4ad' },   // 0 office
-  { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', goods: '#b08a6a' },    // 1 shop
-  { floor: '#7c5f47', wall: '#b79a78', ceil: '#6e5a49', light: 0.56, back: 2, lamps: 2, box: [0.36, 0.92, 1.9, 0.8, 0.95, 0], c: '#6a4630', goods: '#8a5a3a' },   // 2 cafe, restaurant
-  { floor: '#e4e4e0', wall: '#f0f0ec', ceil: '#f4f4f2', light: 0.92, back: 1, lamps: 1, box: [0.30, 0.94, 1.5, 0.9, 1.45, 1], c: '#dcdcd8', goods: '#b9a08c' },   // 3 convenience store, drugstore
-  { floor: '#b9a78e', wall: '#d8cdbb', ceil: '#e9e6de', light: 0.72, back: 1, lamps: 1, box: [0.40, 0.92, 1.8, 0.9, 1.30, 1], c: '#8a6a4a', goods: '#5f7a94' },   // 4 books, media
-  { floor: '#c4b9a9', wall: '#efebe4', ceil: '#d8d4cd', light: 0.72, back: 1, lamps: 2, box: [0.55, 0.88, 2.0, 0.7, 1.15, 1], c: '#d9d2c6', goods: '#7e6f78' },   // 5 fashion
-  { floor: '#a9abad', wall: '#d2d6da', ceil: '#dfe2e4', light: 0.84, back: 2, lamps: 1, box: [0.36, 0.92, 1.7, 1.0, 1.20, 1], c: '#c8ccd0', goods: '#4a7ab0' },   // 6 electronics, games
-  { floor: '#cfc8bb', wall: '#ddd6c8', ceil: '#ebe8e0', light: 0.62, back: 2, lamps: 3, box: [0.50, 0.90, 3.0, 0.8, 1.10, 0], c: '#7d6348', goods: '#8b8478' },   // 7 lobby, bank
-  { floor: '#8a7a68', wall: '#d9cfbf', ceil: '#dcd6ca', light: 0.42, back: 3, lamps: 0, box: [0, 0, 1, 0, 0, 0], c: '#8a7a68', goods: '#cbbfa9' },                // 8 hotel, home: curtains, nothing else
-  { floor: '#6f7072', wall: '#8b8c8d', ceil: '#77787a', light: 0.16, back: 0, lamps: 0, box: [0.1, 0.5, 1.5, 1.0, 1.2, 0], c: '#7d7568', goods: '#7d7568' },      // 9 store, closed
+  { floor: '#8d8f8e', wall: '#d9d8d2', ceil: '#e6e6e2', light: 0.50, back: 0, lamps: 1, box: [0.28, 0.88, 1.6, 1.5, 0.95, 0], c: '#b9b2a4', item: [0.2, 0.42], goods: '#9aa4ad' },   // 0 office
+  { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', item: [0.24, 0.5], goods: '#b08a6a' },    // 1 shop
+  { floor: '#7c5f47', wall: '#b79a78', ceil: '#6e5a49', light: 0.56, back: 2, lamps: 2, box: [0.36, 0.92, 1.9, 0.8, 0.95, 0], c: '#6a4630', item: [0.2, 0.42], goods: '#8a5a3a' },   // 2 cafe, restaurant
+  { floor: '#e4e4e0', wall: '#f0f0ec', ceil: '#f4f4f2', light: 0.92, back: 1, lamps: 1, box: [0.30, 0.94, 1.5, 0.9, 1.45, 1], c: '#dcdcd8', item: [0.13, 0.34], goods: '#b9a08c' },   // 3 convenience store, drugstore
+  { floor: '#b9a78e', wall: '#d8cdbb', ceil: '#e9e6de', light: 0.72, back: 1, lamps: 1, box: [0.40, 0.92, 1.8, 0.9, 1.30, 1], c: '#8a6a4a', item: [0.07, 0.36], goods: '#5f7a94' },   // 4 books, media
+  { floor: '#c4b9a9', wall: '#efebe4', ceil: '#d8d4cd', light: 0.72, back: 1, lamps: 2, box: [0.55, 0.88, 2.0, 0.7, 1.15, 1], c: '#d9d2c6', item: [0.11, 1], goods: '#7e6f78' },   // 5 fashion
+  { floor: '#a9abad', wall: '#d2d6da', ceil: '#dfe2e4', light: 0.84, back: 2, lamps: 1, box: [0.36, 0.92, 1.7, 1.0, 1.20, 1], c: '#c8ccd0', item: [0.42, 0.55], goods: '#4a7ab0' },   // 6 electronics, games
+  { floor: '#cfc8bb', wall: '#ddd6c8', ceil: '#ebe8e0', light: 0.62, back: 2, lamps: 3, box: [0.50, 0.90, 3.0, 0.8, 1.10, 0], c: '#7d6348', item: [0.2, 0.42], goods: '#8b8478' },   // 7 lobby, bank
+  { floor: '#8a7a68', wall: '#d9cfbf', ceil: '#dcd6ca', light: 0.42, back: 3, lamps: 0, box: [0, 0, 1, 0, 0, 0], c: '#8a7a68', item: [0.2, 0.42], goods: '#cbbfa9' },                // 8 hotel, home: curtains, nothing else
+  { floor: '#6f7072', wall: '#8b8c8d', ceil: '#77787a', light: 0.16, back: 0, lamps: 0, box: [0.1, 0.5, 1.5, 1.0, 1.2, 0], c: '#7d7568', item: [0.2, 0.42], goods: '#7d7568' },      // 9 store, closed
 ];
 function roomRows() {
   const out = new Float32Array(ROOM.length * TEXELS * 4);
   ROOM.forEach((r, i) => {
     const F = rgb(r.floor), W = rgb(r.wall), K = rgb(r.ceil), B = r.box;
     const mean = [0, 1, 2].map((c) => (F[c] * 0.2 + W[c] * 0.42 + K[c] * 0.38) * r.light * (r.lamps ? 1.08 : 0.8));
-    out.set([...F, r.light, ...W, r.back, ...K, r.lamps, ...rgb(r.c), B[4], B[0], B[1], B[2], B[3], ...rgb(r.goods), B[5], ...mean, 0], i * TEXELS * 4);
+    out.set([...F, r.light, ...W, r.back, ...K, r.lamps, ...rgb(r.c), B[4], B[0], B[1], B[2], B[3], ...rgb(r.goods), B[5], ...mean, 0, ...r.item, 0, 0], i * TEXELS * 4);
   });
   return out;
 }
@@ -87,7 +87,7 @@ const HELP = /* glsl */`
   float twPix(float x) { return max(length(vec2(dFdx(x), dFdy(x))), 1e-4); }
   // how much of a pattern may still be seen one by one: 1 while a pixel is a small part of it, 0 when it holds several
   float twSee(float f) { return 1.0 - smoothstep(0.3, 0.9, f); }
-  vec3 twHue(float h) { return 0.5 + 0.5 * cos(6.2832 * (h + vec3(0.0, 0.33, 0.67))); }`;
+  vec3 twHue(float h) { return 0.5 + 0.5 * cos(6.2832 * (h * 0.62 - 0.04 - vec3(0.0, 0.33, 0.67))); }      // red over yellow to blue`;
 
 // ---- the body
 const BODY_VERT = /* glsl */`#include <common>
@@ -190,12 +190,13 @@ const BODY_HEAD = /* glsl */`#include <common>
   }
   #ifndef TW_NOROOM
   // shelves and pictures on a wall of a room: s along it, y up, f the width of a pixel there
+  vec2 twItem = vec2(0.2, 0.42);
   vec3 twOnWall(float back, vec3 wall, vec3 goods, float s, float y, float f, float seed) {
     if (back < 0.5) return wall;
     if (back < 1.5) {                                    // shelves up to 2.1 m
-      float on = twBox(0.15, 2.1, y, f), sy = y / 0.42, sx = s / 0.19, see = twSee(f / 0.19), h = twHash(vec2(floor(sx), floor(sy)) + seed);
-      vec3 g = mix(goods, mix(vec3(0.55), 0.15 + 0.75 * twHue(h), 0.5) * (0.35 + 0.9 * fract(h * 7.3)), see * 0.55);
-      float full = twCov(sx, 0.9, f / 0.19) * twCov(sy - 0.1, 0.55 + 0.25 * mix(0.5, fract(h * 3.7), see), f / 0.42);
+      float on = twBox(0.15, 2.1, y, f), sy = y / twItem.y, sx = s / twItem.x, see = twSee(f / twItem.x), h = twHash(vec2(floor(sx), floor(sy)) + seed);
+      vec3 g = mix(goods, mix(goods, 0.12 + 0.6 * twHue(h), 0.45) * (0.3 + 1.2 * fract(h * 7.3)), see * 0.8);
+      float full = twCov(sx, 0.9, f / twItem.x) * twCov(sy - 0.08, 0.6 + 0.25 * mix(0.5, fract(h * 3.7), see), f / twItem.y);
       return mix(wall, mix(wall * 0.4, g, full), on);
     }
     float sx = s / 1.7, h = twHash(vec2(floor(sx), seed)), on = twBox(1.05, 1.95, y, f) * twCov(sx - 0.15, 0.7, f / 1.7);
@@ -206,6 +207,7 @@ const BODY_HEAD = /* glsl */`#include <common>
     int r = int(twRooms + 0.5) + kind;
     vec4 F = TW_ROW(0, r), W = TW_ROW(1, r), K = TW_ROW(2, r), B = TW_ROW(3, r), P = TW_ROW(4, r), G = TW_ROW(5, r);
     float light = F.a * lit;
+    twItem = TW_ROW(7, r).xy;
     if (W.a > 2.5) {                                     // curtains, drawn to the left and right by chance
       float x = o.x / size.x, open = 0.5 * twHash(vec2(seed, 3.1)), a = abs(x - 0.5) * 2.0, f = pix * dist;
       float folds = 1.0 + 0.22 * (twNoise(vec2(o.x * 9.0, seed)) * 2.0 - 1.0) * twSee(f * 9.0);
@@ -402,7 +404,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
       #ifdef TW_LOW
         // plain glass, a little of the room's colour behind the fronts of shops
         vec3 g = mix(t7.rgb, vec3(0.34, 0.5, 0.68), 0.38);
-        if (rk >= 0 && (kind == ${ZONE.shop} || gdr > 0.0 || open_ > 0.0)) { vec3 m = TW_ROW(6, int(twRooms + 0.5) + rk).rgb; g = mix(g, m, 0.45); twAdd += m * 0.5 * open_; }
+        if (rk >= 0 && (kind == ${ZONE.shop} || gdr > 0.0 || open_ > 0.0)) { vec3 m = TW_ROW(6, int(twRooms + 0.5) + rk).rgb; g = mix(g, m, 0.45) * mix(0.6, 1.0, smoothstep(0.9, 2.3, p.y)); twAdd += m * 0.5 * open_; }
         A += g * gsum + vec3(0.06) * open_;
       #else
         if (gsum + blw + open_ > 0.003) {
@@ -458,7 +460,8 @@ function patchBody(sh, U) {
     .replace('#include <common>', BODY_HEAD.replace('#define TW_ROW', 'varying float vRow;\n  float twRow() { return floor(vRow + 0.5); }\n  #define TW_ROW'))
     .replace('#include <clipping_planes_fragment>', DISSOLVE).replace('#include <color_fragment>', BODY_COLOR).replace('#include <opaque_fragment>', BODY_OUT);
 }
-const bodyMaterial = () => { const m = material('body', {}, patchBody); m.userData.rooms = { value: 0 }; return m; };
+// (its front sides throw the shadow, not the backs as usual: under a canopy that is 20 cm thick the sun would shine through on the uppermost hand's breadth of the wall)
+const bodyMaterial = () => { const m = material('body', { shadowSide: THREE.FrontSide }, patchBody); m.userData.rooms = { value: 0 }; return m; };
 
 // ---- boards and screens
 const softly = (renderer) => { try { return !low && renderer.getContext().getContextAttributes().antialias; } catch (e) { return false; } };     // can edges inside a triangle be smooth?
