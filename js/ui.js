@@ -2,7 +2,6 @@
 // train boarding flow, loading / error overlays, toasts.
 import { CONFIG, QUALITY, setQuality } from './config.js?v=9';
 import { worldToLonLat } from './geo.js?v=9';
-import { pointInRing } from './grid.js?v=9';
 import { Minimap } from './minimap.js?v=9';
 import { WALLS_R } from './plateau.js?v=9';
 import { TrainRide } from './trainride.js?v=9';
@@ -453,114 +452,6 @@ export class UI {
     return null;
   }
 
-  /**
-   * Where somebody stands who arrives at a station, near its point (x, z): a square or another area for walkers first, else the middle of a pavement,
-   * else a footway, else the ground beside a street; the nearest one, each kind a detour worth to the next. Never a carriageway (nor a crossing on
-   * it), a track, a platform, a house, a wall, water, a stair or the ground under a bridge. null: there is no such place within 280 m.
-   * known, sure: as in _streetSpot.
-   */
-  * _stationSpotSteps(x, z, known = 0) {
-    const world = this.G.world, pl = this.G.player;
-    if (!world || !world.cells || !world.cells.forEach) return null;
-    try {
-      for (const R of [100, 280]) {
-        const cells = [], rails = [], stairs = [], lanes = [], hw = [], squares = [], cand = [];
-        const add = (px, pz, pen, kind) => { const d = Math.hypot(px - x, pz - z); if (d <= R) cand.push({ x: px, z: pz, s: d + pen, kind }); };
-        for (const c of world.cells.values()) {
-          if (!c.roads || c.x1 < x - R - 40 || c.x0 > x + R + 40 || c.z1 < z - R - 40 || c.z0 > z + R + 40) continue;
-          cells.push(c);
-          for (const a of c.areas) if (a.kind === 'pedestrian' && !a.over && !a.carried && a.y !== a.y) {
-            const q = a.ring;
-            let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-            for (let i = 0; i < q.length; i += 2) { x0 = Math.min(x0, q[i]); x1 = Math.max(x1, q[i]); z0 = Math.min(z0, q[i + 1]); z1 = Math.max(z1, q[i + 1]); }
-            if (x1 < x - R || x0 > x + R || z1 < z - R || z0 > z + R) continue;
-            squares.push(q);
-            // (points of one lattice, 4 m apart, on every square)
-            for (let i = Math.ceil(Math.max(x0 - x, -R) / 4), e = Math.min(x1 - x, R) / 4; i <= e; i++) for (let j = Math.ceil(Math.max(z0 - z, -R) / 4), g = Math.min(z1 - z, R) / 4; j <= g; j++) if (pointInRing(q, x + i * 4, z + j * 4)) add(x + i * 4, z + j * 4, 0, 0);
-          }
-          for (const r of c.roads) {
-            if (due()) yield;
-            if (r.tunnel || r.cls === 'pier') continue;
-            const p = r.pts, rail = r.cls === 'rail' || r.cls === 'transit', path = r.cls === 'path', no = r.bridge || rail || r.cls === 'motorway' || r.sub === 'steps' || r.sub === 'platform';
-            for (let i = 0; i + 3 < p.length; i += 2) {
-              const ax = p[i], az = p[i + 1], bx = p[i + 2], bz = p[i + 3];
-              if (Math.max(ax, bx) < x - R - 20 || Math.min(ax, bx) > x + R + 20 || Math.max(az, bz) < z - R - 20 || Math.min(az, bz) > z + R + 20) continue;
-              if (rail) rails.push(ax, az, bx, bz);
-              else if (path) { if (r.sub === 'steps') stairs.push(ax, az, bx, bz); }
-              else if (!(r.cls === 'motorway' && r.bridge)) { lanes.push(ax, az, bx, bz); hw.push(r.width / 2); }
-              const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
-              if (no || len < 0.5 || (r.on && r.on[i >> 1])) continue;              // (not on a bridge)
-              const walk = !path && r.sidewalk > 0, off = path ? 0 : r.width / 2 + (walk ? r.sidewalk / 2 : 0.9), n = Math.max(1, Math.round(len / 5));
-              for (let k = 0; k <= n; k++) for (let s = -1; s <= (path || (walk && r.swSide === 1) ? -1 : 1); s += 2) {      // (one half of a divided road has its only pavement on the left)
-                const t = (k + 0.5) / (n + 1), px = ax + dx * t - dz / len * off * s, pz = az + dz * t + dx / len * off * s;
-                if (path) add(px, pz, 40, 2); else if (walk) add(px, pz, 25, 1); else add(px, pz, 60, 3);
-              }
-            }
-          }
-        }
-        cand.sort((p, q) => p.s - q.s || p.x - q.x || p.z - q.z);      // (whatever the order the cells came in)
-        const to = { x: 0, z: 0 }, side = [];
-        const near = (arr, k, px, pz) => {
-          const ax = arr[k], az = arr[k + 1], ex = arr[k + 2] - ax, ez = arr[k + 3] - az, l2 = ex * ex + ez * ez;
-          let t = l2 > 1e-9 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const ux = ax + ex * t - px, uz = az + ez * t - pz;
-          to.x = ux; to.z = uz;
-          return ux * ux + uz * uz;
-        };
-        const onSquare = (px, pz) => { for (const q of squares) if (pointInRing(q, px, pz)) return true; return false; };
-        // does the kind of ground he is to stand on go on around him?
-        const inside = (c) => {
-          if (c.kind > 1) return true;
-          for (let k = 0; k < 4; k++) {
-            const r = c.kind ? 0.4 : 1.5, px = c.x + (k === 0 ? r : k === 1 ? -r : 0), pz = c.z + (k === 2 ? r : k === 3 ? -r : 0);
-            if (c.kind ? !(world.kerbAt(px, pz) > 0.1) : !onSquare(px, pz)) return false;
-          }
-          return true;
-        };
-        const fits = (c) => {
-          if (!world.cellAt(c.x, c.z)) return false;
-          // (not on the tracks, and not between tracks on both sides)
-          let track = Infinity;
-          side.length = 0;
-          for (let k = 0; k < rails.length; k += 4) {
-            const d = near(rails, k, c.x, c.z);
-            if (d < 36) return false;
-            if (d < track) track = d;
-            if (d > 1024) continue;
-            const l = Math.sqrt(d), ux = to.x / l, uz = to.z / l;
-            for (let m = 0; m < side.length; m += 2) if (ux * side[m] + uz * side[m + 1] < -0.5) return false;
-            side.push(ux, uz);
-          }
-          for (let k = 0; k < stairs.length; k += 4) if (near(stairs, k, c.x, c.z) < 6.25) return false;
-          for (let k = 0, j = 0; k < lanes.length; k += 4, j++) { const lim = hw[j] + 0.45; if (near(lanes, k, c.x, c.z) < lim * lim) return false; }
-          if (!inside(c) || world.platformAt(c.x, c.z) || world.isBlocked(c.x, c.z, 0.7, true) || world._wetAt(c.x, c.z)) return false;
-          const y = world.terrainY(c.x, c.z);
-          if (world.bridgeOver(c.x, c.z, 1.5) || Math.abs(world.floorY(c.x, c.z) - y) > 0.05 || world.barred(c.x, c.z, 0.5, y)) return false;
-          // (rather with room for the camera behind him, and not right beside the tracks)
-          c.f = this._footing(c.x, c.z, true) + (world.isBlocked(c.x, c.z, 2.6) ? 12 : 0) + (track < 196 ? 15 : 0);
-          return true;
-        };
-        const shut = [], isShut = (c) => { for (let k = 0; k < shut.length; k += 2) if (Math.abs(shut[k] - c.x) < 0.8 && Math.abs(shut[k + 1] - c.z) < 0.8) return true; return false; };
-        for (let turn = 0; turn < 8; turn++) {
-          let best = null;
-          for (let i = 0; i < cand.length && !(best && cand[i].s >= best.s + best.f); i++) {
-            const c = cand[i];
-            if ((i & 7) === 7 && due()) yield;
-            if (c.f === undefined && !fits(c)) c.f = Infinity;
-            if (c.f < Infinity && !isShut(c) && (!best || c.s + c.f < best.s + best.f)) best = c;
-          }
-          if (!best || best.f > 90) break;                                              // (a slope, an edge: further away then)
-          const pen = pl && pl._pennedSteps ? yield* pl._pennedSteps(best.x, best.z, world.terrainY(best.x, best.z)) : null;
-          if (!pen) return { x: best.x, z: best.z, low: true, sure: best.s + best.f < known, kind: best.kind };
-          shut.push(...pen);
-        }
-      }
-    } catch (e) { console.error(e); }
-    return null;
-  }
-  /** The same, or where that finds nothing what _streetSpot says. */
-  * _stationSteps(x, z, known) { return (yield* this._stationSpotSteps(x, z, known)) || (yield* this._streetSpotSteps(x, z, null, known)); }
-
   /** True if (x,z) keeps `clear` metres from every surface railway track of the loaded cells. */
   _offTracks(x, z, clear) {
     let ok = true;
@@ -763,14 +654,13 @@ export class UI {
     return spot;
   }
   /** The place where the game begins that is asked to begin at (x, z), once waitWorld is through there; null: see _placeSteps. */
-  async startSpot(x, z, slow, station) {
-    const look = () => this._still(station ? this._stationSteps(x, z) : this._streetSpotSteps(x, z)), at = { x, z };
+  async startSpot(x, z, slow) {
+    const look = () => this._still(this._streetSpotSteps(x, z)), at = { x, z };
     return this._firm(await look(), at, at, look, slow);
   }
   async _settle(target, wopt) {
     const G = this.G, world = G.world, aim = target.alt || target;
     const look = async (known) => {
-      if (target.station) return this._still(this._stationSteps(aim.x, aim.z, known));
       if (target.point && this._deckSpot(aim.x, aim.z)) return this._pointSpot(aim.x, aim.z, known);
       const s = await this._still(this._streetSpotSteps(aim.x, aim.z, target.point ? (px, pz) => this._inTokyo(px, pz) : null, known));
       return target.point ? this._pointSpot(aim.x, aim.z, known, s) : s;
@@ -828,7 +718,6 @@ export class UI {
     }
     if (!p) { try { p = world.collide(x, z, CONFIG.PLAYER_RADIUS); } catch (e) { p = null; } }
     if (!p) p = { x, z };
-    if (world.faceSteps) yield* world.faceSteps(p.x, p.z, 24);
     let h = heading;
     if (h == null) {
       const dx = p.x - x, dz = p.z - z;
