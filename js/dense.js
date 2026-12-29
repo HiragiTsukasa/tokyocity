@@ -23,7 +23,8 @@ const WAIT_MS = 4000;          // so long a tile waits for its records and the w
 const REST_MS = 20000;         // the worker ends after so long without work
 const AGAIN_MS = 30000;        // a file that failed is asked for again after this, TRIES times
 const TRIES = 3;
-const PIECE_MS = 3;            // what the page does itself, it does in pieces of this length
+const PIECE_MS = 2;            // what the page does itself, it does in pieces of about this length
+const PIECE_N = 9000;          // corners looked at in one of them
 // small parts: how many are drawn, how far (m)
 const SMALL = { low: [300, 20], mid: [1200, 45], high: [4000, 80] };
 const SMALL_STEP = 12;         // m walked: chosen again
@@ -32,6 +33,7 @@ const CLEAR = 1;               // m around the camera without small parts (it do
 
 const meets = (a, b, p = 0) => a[0] - p < b[2] && a[2] + p > b[0] && a[1] - p < b[3] && a[3] + p > b[1];
 const four = (a) => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite);
+const joined = (L) => { let n = 0; for (const a of L) n += a.length; const out = new L[0].constructor(n); n = 0; for (const a of L) { out.set(a, n); n += a.length; } return out; };
 const hmBox = (h) => [h.x0, h.z0, h.x1, h.z1];
 
 class Dense {
@@ -108,21 +110,29 @@ class Dense {
   // ---- a tile on its way ------------------------------------------------------------------------------------------
   /** The meshes of a tile have been built (p.built), in memory only: note its buildings that are described, send their walls off. */
   take(t, p) {
-    if (this.index.state > 1 && !this.packs.some((k) => meets(k.box, hmBox(p.m.hm)))) { p.dress = null; return; }
-    p.dress = { todo: true, since: performance.now(), frame: this.frame };      // (building the meshes was enough work for this frame: see update)
-    this.todo.push(p);
+    p.dress = null;
+    if (this.index.state > 1 && !this.packs.some((k) => meets(k.box, hmBox(p.m.hm)))) return;
+    this._note(p, performance.now());
   }
-  _now(p) {
-    const t0 = performance.now(), j = this.todo.indexOf(p);
-    if (j >= 0) this.todo.splice(j, 1);
-    try { this._take(p.t, p, p.dress.since); } catch (e) { p.dress = null; this._say('take', 'as published:', e); }
+  // its walls are gathered from the next frame on, in pieces (update): building the meshes was enough work for this one
+  _note(p, since) { p.dress = { todo: true, since, frame: this.frame, g: this._gather(p.t, p, since) }; this.todo.push(p); }
+  _gathering() {
+    const G = this.G, t0 = performance.now();
+    while (this.todo.length) {
+      const p = this.todo[0], D = p.dress;
+      if (!G.noRender && D.frame >= this.frame - 1) return;
+      let r = null;
+      try { r = D.g.next(); } catch (e) { r = { done: true, value: null }; this._say('take', 'as published:', e); }
+      if (r.done) { this.todo.shift(); p.dress = r.value; if (r.value && r.value.job) this._ask(r.value); }
+      if (performance.now() - t0 > (G.noRender ? 4 * PIECE_MS : PIECE_MS)) break;
+    }
     this._time('takeMs', t0);
   }
-  _take(t, p, since) {
-    const recs = this._recs(hmBox(p.m.hm));
-    p.dress = null;
-    if (!recs) { p.dress = { wait: true, since, rev: this.rev }; return; }
-    if (!recs.length) return;
+  // → the state of this build with its question to the worker, { wait } while records are on their way, or null: nothing of it is described
+  *_gather(t, p, since) {
+    const rev = this.rev, recs = this._recs(hmBox(p.m.hm));
+    if (!recs) return { wait: true, since, rev };
+    if (!recs.length) return null;
     const B = p.built, bld = p.m.bld, found = match(bld, recs), mine = [], who = [], want = new Int16Array(bld.length / BST).fill(-1);
     for (let j = 0; j < recs.length; j++) {
       const i = found[j];
@@ -130,32 +140,40 @@ class Dense {
       want[i] = who.length; mine.push(recs[j]); who.push(i);
     }
     this.stats.matched = Math.max(this.stats.matched, who.length);
-    if (!who.length) return;
-    const C = collect(B.meshes.map((m, k) => ({ pos: m.geometry.attributes.position.array, index: m.geometry.index ? m.geometry.index.array : null, bid: B.bids[k], skip: B.skirt && B.skirt.k === k ? B.skirt.cap * 6 : 0 })), want);
-    if (!C.n) return;
-    this.stats.walls = Math.max(this.stats.walls, C.n);
-    const low = CONFIG.quality === 'low', side = Math.min(2048, this.G.renderer.capabilities.maxTextureSize || 2048);
-    const D = p.dress = { since, who, recs: mine, keep: C.keep, gone: C.gone, low, value: null, error: null, id: 0, job: { ox: t.ox, oz: t.oz, n: C.n, pos: C.pos, own: C.own, recs: mine, low, px: [low ? Math.min(1024, side) : side, Math.min(1024, side)] },
+    if (!who.length) return null;
+    const pos = [], own = [], keep = [], gone = [];
+    for (let k = 0; k < B.meshes.length; k++) {
+      const geo = B.meshes[k].geometry, bid = B.bids[k], P = geo.attributes.position.array, K = [], O = [];
+      let I = geo.index ? geo.index.array : null;
+      if (!I) { I = new (bid.length > 65535 ? Uint32Array : Uint16Array)(bid.length); for (let v = 0; v < I.length; v++) I[v] = v; }
+      for (let f = 0; f < I.length; f += PIECE_N) {
+        yield;
+        const part = I.subarray(f, f + PIECE_N), C = collect([{ pos: P, index: part, bid, skip: B.skirt && B.skirt.k === k ? B.skirt.cap * 6 : 0 }], want);
+        K.push(C.keep[0] || part);
+        if (C.n) { O.push(C.gone[0]); pos.push(C.pos); own.push(C.own); }
+      }
+      keep.push(O.length ? joined(K) : null); gone.push(O.length ? joined(O) : null);
+    }
+    if (!own.length) return null;
+    const N = joined(own), low = CONFIG.quality === 'low', side = Math.min(2048, this.G.renderer.capabilities.maxTextureSize || 2048);
+    this.stats.walls = Math.max(this.stats.walls, N.length);
+    return { since, who, recs: mine, keep, gone, low, value: null, error: null, id: 0, job: { ox: t.ox, oz: t.oz, n: N.length, pos: joined(pos), own: N, recs: mine, low, px: [low ? Math.min(1024, side) : side, Math.min(1024, side)] },
       ok: false, paint: null, body: null, boards: null, small: null, seat: null, rev: -1, skc: null, pub: [] };
-    this._ask(D);
   }
   /** May this tile go on? false: its answer is still to come, ask again in the next frame. true: its walls are out and the new ones made, or it stays as published. */
   ready(p) {
     const D = p.dress;
     if (!D || D.ok) return true;
-    if (D.todo) { this._now(p); return !p.dress; }
     const t0 = performance.now();
     try {
-      if (D.wait) {
-        if (D.rev !== this.rev) { this._take(p.t, p, D.since); if (!p.dress) return true; }
-      } else if (D.error) { this._say('make', 'as published:', D.error); this._forget(D); p.dress = null; return true; }
-      else if (D.value) { const done = this._made(p, D, t0); this._time('readyMs', t0); return done; }
-      if (t0 - p.dress.since < WAIT_MS) return false;
+      if (D.error) { this._say('make', 'as published:', D.error); this._forget(D); p.dress = null; return true; }
+      if (D.value) { const done = this._made(p, D, t0); this._time('readyMs', t0); return done; }
+      if (D.wait && D.rev !== this.rev) this._note(p, D.since);
+      if (t0 - D.since < WAIT_MS) return false;
       this._say('late', 'no answer after ' + WAIT_MS / 1000 + ' s, a tile stays as published for now');
       this.stats.late++; this._again(p.t);
     } catch (e) { this._say('ready', 'as published:', e); }
-    if (p.dress) this._forget(p.dress);
-    p.dress = null;
+    this.dropped(p);
     return true;
   }
   // the answer is there: letters, meshes, and the walls out, a step per call → true when all is done
@@ -272,10 +290,14 @@ class Dense {
     for (let k = 0; k < by.length; k++) { const y = t.seat[D.who[k]]; by[k] = y - D.seat[k]; D.seat[k] = y; if (by[k]) any = true; }
     if (!any) return false;
     for (const m of this._own(D)) {
-      const a = m.geometry.attributes.position, P = a.array, own = m.userData.own;
-      for (let v = 0; v < own.length; v++) P[v * 3 + 1] += by[own[v]];
+      const a = m.geometry.attributes.position, P = a.array, own = m.userData.own, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let v = 0, o = 0; v < own.length; v++, o += 3) {
+        const x = P[o], y = P[o + 1] += by[own[v]], z = P[o + 2];
+        if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x; if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y; if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
+      }
       a.needsUpdate = true;
-      m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
+      const g = m.geometry; if (!g.boundingBox) { g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); }
+      g.boundingBox.min.fromArray(lo); g.boundingBox.max.fromArray(hi); g.boundingBox.getBoundingSphere(g.boundingSphere);
     }
     return true;
   }
@@ -339,7 +361,7 @@ class Dense {
     const t0 = performance.now(), G = this.G;
     if (!this.still.matches) shared.time.value += dt;
     this.frame++;
-    if (this.todo.length && (G.noRender || this.todo[0].dress.frame < this.frame - 1)) this._now(this.todo[0]);
+    if (this.todo.length) this._gathering();
     if (this.noWorker && this.asked.size) this._here();
     if (t0 - this.tick > 1000) {
       this.tick = t0; this._near(); if (this.redo.size) this._repost();

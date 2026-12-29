@@ -50,7 +50,8 @@ exports.open = async (root, o = {}) => {
   }, at);
   H.view = async (v) => { await pg.evaluate((v) => { const G = window.__tw, c = G.camera, x = window.__o.x + v[1], z = window.__o.z + v[2]; if (window.__fov === undefined) window.__fov = c.fov; c.position.set(x, G.world.terrainY(x, z) + v[3], z); c.rotation.order = 'YXZ'; c.rotation.set(v[5] * Math.PI / 180, -v[4] * Math.PI / 180, 0); c.near = 0.3; c.fov = v[6] || window.__fov; c.updateProjectionMatrix(); c.updateMatrixWorld(); }, v); await H.frames(3); await sleep(+o.rest || 500); await H.frames(2); };
   H.frames = (n) => pg.evaluate((n) => new Promise((r) => { const f = () => (n-- > 0 ? requestAnimationFrame(f) : r()); f(); }), n);
-  H.look = (on) => pg.evaluate((on) => { const D = window.__tw.dense; if (D && D.shown !== on) D.show(on); }, on);
+  // (the walls change in one frame, the shop signs of the published look come and go within a second or two: waited for here)
+  H.look = async (on) => { if (!await pg.evaluate((on) => { const D = window.__tw.dense; if (!D || D.shown === on) return false; D.show(on); return true; }, on)) return; await pg.waitForFunction(() => { const p = window.__tw.props; return !p.queue.length && !p._job; }, null, { timeout: 15000 }).catch(() => console.log('shop signs not ready')); await H.frames(3); };
   H.shot = async (file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); if (o.ui) return void await pg.screenshot({ path: file }); const u = await pg.evaluate(() => window.__still.shot()); fs.writeFileSync(file, Buffer.from(u.split(',')[1], 'base64')); };
   H.info = () => pg.evaluate(() => { const G = window.__tw, D = G.dense, P = G.plateau, R = G.renderer.info, g = window.__rp.gpu; return { triangles: R.render.triangles, calls: R.render.calls, geometries: R.memory.geometries, textures: R.memory.textures, programs: R.programs.length, bufMB: +(g.buf / 1048576).toFixed(2), texMB: +(g.tex / 1048576).toFixed(2), tiles: P.tiles.size, plTris: P.stats.tris, dense: D ? { shown: D.shown, tiles: [...D.live].map((t) => [t.key, t.dress.who.join('/')].join(':')), ...D.stats } : null }; });
   H.end = async (code = 0) => { await br.close(); N.close(); process.exit(code); };
@@ -72,11 +73,15 @@ if (require.main === module) (async () => {
   fs.mkdirSync(out, { recursive: true });
   console.log('settled', await H.settle(), H.time());
   await H.hold();
-  for (const v of V) {
-    if (H.time() > 205) { console.log('no time left for', v[0]); break; }
-    await H.view(o.fov && !v[6] ? [...v.slice(0, 6), +o.fov] : v);
-    for (const l of looks) { if (l !== 'off') { await H.look(l === 'dress'); await H.frames(2); } const f = v[0] + '_' + l + '.png'; await H.shot(path.join(out, f)); files.push(f); }
+  for (const l of looks) {
+    if (l !== 'off') await H.look(l === 'dress');
+    for (const v of V) {
+      if (H.time() > 205) { console.log('no time left for', v[0], l); break; }
+      await H.view(o.fov && !v[6] ? [...v.slice(0, 6), +o.fov] : v);
+      await H.shot(path.join(out, v[0] + '_' + l + '.png'));
+    }
   }
+  for (const v of V) for (const l of looks) if (fs.existsSync(path.join(out, v[0] + '_' + l + '.png'))) files.push(v[0] + '_' + l + '.png');
   console.log(JSON.stringify(await H.info()));
   if (o.do) await require(path.resolve(o.do))(H);
   if (o.sheet) exports.sheet(out, files, Math.min(8, looks.length > 1 ? looks.length * 4 : 4));
