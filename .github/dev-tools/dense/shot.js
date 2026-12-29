@@ -1,6 +1,6 @@
 // Pictures of the dressed buildings (?dense=1) and of the published ones from the same places, several views in one run of the browser.
 //   node shot.js <checkout> <out dir> [name=value …]            (the checkout: an absolute path)
-//     at=35.659496,139.700503   place where the game starts (this is the Shibuya crossing); the views are measured from it
+//     at=35.659497,139.700577   place where the game starts (this is the Shibuya crossing); the views are measured from it
 //     q=mid  lite=0             quality; lite=1: the data-saver edition
 //     dense=1                   the switch. 0: the published game, without any request for the dressed buildings
 //     look=dress,pub            which looks to take of every view (dense=0: one picture, "off")
@@ -8,7 +8,7 @@
 //     pack=<dir>                a folder that stands in for data/dense/ (index.json and the files it names); nothing has to be copied into the checkout
 //     extra=&densesrc=1         added to the address
 //     views=ring                or a list: name:east,south,up,heading,pitch[,fov] separated by ";": metres from the place, metres over the ground, degrees
-//                               clockwise from north, degrees up (minus: down). ring = eight headings from the place; fronts = in front of B27, B23, B10, B18
+//                               clockwise from north, degrees up (minus: down). ring = eight headings from the place; fronts = in front of B27, B23, B10, B18; all = both
 //     ui=1                      pictures with the controls on them, as the player sees them (cars and people move in these)
 //     sheet=1                   one picture of all (sheet.jpg, half size) besides the single ones
 //     do=<file.js>              module.exports = async (H) => {…} runs after the views (tests); H: see open() below
@@ -19,7 +19,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RING = [0, 45, 90, 135, 180, 225, 270, 315].map((a) => ['yaw' + a, 0, 0, 2.2, a, 22, 75]);
 // (metres from the crossing, 5 and 25 m in front of the face of each building that looks at it: from the inventory)
 const FRONTS = [['B27_near', 19.9, -11.3, 1.7, 44, 8], ['B27_far', 5.9, 3, 1.7, 44, 20], ['B23_near', -13.5, -24.7, 1.7, 353, 8], ['B23_far', -11.1, -4.8, 1.7, 353, 28], ['B10_near', -45.8, 12.1, 1.7, 230, 8], ['B10_far', -30.6, -0.8, 1.7, 230, 28], ['B18_near', -37.5, -27, 1.7, 282, 8], ['B18_far', -18, -22.8, 1.7, 282, 25]];
-const VIEWS = { ring: RING, fronts: FRONTS };
+const VIEWS = { ring: RING, fronts: FRONTS, all: [...RING, ...FRONTS] };
 
 /** Starts the game and waits until it is settled → { pg, errs, asked (addresses asked of the site), logs, settle(most, quiet), view(v), shot(file), look(dressed), info(), time() (s since the start), end() } */
 exports.open = async (root, o = {}) => {
@@ -32,7 +32,7 @@ exports.open = async (root, o = {}) => {
   for (const [re, f] of o.routes || []) await ctx.route(re, f);
   ctx.on('request', (r) => asked.push(r.url())); pg.on('pageerror', (e) => errs.push(e.message));
   pg.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); else if (/\[dense\]/.test(m.text())) logs.push(m.text().slice(0, 300)); });
-  const at = (o.at || '35.659496,139.700503').split(',').map(Number);
+  const at = (o.at || '35.659497,139.700577').split(',').map(Number);
   await pg.goto(N.base + `?autostart=1&nosave=1&q=${o.q || 'mid'}&lite=${o.lite || 0}&lat=${at[0]}&lon=${at[1]}${o.dense === '0' ? '' : '&dense=1'}${o.extra || ''}`);
   const H = { pg, errs, asked, logs, N, opts: o, time: () => (Date.now() - t0) / 1000 };
   H.settle = async (most = 120000, quiet = 6000) => {
