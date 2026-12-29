@@ -8,9 +8,11 @@ Without the switch none of it is loaded. This folder is not published with the g
 |---|---|---|
 | `walls.mjs` | real wall triangles out of a dump of the page, for tests | there |
 | `stub.test.mjs` | the form of what the files hand each other | there |
-| `make.test.mjs` | area before = after cutting, no triangle lost, shared cut points, u to the right | to come |
-| `bake.mjs` | facade sheets and inventory → `data/dense/*.json`; stops with building and face named when a rule is broken; `bake.log` lists every value made by rule | to come |
-| `look.mjs` | each baked face drawn straight on, beside the cut-out of the model's own photo | to come |
+| `test-make.mjs` | the pack on the real walls: area before = after cutting, no triangle lost, shared cut points, u to the right, faces against the inventory | there |
+| `freeze.mjs`, `block-shibuya.json` | the measured walls of the block, numbers only | there |
+| `bake.mjs` | facade sheets and inventory → `data/dense/*.json`; stops with building and face named when a rule is broken; `bake.log` lists every value made by rule | there |
+| `fixes-shibuya.json` | decisions by hand for each building: level of the sheet, rooms, corrections, each with its reason; only buildings named here are baked | there |
+| `look.py` | each baked face drawn straight on, beside the cut-out of the model's own photo | there |
 | `bench/` | a page by itself for materials and letters, without the game | to come |
 
 Sheets, photographs and cut-outs are working material: they stay outside the repository. Only numbers and texts derived from them are in `data/dense/`.

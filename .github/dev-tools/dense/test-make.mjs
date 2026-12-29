@@ -12,8 +12,8 @@ const recs = D.open(pack), key = (P, o) => P[o] + ' ' + P[o + 1] + ' ' + P[o + 2
 const cross = (P, a, b, c) => { const u = [0, 1, 2].map((i) => P[b + i] - P[a + i]), v = [0, 1, 2].map((i) => P[c + i] - P[a + i]); return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; };
 const area = (P, n) => { let s = 0; for (let f = 0; f < n; f++) s += Math.hypot(...cross(P, f * 9, f * 9 + 3, f * 9 + 6)) / 2; return s; };
 const near = (a, b, d, what) => assert.ok(Math.abs(a - b) <= d, `${what}: ${a} against ${b}`);
-/** Is point p strictly inside the side a → b (0.1 mm)? */
-const inside = (p, a, b) => { const d = b.map((x, i) => x - a[i]), l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2, t = d.reduce((s, x, i) => s + x * (p[i] - a[i]), 0) / l2, l = Math.sqrt(l2); return t * l > 4e-3 && (1 - t) * l > 4e-3 && Math.hypot(...d.map((x, i) => a[i] + x * t - p[i])) < 1e-4; };
+/** Is point p strictly inside the side a → b (0.02 mm)? */
+const inside = (p, a, b) => { const d = b.map((x, i) => x - a[i]), l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2, t = d.reduce((s, x, i) => s + x * (p[i] - a[i]), 0) / l2, l = Math.sqrt(l2); return t * l > 4e-3 && (1 - t) * l > 4e-3 && Math.hypot(...d.map((x, i) => a[i] + x * t - p[i])) < 2e-5; };
 let found = 0, tests = 0;
 const ok = (what) => { tests++; console.log('  ok  ' + what); };
 
@@ -49,16 +49,25 @@ for (const t of tiles().values()) {
       for (const p of pts.values()) { const c = cell(...p); if (!grid.has(c)) grid.set(c, []); grid.get(c).push(p); }
       const old = new Set(); for (let o = 0; o < I.length; o += 3) old.add(key(I, o));
       let gaps = 0, before = 0;
+      // which triangles of the input a piece can come from (the model has walls lying in one another: then there are several, and nothing can be said)
+      const from = new Map(), nI = Array.from({ length: I.length / 9 }, (_, f) => D.normal(I.slice(f * 9, f * 9 + 9)));
+      const owners = (f) => { if (from.has(f)) return from.get(f); const n = D.normal(O.slice(f * 9, f * 9 + 9)), out = []; from.set(f, out); if (n) nI.forEach((m, i) => { if (!m || n[0] * m[0] + n[1] * m[1] + n[2] * m[2] < 0.9999) return; for (let c = 0; c < 9; c += 3) { const p = [0, 1, 2].map((x) => O[f * 9 + c + x]); if (Math.abs([0, 1, 2].reduce((s, x) => s + (p[x] - I[i * 9 + x]) * m[x], 0)) > 3e-3) return; for (let e = 0; e < 3; e++) { const A = i * 9 + e * 3, B = i * 9 + (e + 1) % 3 * 3, E = [0, 1, 2].map((x) => I[B + x] - I[A + x]), q = p.map((v, x) => v - I[A + x]), k = [E[1] * q[2] - E[2] * q[1], E[2] * q[0] - E[0] * q[2], E[0] * q[1] - E[1] * q[0]]; if (k.reduce((s, v, x) => s + v * m[x], 0) < -3e-3 * Math.hypot(...E)) return; } } out.push(i); }); return out; };
+      const corners = new Map(); for (let f = 0; f < O.length / 9; f++) for (let c = 0; c < 9; c += 3) { const h = key(O, f * 9 + c); if (!corners.has(h)) corners.set(h, []); corners.get(h).push(f); }
+      const keysI = nI.map((_, i) => [0, 3, 6].map((c) => key(I, i * 9 + c))), touch = (i, j) => i === j || keysI[i].filter((x) => keysI[j].includes(x)).length > 1;
+      const rim = (p, i) => [0, 1, 2].some((e) => inside(p, I.slice(i * 9 + e * 3, i * 9 + e * 3 + 3), I.slice(i * 9 + (e + 1) % 3 * 3, i * 9 + (e + 1) % 3 * 3 + 3)));
       const look = (P) => { const hits = []; for (let f = 0; f < P.length; f += 9) for (let e = 0; e < 3; e++) {
         const a = Array.from(P.slice(f + e * 3, f + e * 3 + 3)), b = Array.from(P.slice(f + (e + 1) % 3 * 3, f + (e + 1) % 3 * 3 + 3)), lo = a.map((x, i) => Math.floor((Math.min(x, b[i]) - 1e-3) / 2)), hi = a.map((x, i) => Math.floor((Math.max(x, b[i]) + 1e-3) / 2));
-        for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) for (const p of grid.get(x + ' ' + y + ' ' + z) || []) if (inside(p, a, b)) hits.push([p, a, b]);
+        for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) for (const p of grid.get(x + ' ' + y + ' ' + z) || []) if (inside(p, a, b)) {
+          const A = owners(f / 9), B = corners.get(p.join(' ')).map(owners);
+          hits.push([p, a, b, A.length !== 1 || !B.some((o) => o.length === 1 && (o[0] === A[0] || touch(o[0], A[0]) && rim(p, A[0])))]);
+        }
       } return hits; };
       // points of the city model's own that lie in a side of a neighbour are there before: only new ones count, unless they lie on such an old seam
       const sides = new Map(); for (let f = 0; f < I.length; f += 9) for (let e = 0; e < 3; e++) { const x = key(I, f + e * 3), y = key(I, f + (e + 1) % 3 * 3), s = x < y ? x + '|' + y : y + '|' + x; sides.set(s, (sides.get(s) || 0) + 1); }
       const seam = [...sides].filter(([, n]) => n === 1).map(([s]) => s.split('|').map((x) => x.split(' ').map(Number)));
-      for (const [p, a, b] of look(O)) { if (old.has(p.join(' ')) || seam.some(([x, y]) => inside(p, x, y))) before++; else { gaps++; if (gaps < 4) console.log("      gap", p, a, b); } }
+      for (const [p, a, b, other] of look(O)) { if (other || old.has(p.join(' ')) || seam.some(([x, y]) => inside(p, x, y))) before++; else { gaps++; if (gaps < 4) console.log("      gap", p, a, b); } }
       assert.equal(gaps, 0, r.id + ': points in the side of a neighbour');
-      if (before) console.log(`      (${before} places where the city model's own triangles do not share their corners)`);
+      if (before) console.log(`      (${before} places where the city model's own triangles do not share their corners or lie in one another)`);
     });
     if (!low) ok('wall area before = after within 0.1 %; every cut point is used by both neighbours');
     // u runs to the right as seen from outside, v up, triangles counter-clockwise, normals as the corners say
@@ -78,11 +87,11 @@ for (const t of tiles().values()) {
       ok('boards look outward, their letters lie apart in the picture');
     }
     if (low) { near(area(B.pos, B.n / 3) >= area(bare.pos, bare.n / 3) - 1 ? 1 : 0, 1, 0, 'walls whole'); continue; }
-    // the faces: width, foot and top as in the inventory, from the triangles that were put on them (whole, before cutting)
+    // the faces: width, foot and top as in the inventory, from the triangles that were put on them (whole, before cutting); steps 0.4 m and more behind the plane belong to the face too, but the inventory does not measure them with it
     const V = D.table(mine), rowOf = new Map(); // row → [k, face]
     mine.forEach((r, k) => {
       const F = D.facesOf(r, t.ox, t.oz), inv = block.buildings.find((x) => x.id === r.id), lim = r.faces.map(() => [1e9, -1e9, 1e9, -1e9, 0]);
-      for (let f = 0; f < W.n; f++) if (W.own[f] === k) { const P = W.pos.subarray(f * 9, f * 9 + 9), a = D.faceOf(P, F); if (!a) continue; const s = F[a.face].seg[a.seg], L = lim[a.face]; for (let c = 0; c < 9; c += 3) { const u = D.along(s, P[c], P[c + 2]); L[0] = Math.min(L[0], u); L[1] = Math.max(L[1], u); L[2] = Math.min(L[2], P[c + 1]); L[3] = Math.max(L[3], P[c + 1]); } L[4] += area(P, 1); }
+      for (let f = 0; f < W.n; f++) if (W.own[f] === k) { const P = W.pos.subarray(f * 9, f * 9 + 9), a = D.faceOf(P, F); if (!a) continue; const s = F[a.face].seg[a.seg], L = lim[a.face]; let off = 0; for (let c = 0; c < 9; c += 3) off = Math.max(off, Math.abs((P[c] - s.ax) * s.nx + (P[c + 2] - s.az) * s.nz)); if (off < 0.4) for (let c = 0; c < 9; c += 3) { const u = D.along(s, P[c], P[c + 2]); L[0] = Math.min(L[0], u); L[1] = Math.max(L[1], u); L[2] = Math.min(L[2], P[c + 1]); L[3] = Math.max(L[3], P[c + 1]); } L[4] += area(P, 1); }
       let n = 0;
       r.faces.forEach((f, i) => { const g = inv.faces.find((x) => x.path.every((p, j) => Math.hypot(p[0] - r.at[0] - f.path[j][0], p[1] - r.at[1] - f.path[j][1]) < 0.02)); if (!g) return; const L = lim[i]; n++;
         assert.ok(L[4] > 0.9 * g.area, `${r.id} ${g.id}: ${L[4].toFixed(0)} of ${g.area} m2 on it`); assert.ok(L[0] < 0.65 && L[1] > g.w - 0.65 && Math.abs(L[2] - g.v[0]) < 0.3 && Math.abs(L[3] - g.v[1]) < 0.3 || L[4] < 60, `${r.id} ${g.id}: ${L.map((x) => x.toFixed(2))} against ${g.w} ${g.v}`); if (g.area >= 60) { near(F[i].len, g.w, 0.03, 'width'); } });

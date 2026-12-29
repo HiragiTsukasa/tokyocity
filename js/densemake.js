@@ -317,6 +317,12 @@ function walls(rec, k, tris, faces, T, out) {
       pieces.push({ P, n, uv: [0, 3, 6].flatMap((c) => [along(s, P[c], P[c + 2]), P[c + 1]]), zones: f.zones, row: (z) => (z < 0 ? T.base[k] : R[z]) });
     } else loose.push({ P, n });
   }
+  // a zone that ends within 2 cm of the end of its face covers the wall to the end: no slivers from rounded numbers
+  const ends = new Map();
+  for (const e of pieces) { const E = ends.get(e.zones) || [Infinity, -Infinity, Infinity, -Infinity]; ends.set(e.zones, E); for (let c = 0; c < 6; c += 2) { E[0] = Math.min(E[0], e.uv[c]); E[1] = Math.max(E[1], e.uv[c]); E[2] = Math.min(E[2], e.uv[c + 1]); E[3] = Math.max(E[3], e.uv[c + 1]); } }
+  const upTo = (r, lo, hi) => [Math.abs(r[0] - lo) < 0.02 ? lo - 0.02 : r[0], Math.abs(r[1] - hi) < 0.02 ? hi + 0.02 : r[1]];
+  for (const [zones, E] of ends) ends.set(zones, zones.map((z) => ({ x: upTo(z.x, E[0], E[1]), v: upTo(z.v, E[2], E[3]) })));
+  for (const e of pieces) e.zones = ends.get(e.zones);
   // walls on no face: put together by plane
   const planes = [];
   for (const { P, n } of loose) {
