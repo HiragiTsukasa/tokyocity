@@ -890,6 +890,7 @@ export class Props {
   _tieUp(rec, was) {
     const late = [];
     for (const e of was || []) { const r = this.recs.get(e.key), q = r && r.poles && r.poles.find((q) => Math.abs(q.x - e.x) + Math.abs(q.z - e.z) < 0.02); if (q) late.push(r, q); }      // (was: the ends of the wires that were there before)
+    if (was) for (const q of rec.poles || []) if (q.held) late.push(rec, q);
     this.recs.forEach((o) => {
       if (!o.ties || !o.ties.length || (o !== rec && !o.ties.some((e) => e.key === rec.cell.key))) return;
       const p = o.wire && o.wire.geometry.attributes.position, wr = o.wires;
@@ -1513,7 +1514,7 @@ export class Props {
         const c = o.cell; if (c.key === cell.key || !o.poles || c.x0 > cell.x1 + 1 || c.x1 < cell.x0 - 1 || c.z0 > cell.z1 + 1 || c.z1 < cell.z0 - 1) return;
         for (const q of o.poles) if (q.x > cell.x0 - SPAN && q.x < cell.x1 + SPAN && q.z > cell.z0 - SPAN && q.z < cell.z1 + SPAN) near.push({ x: q.x, z: q.z, y: o.items[q.i + 3], nx: q.nx, nz: q.nz, to: q.to.slice(), key: c.key });
         // (joined already from over there)
-        for (const e of o.ties) if (e.key === cell.key) for (const p of poles) if (Math.abs(p.x - e.x) + Math.abs(p.z - e.z) < 0.02) { const d = Math.hypot(e.ax - p.x, e.az - p.z) || 1; p.to.push((e.ax - p.x) / d, (e.az - p.z) / d); }
+        for (const e of o.ties) if (e.key === cell.key) for (const p of poles) if (Math.abs(p.x - e.x) + Math.abs(p.z - e.z) < 0.02) { const d = Math.hypot(e.ax - p.x, e.az - p.z) || 1; p.to.push((e.ax - p.x) / d, (e.az - p.z) / d); p.held = true; }
       });
       const over = (a, b, d) => { for (let t = 2; t < d - 1; t += 2) { const x = a.x + (b.x - a.x) * t / d, z = a.z + (b.z - a.z) * t / d; if (segHit(main, x, z, 0, 1) || bldNear(x, z, 0.7)) return false; } return true; };
       const free = (p, x, z, c) => { for (let k = 0; k < p.to.length; k += 2) if (p.to[k] * x + p.to[k + 1] * z > c) return false; return true; };
@@ -1862,6 +1863,6 @@ export class Props {
     job.fresh = !old;
     cell.group.add(rec.group);
     this.recs.set(cell.key, rec);
-    this._tieUp(rec, old && old.ties);
+    this._tieUp(rec, (old && old.ties) || []);
   }
 }
