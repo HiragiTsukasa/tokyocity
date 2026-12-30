@@ -20,6 +20,7 @@ const STEP = 0.18;             // m: the highest step at a door
 const TALL = 1;                // m: somebody with his feet further from the floor is not in this room
 const LENS = 0.2;              // m between the camera and a wall
 const CROSS = 0.35;            // s: so long the camera takes to come after him through a door
+const HIGH = 1.85;             // m: furniture so high stops the camera like a wall: from just above it, its top would hide him
 const LEAVES = 32;
 
 // ---- what they are drawn with
@@ -45,17 +46,26 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
     vec3 t = mix(vec3(0.30, 0.27, 0.24), mix(vec3(0.46, 0.43, 0.39), twTint(a), own) * (0.4 + 0.75 * b), see);
     float on = twCov(q.x, mix(full, full * (0.8 + 0.25 * b), see), g.x) * twCov(q.y - 0.06, mix(0.72, 0.55 + 0.33 * d, see), g.y), board = twCov(q.y, 0.06, g.y);
     if (neck > 0.0) on *= 1.0 - see * step(0.28 + 0.2 * d, fract(q.y)) * step(neck * 0.5, abs(fract(q.x) - 0.5 * full));
-    if (row > 1.5) t *= 1.0 - 0.3 * see * twBox(0.45, 0.62, fract(q.y) / (0.55 + 0.33 * d), g.y);      // (a band across the packing)
-    return mix(mix(c * 0.30, t, on), c, board);
+    float tag = 0.0;
+    if (row > 3.5 && row < 4.5) {                  // packages: a light label or a stripe across, and small tags on the edge of the board
+      t = mix(t * 1.25, a < 0.5 ? vec3(0.74, 0.73, 0.68) : t * 0.45, 0.75 * see * twBox(0.36, a < 0.5 ? 0.66 : 0.52, fract(q.y) / (0.55 + 0.33 * d), g.y));
+      tag = see * twCov(q.x / 2.0 + 0.2, 0.42, g.x * 0.5) * step(0.35, twHash(floor(vec2(q.x / 2.0 + 0.2, q.y)) + k));
+    } else if (row > 1.5) t *= 1.0 - 0.3 * see * twBox(0.45, 0.62, fract(q.y) / (0.55 + 0.33 * d), g.y);      // (a band across the packing)
+    return mix(mix(c * 0.26, t, on), mix(c, vec3(0.80, 0.62, 0.10), tag * 0.8), board);
   }`, /* glsl */`
   {
     vec3 c = pow(vC.rgb, vec3(2.2)); int kind = int(vP.x + 0.5);
     vec2 p = vP.yz, f = vec2(twPix(vP.y), twPix(vP.z)); float k = floor(vP.w + 0.5), g = max(f.x, f.y);
     float lamp = 0.0;
-    if (kind == ${PAT.shelves}) c = twGoods(c, p, f, vec2(0.10, 0.36), 0.93, 0.62, k, 4.0, 0.0);
+    if (kind == ${PAT.shelves}) c = twGoods(c, p, f, vec2(0.12, 0.36), 0.94, 0.86, k, 4.0, 0.0);
     else if (kind == ${PAT.books}) c = twGoods(c, p, f, vec2(0.05, 0.30), 0.94, 0.70, k, 1.0, 0.0);
     else if (kind == ${PAT.bottles}) c = twGoods(c, p, f, vec2(0.10, 0.30), 0.66, 0.45, k, 5.0, 0.24);
-    else if (kind == ${PAT.cakes}) c = twGoods(c, p, f, vec2(0.16, 0.34), 0.72, 0.30, k, 3.0, 0.0) * vec3(1.15, 1.0, 0.86);
+    else if (kind == ${PAT.cakes}) {               // a lit case: pieces of cake in rows on white boards, each kind with its own top
+      vec2 q = p / vec2(0.15, 0.30), h = f / vec2(0.15, 0.30); float see = twSee(max(h.x, h.y)), a = twHash(floor(vec2(q.x / 3.0, q.y)) + k), y = fract(q.y);
+      vec3 body = a < 0.3 ? vec3(0.20, 0.09, 0.045) : a < 0.65 ? vec3(0.78, 0.62, 0.38) : vec3(0.80, 0.74, 0.62), top = a < 0.2 ? vec3(0.62, 0.05, 0.06) : a < 0.45 ? vec3(0.84, 0.80, 0.70) : a < 0.7 ? vec3(0.70, 0.22, 0.24) : a < 0.85 ? vec3(0.32, 0.42, 0.12) : vec3(0.74, 0.44, 0.06);
+      vec3 t = mix(mix(vec3(0.62, 0.48, 0.34), mix(body, top, step(0.34, y)), see), vec3(0.62, 0.48, 0.34), 1.0 - see);
+      c = mix(mix(vec3(0.66, 0.60, 0.50), t, twCov(q.x, 0.74, h.x) * twCov(q.y - 0.09, 0.36, h.y)), vec3(0.80, 0.79, 0.76), twCov(q.y, 0.08, h.y));
+    }
     else if (kind == ${PAT.pictures}) {
       vec2 q = p / vec2(1.6, 1.0), h = f / vec2(1.6, 1.0); float a = twHash(floor(q) + k), on = twCov(q.x - 0.12, 0.76, h.x) * twCov(q.y - 0.1, 0.8, h.y);
       vec3 t = mix(vec3(0.34), twHue(a), 0.35) * (0.45 + 0.4 * smoothstep(0.3, 0.7, fract(q.y) + 0.25 * sin(q.x * 5.0 + a * 9.0)));
@@ -72,7 +82,7 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
       float q = p.x / 0.09, h = f.x / 0.09, see = twSee(h), a = twHash(vec2(floor(q), k));
       c = mix(vec3(0.20, 0.19, 0.19), mix(vec3(0.42), twTint(a), 0.45) * (0.15 + 0.85 * fract(a * 5.3)), see) * (1.0 - 0.45 * (1.0 - twCov(q, 0.82, h)));
     } else if (kind == ${PAT.steps}) c *= 1.0 - 0.5 * twCov(p.y / 0.18, 0.14, f.y / 0.18);
-    vec3 n = vN.xyz; float up = max(n.y, 0.0), low_ = abs(n.y) > 0.5 ? 1.0 : mix(0.72, 1.0, smoothstep(0.0, 0.45, vN.w)) * mix(1.0, 0.9, smoothstep(0.8, 1.0, vN.w)), down = n.y < -0.5 ? 0.20 : 0.0;      // (the ceiling: light thrown back by the floor)
+    vec3 n = vN.xyz; float up = max(n.y, 0.0), low_ = abs(n.y) > 0.5 ? 1.0 : mix(0.64, 1.0, smoothstep(0.0, 0.42, vN.w)) * mix(1.0, 0.84, smoothstep(0.78, 1.0, vN.w)) * (kind == 0 && vN.w < 0.028 ? 0.55 : 1.0), down = n.y < -0.5 ? 0.20 : 0.0;      // (the ceiling: light thrown back by the floor)
     c *= vC.a * 1.992 * mix((0.68 + 0.22 * up + 0.11 * abs(n.x) + down) * low_ * 0.86, 1.5, lamp);
     diffuseColor.rgb = c;
   }`]);
@@ -80,7 +90,8 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
 const paneMaterial = () => paint('pane', { transparent: true, depthWrite: false, side: THREE.DoubleSide }, ['attribute float twLeaf; uniform vec2 twSlide[' + LEAVES + ']; varying highp vec3 vE;', 'transformed.xz += twSlide[int(twLeaf + 0.5)]; vE = (modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition;'], ['varying highp vec3 vE;', /* glsl */`
   {
     vec3 c = pow(vC.rgb, vec3(2.2)); float a = vC.a;
-    if (a < 0.9) {
+    if (abs(vN.y) > 0.5) c = vec3(0.012, 0.010, 0.008);      // (a soft shadow on the floor, or under the ceiling)
+    else if (a < 0.9) {
       float d = abs(dot(normalize(vE), normalize(vN.xyz))), k = pow(1.0 - d, 3.0) * 0.6;
       c = mix(c, vec3(0.36, 0.45, 0.54), clamp(0.35 + k, 0.0, 1.0)); a = mix(a, 0.72, k);
     }
@@ -214,7 +225,7 @@ class Eyes {
     if (!this._in(x, z)) return this.w.wallAt(x, z, r, y);
     const E = this.E, S = E.R.solids, lx = x - E.ax, lz = z - E.az;
     for (let o = 0; o < S.length; o += SOLID_N) {
-      if (E.seat + S[o + 6] < y + 0.05) continue;       // (the lens itself is a hand higher than the boom)
+      if (E.seat + S[o + 6] < y + 0.05 && S[o + 6] - E.R.v < HIGH) continue;       // (the lens itself is a hand higher than the boom)
       const dx = lx - S[o], dz = lz - S[o + 1];
       if (Math.abs(dx * S[o + 2] + dz * S[o + 3]) < S[o + 4] + r * 0.7 && Math.abs(-dx * S[o + 3] + dz * S[o + 2]) < S[o + 5] + r * 0.7) return true;
     }

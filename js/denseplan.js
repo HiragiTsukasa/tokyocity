@@ -88,6 +88,7 @@ class Mesh {
   }
   /** A flat piece at height y over the points P [[x, z], …]. */
   flat(P, y, up, c, a, pat = 0, S = null, by = 0) { this.add(P.map((p) => [p[0], y, p[1]]), [0, up, 0], c, a, pat, S, by); }
+  join(o) { const k = this.pos.length / 3; for (const l of ['pos', 'nrm', 'col', 'pat']) for (const v of o[l]) this[l].push(v); for (const i of o.index) this.index.push(k + i); }
   done() {
     const o = { pos: Float32Array.from(this.pos), nrm: Int8Array.from(this.nrm), col: Uint8Array.from(this.col) };
     if (this.pane) o.leaf = Uint8Array.from(this.pat); else o.pat = Float32Array.from(this.pat);
@@ -98,16 +99,16 @@ class Mesh {
 
 // ---- how a kind looks: floor [colour, pattern], walls, ceiling, brightness of the lamps, tubes | spots | panels; wood, dark, goods: what its furniture is made of
 const LOOK = {
-  drugstore: { floor: ['#dcdcd6', PAT.tiles], wall: '#ecece6', ceil: '#f2f2ee', lamp: 'tubes', wood: '#e3e3df', dark: '#8f979c', goods: '#c9b7a4' },
-  books: { floor: ['#b0946f', PAT.boards], wall: '#e3dbcb', ceil: '#efece3', lamp: 'tubes', wood: '#9a7650', dark: '#5f4a36', goods: '#7d8ea0' },
+  drugstore: { floor: ['#cfd0ca', PAT.tiles], wall: '#e4e6e2', ceil: '#eff0ec', lamp: 'tubes', wood: '#cdd1cf', dark: '#7f8a91', goods: '#eeeeea', band: '#6fa3b8' },
+  books: { floor: ['#b0946f', PAT.boards], wall: '#e3dbcb', ceil: '#efece3', lamp: 'tubes', wood: '#9a7650', dark: '#5f4a36', goods: '#a98660', band: '#7a5b3e' },
   cafe: { floor: ['#8d6b4c', PAT.boards], wall: '#cdb89a', ceil: '#7a6655', lamp: 'spots', wood: '#8a6240', dark: '#3d332c', goods: '#d8b98a' },
   restaurant: { floor: ['#5e4433', PAT.boards], wall: '#b99a74', ceil: '#6b5746', lamp: 'spots', wood: '#6e4a30', dark: '#2c2a29', goods: '#a5583a' },
-  cosmetics: { floor: ['#d3cdc1', PAT.tiles], wall: '#f0ebe1', ceil: '#f3f0ea', lamp: 'spots', wood: '#cbb28c', dark: '#6b5f51', goods: '#d9c08f' },
+  cosmetics: { floor: ['#c6bdae', PAT.tiles], wall: '#e9e2d5', ceil: '#efebe3', lamp: 'spots', wood: '#c4a87c', dark: '#6b5f51', goods: '#efe6d6', band: '#b39a6e' },
   fashion: { floor: ['#cbb79a', PAT.boards], wall: '#ece7de', ceil: '#dcd8d0', lamp: 'spots', wood: '#d5c3a6', dark: '#55514c', goods: '#7e7f8c' },
-  cake: { floor: ['#e4dfd4', PAT.tiles], wall: '#f3ead9', ceil: '#f4f1ea', lamp: 'panels', wood: '#e9e2d6', dark: '#8a5a52', goods: '#e6c9a0' },
-  toys: { floor: ['#e2e0da', PAT.tiles], wall: '#f1efe9', ceil: '#f4f3ef', lamp: 'panels', wood: '#f2f0ea', dark: '#7d8790', goods: '#d9788a' },
+  cake: { floor: ['#e4dfd4', PAT.tiles], wall: '#f3ead9', ceil: '#f4f1ea', lamp: 'panels', wood: '#e9e2d6', dark: '#8a5a52', goods: '#e6c9a0', band: '#a8646a' },
+  toys: { floor: ['#e2e0da', PAT.tiles], wall: '#f1efe9', ceil: '#f4f3ef', lamp: 'panels', wood: '#f2f0ea', dark: '#7d8790', goods: '#eec6cc', band: '#d9788a' },
   lobby: { floor: ['#bdb6aa', PAT.tiles], wall: '#d9d4ca', ceil: '#ebe8e1', lamp: 'panels', wood: '#8d7355', dark: '#4c4f52', goods: '#93a4b0' },
-  event: { floor: ['#8c8b88', PAT.plain], wall: '#77777a', ceil: '#2f3033', lamp: 'spots', wood: '#e6e4df', dark: '#3a3b3e', goods: '#5f86a5' },
+  event: { floor: ['#a5a29b', PAT.tiles], wall: '#b9b7b1', ceil: '#3c3d41', lamp: 'spots', wood: '#e6e4df', dark: '#3a3b3e', goods: '#5f86a5' },
   department: { floor: ['#d6cfc3', PAT.tiles], wall: '#eee9df', ceil: '#f2efe9', lamp: 'panels', wood: '#e4ddd0', dark: '#6d6459', goods: '#d3bd97' },
 };
 const LIT = { tubes: '#ffffff', panels: '#fffaf0', spots: '#fff0d2' };
@@ -146,6 +147,8 @@ function place(rec, i) {
     const e = best[0], on = (p) => (p[0] - F.ax) * dx + (p[1] - F.az) * dz;
     F.edge = e; e.front = F; F.thick = best[1]; F.u0 = on(e.q); F.u1 = on(e.p);
     for (const z of zones) { const h = holes(z).filter((q) => q[2] < ceil - 0.3); if (h.length) F.glass.push({ x0: h[0][0], x1: h[h.length - 1][1], y0: h[0][2], y1: h[0][3], holes: h }); }
+    const last = f.zones.findLastIndex((z) => z.u === i);
+    F.over = [...f.zones.slice(last + 1).filter((z) => z.k === 'blank').map((z) => [z.x[0], z.x[1], z.v[0], z.v[1]]), ...[...(f.signs || []).filter((q) => q.bg && q.k !== 'letters' && q.k !== 'projecting'), ...(f.screens || [])].map(({ r }) => [r[0], r[0] + r[2], r[1], r[1] + r[3]])];
     for (const d of f.doors || []) {
       if (!zones.some((z) => d.x >= z.x[0] && d.x <= z.x[1]) || d.k === 'solid' || d.k === 'shutter' || d.k === 'stair_down') continue;
       const foot = footOf(f, d.x, len), ground = (d.g == null ? Math.max(footOf(f, d.x - d.w / 2, len), footOf(f, d.x + d.w / 2, len)) : d.g), x0 = d.x - d.w / 2, x1 = d.x + d.w / 2;
@@ -192,8 +195,10 @@ function shell(P, M, G, low) {
   for (const q of rest) M.flat(q, v, 1, L.floor[0], 128, L.floor[1], q.map(st), chanceAt(0));
   const floorEnd = M.pos.length / 3;
   M.flat(poly, least, 1, L.floor[0], 100, 0);                                  // behind the joints of the pieces
-  M.flat(poly, ceil, -1, L.ceil, 150, 0, poly.map(st));
+  M.flat(poly, ceil, -1, L.ceil, 150, L.lamp === 'spots' ? 0 : PAT.tiles, poly.map(st));
   for (const e of edges) if (!e.front) M.wall(e.q, e.p, least, ceil, [e.mx, e.mz], L.wall, 132, 0, chanceAt(1 + e.k));
+  // a band of colour over the shelves
+  if (L.band && v + 2.75 < ceil) for (const e of edges) if (!e.front && e.len > 0.5) { const on = (p) => [p[0] + e.mx * 0.012, p[1] + e.mz * 0.012]; M.wall(on(e.q), on(e.p), v + 2.3, v + 2.62, [e.mx, e.mz], L.band, 132); }
   for (const F of P.fronts) front(P, F, M, G, least, low);
   return floorEnd;
 }
@@ -242,10 +247,16 @@ function front(P, F, M, G, least, low) {
     for (let i = 0; i < cuts.length; i += 2) glass(cuts[i], cuts[i + 1], g.y0, g.y1);
     for (const d of inBand) glass(Math.max(d.x0, g.x0), Math.min(d.x1, g.x1), Math.max(d.top, g.y0), g.y1);
   }
+  // what hangs before the glass outside (boards, screens, closed fields) hides the street from inside as well: its back
+  for (const [x0, x1, y0, y1] of F.over) for (const g of bands) {
+    const a = Math.max(x0, g.x0), b = Math.min(x1, g.x1), lo = Math.max(y0, g.a), hi = Math.min(y1, g.b);
+    if (b - a > 0.1 && hi - lo > 0.1 && !D.some((d) => a < d.x1 && b > d.x0 && lo < d.top - 0.01)) M.wall(F.at(a, -0.035), F.at(b, -0.035), lo, hi, inn, '#5b5f62', 100);
+  }
   for (const d of D) {
     const g = bands.find((q) => d.x > q.x0 && d.x < q.x1), top = Math.min(g ? Math.max(g.b, d.top) : d.top, ceil - 0.05);
     if (g) {
       bar(d.x0 - 0.06, d.x0, least, top, 0.02, 0.12); bar(d.x1, d.x1 + 0.06, least, top, 0.02, 0.12);
+      const lintel = Math.min(top, d.top + (d.leaf ? 0.08 : 0.26)); if (lintel - d.top > 0.02) M.wall(F.at(d.x0, -0.02), F.at(d.x1, -0.02), d.top, lintel, [F.nx, F.nz], d.leaf ? FRAME : '#7f8588', 100);      // (from the street: the posts over the opening end on it)
       if (top - d.top > 0.09) { bar(d.x0, d.x1, d.top, d.top + 0.08, 0.02, 0.12, ''); M.flat([F.at(d.x0, -0.02), F.at(d.x1, -0.02), F.at(d.x1, -0.12), F.at(d.x0, -0.12)], d.top, -1, FRAME, 90); }
     }
     if (d.leaf === 0) {                                      // the box of the shutter, over the way in
@@ -405,7 +416,7 @@ class Plan {
     })) return true;
     return this.one('till', list, Math.min(len, 1.5), 0.55, 1.2, (r) => desk(r, L.dark, 0.55));
   }
-  pictures(e, n, y = 1.0, h = 1.1, w = 1.0) { for (let i = 0; e && i < n && this.room(2); i++) { const s = e.len * (i + 0.5) / n, a = s - w / 2, b = s + w / 2; if (a < 0.1 || b > e.len - 0.1) continue; const at = (t) => [e.p[0] + e.ex * t + e.mx * 0.02, e.p[1] + e.ez * t + e.mz * 0.02]; this.M.wall(at(b), at(a), this.v + y, this.v + y + h, [e.mx, e.mz], this.L.goods, 140, PAT.pictures, this.num()); } }
+  pictures(e, n, y = 1.0, h = 1.1, w = 1.0, rim = this.L.goods) { for (let i = 0; e && i < n && this.room(2); i++) { const s = e.len * (i + 0.5) / n, a = s - w / 2, b = s + w / 2; if (a < 0.1 || b > e.len - 0.1) continue; const at = (t) => [e.p[0] + e.ex * t + e.mx * 0.02, e.p[1] + e.ez * t + e.mz * 0.02]; const [p, q] = [at(b), at(a)], [y0, y1] = [this.v + y, this.v + y + h]; this.M.add([[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]], [e.mx, 0, e.mz], rim, 140, PAT.pictures, [[0, 0], [1.6, 0], [1.6, 1], [0, 1]], this.num()); } }
   /** Lamps in the ceiling on a regular grid. */
   lamps() {
     const kind = this.L.lamp, [u0, u1, n0, n1] = this.extent(), F = this.main, y = this.P.ceil - 0.012, size = kind === 'tubes' ? [0.16, 1.3] : kind === 'panels' ? [0.6, 0.6] : [0.18, 0.18];
@@ -534,6 +545,7 @@ const KIND = {
   event(p) {
     const { L } = p, [u0, u1, n0, n1] = p.extent(), wide = (e) => { p.line('books', e, 0.35, 2.2, p.shelf(2.2, PAT.books, L.goods, L.dark), { most: 5, count: 4 }); };
     p.till(p.walls, 1.75); if (p.back) wide(p.back); for (const e of p.side) wide(e);
+    for (const e of p.walls) p.pictures(e, Math.max(1, Math.floor(e.len / 4.4)), 2.6, 1.9, 3, L.dark);
     // partition walls with fields of colour, plinths between them, the middle free
     p.grid('partition', 3.2, 0.14, 2.4, 3, (r) => p.box(r, 0, 2.4, L.goods, { p: PAT.pictures, top: L.dark, t: PAT.plain }), { near: [u0 + (u1 - u0) * 0.35, n0 + (n1 - n0) * 0.6], air: 1.2 });
     p.grid('plinth', 0.7, 0.7, 1.35, 8, (r, i) => { p.box(r, 0, 0.9, L.wood, {}); p.box(p.part(r, 0, 0, 0.3, 0.3), 0.9, 1.15 + 0.2 * p.chance(40 + i), ['#c8664d', '#4f86a8', '#d8b04c', '#6f9a6a'][i % 4], { fine: true }); }, { air: 0.6 });
@@ -562,17 +574,35 @@ export function rooms(recs, low = false, names = false) {
 /** One room: the unit number i of the record number k. */
 export function room(rec, k, i, low = false) { try { return make(rec, k, i, low); } catch { return null; } }
 
+// Soft shadows where something stands on the floor, and along the walls: dark pieces in the pane mesh that fade out (js/denseroom.js knows them by looking up or down).
+const SOFT = 0.32, STANDS = new Set(['set', 'high table', 'bench', 'booth', 'seat', 'rail', 'belt', 'figure']);      // (these are open underneath)
+function shadows(P, G) {
+  const lay = (Q, y, up, dark, far) => { const q = area2(Q) < 0 ? Q.slice().reverse() : Q, m = meet(q, P.poly); if (!m || m.length < 3 || Math.abs(area2(m)) < 4e-3) return; const k = G.col.length; G.flat(m, y, up, '#000000', 0); m.forEach((p, i) => { G.col[k + i * 4 + 3] = Math.round(255 * dark * Math.max(0, 1 - far(p))); }); };
+  for (const s of P.solids) {
+    if (s.what === 'leaf') continue;
+    const at = (a, b) => [s.x + s.ux * a - s.uz * b, s.z + s.uz * a + s.ux * b], h = s.hl, w = s.hw, H = h + SOFT, W = w + SOFT;
+    const far = (p) => { const dx = p[0] - s.x, dz = p[1] - s.z; return Math.max(Math.abs(dx * s.ux + dz * s.uz) - h, Math.abs(dz * s.ux - dx * s.uz) - w, 0) / SOFT; };
+    if (STANDS.has(s.what)) lay([at(-h, -w), at(h, -w), at(h, w), at(-h, w)], P.v + 0.012, 1, 0.34, far);
+    for (const q of [[[-h, -w], [h, -w], [H, -W], [-H, -W]], [[h, -w], [h, w], [H, W], [H, -W]], [[h, w], [-h, w], [-H, W], [H, W]], [[-h, w], [-h, -w], [-H, -W], [-H, W]]]) lay(q.map(([a, b]) => at(a, b)), P.v + 0.012, 1, STANDS.has(s.what) ? 0.34 : 0.5, far);
+  }
+  for (const e of P.edges) {
+    if (e.front || e.len < 0.5) continue;
+    for (const [y, up, dark, wide] of [[P.v + 0.008, 1, 0.3, 0.55], [P.ceil - 0.006, -1, 0.26, 0.9]]) { const o = (p) => [p[0] + e.mx * wide, p[1] + e.mz * wide]; lay([e.p, e.q, o(e.q), o(e.p)], y, up, dark, (p) => Math.abs(e.mx * p[0] + e.mz * p[1] - e.c) / wide); }
+  }
+}
+
 function make(rec, k, i, low, names) {
-  const P = place(rec, i), { U, doors } = P, M = new Mesh(false), G = new Mesh(true);
+  const P = place(rec, i), { U, doors } = P, M = new Mesh(false), G = new Mesh(true), D = new Mesh(true);
   P.solids = []; P.leaves = []; P.lamps = [];
   const floorEnd = shell(P, M, G, low), shellEnd = M.pos.length / 3, p = new Plan(P, M, low);
   KIND[U.k](p);
   const high = M.pos.length / 3;
   p.lamps();
+  shadows(P, D); D.join(G);                                // (first the shadows: glass lies over them)
   const all = [...P.poly, ...doors.flatMap((d) => [d.F.at(d.x0, 0), d.F.at(d.x1, 0)])], xs = all.map((q) => q[0]), zs = all.map((q) => q[1]);
   return {
     rec: k, unit: i, bit: i, id: U.id, name: U.n || null, kind: U.k, seed: P.seed, poly: Float32Array.from(P.poly.flat()), v: P.v, h: P.h,
-    box: Float32Array.from([Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]), ...M.done(), pane: G.done(),
+    box: Float32Array.from([Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]), ...M.done(), pane: D.done(),
     part: Uint16Array.from([floorEnd, shellEnd, high]),      // corners: up to the first number the floor (lay), up to the second the shell, up to the third furniture, then lamps
     leaves: Float32Array.from(P.leaves.flat()),
     doors: Float32Array.from(doors.flatMap((d) => [...d.F.at(d.x, 0), d.F.nx, d.F.nz, d.w, d.top - d.ground, d.ground, d.run, d.F.thick, d.leaf, d.from, 0])),

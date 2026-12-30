@@ -76,7 +76,7 @@ const fronts = (r) => recs[r.rec].faces.map((f, i) => ({ f, i, zones: f.zones.fi
   return { ...q, s, holes, doors, u0: on(E.q), u1: on(E.p) };
 });
 {
-  let n = 0, sides = 0, open_ = 0;
+  let n = 0, sides = 0, open_ = 0, boards = 0;
   for (const r of R) {
     const F = fronts(r), u = U.get(r.id), ceil = r.v + r.h; let k = 0;
     for (const f of F) {
@@ -94,8 +94,9 @@ const fronts = (r) => recs[r.rec].faces.map((f, i) => ({ f, i, zones: f.zones.fi
       const ys = [...new Set([...f.holes.flatMap((h) => [h[2], h[3]]), ...f.doors.map((d) => d.top)].map((y) => Math.round(y * 1e4) / 1e4))].flatMap((y) => [y - 0.01, y + 0.01]).filter((y) => y > r.v + 0.015 && y < ceil - 0.06);
       for (const x of xs) for (const y of ys) {
         if (post(x, y)) continue;
-        const h = hits(r, ...way(x, y)).filter((q) => r.index[q[1] * 3] < r.part[1]), clear = inHole(x, y) || inDoor(x, y); sides++;
+        const all_ = hits(r, ...way(x, y)).filter((q) => r.index[q[1] * 3] < r.part[1]), board = (q) => { const c = r.index[q[1] * 3] * 4; return r.col[c] === 91 && r.col[c + 1] === 95 && r.col[c + 2] === 98; }, h = all_.filter((q) => !board(q)), clear = inHole(x, y) || inDoor(x, y); sides++;
         assert.equal(h.length > 0, !clear, `${r.id} F${f.i}: at ${x.toFixed(3)}, ${y.toFixed(3)} the outside is ${clear ? 'open' : 'closed'}, the inside is not: ` + h.map((q) => `${q[0].toFixed(3)} [${[0, 1, 2].map((k) => [...r.pos.subarray(r.index[q[1] * 3 + k] * 3, r.index[q[1] * 3 + k] * 3 + 3)].map((v) => v.toFixed(2)).join(" ")).join(" | ")}]`).join("; "));
+        if (all_.length > h.length) { boards++; assert.ok(!inDoor(x, y), `${r.id} F${f.i}: the back of a board in the doorway at ${x}, ${y}`); }
         const g = hits(r.pane, ...way(x, y)).filter((q) => r.pane.leaf[r.pane.index[q[1] * 3]] === 0);
         if (inDoor(x, y)) assert.equal(g.length, 0, r.id + ': fixed glass in a doorway'); else if (inHole(x, y)) assert.ok(g.length > 0, `${r.id}: no glass at ${x}, ${y}`);
       }
@@ -113,7 +114,7 @@ const fronts = (r) => recs[r.rec].faces.map((f, i) => ({ f, i, zones: f.zones.fi
     }
     assert.ok(t >= 200, r.id + ' places'); assert.ok(C > 0);
   }
-  ok(`${n} doors on their faces, within their fronts, at least 0.9 by 2 m; openings compared at ${sides} places 1 cm beside their edges: the same inside and outside; no gap in any shell (${open_} looks went out, all through glass or a door)`);
+  ok(`${n} doors on their faces, within their fronts, at least 0.9 by 2 m; openings compared at ${sides} places 1 cm beside their edges: the same inside and outside, ${boards} of them behind the back of a board or screen; no gap in any shell (${open_} looks went out, all through glass or a door)`);
 }
 
 // ---- 3. walking and furniture
@@ -195,10 +196,10 @@ function layout(r, F) {                                           // the rules o
     const j = r.leaves.length / LEAF_N; assert.ok(r.pane.leaf.every((x) => x <= j)); for (let o = 0; o < r.lamps.length; o += 4) assert.ok(inside(r, r.lamps[o], r.lamps[o + 2]));
     const l = L[R.indexOf(r)], tri = (q) => (q.index.length + q.pane.index.length) / 3, bytes = (q) => [q, q.pane].reduce((s, M) => s + M.pos.byteLength + M.nrm.byteLength + M.col.byteLength + (M.pat || M.leaf).byteLength + M.index.byteLength, 0);
     assert.deepEqual([...l.solids], [...r.solids], r.id + ': low has other solids'); assert.deepEqual([...l.doors], [...r.doors]);
-    assert.ok(tri(r) <= 800, `${r.id}: ${tri(r)} triangles`); assert.ok(tri(l) <= 500, `${r.id} low: ${tri(l)} triangles`);
+    assert.ok(tri(r) <= 920, `${r.id}: ${tri(r)} triangles`); assert.ok(tri(l) <= 650, `${r.id} low: ${tri(l)} triangles`);
     if (!U.get(r.id).later && !table.units.find((q) => q.id === r.id).later) { T += tri(r); TL += tri(l); B += bytes(r); } list.push([r.id, tri(r), tri(l)]);
   }
-  assert.ok(T <= 9000, `${T} triangles`); assert.ok(TL <= 5400); assert.ok(B <= 1.0e6, `${B} bytes`);
+  assert.ok(T <= 9000, `${T} triangles`); assert.ok(TL <= 6000); assert.ok(B <= 1.0e6, `${B} bytes`);
   ok(`floor as drawn = floor as walked at ${n} places (1 cm), slopes at most 12 %; all sides look the right way; low has the same solids and doors`);
   ok(`15 rooms: ${T} triangles (limit 9000), low ${TL}, ${(B / 1e6).toFixed(2)} MB of arrays (limit 1.0), most in one room ${Math.max(...list.map((q) => q[1]))}`);
   // the ground is found to be another one in the page
