@@ -48,13 +48,19 @@ const number = (id) => id.replace(/^.*-/, '');
 /** Makes the rooms of one baked building: writes b.units, `u` of the zones, the doors. wins = the list of windows of the pack (new ones are added). Throws with building and face. → b */
 export function apply(b, table, wins) {
   const mine = table.units.filter((u) => u.id.startsWith(number(b.id) + '-') && !u.later), shut = (table.shut || []).filter((s) => s.id === number(b.id));
-  if (b.skip || (!mine.length && !shut.length)) return b;
+  if (b.skip || (!mine.length && !shut.length && !(table.glaze || []).some((s) => s.id === number(b.id)))) return b;
   let where = b.id; const stop = (t) => { throw new Error(`${where}: ${t}`); };
   if (b.units) stop('has rooms already');
   if (!wins) stop('the list of windows of the pack is missing');
   const lengthOf = (f) => line(b, f).l, foot = (F, x, l) => F.foot[0] + (F.foot[1] - F.foot[0]) * Math.min(1, Math.max(0, x / l));
   const once = (w) => { const k = JSON.stringify(w), i = wins.findIndex((q) => JSON.stringify(q) === k); return i >= 0 ? i : wins.push(w) - 1; };
   for (const s of shut) { where = `${b.id} F${s.f}`; const d = (b.faces[s.f].doors || []).find((q) => Math.abs(q.x - s.x) < 0.6 && q.k === s.was); if (!d) stop(`no door of kind ${s.was} at ${s.x}`); d.k = s.k; if (s.n) d.n = s.n; }
+  // an open porch nobody can walk into: a glass front with a shut door
+  for (const s of (table.glaze || []).filter((q) => q.id === number(b.id))) {
+    where = `${b.id} F${s.f}`; const F = b.faces[s.f], z = F.zones.find((q) => q.k === 'open' && q.v[0] < 1.5 && q.x[0] < s.x && q.x[1] > s.x), g = b.faces.flatMap((q) => q.zones).find((q) => q.k === 'shop' && q.win != null && q.v[0] < 1.5); if (!z || !g) stop(`no open porch at ${s.x}`);
+    z.k = 'shop'; z.win = g.win; z.cols = Math.max(1, Math.round((z.x[1] - z.x[0]) / 1.5)); z.rows = 1; z.room = s.room; delete z.deep;
+    F.doors = [...(F.doors || []), { ...s.door, k: 'glass_swing', n: 2, s: 'r' }].sort((p, q) => p.x - q.x);
+  }
   // one zone = one tenant: cut at the given places
   for (const s of (table.split || []).filter((q) => q.id === number(b.id))) {
     where = `${b.id} F${s.f}`; const Z = b.faces[s.f].zones, i = Z.findIndex((z) => (z.k === 'shop' || z.k === 'open') && z.v[0] < 1.5 && z.x[0] < s.x - 0.05 && z.x[1] > s.x + 0.05);

@@ -2,6 +2,8 @@
 "shut":[
 {"id":"1314","f":3,"x":1.75,"was":"open","k":"glass_swing","n":2,"why":"former drugstore, trade today unknown"},
 {"id":"1314","f":4,"x":3.4,"was":"open","k":"solid","n":1,"why":"side entrance"}],
+"glaze":[
+{"id":"223","f":1,"x":16,"room":7,"door":{"x":16.1,"w":1.8,"h":2.4},"why":"passage and stairs to the floors above: nobody can walk in, so it must not look like an open hole; glass front with a shut door, both by rule"}],
 "split":[
 {"id":"1695","f":0,"x":15.2},
 {"id":"2102","f":2,"x":6.15},
