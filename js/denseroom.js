@@ -1,11 +1,4 @@
-// Walking into the dressed buildings (?dense=1): draws the rooms of js/denseplan.js and answers where the player and his camera may be in them.
-// Made and called by js/dense.js only; js/player.js and js/camera.js ask through G.dense. Contract: .github/dev-notes/dense/INTERIORS.md
-//
-// A room is OPEN when it has been copied into the two meshes, the ground under it fits, and the player is near (REACH). Then, and only then, all of it is
-// there at once: it is drawn, the wall of its building has holes (twOpen, js/densemat.js), and one can go in. In every other case the building is what it
-// was: glass with a calculated room behind it, and solid.
-// Where one can stand is the polygon of the room, R smaller, and a strip through each door to WAY in front of it, without the furniture. In front of the door
-// the rules of js/world.js hold as well: what is free there is free.
+// Walking into the dressed buildings (?dense=1)
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=11';
 import { floorAt, FROM, DOOR_N, SOLID_N, LEAF_N, PAT } from './denseplan.js?v=11';
@@ -14,14 +7,15 @@ import { shared, HELP } from './densemat.js?v=11';
 const REACH = { low: 45, mid: 80, high: 80 };   // m to the player: so near a room is open
 const R0 = 0.35;               // m: the player
 const WAY = 0.9;               // m in front of a door that belong to the room
-const LIFT = 0.2;              // m: so much a floor is raised for ground that is higher than expected; more: the room stays shut
+const LIFT = 0.2;
 const LEAST = 2.6;             // m under the ceiling
 const STEP = 0.18;             // m: the highest step at a door
-const TALL = 1;                // m: somebody with his feet further from the floor is not in this room
+const WEAVE = 0.45;            // m behind the front of a door
+const TALL = 1;
 const LENS = 0.2;              // m between the camera and a wall
-const CROSS = 0.35;            // s: so long the camera takes to come after him through a door
+const CROSS = 0.35;
 const PIVOT_H = 1.5, PROBE_R = 0.32;      // m: as in js/camera.js
-const HIGH = 1.85;             // m: furniture so high stops the camera like a wall: from just above it, its top would hide him
+const HIGH = 1.85;
 const LEAVES = 32;
 
 // ---- what they are drawn with
@@ -37,7 +31,6 @@ const paint = (kind, opts, vert, frag) => {
   return mat;
 };
 const slide = { value: Array.from({ length: LEAVES }, () => new THREE.Vector2()) };      // [0]: what does not move
-// Light from the ceiling: things are as bright as they lie open to it, darker towards the floor. No sun and no shadow in here.
 const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying highp vec4 vP;', 'vP = twPat;'], [/* glsl */`varying highp vec4 vP;
   ${HELP.replace('uniform float twFade;', '')}
   vec3 twTint(float a) { return a < 0.26 ? vec3(0.58, 0.14, 0.10) : a < 0.42 ? vec3(0.72, 0.48, 0.13) : a < 0.60 ? vec3(0.12, 0.23, 0.48) : a < 0.86 ? vec3(0.68, 0.66, 0.61) : vec3(0.16, 0.38, 0.24); }
@@ -45,6 +38,7 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
   vec3 twGoods(vec3 c, vec2 p, vec2 f, vec2 m, float full, float own, float k, float row, float neck) {
     vec2 q = p / m, g = f / m; float see = twSee(max(g.x, g.y)), a = twHash(floor(vec2(q.x / row, q.y)) + k * 7.0 + 0.5), b = fract(a * 7.3), d = fract(a * 3.7);
     vec3 t = mix(vec3(0.30, 0.27, 0.24), mix(vec3(0.46, 0.43, 0.39), twTint(a), own) * (0.4 + 0.75 * b), see);
+    if (neck > 0.0) t = mix(c * 0.7, mix(c, twTint(a) * 1.5, own) * (0.65 + 0.5 * b), see);      // (light glass and labels, in the colours of the shop)
     float on = twCov(q.x, mix(full, full * (0.8 + 0.25 * b), see), g.x) * twCov(q.y - 0.06, mix(0.72, 0.55 + 0.33 * d, see), g.y), board = twCov(q.y, 0.06, g.y);
     if (neck > 0.0) on *= 1.0 - see * step(0.28 + 0.2 * d, fract(q.y)) * step(neck * 0.5, abs(fract(q.x) - 0.5 * full));
     float tag = 0.0;
@@ -87,7 +81,6 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
     c *= vC.a * 1.992 * mix((0.68 + 0.22 * up + 0.11 * abs(n.x) + down) * low_ * 0.86, 1.5, lamp);
     diffuseColor.rgb = c;
   }`]);
-// glass and door leaves: one layer, whatever is behind it shows through; more sky in it the flatter one looks
 const paneMaterial = () => paint('pane', { transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }, ['attribute float twLeaf; uniform vec2 twSlide[' + LEAVES + ']; varying highp vec3 vE;', 'transformed.xz += twSlide[int(twLeaf + 0.5)]; vE = (modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition;'], ['varying highp vec3 vE;', /* glsl */`
   {
     vec3 c = pow(vC.rgb, vec3(2.2)); float a = vC.a;
@@ -100,7 +93,6 @@ const paneMaterial = () => paint('pane', { transparent: true, depthWrite: false,
   }`]);
 let made = null;
 const both = () => made || (made = [roomMaterial(), paneMaterial()]);
-/** Their programs are prepared behind the title. */
 export const roomMaterials = both;
 
 // ---- one mesh for all rooms: places of its corners are given out and taken back
@@ -120,8 +112,10 @@ class Store {
     return s;
   }
   give(s) { const k = this.used.indexOf(s); if (k >= 0) this.used.splice(k, 1); }
-  _grow(n) {
-    this.cap = Math.ceil(n * 1.2);
+  /** There will be n more corners. */
+  reserve(n) { let e = 0; for (const s of this.used) e = Math.max(e, s.at + s.n); if (e + n > this.cap) this._grow(e + n, 1); }
+  _grow(n, by = 1.2) {
+    this.cap = Math.ceil(n * by);
     const g = new THREE.BufferGeometry();
     for (const [name, T, size, norm] of this.form) {
       const a = new T(this.cap * size); if (this.a[name]) a.set(this.a[name]);
@@ -142,9 +136,9 @@ class Store {
   bytes() { let n = 0; const g = this.mesh.geometry; for (const k in g.attributes) n += g.attributes[k].array.byteLength; return n + (g.index ? g.index.array.byteLength : 0); }
 }
 
-const src = (f) => [[13, 191, 64], [13, 191, 64], [242, 191, 13], [26, 89, 242], [242, 38, 26]][f] || [242, 38, 26];      // (the colours of ?densesrc=1 in js/densemat.js; in the order of FROM)
+const src = (f) => [[13, 191, 64], [13, 191, 64], [242, 191, 13], [26, 89, 242], [242, 38, 26]][f] || [242, 38, 26];
 
-/** The room as it stands in the world: E. All its lengths and places are measured from the building's `at` (x, z) and from the foot of its model (y). */
+// The room as it stands in the world
 function entry(t, D, R) {
   const at = D.recs[R.rec].at, P = R.poly, n = P.length / 2, edges = [];
   let turn = 0;
@@ -163,12 +157,9 @@ function entry(t, D, R) {
   return { id: R.id, t, D, R, at, edges, doors, ax: at[0], az: at[1], box: [Math.min(...X), Math.min(...Z), Math.max(...X), Math.max(...Z)],
     seat: NaN, S: R, ground: false, shut: null, slot: null, pane: null, open: false, said: false };
 }
-// how far x, z lies inside the polygon (< 0: outside)
 const within = (E, x, z) => { let m = Infinity; for (const e of E.edges) { const d = e[0] * x + e[1] * z - e[2]; if (d < m) m = d; } return m; };
 const across = (d, x, z) => (x - d.x) * -d.nz + (z - d.z) * d.nx, ahead = (d, x, z) => (x - d.x) * d.nx + (z - d.z) * d.nz;
-// the door in whose strip x, z lies, `by` metres from its sides, from `back` behind the wall to WAY in front of the building
 function doorAt(E, x, z, by = 0, back = 0) { for (const d of E.doors) { const n = ahead(d, x, z); if (n <= WAY && n >= -d.thick - back && Math.abs(across(d, x, z)) <= d.w / 2 - by) return d; } return null; }
-// the nearest point where the walls let somebody of radius r be → distance to it, the point in Q
 const Q = { x: 0, z: 0 };
 function toWay(E, x, z, r) {
   let px = x, pz = z;
@@ -186,7 +177,6 @@ function toWay(E, x, z, r) {
   }
   return best;
 }
-// how deep somebody of radius r at x, z is in a piece of furniture; the push out of it in Q
 function inThings(E, x, z, r) {
   const S = E.R.solids;
   let most = 0;
@@ -204,19 +194,17 @@ const deep = (E, x, z, r) => Math.max(toWay(E, x, z, r), inThings(E, x, z, r));
 /** Can somebody stand there? (local) */
 export const stands = (E, x, z, r = R0) => deep(E, x, z, r) < 1e-4;
 
-/** What the camera asks instead of js/world.js while he is in a room or before its door: may the lens be there? */
 class Eyes {
   constructor(rooms) { this.rooms = rooms; this.w = rooms.G.world; this.E = null; this.cross = 0; }
   // 0: not in this room; 1: in it; 2: in a door
   _in(x, z) { const E = this.E, lx = x - E.ax, lz = z - E.az; if (within(E, lx, lz) >= LENS) return 1; return doorAt(E, lx, lz, LENS, LENS + 0.3) ? 2 : 0; }
-  /** The longest boom ≤ want of the camera cam (js/camera.js _limit): it ends at walls, glass, tall furniture and shut doors, passes an open door, and outside it keeps to the published rules. */
   limit(cam, want) {
     const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), hx = -Math.sin(cam.yaw) * cp, hz = Math.cos(cam.yaw) * cp, hl = want * cp;
     if (hl < 0.05) return want;
     const floor = cam._py - PIVOT_H, p = this.rooms.G.player, N = Math.max(2, Math.ceil(hl / 0.5));
     const shut = (x, z, t) => { const y = cam._py + sp * t; return this.isBlocked(x, z, PROBE_R, false, floor) || this.roofY(x, z, floor + t * 0.25) < y + 0.3 || this.wallAt(x, z, PROBE_R, y)
       || (!this._in(x, z) && (this.w.shuts(x, z, PROBE_R, y, floor, false) || this.w.hangs(cam._faces.hung, x, z, y, 0.3))); };
-    // (the pivot trails him a little: if that put it against a wall, his own place)
+    // (the pivot trails him a little
     if (this.isBlocked(cam._px, cam._pz, PROBE_R, false, floor)) {
       if (!p || this.isBlocked(p.pos.x, p.pos.z, PROBE_R, false, floor)) return 0;
       cam._px = p.pos.x; cam._pz = p.pos.z;
@@ -225,11 +213,11 @@ class Eyes {
     for (let i = 1; i <= N; i++) { const t = want * i / N; if (shut(cam._px + hx * t, cam._pz + hz * t, t)) { hit = t; break; } free = t; }
     if (hit < 0) free = want;
     else for (let i = 0; i < 5; i++) { const m = (free + hit) * 0.5; if (shut(cam._px + hx * m, cam._pz + hz * m, m)) hit = m; else free = m; }
-    return cam._short(free, sp, cp, 0);      // (and off the faces of the other models outside)
+    return cam._short(free, sp, cp, 0);
   }
   isBlocked(x, z, r, water, y) {
     const k = this._in(x, z);
-    if (!k) return this.w.isBlocked(x, z, r, water, y) || !!(this.rooms.G.plateau && this.rooms.G.plateau.footAt(x, z));      // (in the building, though not near one of its walls)
+    if (!k) return this.w.isBlocked(x, z, r, water, y) || !!(this.rooms.G.plateau && this.rooms.G.plateau.footAt(x, z));
     if (r >= 0.5) return true;                       // (the near plane: drawn in)
     if (k === 2) { const lx = x - this.E.ax, lz = z - this.E.az, d = doorAt(this.E, lx, lz); if (d && d.leaf === 1 && d.open < 0.4 && Math.abs(ahead(d, lx, lz)) < 0.2) return true; }
     return false;
@@ -244,16 +232,14 @@ class Eyes {
     if (!this._in(x, z)) return this.w.wallAt(x, z, r, y);
     const E = this.E, S = E.R.solids, lx = x - E.ax, lz = z - E.az;
     for (let o = 0; o < S.length; o += SOLID_N) {
-      if (E.seat + S[o + 6] < y + 0.05 && S[o + 6] - E.R.v < HIGH) continue;       // (the lens itself is a hand higher than the boom)
+      if (E.seat + S[o + 6] < y + 0.05 && S[o + 6] - E.R.v < HIGH) continue;
       const dx = lx - S[o], dz = lz - S[o + 1];
       if (Math.abs(dx * S[o + 2] + dz * S[o + 3]) < S[o + 4] + r * 0.7 && Math.abs(-dx * S[o + 3] + dz * S[o + 2]) < S[o + 5] + r * 0.7) return true;
     }
     return false;
   }
   floorY(x, z, y) { const E = this.E, f = floorAt(E.R, x - E.ax, z - E.az); return f === f ? f + E.seat : this.w.floorY(x, z, y); }
-  /** The highest place for a lens that wants to be at height y: a hand below the ceiling, or below the head of a door. */
   under(x, z, y) { const E = this.E, lx = x - E.ax, lz = z - E.az; return within(E, lx, lz) > -0.3 || doorAt(E, lx, lz, 0, 0.3) ? Math.min(y, this.roofY(x, z, y) - 0.15) : y; }
-  /** The boom has to get shorter, from cur to lim. When he has gone through a door and the camera has not, it follows him through the door in a moment; else at once. */
   draw(cur, lim, dt) {
     const c = this.rooms.G.camera.position, E = this.E;
     const lens = within(E, c.x - E.ax, c.z - E.az) > 0, he = this.rooms.at === E && this.rooms.inner, held = this.isBlocked(c.x, c.z, 0.1, false, this.rooms.G.player.terrainY);
@@ -266,8 +252,8 @@ export class Rooms {
   constructor(G, holder) {
     this.G = G; this.holder = holder; this.shown = true;
     this.list = [];                // E, all rooms of the tiles on screen
-    this.at = null; this.inner = false;      // the room he is in, or in whose door he stands; and is he past its front?
-    this.lost = null;              // { id, x, z, y, heading }: his room has been taken away: a place in front of its door
+    this.at = null; this.inner = false;
+    this.lost = null;
     this.eyes = undefined; this._eyes = new Eyes(this);
     this.tick = 0; this.near = 0; this.turn = 0; this.built = -1; this.dirty = false; this.org = null;
     this.stats = { rooms: 0, drawn: 0, tris: 0, shut: 0, bytes: 0, placedMs: 0, updateMs: 0 };
@@ -280,7 +266,7 @@ export class Rooms {
   setQuality() { this.near = 0; }
 
   // ---- they come and go with their building
-  /** The rooms of a tile have come on screen. They are copied and opened by update(), a few in a frame; the one he stands in at once. */
+  // The rooms of a tile have come on screen.
   placed(t, D) {
     const t0 = performance.now();
     if (this.list.some((E) => E.t === t)) this._drop(t);
@@ -291,7 +277,13 @@ export class Rooms {
       this.list.push(E);
       if (this.lost && this.lost.id === E.id) { this._ready(E); if (!E.shut) { this._open(E); this.at = E; this.inner = true; this.lost = null; } }
     }
-    this.near = 0; this._time('placedMs', t0);
+    this.near = 0;
+    // (room for all of them at once
+    for (const [S, n] of [[this.walls, (R) => R.pos.length / 3], [this.panes, (R) => (R.pane && R.pane.pos.length / 3) || 0]]) {
+      let more = 0; for (const E of this.list) if (!(S === this.walls ? E.slot : E.pane)) more += n(E.src || E.R);
+      S.reserve(more);
+    }
+    this._time('placedMs', t0);
   }
   cleared(t) { this._drop(t); }
   _drop(t) {
@@ -307,16 +299,15 @@ export class Rooms {
     this.list = this.list.filter((E) => E.t !== t); this.dirty = true;
     if (this._eyes.E && !this.list.includes(this._eyes.E)) { this._eyes.E = null; this.eyes = undefined; }
   }
-  // his room goes, though he is in it: remembered where its door leads to
   _leave(E) { const p = this.G.player.pos, o = this._front(E, p.x - E.ax, p.z - E.az); this.at = null; if (this.inner) this.lost = { id: E.id, ...o }; this.inner = false; }
-  /** A free place in front of the nearest door of a room (world) */
-  _front(E, lx, lz) {
+  _front(E, lx, lz, look) {
     const w = this.G.world;
     let best = E.doors[0], far = Infinity;
     for (const d of E.doors) { const l = Math.hypot(d.x - lx, d.z - lz); if (l < far) { far = l; best = d; } }
-    const heading = Math.atan2(best.nx, -best.nz);
+    const heading = look ? Math.atan2(-best.nx, best.nz) : Math.atan2(best.nx, -best.nz);
     let first = null;
-    for (let n = 1.2; n < 4.3; n += 0.4) for (const s of [0, -0.8, 0.8]) {
+    for (let k = 0; k < 8; k++) for (const s of [0, -0.8, 0.8]) {
+      const n = look ? 4 - k * 0.4 : 1.2 + k * 0.4;
       const x = E.ax + best.x + best.nx * n - best.nz * s, z = E.az + best.z + best.nz * n + best.nx * s, y = w.terrainY(x, z);
       if (!first) first = { x, z, y, heading };
       const c = w.collide(x, z, R0, y);
@@ -325,17 +316,15 @@ export class Rooms {
     return first;
   }
   _put(o) { this.G.player.teleport(o.x, o.z, o.heading, o.y); if (this.G.followCam) this.G.followCam.snap(); }
-  /** Where he would stand without these rooms: { x, z } in front of the door while he is in one, else null. */
-  outside() { const E = this.at, p = this.G.player.pos; return E && this.inner ? this._front(E, p.x - E.ax, p.z - E.az) : null; }
-  /** The compare button: false puts the player in front of the nearest door first. */
+  // Where he would stand without these rooms
+  outside(look) { const E = this.at, p = this.G.player.pos; return E && this.inner ? this._front(E, p.x - E.ax, p.z - E.az, look) : null; }
   show(on) {
-    if (!on) { const o = this.outside(); if (o) { this.at = null; this.inner = false; this.eyes = undefined; this.shown = false; this._put(o); } }
+    if (!on) { const o = this.outside(true); if (o) { this.at = null; this.inner = false; this.eyes = undefined; this.shown = false; this._put(o); } }
     this.shown = !!on; this.near = 0;
     if (!on) { for (const E of this.list) this._close(E); this.at = null; this.inner = false; this.eyes = undefined; }
   }
 
   // ---- a room is made ready
-  // The ground that is there now against the floor: raised, or shut (E.shut: why). S: what holds for the standing room, R with the heights of now.
   _fit(E) {
     const w = this.G.world, R = E.src || (E.src = E.R), y0 = E.seat, [x0, z0, x1, z1] = E.box;
     let hi = -Infinity;
@@ -355,7 +344,7 @@ export class Rooms {
     });
     E.shut = why; E.ground = true; E.S = S;
     if (why && !E.said) { E.said = true; console.info('[dense]', 'room stays shut:', E.id, why); }
-    // the height of a corner, a top: as far up between floor and ceiling as before
+    // the height of a corner, a top
     const start = (P, i) => P.doors[i * DOOR_N + 6] + 0.01, top = R.v + R.h;
     E.high = (y, x, z) => {
       if (y >= top - 1e-3 || (!lift && y >= R.v - 1e-3)) return y;
@@ -367,7 +356,6 @@ export class Rooms {
     if (lift) { const L = R.solids.slice(); for (let o = 0; o < L.length; o += SOLID_N) L[o + 6] = E.high(L[o + 6], L[o], L[o + 1]); S.solids = L; }
     E.R = S;
   }
-  // its corners go into the meshes, at their height in the world
   _copy(E) {
     const R = E.src, W = this.walls, P = this.panes, dx = E.ax - this.org[0], dz = E.az - this.org[1], tint = shared.src.value > 0.5;
     const put = (S, V, slot) => {
@@ -378,7 +366,7 @@ export class Rooms {
         for (let c = 0; c < 4; c++) { A.twNrm[q + c] = V.nrm[i * 4 + c]; A.twCol[q + c] = V.col[i * 4 + c]; }
         A.twNrm[q + 3] = Math.max(0, Math.min(127, (y - y0) / h * 127));
         if (V.pat) for (let c = 0; c < 4; c++) A.twPat[q + c] = V.pat[i * 4 + c];
-        if (tint && V.pat) {                      // where it is known from: floor = depth, door = door, the rest = kind
+        if (tint && V.pat) {
           const d = within(E, x, z) < -0.01 ? doorAt(E, x, z, -0.1, 0.05) : null, f = d ? d.from : V.nrm[i * 4 + 1] > 100 && y < y0 + 0.01 ? FROM.r : FROM[(R.marks || {}).kind] || 0, c = src(f);
           for (let j = 0; j < 3; j++) A.twCol[q + j] = (A.twCol[q + j] + c[j]) >> 1;
         }
@@ -402,7 +390,6 @@ export class Rooms {
   }
   _leaf(back, free) { const L = this.leafs || (this.leafs = new Set()); if (free) { L.delete(back); slide.value[back].set(0, 0); return 0; } for (let k = 1; k < LEAVES; k++) if (!L.has(k)) { L.add(k); return k; } return 0; }
   _slide(d) { for (const l of d.leaves) slide.value[l.k].set(l.x * d.open, l.z * d.open); }
-  // Is the ground under it there, and before its doors? (Not world.isReadyAt: a "no" of that one makes the game load the map around the place.)
   _land(E) {
     const w = this.G.world, [x0, z0, x1, z1] = E.box, on = (x, z) => !!w.cellAt(E.ax + x, E.az + z);
     return on(x0, z0) && on(x1, z0) && on(x0, z1) && on(x1, z1) && E.doors.every((d) => on(d.x + d.nx, d.z + d.nz));
@@ -425,7 +412,7 @@ export class Rooms {
     if (this.shown) {
       let left = G.noRender ? 99 : 2;        // (a second one only if the first was quick)
       for (const E of this.list) {
-        if (left <= 0 || (left === 1 && performance.now() - t0 > 1.5)) break;
+        if (left <= 0 || (left === 1 && performance.now() - t0 > 1.5) || (left < 99 && performance.now() - t0 > 3)) break;
         if (E.swaps === swaps && E.seat === E.D.seat[E.R.rec]) continue;
         if (!E.ground && !this._land(E)) continue;
         E.swaps = swaps; this._ready(E); this.near = 0; left--;
@@ -459,7 +446,6 @@ export class Rooms {
     this.at = E; this.inner = false;
     if (E) { const x = p.x - E.ax, z = p.z - E.az, d = within(E, x, z) >= 0 ? null : doorAt(E, x, z, 0, 0.1); this.inner = !d || ahead(d, x, z) <= 0; }
   }
-  // the leaves slide away when he comes near, and back when he has been gone for a while
   _doors(dt, p) {
     const still = this.G.dense && this.G.dense.still && this.G.dense.still.matches;
     for (const E of this.list) {
@@ -475,8 +461,6 @@ export class Rooms {
       }
     }
   }
-  // does the camera ask here? (while he is in a room or in its door, and when he has walked out, until the lens has come out after him; elsewhere outside it
-  // is the published camera)
   _look(p) {
     let E = this.at;
     if (!E) { const F = this._eyes.E, c = this.G.camera.position; if (F && F.open && Math.hypot(c.x - p.x, c.z - p.z) < 14 && (within(F, c.x - F.ax, c.z - F.az) > 0 || doorAt(F, c.x - F.ax, c.z - F.az))) E = F; }
@@ -496,7 +480,6 @@ export class Rooms {
     }
     return null;
   }
-  /** One step of the player → undefined (not the business of a room), { x, z } or null (no way). */
   hop(x, z, sx, sz, r, y) {
     if (!this.shown || !this.list.length) return undefined;
     const E = this._find(x, z, y) || this._find(x + sx, z + sz, y);
@@ -516,21 +499,28 @@ export class Rooms {
     }
     const m = Math.hypot(px - x0, pz - z0);
     if (deep(E, px, pz, r) < 1e-4 && m <= l * 1.02 + 1e-4) return m > l * 0.01 ? { x: px + ax, z: pz + az } : null;
-    // (he is where he cannot be, because floor or furniture changed: any step that does not lead deeper)
     if (was > 1e-4 && deep(E, gx, gz, r) <= was + 1e-6) return { x: x + sx, z: z + sz };
     return null;
   }
-  /** The floor under x, z for somebody who comes from height y → a number, or undefined. */
   floor(x, z, y) {
     if (!this.shown || !this.list.length) return undefined;
     const E = this._find(x, z, y);
     if (!E) return undefined;
     let f = floorAt(E.R, x - E.ax, z - E.az);
-    // (a hair beside the opening, or between it and a wall that is not quite parallel to it: the floor next to it, not the ground below)
     if (f !== f) { const lx = x - E.ax, lz = z - E.az, d = doorAt(E, lx, lz, 0, 0.1); if (d && ahead(d, lx, lz) <= 0) { const k = d.thick * 0.5 + ahead(d, lx, lz); f = floorAt(E.R, lx - d.nx * k, lz - d.nz * k); } else if (within(E, lx, lz) >= -1e-3) f = E.R.v; }
-    return f === f ? f + E.seat : undefined;
+    if (f !== f) return undefined;
+    f += E.seat;
+    const lx = x - E.ax, lz = z - E.az;
+    for (const d of E.doors) {
+      const n = -ahead(d, lx, lz);
+      if (n > WEAVE || n < -0.02 || Math.abs(across(d, lx, lz)) > d.w / 2) continue;
+      const s = across(d, lx, lz), y0 = this.G.world.terrainY(E.ax + d.x + d.nx * 0.05 - d.nz * s, E.az + d.z + d.nz * 0.05 + d.nx * s), k = Math.max(0, n / WEAVE);
+      if (Math.abs(y0 - f) < STEP) f = y0 + (f - y0) * k;
+      break;
+    }
+    return f;
   }
-  /** The player is in a room and wedged: puts him on the nearest free place → true when it was the business of a room. */
+  // The player is in a room and wedged
   loose(p, r, y) {
     if (!this.shown || !this.list.length) return false;
     const E = this._find(p.x, p.z, y);

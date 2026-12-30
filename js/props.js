@@ -1817,6 +1817,7 @@ export class Props {
       if (i % 56 === 49) yield;
       const x = trees[i], z = trees[i + 1], sc = trees[i + 3], h = hash(x, z, 71);
       if (!occFree(x, z, 1.9) || deck(x, z, 2.5) || !firm(x, z, 0.8, 1.6)) continue;
+      if (this.G.dense && this.G.dense.bare(x, z)) continue;      // (?dense=1: no tree by rule before fronts made after photographs)
       let tp = trees[i + 2], s = sc * (0.92 + h * 0.2), sy = sc;
       const wl = nearestWall(x, z, TREE_R[tp] * s + 0.2);
       if (wl) {

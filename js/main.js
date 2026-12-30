@@ -275,7 +275,7 @@ async function boot() {
   const lite = qs.has('lite') ? qs.get('lite') !== '0' : save.plateauLite != null ? save.plateauLite : meteredConnection();
   G.plateau = new Plateau(G, { enabled: save.plateau !== false && qs.get('plateau') !== '0', lite });
   // (?dense=1: some of them with walls drawn anew, for comparing: js/dense.js, loaded for that only)
-  if (qs.get('dense') === '1') { try { G.plateau.dense = G.dense = (await import('./dense.js?v=11')).start(G); } catch (e) { G.dense = null; } }
+  if (qs.get('dense') === '1') { try { const D = await Promise.race([import('./dense.js?v=11'), new Promise((r) => setTimeout(r, 8000))]); if (D) G.plateau.dense = G.dense = D.start(G); } catch (e) { G.dense = null; } }
   G.plateau.init().catch(() => { G.plateau.failed = true; /* index unavailable: generated buildings only */ });
   ui.onPlateau = (on) => { G.plateau.setEnabled(on); };
   applyQuality();
