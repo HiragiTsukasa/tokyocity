@@ -429,7 +429,9 @@ class Dense {
       const lamps = [], shade = R.shadowMap, was = [C.layers.mask, shade.autoUpdate, shade.needsUpdate, m.frustumCulled], at = R.getRenderTarget(), only = 1 << 30;
       if (!this.dot) {                   // (as smooth as the canvas, and written like it: otherwise it would be another program)
         this.dot = new THREE.WebGLRenderTarget(1, 1, { samples: R.getContext().getContextAttributes().antialias ? 4 : 0 }); this.dot.isXRRenderTarget = true;
-        R.setRenderTarget(this.dot); this.dot.texture.colorSpace = R.outputColorSpace;
+        R.setRenderTarget(this.dot); this.dot.texture.colorSpace = R.outputColorSpace; R.setRenderTarget(at);
+        if (small) smallFilled(m, 0);
+        return;                          // (making it is a step of its own: the drawing comes with the next picture)
       }
       S.traverseVisible((o) => { if (o.isLight) lamps.push(o); });
       try {
