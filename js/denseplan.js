@@ -494,18 +494,18 @@ const KIND = {
     // the islands: soap and jars in small heaps of one colour each
     const island = (r) => {
       p.box(r, 0, 0.88, L.wood, { p: PAT.bottles, top: '#efe8da' });
-      for (let i = 0; i < 8; i++) if (p.room(10)) p.box(p.part(r, ((i % 4) - 1.5) * r.hl * 0.47, (i < 4 ? -0.5 : 0.5) * r.hw, r.hl * 0.34, r.hw * 0.62), 0.88, 0.96 + 0.16 * p.chance(i + p.no), C[(i * 2 + p.no) % C.length], { fine: i > 3 });
+      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.6, (i < 3 ? -0.5 : 0.5) * r.hw, r.hl * 0.44, r.hw * 0.62), 0.88, 0.96 + 0.16 * p.chance(i + p.no), C[(i * 2 + p.no) % C.length], { fine: i > 0 });
     };
     p.rows('island', 1.0, 1.2, 2.2, island);
   },
   // fruit and presents on low tables, a cool case along a wall
   fruit(p) {
     const { L } = p, C = ['#d8452e', '#efa12c', '#f0d24a', '#8fb648', '#e8708a', '#7c3f63']; p.till();
-    p.line('case', p.side[0] || p.back, 0.7, 1.3, (r) => { p.box(r, 0, 1.3, L.goods, { p: PAT.shelves, top: '#dfe5e4', sides: 'flr' }); }, { least: 1.5, most: 3 });
+    p.line('case', p.side[0] || p.back, 0.7, 1.3, (r) => { p.box(r, 0, 1.3, L.goods, { p: PAT.shelves, top: '#dfe5e4', sides: 'flr' }); }, { least: 1.5, most: 3, count: 1 });
     for (const e of [...p.side.slice(1), p.back]) p.line('shelf', e, 0.4, 1.7, p.shelf(1.7, PAT.shelves, L.goods), { least: 1, most: 3 });
     const heaps = (r) => {
       p.box(r, 0, 0.7, L.wood, { top: L.dark });
-      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.5 : 0.5) * r.hw, r.hl * 0.56, r.hw * 0.8), 0.7, 0.8 + 0.1 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 2 });
+      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.5 : 0.5) * r.hw, r.hl * 0.56, r.hw * 0.8), 0.7, 0.8 + 0.1 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 0 });
     };
     p.grid('table', 1.6, 1.1, 0.85, 8, heaps, { cost: 70 });
   },
