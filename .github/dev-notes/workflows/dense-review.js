@@ -56,13 +56,13 @@ The published version contains two repairs that were made beside the prototype: 
 ANSWER: commit (full hash); report (what the merge needed; the results of 2 to 4 with numbers); pictures (how many of each kind; the index); tools (the exact commands: a picture from a photograph's position, a picture straight on, walkin, the numbers); open (what failed or is doubtful). finished = true only if 1 to 5 are done on your last commit.`
 
 const REVIEW = `${CONTEXT}
-YOU ARE ONE OF SIX REVIEWERS of the prototype, and this is its ONLY review (after it come the repair and the final verification): what the owner would notice on a phone, what breaks a hard condition and what could break the published game must be found NOW. You change nothing in ${TREE} (branch wt-dense-rc: no edit, no commit there). The base job answered:
+YOU ARE ONE OF THE REVIEWERS of the prototype, and this is its ONLY review (after it come the repair and the final verification): what the owner would notice on a phone, what breaks a hard condition and what could break the published game must be found NOW. You change nothing in ${TREE} (branch wt-dense-rc: no edit, no commit there). The base job answered:
 __BASE__
 Its pictures: ${RC}/pic/ with INDEX.md. Make more pictures only where those do not answer your question: the browser is scarce (__RUNS__).
 A FINDING has: id (your letter and a number), where (building label and face, or unit, or file:line), what (one or two sentences, concrete), evidence (photograph number and what it shows against picture file and what it shows; or the command and its output), severity (high = the owner sees it at once on a phone, or a hard condition is broken, or the game without the switch can break; medium = seen when one compares; low = small), repair (the smallest change that puts it right, in the words of the sheet or the code). No finding about taste alone, none without evidence, none about things the order excludes. Write them all into your notes file as well, and at its end: what you checked and found right (short), and what you could not check.
 `
 
-const FID = (letter, list, extra) => `${REVIEW.replace('__RUNS__', 'at most 6 runs for you')}
+const FID = (letter, list, extra) => `${REVIEW.replace('__RUNS__', 'at most 2 runs for you')}
 YOUR PART (reviewer ${letter}; scratch folder ${RC}/${letter.toLowerCase()}/ ; notes ${RC}/REVIEW-${letter}.md): FIDELITY OF THE OUTSIDES of ${list}.
 For every face of these buildings that is seen from the crossing or from the streets that lead into it:
 1. Lay side by side: the sheet (${D}/sheets/<label>.json), every photograph that shows the face (match.json, ${D}/photos/), the straight-on picture and the pictures of the game from the photographers' positions. Compare storey by storey: wall material and colour (hue, not the shade a different light explains); the number of windows across and up, their sizes and rhythm, where the grid begins and ends, the corners; signs: for EVERY sign of the photographs: is it there, the text exactly (kanji, kana, Latin, upper and lower case), upright or lying, colours of ground and letters, place and size on the wall; signs in the game that no photograph and no map entry supports (invented = high); entrances, canopies, balconies, fins, bars, what stands on the roof; the ground floor (glass, doors, the band over them); screens (place, size, neutral moving colour). Where photographs of different dates disagree the newest decides (the sheet's own note on dates holds).
@@ -100,7 +100,7 @@ YOUR PART (reviewer P; scratch folder ${RC}/p/ ; notes ${RC}/REVIEW-P.md): COST,
 ANSWER: findings; right; not_checked; summary (three sentences for the owner's report: within the limits or not, and the risks on real phones).`
 
 const FIX = (who, own, other, tree, branch, notes) => `${CONTEXT}
-YOU REPAIR WHAT THE ONE REVIEW FOUND (about 4 hours); you are fixer ${who}. There is no second review: the final verification checks each repair against the reviewer's evidence. The reviewers' notes: ${RC}/REVIEW-A.md, REVIEW-B.md, REVIEW-C.md (fidelity of the outsides), REVIEW-R.md (rooms), REVIEW-S.md (safety), REVIEW-P.md (cost and phones). Their findings:
+YOU REPAIR WHAT THE ONE REVIEW FOUND (about 4 hours); you are fixer ${who}. There is no second review: the final verification checks each repair against the reviewer's evidence. The reviewers' notes: ${RC}/REVIEW-F1.md to REVIEW-F10.md (fidelity of the outsides, building by building; F10 = the place as a whole), REVIEW-R.md (rooms), REVIEW-S.md (safety), REVIEW-P.md (cost and phones). Their findings in short (the evidence of each stands in its reviewer's notes file: read it there when you take the finding up):
 __FINDINGS__
 The base job answered: __BASE__
 Checkout: git -C /home/user/tokyocity worktree add -b ${branch} ${tree} wt-dense-rc   (scratch folder ${RC}/${branch}/ ; notes ${notes}). Class for the browser queue: dense, at most 16 runs.
@@ -135,30 +135,98 @@ log('base: ' + (base.finished ? 'finished' : 'NOT finished') + ' at ' + (base.co
 const baseText = JSON.stringify(base, null, 1).slice(0, 9000)
 const put = (t) => t.replace('__BASE__', () => baseText)
 
+// ---- cost rule: the first start of this review (three large fidelity parts) used a third of the five-hour window in twenty minutes; since then small parts, fresh workers in turn, few pictures
+const LEAN = `
+COST RULE, binding: this account's usage is limited by a five-hour window, and a worker who fills its context with pictures uses the window up for everybody (every picture you read is paid again with every later step). So: compare numbers and text first (the sheets, dumps of the pack, READ-TABLE.md, match.json, logs): they answer most questions without a picture. Before you look at a picture, cut it to what you need and scale it to at most 1,000 px on the long side (python3 with PIL; files you make for others keep their full size, what you LOOK at is a reduced copy); look at each picture ONCE, write what you saw into your notes at once and never read it a second time; at most __PICS__ pictures in all. Write every finding and every result into your notes file THE MOMENT you have it: the job can be stopped at any time, and only the files survive. If your notes file or your scratch folder already holds work of an earlier, interrupted run of this same job (notes, scripts, logs, crops), read that first and go on from there instead of repeating it. Aim at about __STEPS__ steps; when you reach them, finish with what you have and name what is left.`
+const lean = (pics, steps) => LEAN.replace('__PICS__', pics).replace('__STEPS__', steps)
+const EARLIER = `
+An earlier run of this review in three larger parts was stopped after twenty minutes, before it wrote notes. What it left may save you work: ${RC}/a/ (B23.pack.json, B24.pack.json, B17.pack.json, matswins.json: dumps of the pack), ${RC}/b/ (B10.txt, B18.txt: dumps; crops of photographs c11, c22, c32, c39), ${RC}/c/ (pack_B27.txt, dump.py, crop.py; crops z01, z03, z06).`
+const FIDS = [
+  ['F1', 'B23 (QFRONT), every face'],
+  ['F2', 'B24 (the Seibu store) and B17 (the glass hut on the square)'],
+  ['F3', 'B18, three of its five fronts: the drugstore, the fruit parlour and the monja restaurant (the two other fronts have a reviewer of their own)'],
+  ['F4', 'B18, two of its five fronts: the pharmacy and the bookshop, and the faces of B18 that belong to no front (the three other fronts have a reviewer of their own)', 'opus', true],
+  ['F5', 'B10, the building 大外ビル (渋谷駅前ビル beside it has a reviewer of its own)', 'opus', true],
+  ['F6', 'B10, the building 渋谷駅前ビル (大外ビル beside it has a reviewer of its own)', 'opus', true],
+  ['F7', 'B27, MAGNET (栄来ビル has a reviewer of its own)'],
+  ['F8', 'B27, 栄来ビル, and B04 (the advertising scaffold)', 'opus'],
+  ['F9', 'B07, B03 and B01 (the station side and the police box) as far as they are dressed, and the glass houses over the underground stairs', 'opus'],
+]
+const WHOLE10 = `${REVIEW.replace('__RUNS__', 'at most 2 runs for you')}
+YOUR PART (reviewer F10; scratch folder ${RC}/f10/ ; notes ${RC}/REVIEW-F10.md): THE PLACE AS A WHOLE. Nine other reviewers (F1 to F9) compare each building with its photographs; you do not repeat that.
+1. From the eight headings at the middle of the crossing and from the photographers' positions (the base job's pictures; at most twelve photographs of ${D}/photos/): does it read as this crossing? Name the five things that hurt the likeness most, whoever owns them (also outside the prototype: neighbours with blurred photographs, the road surface and the crossing stripes, street furniture, trees, the station side). These go into your summary as limits; they are findings only where they belong to the prototype.
+2. The joins: every place where a dressed building meets a neighbour that still carries the published blurred photograph, and where two dressed buildings meet: a gap, a step in colour or scale, a wall drawn twice.
+3. The low preset and the data-saver edition from the middle of the crossing: what is lost, and is what stays still this place?
+4. The rules over the whole block: nothing photographic on a dressed wall (search data/dense and the dense js files for image data); no logo artwork (a shape that is a company's emblem instead of plain lettering); advertising boards carry neither word nor picture; a board whose text could not be read carries no word.
+ANSWER: findings; right; not_checked; summary (how close the place as a whole is, in three sentences, for the owner's report, and the five things).`
+const AGAIN = `
+Your scratch folder holds the scripts and logs of an earlier run of this same review, stopped after twenty minutes before it wrote notes: read its logs before you repeat a browser run.`
+
 phase('Review')
-const reviews = await parallel([
-  () => agent(put(FID('A', 'B23 (QFRONT), B24 (the Seibu store) and B17 (the glass hut on the square)', '')), { label: 'fidelity-A', phase: 'Review', schema: FOUND }),
-  () => agent(put(FID('B', 'B18 (five fronts: the drugstore, the fruit parlour, the monja restaurant, the pharmacy, the bookshop) and B10 (two buildings: 大外ビル and 渋谷駅前ビル)', '')), { label: 'fidelity-B', phase: 'Review', schema: FOUND }),
-  () => agent(put(FID('C', 'B27 (MAGNET and 栄来ビル), B04 (the advertising scaffold), B07, B03 and B01 (the station side and the police box) as far as they are dressed', WHOLE)), { label: 'fidelity-C', phase: 'Review', schema: FOUND }),
-  () => agent(put(ROOMS), { label: 'rooms', phase: 'Review', schema: FOUND, model: 'opus' }),
-  () => agent(put(SAFE), { label: 'safety', phase: 'Review', schema: FOUND, model: 'opus' }),
-  () => agent(put(COST), { label: 'cost-phones', phase: 'Review', schema: FOUND, model: 'opus' }),
+const CONT = `
+AN EARLIER RUN OF THIS VERY PART was cut off by the usage limit after about eighty steps. Its notes file exists and is detailed, and its scratch folder holds its crops and scripts. Do NOT start over: read the notes file first, list which faces and which of the points 1 to 4 it has not covered yet, cover only those (about 40 steps at most), then answer with ALL findings: those that stand in the notes already (as they stand there) and your own.`
+const fidUnit = (u) => () => agent(put(FID(u[0], u[1], '')) + lean('30', '90') + EARLIER + (u[3] ? CONT : ''), Object.assign({ label: 'fidelity-' + u[0], phase: 'Review', schema: FOUND }, u[2] ? { model: u[2] } : {}))
+const fidAll = async () => {
+  const out = []
+  for (let i = 0; i < FIDS.length; i += 3) out.push(...(await parallel(FIDS.slice(i, i + 3).map(fidUnit))))
+  let w = null
+  try { w = await agent(put(WHOLE10) + lean('20', '60'), { label: 'fidelity-F10-whole', phase: 'Review', schema: FOUND }) } catch (e) { w = null }
+  out.push(w)
+  return out
+}
+const rv = await parallel([
+  () => agent(put(ROOMS) + lean('25', '160') + AGAIN, { label: 'rooms', phase: 'Review', schema: FOUND, model: 'opus' }),
+  () => agent(put(SAFE) + lean('15', '160') + AGAIN, { label: 'safety', phase: 'Review', schema: FOUND, model: 'opus' }),
+  () => agent(put(COST) + lean('15', '160') + AGAIN, { label: 'cost-phones', phase: 'Review', schema: FOUND, model: 'opus' }),
+  fidAll,
 ])
-const names = ['A', 'B', 'C', 'R', 'S', 'P']
+const fid = rv[3] || []
+const names = FIDS.map((u) => u[0]).concat(['F10', 'R', 'S', 'P'])
+const reviews = FIDS.map((u, i) => fid[i] || null).concat([fid[FIDS.length] || null, rv[0], rv[1], rv[2]])
 const count = (r, s) => (r && r.findings ? r.findings.filter((f) => (f.severity || '').toLowerCase().indexOf(s) === 0).length : 0)
 reviews.forEach((r, i) => log('review ' + names[i] + ': ' + (r ? r.findings.length + ' findings (' + count(r, 'high') + ' high, ' + count(r, 'medium') + ' medium)' : 'no answer')))
-const findingsText = reviews.map((r, i) => 'REVIEWER ' + names[i] + ': ' + (r ? JSON.stringify(r.findings, null, 0).slice(0, 26000) : 'no answer; read its notes file')).join('\n')
+if (reviews.some((r) => !r)) return { base, reviews, names, fixes: null, verify: null, note: 'a reviewer gave no answer (stopped or refused): resume this run; the reviewers that answered come from the cache' }
+const short = (r) => r.findings.map((f) => f.id + ' [' + f.severity + '] ' + f.where + ': ' + String(f.what).slice(0, 280) + ' | repair: ' + String(f.repair || '').slice(0, 220)).join('\n')
+const findingsText = reviews.map((r, i) => 'REVIEWER ' + names[i] + ' (notes ' + RC + '/REVIEW-' + names[i] + '.md), ' + r.findings.length + ' findings:\n' + short(r)).join('\n').slice(0, 70000)
 const withF = (t) => put(t).replace('__FINDINGS__', () => findingsText)
 
 phase('Repair')
 const OUT = 'the facade sheets (working material), .github/dev-tools/dense/bake.mjs, fixes-shibuya.json and the facade tools, js/densemake.js, js/densemat.js, js/densetext.js, the facade part of data/dense/'
 const INN = 'js/dense.js, js/denseworker.js, js/denseplan.js, js/denseroom.js, the hook lines in published files, .github/dev-tools/dense/units.mjs, walkin.js and the room tests, the units of data/dense/'
-const fixes = await parallel([
-  () => agent(withF(FIX('FACADES', OUT, INN, S + '/wt/dense-fix-out', 'wt-dense-fix-out', RC + '/FIX-OUT.md')), { label: 'fix-facades', phase: 'Repair', schema: DONE }),
-  () => agent(withF(FIX('ROOMS AND FRAME', INN, OUT, S + '/wt/dense-fix-in', 'wt-dense-fix-in', RC + '/FIX-IN.md')), { label: 'fix-rooms-frame', phase: 'Repair', schema: DONE, model: 'opus' }),
+const STAGE = (k, max, notes, prev) => `
+YOU ARE STAGE ${k} OF AT MOST ${max} OF THIS REPAIR. Each stage is a fresh worker, so that nobody's context grows large (the cost rule). ${k === 1 ? 'Begin your notes file ' + notes + ' with the table of ALL findings that fall to your files (id | severity | state: open, done, no fault, left | how | proof), then work.' : 'The checkout and its branch exist already: do not add them again; go into the checkout and read git log and git status first. Your notes file ' + notes + ' holds the table and what the stages before you did. The stage before you answered: ' + prev}
+Take the open findings, highest severity first and building by building: repair, prove, mark in the table, commit. After about 110 steps, or earlier when no finding is open, stop with everything committed and the table true: the next stage goes on from the table. In your ANSWER finished = true only when NO finding of your files is open any more (each one done, no fault, or left with its reason) AND the closing checks of the brief are done on your last commit; otherwise finished = false and "open" names the ids still open.`
+const relay = async (label, max, mk, opts) => {
+  let last = null
+  for (let k = 1; k <= max; k++) {
+    let r = null
+    try { r = await agent(mk(k, last ? JSON.stringify(last, null, 1).slice(0, 5000) : ''), Object.assign({ label: label + '-' + k, phase: 'Repair', schema: DONE }, opts)) } catch (e) { r = null }
+    if (!r) { log(label + ', stage ' + k + ': no answer'); return { broken: true, last } }
+    last = r
+    log(label + ', stage ' + k + ': ' + (r.finished ? 'finished' : 'goes on') + ' at ' + (r.commit || '').slice(0, 8))
+    if (r.finished) break
+  }
+  return { broken: false, last }
+}
+const fx = await parallel([
+  () => relay('fix-facades', 5, (k, prev) => withF(FIX('FACADES', OUT, INN, S + '/wt/dense-fix-out', 'wt-dense-fix-out', RC + '/FIX-OUT.md')) + lean('40', '110') + STAGE(k, 5, RC + '/FIX-OUT.md', prev), { model: 'opus' }),
+  () => relay('fix-rooms-frame', 4, (k, prev) => withF(FIX('ROOMS AND FRAME', INN, OUT, S + '/wt/dense-fix-in', 'wt-dense-fix-in', RC + '/FIX-IN.md')) + lean('30', '110') + STAGE(k, 4, RC + '/FIX-IN.md', prev), { model: 'opus' }),
 ])
-fixes.forEach((f, i) => log('repair ' + (i ? 'rooms and frame' : 'facades') + ': ' + (f ? (f.finished ? 'finished' : 'NOT finished') + ' at ' + (f.commit || '').slice(0, 8) : 'no answer')))
+const fixes = fx.map((f) => (f ? f.last : null))
+if (fx.some((f) => !f || f.broken || !f.last)) return { base, reviews, names, fixes, verify: null, note: 'a repair stage gave no answer (stopped or refused): resume this run; finished stages come from the cache' }
 
 phase('Verify')
-const verify = await agent(VERIFY.replace('__FIXOUT__', () => JSON.stringify(fixes[0], null, 1).slice(0, 9000)).replace('__FIXIN__', () => JSON.stringify(fixes[1], null, 1).slice(0, 9000)), { label: 'verify', phase: 'Verify', schema: VERDICT, model: 'opus' })
-return { base, reviews, fixes, verify }
+const VSTAGE = (k, prev) => `
+YOU ARE STAGE ${k} OF AT MOST 4 OF THE FINAL VERIFICATION. Each stage is a fresh worker (the cost rule). Keep ${RC}/VERIFY.md true as you go: for each of the steps 1 to 6 its state (open / done) and its results with the commands that gave them. ${k === 1 ? '' : 'Stages before you have worked: read VERIFY.md and git log of ' + TREE + ' first and go on at the first step that is not done; never repeat a finished measuring block or a finished suite. The stage before you answered: ' + prev}
+After about 130 steps, or when step 6 is done, stop with everything committed and VERIFY.md true. If steps remain, answer verdict = "continue" and finished = false. The stage that finishes step 6 gives the real verdict over ALL steps, with the earlier stages' results taken from VERIFY.md.`
+let verify = null
+for (let k = 1; k <= 4; k++) {
+  let r = null
+  const prev = verify ? JSON.stringify(verify, null, 1).slice(0, 5000) : ''
+  try { r = await agent(VERIFY.replace('__FIXOUT__', () => JSON.stringify(fixes[0], null, 1).slice(0, 7000)).replace('__FIXIN__', () => JSON.stringify(fixes[1], null, 1).slice(0, 7000)) + lean('45', '130') + VSTAGE(k, prev), { label: 'verify-' + k, phase: 'Verify', schema: VERDICT, model: 'opus' }) } catch (e) { r = null }
+  if (!r) return { base, reviews, names, fixes, verify, note: 'a verification stage gave no answer (stopped or refused): resume this run' }
+  verify = r
+  log('verify, stage ' + k + ': ' + String(r.verdict).slice(0, 60))
+  if (r.finished || (r.verdict && String(r.verdict).toLowerCase().indexOf('continue') !== 0)) break
+}
+return { base, reviews, names, fixes, verify }
