@@ -329,7 +329,7 @@ function building(sheet, B, H) {
         if (at < th / 2) { rule(`${what}: moved ${r2(th / 2 - at)} m on to the face`); at = th / 2; } if (at > g.w - th / 2) { rule(`${what}: moved ${r2(at - g.w + th / 2)} m on to the face`); at = g.w - th / 2; }
         if (r[1] < G + 3) { const d = G + 3 - r[1]; if (d > 1.1) { stop(`${what}: its lower edge ${r2(r[1] - G)} m over the ground`); continue; } rule(`${what}: lower edge raised from ${r2(r[1] - G)} to 3 m over the ground`); r[1] += d; r[3] -= d; }
         if (r[3] < 0.3) { stop(`${what}: too little of it left`); continue; }
-        Object.assign(e, { t: text, d: r[3] > reach * 1.4 && !s.across ? 'v' : 'h', r: [at, r[1], reach, r[3]].map(r2), fg, bg: wall(bg || '#d8d8d4'), lit, z: r2(th), src }); o.signs.push(e); got(); continue;
+        Object.assign(e, { t: text, d: r[3] > reach * 1.4 && !s.across ? 'v' : 'h', r: [at, r[1], reach, r[3]].map(r2), fg, bg: wall(bg || '#d8d8d4'), lit, z: r2(th), src, ...(s.turn ? { turn: 1 } : {}) }); o.signs.push(e); got(); continue;
       }
       // letters that fill only a part of their board
       const note = (s.note || '') + ' ' + (s.lettering || ''), lx = /letters x (?:about )?([\d.]+)(?:-| to )([\d.]+)(?:, y ([\d.]+)-([\d.]+))?/.exec(note) || /^\s*x (?:about )?([\d.]+) to ([\d.]+) m/.exec(note), lh = /letters about ([\d.]+) m high/.exec(note);

@@ -127,7 +127,7 @@ class Dense {
       try { r = D.g.next(); } catch (e) { r = { done: true, value: null }; this._say('take', 'as published:', e); }
       if (r.done) { this.todo.shift(); p.dress = r.value; if (r.value && r.value.job) this._ask(r.value); }
       else if (r.value === 'next' && !G.noRender) break;
-      if (performance.now() - t0 > (G.noRender ? 4 * PIECE_MS : PIECE_MS)) break;
+      if (performance.now() - t0 > (G.noRender ? 2 * PIECE_MS : PIECE_MS)) break;
     }
     this._time('takeMs', t0);
   }

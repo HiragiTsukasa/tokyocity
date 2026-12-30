@@ -575,9 +575,9 @@ function pack(items, [W, H]) {
  */
 export function boards(recs, faces, px) {
   const Q = [], items = new Map();
-  const letters = (t, dir, w, h, f, low) => {                     // → the item for this text on a board of this size
-    const key = JSON.stringify([t, dir, f || 'b', Math.round(w * 20), Math.round(h * 20)]);
-    if (!items.has(key)) { const m = letterSize(t, dir, w, h); items.set(key, { lines: t, dir, f: f || 'b', bw: w, bh: h, per: Math.min(Math.max(m * (low ? 90 : 56), 32), 128) / m }); }
+  const letters = (t, dir, w, h, f, low, turn) => {                     // → the item for this text on a board of this size
+    const key = JSON.stringify([t, dir, f || 'b', Math.round(w * 20), Math.round(h * 20), turn]);
+    if (!items.has(key)) { const m = letterSize(t, dir, w, h); items.set(key, { lines: t, dir, turn, f: f || 'b', bw: w, bh: h, per: Math.min(Math.max(m * (low ? 90 : 56), 32), 128) / m }); }
     return items.get(key);
   };
   const push = (k, F, [u, v, w, h], z, kind, fg, bg, more = {}) => {
@@ -590,7 +590,7 @@ export function boards(recs, faces, px) {
   // one board with its lines; a line with a colour of its own is a strip of its own
   const board = (k, F, r, z, s, seed, up) => {
     const lines = (s.t || []).map((l) => (Array.isArray(l) ? l : [l, s.fg])), t = lines.map((l) => l[0]), full = s.of ? r[2] / (s.of[1] - s.of[0]) : r[2];
-    const item = t.length ? letters(t, s.d || 'h', full, r[3], s.f, up < 8) : null, more = { of: s.of, lit: +s.lit || 0, seed, item, p: s.p || 0 }, kind = s.k === 'letters' || !s.bg ? BOARD.letters : BOARD.board;
+    const item = t.length ? letters(t, s.d || 'h', full, r[3], s.f, up < 8, s.turn ? true : undefined) : null, more = { of: s.of, lit: +s.lit || 0, seed, item, p: s.p || 0 }, kind = s.k === 'letters' || !s.bg ? BOARD.letters : BOARD.board;
     if (kind === BOARD.letters && !item) return;
     const n = lines.length;
     if (n < 2 || lines.every((l) => l[1] === lines[0][1])) return push(k, F, r, z, kind, lines[0] ? lines[0][1] : s.fg, s.bg, more);
