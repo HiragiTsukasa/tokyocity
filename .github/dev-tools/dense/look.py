@@ -22,7 +22,7 @@ FONT = next((f for f in ('/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf', '/
 font = lambda s: ImageFont.truetype(FONT, max(5, int(s))) if FONT else ImageFont.load_default()
 col = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
 mix = lambda a, b, t: tuple(int(x + (y - x) * t) for x, y in zip(a, b))
-ROOM = {0: '#5a6066', 1: '#8a7a5c', 2: '#8f6a45', 3: '#a9b5b0', 4: '#8a7f62', 5: '#a08c86', 6: '#7d8ea6', 7: '#9c9a90', 8: '#8d8478', 9: '#3c4044'}
+ROOM = {0: '#5a6066', 1: '#8a7a5c', 2: '#8f6a45', 3: '#a9b5b0', 4: '#8a7f62', 5: '#a08c86', 6: '#7d8ea6', 7: '#9c9a90', 8: '#8d8478', 9: '#3c4044', 10: '#a8aaa8'}
 LARGE = ('canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet')
 TINT = {0: (40, 160, 60), 1: (40, 110, 220), 2: (220, 170, 30), 3: (220, 60, 50)}
 
@@ -100,7 +100,9 @@ def draw(f, g, px, src=False):
             if not s.get('bg'): bgd = img.crop([int(q[0] - of[0] * full), int(q[1]), int(q[0] - of[0] * full) + t.size[0], int(q[1]) + t.size[1]])
             text(bgd, [0, 0, *t.size], s['t'], s['d'], s['fg']); img.paste(bgd.crop([int(of[0] * full), 0, int(of[1] * full), t.size[1]]), (int(q[0]), int(q[1])))
         else: text(img, q, s['t'], s['d'], s['fg'])
-    for p in [p for p in f.get('parts', []) if p['k'] not in LARGE]:
+    for p in [p for p in f.get('parts', []) if p['k'] == 'beam']:
+        u, v, w, h = p['r']; dr.line([X(u), Y(v), X(u + w), Y(v + h)], fill=col(p['c']), width=max(1, int(p['s'] * px)))
+    for p in [p for p in f.get('parts', []) if p['k'] not in LARGE and p['k'] != 'beam']:
         for i in range(p.get('n', 1)):
             u, v, w, h = p['r']; n = p.get('n', 1)
             if n > 1 and w >= h: e = min(.35, w / n * .6); u += (w - e) * i / (n - 1); w = e

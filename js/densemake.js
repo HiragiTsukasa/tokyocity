@@ -401,7 +401,7 @@ function walls(rec, k, tris, faces, T, out) {
 
 // ---- parts
 
-export const LARGE = ['canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet'];
+export const LARGE = ['canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet', 'beam'];
 const ROOF = ['billboard_frame', 'billboard', 'plant_room', 'water_tank'];
 /** A place on a face: u along it, z metres in front of it → [x, z] of the tile; s: the piece of the face. */
 const spot = (s, u, z) => [s.ax + s.dx * (u - s.u0) + s.nx * z, s.az + s.dz * (u - s.u0) + s.nz * z];
@@ -434,6 +434,13 @@ function block(out, F, [u, v, w, h], z0, z1, row, no = 'k', under = row) {
     if (!no.includes('b')) quad(out, [p(a0, y0), p(b0, y0), p(b1, y0), p(a1, y0)], [0, -1, 0], W, D, under);
   }
 }
+/** A square bar between two places of a face, r = [u, v, along u, up], w thick, its middle z in front of the wall: a brace, a piece of a lattice. Four sides, no ends. */
+function beam(out, F, [u, v, du, dv], w, z, row) {
+  const at = (q) => F.seg.find((x) => q <= x.u0 + x.len) || F.seg[F.seg.length - 1], a = at(u), b = at(u + du), l = Math.hypot(du, dv) || 1, e = [-dv / l * w / 2, du / l * w / 2], N = [a.nx, 0, a.nz], M = [a.dx * -dv / l, du / l, a.dz * -dv / l];
+  const c = (end, side, deep) => { const [x, y] = spot(end ? b : a, u + end * du + side * e[0], z + deep * w / 2); return [x, v + end * dv + side * e[1], y]; }, neg = (n) => n.map((x) => -x);
+  const h = (n) => Math.hypot(n[0], n[2]) || 1;
+  for (const [n, s0, d0, s1, d1] of [[N, -1, 1, 1, 1], [neg(N), 1, -1, -1, -1], [M, 1, 1, 1, -1], [neg(M), -1, -1, -1, 1]]) { const C = [c(0, s0, d0), c(1, s0, d0), c(1, s1, d1), c(0, s1, d1)]; for (const i of [0, 1, 2, 0, 2, 3]) out(C[i], n, ((C[i][0] - C[0][0]) * n[2] - (C[i][2] - C[0][2]) * n[0]) / h(n), C[i][1] - C[0][1], row); }
+}
 /** A part once or as often as `every` says → [[u, v, w, h, depth], …] */
 export function places(part, face) {
   if (!part.every) return [[...part.r, part.z || 0.1]];
@@ -450,6 +457,7 @@ export function boxes(rec, k, faces, T, out, low) {
     const F = faces[i];
     for (const p of f.parts || []) {
       if (!LARGE.includes(p.k)) continue;
+      if (p.k === 'beam') { if (!low || p.s >= 0.2) beam(out, F, p.r, p.s, p.z, T.colour(p.c)); continue; }
       for (const [u, v, w, h, d] of places(p, f)) {
         if (!big(w, h, d)) continue;
         const row = T.colour(p.c || rec.base), r = [u, v, w, h];
@@ -563,7 +571,7 @@ const wide = (s) => { let w = 0; for (const c of s) w += c.codePointAt(0) > 0x2e
 /** How high a letter of this text stands on a board of w × h metres, in metres. */
 export function letterSize(lines, dir, w, h) {
   const n = lines.length, long = Math.max(...lines.map(wide), 0.5);
-  return dir === 'v' ? Math.min(w / n * 0.86, h * 0.94 / Math.max(...lines.map((l) => [...l].length), 1)) : Math.min(h / n * 0.82, w * 0.94 / (long * 0.8));
+  return dir === 'v' ? Math.min(w / n * 0.92, h * 0.94 / Math.max(...lines.map((l) => [...l].length), 1)) : Math.min(h / n * 0.9, w * 0.94 / (long * 0.8));
 }
 /** Places for the items (w, h in pixels) in a picture of at most px: shelves, highest first. → { w, h } or null if they do not fit; writes x and y. */
 function pack(items, [W, H]) {
@@ -582,9 +590,9 @@ function pack(items, [W, H]) {
  */
 export function boards(recs, faces, px) {
   const Q = [], items = new Map();
-  const letters = (t, dir, w, h, f, low) => {                     // → the item for this text on a board of this size
-    const key = JSON.stringify([t, dir, f || 'b', Math.round(w * 20), Math.round(h * 20)]);
-    if (!items.has(key)) { const m = letterSize(t, dir, w, h); items.set(key, { lines: t, dir, f: f || 'b', bw: w, bh: h, per: Math.min(Math.max(m * (low ? 90 : 56), 32), 128) / m }); }
+  const letters = (t, dir, w, h, f, low, turn) => {                     // → the item for this text on a board of this size
+    const key = JSON.stringify([t, dir, f || 'b', Math.round(w * 20), Math.round(h * 20), turn]);
+    if (!items.has(key)) { const m = letterSize(t, dir, w, h); items.set(key, { lines: t, dir, turn, f: f || 'b', bw: w, bh: h, per: Math.min(Math.max(m * (low ? 90 : 56), 32), 128) / m }); }
     return items.get(key);
   };
   const push = (k, F, [u, v, w, h], z, kind, fg, bg, more = {}) => {
@@ -597,7 +605,7 @@ export function boards(recs, faces, px) {
   // one board with its lines; a line with a colour of its own is a strip of its own
   const board = (k, F, r, z, s, seed, up) => {
     const lines = (s.t || []).map((l) => (Array.isArray(l) ? l : [l, s.fg])), t = lines.map((l) => l[0]), full = s.of ? r[2] / (s.of[1] - s.of[0]) : r[2];
-    const item = t.length ? letters(t, s.d || 'h', full, r[3], s.f, up < 8) : null, more = { of: s.of, lit: +s.lit || 0, seed, item, p: s.p || 0 }, kind = s.k === 'letters' || !s.bg ? BOARD.letters : BOARD.board;
+    const item = t.length ? letters(t, s.d || 'h', full, r[3], s.f, up < 8, s.turn ? true : undefined) : null, more = { of: s.of, lit: +s.lit || 0, seed, item, p: s.p || 0 }, kind = s.k === 'letters' || !s.bg ? BOARD.letters : BOARD.board;
     if (kind === BOARD.letters && !item) return;
     const n = lines.length;
     if (n < 2 || lines.every((l) => l[1] === lines[0][1])) return push(k, F, r, z, kind, lines[0] ? lines[0][1] : s.fg, s.bg, more);
@@ -651,7 +659,7 @@ export function boards(recs, faces, px) {
     }
     B.index.set([0, 1, 2, 0, 2, 3].map((c) => i * 4 + c), i * 6);
   });
-  return { boards: B, plan: size ? { w: size.w, h: size.h, items: list.map(({ x, y, w, h, lines, dir, f }) => ({ x, y, w, h, lines, dir, f })) } : null };
+  return { boards: B, plan: size ? { w: size.w, h: size.h, items: list.map(({ x, y, w, h, lines, dir, turn, f }) => ({ x, y, w, h, lines, dir, turn, f })) } : null };
 }
 
 /**

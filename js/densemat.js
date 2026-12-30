@@ -21,12 +21,12 @@ export const shared = {
 let low = false;
 const all = new Set();       // the materials that are in use
 
-// ---- the kinds of rooms: rows that are added below the table of every tile, by number (a record's `room`: 0 office … 9 store, 10 a hall over a stair)
+// ---- the kinds of rooms: rows that are added below the table of every tile, by number (a record's `room`: 0 office … 9 store, 10 a hall over a stair, 11 a porch)
 // light: of a lit room · back: 0 bare, 1 shelves with goods, 2 pictures and screens, 3 curtains · lamps: 0 none, 1 rows of tubes, 2 spots, 3 panels
 // box: the one piece of furniture: [from, to: share of the width, turned round where the door is on that side], [front, depth: m behind the glass], height, 1: goods on its front · item: width and height of a place on the shelves
 const ROOM = [
   { floor: '#8d8f8e', wall: '#d9d8d2', ceil: '#e6e6e2', light: 0.50, back: 0, lamps: 1, box: [0.28, 0.88, 1.6, 1.5, 0.95, 0], c: '#b9b2a4', item: [0.2, 0.42], goods: '#9aa4ad' },   // 0 office
-  { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', item: [0.15, 0.36], goods: '#c9b48f' },   // 1 shop
+  { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', item: [0.38, 0.48], goods: '#c9b48f' },   // 1 shop
   { floor: '#7c5f47', wall: '#b79a78', ceil: '#6e5a49', light: 0.56, back: 2, lamps: 2, box: [0.36, 0.92, 1.9, 0.8, 0.95, 0], c: '#6a4630', item: [0.2, 0.42], goods: '#8a5a3a' },   // 2 cafe, restaurant
   { floor: '#e4e4e0', wall: '#f0f0ec', ceil: '#f4f4f2', light: 0.92, back: 1, lamps: 1, box: [0.30, 0.94, 1.5, 0.9, 1.45, 1], c: '#dcdcd8', item: [0.13, 0.34], goods: '#b9a08c' },   // 3 convenience store, drugstore
   { floor: '#b9a78e', wall: '#d8cdbb', ceil: '#e9e6de', light: 0.72, back: 1, lamps: 1, box: [0.40, 0.92, 1.8, 0.9, 1.30, 1], c: '#8a6a4a', item: [0.07, 0.36], goods: '#5f7a94' },   // 4 books, media
@@ -36,6 +36,7 @@ const ROOM = [
   { floor: '#8a7a68', wall: '#d9cfbf', ceil: '#dcd6ca', light: 0.42, back: 3, lamps: 0, box: [0, 0, 1, 0, 0, 0], c: '#8a7a68', item: [0.2, 0.42], goods: '#cbbfa9' },                // 8 hotel, home: curtains, nothing else
   { floor: '#6f7072', wall: '#8b8c8d', ceil: '#77787a', light: 0.16, back: 0, lamps: 0, box: [0.1, 0.5, 1.5, 1.0, 1.2, 0], c: '#7d7568', item: [0.2, 0.42], goods: '#7d7568' },      // 9 store, closed
   { floor: '#a8aaa8', wall: '#c4c8c8', ceil: '#dadcda', light: 0.60, back: 0, lamps: 1, box: [0, 0, 1, 0, 0, 0], c: '#a8aaa8', item: [0.2, 0.42], goods: '#a8aaa8' },               // 10 hall over a stair
+  { floor: '#8b8d8c', wall: '#3a4044', ceil: '#6a6f72', light: 0.62, back: 2, lamps: 2, box: [0, 0, 1, 0, 0, 0], c: '#3a4044', item: [0.2, 0.42], goods: '#4c565c' },               // 11 open porch: dark glass at its back
 ];
 function roomRows() {
   const out = new Float32Array(ROOM.length * TEXELS * 4);
@@ -446,7 +447,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
           in3 *= shop ? 0.72 : rk > 0 && rk < 8 ? 0.42 : 0.26;
           float clear_ = shop ? 0.88 : 0.62 * (1.0 - 0.9 * pale);
           vec3 g = mix(t7.rgb * 0.75, in3 * mix(vec3(1.0), t7.rgb / max(max(t7.r, max(t7.g, t7.b)), 0.02), shop ? 0.12 : 0.4), clear_) * (shop ? 1.0 : 0.88 + 0.24 * h);
-          float k = shop ? 0.08 + 0.55 * fr : 0.12 + 0.60 * fr;
+          float k = (shop ? 0.08 + 0.55 * fr : 0.12 + 0.60 * fr) * mix(0.35, 1.0, smoothstep(0.008, 0.028, dot(t7.rgb, vec3(0.3, 0.6, 0.1))));      // (glass covered with black film hardly mirrors)
           vec3 sky = twMirror(d, vTw.y, h) * (shop ? vec3(1.0) : mix(vec3(0.9), t7.rgb / max(max(t7.r, max(t7.g, t7.b)), 0.02), 0.35));
           twAdd += mix(g, sky, k) * gsum + in3 * open_;
           if (blw > 0.0) { twAdd += sky * k * 0.45 * blw; A -= vec3(0.44) * k * 0.45 * blw; }
@@ -513,7 +514,7 @@ function patchBoard(sh, U, renderer) {
           k = clamp((k - 0.5) / clamp(e, 0.10, 1.0) + 0.5, 0.0, 1.0);                       // (closer than the picture is fine: edges one pixel wide instead of a blur)
           vec3 c = mix(vBg, vFg, k);
           if (vKd.x > 1.5) {
-            ${soft ? 'k = clamp((k - 0.5) * 1.35 + 0.42, 0.0, 1.0); diffuseColor.a = k; if (k < 0.1) discard;' : 'if (k < 0.4) discard;'}
+            k = clamp((k - 0.5) * 1.15 + 0.5, 0.0, 1.0); diffuseColor.a = k; if (k < 0.02) discard;
             c = vFg;
           } else {
             if (vKd.z > 0.5 && vKd.x < 0.5) {                                              // a place for advertisements: standing fields of quiet colour, no picture, no word
@@ -531,7 +532,8 @@ function patchBoard(sh, U, renderer) {
       }`)
     .replace('#include <opaque_fragment>', 'outgoingLight += twAdd;\n#include <opaque_fragment>');
 }
-const boardMaterial = () => material('board', { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, alphaToCoverage: true }, patchBoard);
+// (blended, not by coverage: single letters keep smooth edges from afar, also where the canvas has none. Boards are opaque, so the order does not matter)
+const boardMaterial = () => material('board', { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, transparent: true }, patchBoard);
 
 // ---- small parts: boxes, set out in the vertex program
 function patchSmall(sh, U, renderer) {

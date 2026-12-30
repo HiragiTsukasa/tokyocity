@@ -153,7 +153,7 @@ function building(sheet, B, H) {
       }
       put(z);
     }
-    if (!hex(base.color) && !base.material && brief && low < 1 && top > 7) {      // a side nobody has seen: windows by rule
+    if (bm !== 'mesh' && !hex(base.color) && !base.material && brief && low < 1 && top > 7) {      // a side nobody has seen: windows by rule (a scaffold has none)
       const sure = (a) => a && (a[1] === 'high' || a[1] === 'medium'), w = sure(g.across) && g.across[0] > 1.6 && g.across[0] < 7 ? g.across[0] : 3.2, z0 = Math.max(...g.foot) + 4, rows = Math.max(1, Math.round((top - 1 - z0) / storey));
       put({ x: [0, g.w], v: [z0, top - 1], k: 'grid', mat: blankMat(bases[0]), win: once(wins, { w: [0.55, 0.45], sill: 0.28, deep: 0.15, frame: '#6a6f73', fw: 0.05, panes: [2, 1], tint: '#3d474c', blinds: 0.4, lit: 0.2, sp: null }), cols: Math.max(1, Math.round(g.w / w)), rows, room: 0, src: 3 });
       rule(`unseen side: windows ${Math.max(1, Math.round(g.w / w))} × ${rows} (${w === 3.2 ? 'one per 3.2 m' : 'rhythm measured on the blurred picture ' + w + ' m'}, one row per storey)`);
@@ -211,7 +211,11 @@ function building(sheet, B, H) {
           if (z.rows > 1 && tp !== 'curtain' && Math.abs(z.rows * storey / (v1 - v0) - 1) > 0.12) { if (z.uneven) say('fix', `${z.rows} storeys of ${storey} m against ${r2(v1 - v0)} m: ${z.uneven}`); else stop(`${z.rows} rows × ${storey} m a storey = ${r2(z.rows * storey)} m, but the zone is ${r2(v1 - v0)} m high`); }
           h = Math.min(h, ch * 0.985);
           let sill = num(wn.sill_m) ? wn.sill_m : (rule('window in the middle of its storey'), (ch - h) / 2); sill = Math.max(0, Math.min(sill, ch - h));
-          const R = inside(); put({ x: [x0, x1], v: [v0, v1], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols, rows: z.rows, room: R, st: Math.max(0, Math.round((v0 - foot(g, 0)) / storey)), src: zs }, [x, y]);
+          const R = inside();
+          if (z.stagger && z.rows > 1) {                          // every other row half a bay to the side: a zone per row, plain wall behind
+            put({ x: [x0, x1], v: [v0, v1], k: 'blank', mat: plain, src: zs }, [x, y]);
+            for (let i = 0; i < z.rows; i++) { const o = i % 2 ? cw / 2 : 0; put({ x: [x0 + o, x1 - o], v: [v0 + i * ch, v0 + (i + 1) * ch], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols: cols - (o ? 1 : 0), rows: 1, room: R, st: Math.max(0, Math.round((v0 + i * ch - foot(g, 0)) / storey)), src: zs }, [x, y]); }
+          } else put({ x: [x0, x1], v: [v0, v1], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols, rows: z.rows, room: R, st: Math.max(0, Math.round((v0 - foot(g, 0)) / storey)), src: zs }, [x, y]);
         }
         for (const l of [...(z.layers_from_below || []).filter((l) => !/window/.test(l.what)), ...(z.bands || [])]) { got(); put({ x, v: [V(l.from_m), V(l.to_m)], k: 'blank', mat: once(mats, { m: 'metal_panel', c: wall(l.color) }), src: zs }); }
       } else if (K === 'shopfront') {
@@ -222,7 +226,7 @@ function building(sheet, B, H) {
         for (const e of bays) {
           const w = e[1] - e[0], n = z.bay_edges_m || !z.bays ? Math.max(1, Math.round(w / 2.4)) : z.bays; if (!z.bays && !z.bay_edges_m) rule(`shop front in ${n} panes of about 2.4 m`);
           const rm = room(undefined, (e[0] + e[1]) / 2), R = rm !== undefined ? rm : (rule('room behind the shop front: shop'), 1);
-          if (open) put({ x: e, v: [a, v1], k: 'open', mat: plain, src: zs, deep: 1 }, [x, y]);
+          if (open) put({ x: e, v: [a, v1], k: 'open', mat: plain, src: zs, ...(rm != null ? { room: rm, deep: 5 } : { deep: 1 }) }, [x, y]);
           else put({ x: e, v: [a, v1], k: 'shop', mat: plain, win: once(wins, { w: [0.95, r2(Math.min(0.95, gr / 0.95))], sill: r2(Math.max(0.02, 0.97 - gr / 0.95 > 0.12 ? 0.1 : 0.03)), deep: 0.12, frame: wall(hex(z.frame_color) ? z.frame_color : '#4a4e51'), fw: 0.06, panes: [1, 1], tint: hex(z.glass_tint) ? wall(z.glass_tint) : '#39434a', blinds: 0, lit: z.dark ? 0.1 : 1, sp: null }), cols: n, rows: 1, room: R, src: zs }, [x, y]);
         }
         if (y[0] < 1 && !(z.entrances || []).length) leave('entrance: none could be read');
@@ -316,10 +320,11 @@ function building(sheet, B, H) {
       if (text.some((l) => /[□…?？�]/.test(Array.isArray(l) ? l[0] : l))) { leave(`${what}: not wholly readable; the board stays without letters`); text = []; }
       const [u, vm] = mid(r), zn = zoneAt(o, Math.min(g.w - 0.01, Math.max(0.01, u)), vm), wm = zn && mats[zn.mat], wn = zn && zn.win != null ? wins[zn.win] : null;
       const wc = wm ? wm.c : '#999999', same = bg && (s.kind !== 'projecting') && (apart(wall(bg), wc) < 0.07 || (s.kind === 'window_decal' && wn && apart(wall(bg), wn.tint) < 0.16) || front.some(([q, , c]) => c && apart(wall(bg), wall(c)) < 0.03 && over(q, r)[0] > r[2] * 0.9 && over(q, r)[1] > r[3] * 0.9));
+      const on = text.length && bg && s.kind !== 'projecting' && large.find((p) => { const [a, b] = over(p.r, r); return a > 0.5 * r[2] && b > 0.4 * r[3] && apart(wall(bg), p.c) < 0.25; });      // on an awning of the same colour: the letters alone
       const bare = !text.length && (s.logo || !/banner|billboard|rooftop|vertical/.test(s.kind));
       if (!bg || same) { if (bare || (!bg && !text.length)) { leave(`${what}: a mark without letters on the bare wall (logos are not drawn)`); continue; } }
       if (s.logo && /logo|mark|emblem|crest|ring|balloon|curve|heart|wordmark|letters|picture|rosette|disc|pot/i.test(s.logo)) leave(`${what}: logo or picture beside the letters not drawn`);
-      let k = s.kind === 'projecting' ? 'projecting' : !bg || (same && text.length) ? 'letters' : { window_decal: 'window', vertical: 'wall', billboard: 'wall' }[s.kind] || s.kind;
+      let k = s.kind === 'projecting' ? 'projecting' : !bg || on || (same && text.length) ? 'letters' : { window_decal: 'window', vertical: 'wall', billboard: 'wall' }[s.kind] || s.kind;
       const G = foot(g, u), e = { k };
       const lit = typeof s.lit === 'number' ? s.lit : s.lit ? 0.7 : 0;
       if (k === 'projecting') {
@@ -329,7 +334,7 @@ function building(sheet, B, H) {
         if (at < th / 2) { rule(`${what}: moved ${r2(th / 2 - at)} m on to the face`); at = th / 2; } if (at > g.w - th / 2) { rule(`${what}: moved ${r2(at - g.w + th / 2)} m on to the face`); at = g.w - th / 2; }
         if (r[1] < G + 3) { const d = G + 3 - r[1]; if (d > 1.1) { stop(`${what}: its lower edge ${r2(r[1] - G)} m over the ground`); continue; } rule(`${what}: lower edge raised from ${r2(r[1] - G)} to 3 m over the ground`); r[1] += d; r[3] -= d; }
         if (r[3] < 0.3) { stop(`${what}: too little of it left`); continue; }
-        Object.assign(e, { t: text, d: r[3] > reach * 1.4 && !s.across ? 'v' : 'h', r: [at, r[1], reach, r[3]].map(r2), fg, bg: wall(bg || '#d8d8d4'), lit, z: r2(th), src }); o.signs.push(e); got(); continue;
+        Object.assign(e, { t: text, d: r[3] > reach * 1.4 && !s.across ? 'v' : 'h', r: [at, r[1], reach, r[3]].map(r2), fg, bg: wall(bg || '#d8d8d4'), lit, z: r2(th), src, ...(s.turn ? { turn: 1 } : {}) }); o.signs.push(e); got(); continue;
       }
       // letters that fill only a part of their board
       const note = (s.note || '') + ' ' + (s.lettering || ''), lx = /letters x (?:about )?([\d.]+)(?:-| to )([\d.]+)(?:, y ([\d.]+)-([\d.]+))?/.exec(note) || /^\s*x (?:about )?([\d.]+) to ([\d.]+) m/.exec(note), lh = /letters about ([\d.]+) m high/.exec(note);
@@ -386,7 +391,14 @@ function building(sheet, B, H) {
   const R = H.rest || {}, big = [...faces.values()].filter((F) => S.get(F.g.id) && S.get(F.g.id).base && hex(S.get(F.g.id).base.color)).sort((a, b) => b.g.area - a.g.area)[0];
   const base = wall(hex(R.c) ? R.c : big ? S.get(big.g.id).base.color : '#9a9a98');
   rule(`walls on no face (roof structures, small steps): ${R.m || 'concrete'} ${base}, ${R.win === false ? 'no windows' : 'windows one per 3.2 m and storey'}`);
-  for (const q of H.bars || []) { fid = q.f; say('fix', `${q.n} bars: ${q.why}`); const F = faces.get(q.f), V = (y) => y + (H.datum - B.floor); for (const x of q.x) for (const y of q.y) F.o.parts.push({ k: 'slab', r: [x, V(y), q.w, q.h].map(r2), z: 0.03, c: wall(q.c), src: 0 }); }
+  for (const q of H.bars || []) { fid = q.f; say('fix', `${q.n} bars: ${q.why}`); const F = faces.get(q.f), V = (y) => y + (H.datum - B.floor); for (const x of q.x) for (const y of q.y) (F.o.parts = F.o.parts || []).push({ k: 'slab', r: [x, V(y), q.w, q.h].map(r2), z: q.z || 0.03, c: wall(q.c), src: 0 }); }
+  // bars between two places [x, y, x, y], or a lattice: two chords, posts and slanting bars in n bays
+  for (const q of H.beams || []) {
+    fid = q.f; say('fix', `${q.lattice ? 'lattice' : q.b.length + ' slanting bars'}: ${q.why}`);
+    const F = faces.get(q.f), dy = (q.datum ?? (H.datums && H.datums[q.f]) ?? H.datum) - B.floor, L = q.b ? q.b.slice() : [];
+    if (q.lattice) { const { x: [a, b], y: [c, d], n } = q.lattice, w = (b - a) / n; L.push([a, c, b, c], [a, d, b, d]); for (let i = 0; i <= n; i++) { L.push([a + i * w, c, a + i * w, d]); if (i < n) L.push(i % 2 ? [a + i * w, d, a + (i + 1) * w, c] : [a + i * w, c, a + (i + 1) * w, d]); } }
+    for (const [a, b, c, d] of L) F.o.parts = [...(F.o.parts || []), { k: 'beam', r: [a, b + dy, c - a, d - b].map(r2), s: q.w, z: q.z, c: wall(q.c), src: 0 }];
+  }
   const out = { id: B.id, at, box: B.box, h: B.h, base, seed: parseInt(B.id.replace(/\D/g, '').slice(-5), 10), rest: { mat: once(mats, { m: R.m || 'concrete', c: base }), win: R.win === false ? null : once(wins, { w: [0.5, 0.42], sill: 0.3, deep: 0.15, frame: '#6a6f73', fw: 0.05, panes: [1, 1], tint: '#3d474c', blinds: 0.4, lit: 0.2, sp: null }), cell: [3.2, storey] }, faces: [...faces.values()].map((F) => F.o) };
   if (H.high) { const q = H.high; say('fix', `walls without a face above ${q.from} m: ${q.why}`); out.rest.high = { from: r2(q.from + H.datum - B.floor), mat: once(mats, q.mat), win: once(wins, q.win), cell: q.cell }; }
   if (H.ring) out.ring = H.ring.map(({ why, base: y, ...q }) => { say('fix', `glazed ring: ${why}`); return { ...q, v: r2(y + H.datum - B.floor) }; });
