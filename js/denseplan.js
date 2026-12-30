@@ -130,7 +130,7 @@ function holes(z) {
 /** Everything about where a unit stands. Throws with a reason. */
 function place(rec, i) {
   const U = rec.units[i], poly = U.poly.map((p) => [p[0], p[1]]), v = U.v, ceil = v + U.h;
-  if (poly.length < 3 || !(area2(poly) > 0) || !(U.h > 2)) throw new Error('its polygon or height cannot be used');
+  if (![v, U.h, ...poly.flat()].every(Number.isFinite) || poly.length < 3 || !(area2(poly) > 0) || !(U.h > 2)) throw new Error('its polygon or height cannot be used');
   const L = LOOK[U.k]; if (!L) throw new Error(`kind "${U.k}" is not known`);
   const edges = poly.map((p, k) => { const q = poly[(k + 1) % poly.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]), ex = (q[0] - p[0]) / len, ez = (q[1] - p[1]) / len; return { k, p, q, len, ex, ez, mx: -ez, mz: ex, c: -ez * p[0] + ex * p[1], front: null }; });
   const fronts = [], doors = [];
