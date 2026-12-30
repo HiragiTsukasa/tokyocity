@@ -489,7 +489,9 @@ export class Rooms {
     if (!this.shown || !this.list.length) return undefined;
     const E = this._find(x, z, y);
     if (!E) return undefined;
-    const f = floorAt(E.R, x - E.ax, z - E.az);
+    let f = floorAt(E.R, x - E.ax, z - E.az);
+    // (a hair beside the opening, or between it and a wall that is not quite parallel to it: the floor next to it, not the ground below)
+    if (f !== f) { const lx = x - E.ax, lz = z - E.az, d = doorAt(E, lx, lz, 0, 0.1); if (d && ahead(d, lx, lz) <= 0) { const k = d.thick * 0.5 + ahead(d, lx, lz); f = floorAt(E.R, lx - d.nx * k, lz - d.nz * k); } else if (within(E, lx, lz) >= -1e-3) f = E.R.v; }
     return f === f ? f + E.seat : undefined;
   }
   /** The player is in a room and wedged: puts him on the nearest free place → true when it was the business of a room. */

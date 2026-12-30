@@ -33,7 +33,7 @@ const page = {
       const p = P.pos, d = E.doors.find((d) => Math.abs(T.s(E, d)) <= d.w / 2 + 1e-6 && T.n(E, d) >= -d.thick - 0.1 && T.n(E, d) < 1e-9), inn = T.within(E, p.x, p.z) >= 0;
       if (inn || d) {
         const f = D.rooms.floor(p.x, p.z, P.terrainY), e = P.groundY - f; B.inside++;
-        if (!(Math.abs(e) <= 0.03)) { B.height++; B.worst = Math.max(B.worst || 0, Math.abs(e)); }
+        if (!(Math.abs(e) <= 0.03)) { B.height++; B.worst = Math.max(B.worst || 0, Math.abs(e)); if (!B.at) B.at = [p.x - E.ax, p.z - E.az, e]; }
         if (P.groundY < f - 0.03) B.under++;
         if (T.within(E, p.x, p.z) >= 0.36 && T.solid(E, p.x, p.z, 0.34) > 0.01) B.solid++;
         if (inn && !d && T.within(E, p.x, p.z) < 0.3 && !E.doors.some((d) => Math.abs(T.s(E, d)) <= d.w / 2 - 0.3)) B.wall++;
