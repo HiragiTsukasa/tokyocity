@@ -39,7 +39,7 @@ export function open(pack) {
   for (const b of pack.buildings) {
     if (!b || b.skip || bad(b.at) || bad(b.box) || b.box.length !== 4 || !(b.h > 0)) continue;
     const rest = b.rest || {};
-    out.push({ ...b, seed: b.seed | 0, rest: { ...rest, mat: mat(rest.mat), win: win(rest.win) },
+    out.push({ ...b, seed: b.seed | 0, rest: { ...rest, mat: mat(rest.mat), win: win(rest.win), high: rest.high && { ...rest.high, mat: mat(rest.high.mat), win: win(rest.high.win) } },
       faces: (b.faces || []).map((f) => ({ ...f, zones: (f.zones || []).map((z) => ({ ...z, mat: mat(z.mat), win: win(z.win) })) })) });
   }
   return out;
@@ -333,7 +333,7 @@ function walls(rec, k, tris, faces, T, out) {
     for (let c = 0; c < 9; c += 3) { const u = P[c] * pl.nz - P[c + 2] * pl.nx; pl.u0 = Math.min(pl.u0, u); pl.u1 = Math.max(pl.u1, u); pl.v0 = Math.min(pl.v0, P[c + 1]); pl.v1 = Math.max(pl.v1, P[c + 1]); }
   }
   planes.forEach((pl, q) => {
-    const w = pl.u1 - pl.u0, h = pl.v1 - pl.v0, { mat, win, cell = [3.2, 3.9] } = rec.rest;
+    const w = pl.u1 - pl.u0, h = pl.v1 - pl.v0, up = rec.rest.high && (pl.v0 + pl.v1) / 2 > rec.rest.high.from, { mat, win, cell = [3.2, 3.9] } = up ? rec.rest.high : rec.rest;
     let row = T.base[k];
     if (w >= 1 && h >= 0.5) {
       const cols = Math.max(1, Math.round(w / cell[0])), rows = Math.max(1, Math.round(h / cell[1])), some = win && w >= 2 && h >= 0.7 * cell[1];
@@ -470,6 +470,53 @@ export function boxes(rec, k, faces, T, out, low) {
     const [w, h, d] = p.s, F = alone(faces.ox + p.at[0], faces.oz + p.at[1], p.turn || 0, w), row = T.colour(p.c || rec.base);
     block(out, F, [0, p.v || 0, w, h], -d / 2, d / 2, row, p.k === 'billboard' ? 'fb' : 'b');
   }
+  for (const p of rec.sheds || []) shed(out, p, faces, T);
+  for (const p of rec.ring || []) ring(out, p, faces, T);
+}
+
+// A glazed ring in front of the walls: path = [[x, z], …] its lower outer edge from `at`, left to right; h high, leaning out by `lean`, floor and roof as deep as `deep`.
+function ring(out, p, faces, T) {
+  const n = p.path.length, c = T.colour(p.c), [low, high] = p.bands || [0.35, 0.3], P = p.path.map(([x, z]) => [x + faces.ox, z + faces.oz]);
+  const side = (c, m, w, h, row) => { for (const i of [0, 1, 2, 0, 2, 3]) out(c[i], m, m[1] ? (i === 1 || i === 2 ? w : 0) : (c[i][0] - c[0][0]) * m[2] - (c[i][2] - c[0][2]) * m[0], i > 1 ? h : 0, row); };      // (leaning: u by the place itself)
+  const nor = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }, N = P.slice(1).map((b, i) => nor(P[i], b));
+  const at = P.map((q, i) => { const a = N[Math.max(0, i - 1)], b = N[Math.min(n - 2, i)], k = 1 + a[0] * b[0] + a[1] * b[1]; return (d) => [q[0] + (a[0] + b[0]) / k * d, q[1] + (a[1] + b[1]) / k * d]; });
+  const pt = (i, v) => { const [x, z] = at[i](p.lean * v / p.h); return [x, p.v + v, z]; }, back = (i, v) => { const [x, z] = at[i](-p.deep); return [x, p.v + v, z]; };
+  for (let i = 0; i + 1 < n; i++) {
+    const w = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]), m = [N[i][0], 0, N[i][1]], hg = p.h - low - high;
+    const glass = T.add(zoneRow({ x: [0, w], v: [0, hg], k: 'grid', mat: { m: 'plain', c: p.c }, win: p.win, cols: Math.max(1, Math.round(w / p.pane)), rows: 1, src: 0 }, 0.4, {}));
+    for (const [y0, y1, row] of [[0, low, c], [low, p.h - high, glass], [p.h - high, p.h, c]]) side([pt(i, y0), pt(i + 1, y0), pt(i + 1, y1), pt(i, y1)], m, w, y1 - y0, row);
+    side([back(i, 0), back(i + 1, 0), pt(i + 1, 0), pt(i, 0)], [0, -1, 0], w, p.deep, c);
+    side([pt(i, p.h), pt(i + 1, p.h), back(i + 1, p.h), back(i, p.h)], [0, 1, 0], w, p.deep, c);
+  }
+  for (const [i, j, s] of [[0, 1, -1], [n - 1, n - 2, 1]]) {      // its two ends
+    const l = Math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1]), m = [(P[i][0] - P[j][0]) / l, 0, (P[i][1] - P[j][1]) / l], A = [back(i, 0), pt(i, 0), pt(i, p.h), back(i, p.h)];
+    side(s < 0 ? A : [A[1], A[0], A[3], A[2]], m, p.deep, p.h, c);
+  }
+}
+// A glass house over the stairs of the underground, on the square in front of a building: at = its middle, s = [across, height, along], turn = where its open end
+// looks. A flat roof that stands out, glass on a tiled foot, the stair down at the open end, a tower for the air on the roof over the closed one.
+const SHED = { edge: 0.65, over: 0.32, foot: 0.45 };
+const HALL = { w: [0.95, 0.97], sill: 0.015, deep: 0.05, fw: 0.05, frame: '#8d9396', tint: '#7f9094', panes: [1, 1], blinds: 0, lit: 1 };
+const shedFront = (p, faces) => { const w = p.s[0] + 2 * SHED.over; return { F: alone(faces.ox + p.at[0], faces.oz + p.at[1], p.turn, w), w, z: p.s[2] / 2 + SHED.over }; };
+function shed(out, p, faces, T) {
+  const [w, h, l] = p.s, v = p.v || 0, a = p.turn * Math.PI / 180, nx = Math.sin(a), nz = -Math.cos(a), x = faces.ox + p.at[0], z = faces.oz + p.at[1], c = p.c || '#cfd1cf', steel = p.side || '#a9aeb0', under = h - SHED.edge;
+  const { F, w: W, z: Z } = shedFront(p, faces), row = T.colour(c), add = (q) => T.add(zoneRow({ src: 0, ...q }, 0.3, {}));
+  block(out, F, [0, v + under, W, SHED.edge], -Z, Z, row, '', T.colour(steel, 'soffit', 1.8));
+  // a side: turned by `by` degrees, `off` metres from the middle; stripes [from, to, zone]
+  const side = (by, off, wide, stripes) => {
+    const b = a + by * Math.PI / 180, mx = Math.sin(b), mz = -Math.cos(b), S = alone(x + mx * off, z + mz * off, p.turn + by, wide).seg[0];
+    for (const [y0, y1, q] of stripes) { const A = spot(S, 0, 0), B = spot(S, wide, 0); quad(out, [[A[0], v + y0, A[1]], [B[0], v + y0, B[1]], [B[0], v + y1, B[1]], [A[0], v + y1, A[1]]], [mx, 0, mz], wide, y1 - y0, add({ x: [0, wide], v: [0, y1 - y0], ...q })); }
+  };
+  const tiles = { k: 'blank', mat: { m: 'tile', c: '#d4d5d1', j: '#a9aaa6', mod: [0.2, 0.2], jw: 0.012 } }, metal = { m: 'metal_panel', c: steel, j: '#7f8587', mod: [1.2, 0], jw: 0.02 };
+  const glass = { k: 'shop', mat: metal, win: HALL, cols: Math.max(1, Math.round(l / 1.3)), rows: 1, room: 10, deep: Math.max(2, w - 0.6) };
+  for (const by of [90, -90]) side(by, w / 2, l, [[0, SHED.foot, tiles], [SHED.foot, under, glass]]);
+  side(180, l / 2, w, [[0, SHED.foot, tiles], [SHED.foot, under, { k: 'blank', mat: metal }]]);
+  side(0, l / 2, w, [[0, under, { k: 'stair_down', mat: metal, win: { ...HALL, w: [0.9, 0.98], sill: 0 }, cols: 1, rows: 1 }]]);
+  if (p.tower) {
+    const [tw, th, tl] = p.tower, at = -l / 2 + tl / 2 + 0.3, box = (y0, y1, r) => { const G = alone(x + nx * at, z + nz * at, p.turn, tw); block(out, G, [0, v + y0, tw, y1 - y0], -tl / 2, tl / 2, r, 'b'); };
+    block(out, alone(x + nx * (at + tl / 2 + 1.5), z + nz * (at + tl / 2 + 1.5), p.turn, w * 0.5), [0, v + h, w * 0.5, 0.45], -1.1, 1.1, T.colour('#c8cfd0'), 'b');      // (a light in the roof)
+    box(h, h + th * 0.62, T.colour('#b4b9bb')); box(h + th * 0.62, h + th - 0.12, add({ x: [0, 99], v: [0, 99], k: 'blank', mat: { m: 'louver', c: '#a4a9ab', j: '#3c4042', mod: [0, 0.16], sh: 0.6, dir: 'h' } })); box(h + th - 0.12, h + th, T.colour('#c3c7c8'));
+  }
 }
 
 /** Small parts of record k: calls put(16 numbers). */
@@ -543,7 +590,7 @@ export function boards(recs, faces, px) {
   // one board with its lines; a line with a colour of its own is a strip of its own
   const board = (k, F, r, z, s, seed, up) => {
     const lines = (s.t || []).map((l) => (Array.isArray(l) ? l : [l, s.fg])), t = lines.map((l) => l[0]), full = s.of ? r[2] / (s.of[1] - s.of[0]) : r[2];
-    const item = t.length ? letters(t, s.d || 'h', full, r[3], s.f, up < 8) : null, more = { of: s.of, lit: +s.lit || 0, seed, item }, kind = s.k === 'letters' || !s.bg ? BOARD.letters : BOARD.board;
+    const item = t.length ? letters(t, s.d || 'h', full, r[3], s.f, up < 8) : null, more = { of: s.of, lit: +s.lit || 0, seed, item, p: s.p || 0 }, kind = s.k === 'letters' || !s.bg ? BOARD.letters : BOARD.board;
     if (kind === BOARD.letters && !item) return;
     const n = lines.length;
     if (n < 2 || lines.every((l) => l[1] === lines[0][1])) return push(k, F, r, z, kind, lines[0] ? lines[0][1] : s.fg, s.bg, more);
@@ -573,6 +620,10 @@ export function boards(recs, faces, px) {
       });
     });
     for (const p of rec.roof || []) if (p.k === 'billboard') board(k, alone(FF.ox + p.at[0], FF.oz + p.at[1], p.turn || 0, p.s[0]), [0, p.v || 0, p.s[0], p.s[1]], p.s[2] / 2, { bg: '#c9ccd0', ...p, k: 'rooftop' }, chance(rec.seed, 700), 99);
+    for (const p of rec.sheds || []) for (const q of p.signs || []) {     // on the edge of its roof, metres from the left end and from the lower edge
+      const { F, z } = shedFront(p, FF);
+      board(k, F, [q.r[0], (p.v || 0) + p.s[1] - SHED.edge + q.r[1], q.r[2], q.r[3]], z + 0.05, { ...q, k: 'fascia' }, 0.5, 3);
+    }
   });
   if (!Q.length) return { boards: null, plan: null };
   const list = [...items.values()];

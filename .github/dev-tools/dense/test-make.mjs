@@ -33,8 +33,8 @@ for (const t of tiles().values()) {
   for (const low of [false, true]) {
     const job = { ox: t.ox, oz: t.oz, n: W.n, pos: W.pos, own: W.own, recs: mine, low, px: low ? [1024, 1024] : [2048, 1024] }, t0 = performance.now(), R = D.make(job), ms = performance.now() - t0, B = R.body, T = R.table;
     // the walls come first for each building; what follows belongs to its parts
-    const bare = D.make({ ...job, recs: mine.map((r) => ({ ...r, faces: r.faces.map((f) => ({ ...f, parts: [], signs: [], screens: [] })), roof: [] })) }).body;
-    const whole = D.make({ ...job, recs: mine.map((r) => ({ ...r, rest: {}, faces: r.faces.map((f) => ({ ...f, zones: [], parts: [], signs: [], screens: [] })), roof: [] })) }).body;
+    const bare = D.make({ ...job, recs: mine.map((r) => ({ ...r, faces: r.faces.map((f) => ({ ...f, parts: [], signs: [], screens: [] })), roof: [], sheds: [], ring: [] })) }).body;
+    const whole = D.make({ ...job, recs: mine.map((r) => ({ ...r, rest: {}, faces: r.faces.map((f) => ({ ...f, zones: [], parts: [], signs: [], screens: [] })), roof: [], sheds: [], ring: [] })) }).body;
     mine.forEach((r, k) => {
       const part = (P, own) => { const o = []; for (let f = 0; f < own.length; f++) if (own[f] === k) for (let i = 0; i < 9; i++) o.push(P[f * 9 + i]); return o; };
       const own3 = (b) => Array.from({ length: b.n / 3 }, (_, f) => b.own[f * 3]);

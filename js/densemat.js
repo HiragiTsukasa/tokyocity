@@ -14,14 +14,14 @@ import { SMALL_N, ZONE, MAT, DOOR, SMALL, BOARD, TEXELS, rgb } from './densemake
 /** What all these materials share, as uniforms. */
 export const shared = {
   time: { value: 0 },        // s, for the screens; stands still with prefers-reduced-motion
-  depthTo: { value: 60 },    // m, so far windows have depth
+  depthTo: { value: 130 },    // m, so far windows have depth
   roomTo: { value: 60 },     // m, so far there are rooms behind the glass
   src: { value: 0 },         // 1: tinted by where the look comes from (?densesrc=1)
 };
 let low = false;
 const all = new Set();       // the materials that are in use
 
-// ---- the kinds of rooms: rows that are added below the table of every tile, by number (a record's `room`, INTERFACES: 0 office … 9 store)
+// ---- the kinds of rooms: rows that are added below the table of every tile, by number (a record's `room`: 0 office … 9 store, 10 a hall over a stair)
 // light: of a lit room · back: 0 bare, 1 shelves with goods, 2 pictures and screens, 3 curtains · lamps: 0 none, 1 rows of tubes, 2 spots, 3 panels
 // box: the one piece of furniture: [from, to: share of the width, turned round where the door is on that side], [front, depth: m behind the glass], height, 1: goods on its front · item: width and height of a place on the shelves
 const ROOM = [
@@ -35,6 +35,7 @@ const ROOM = [
   { floor: '#cfc8bb', wall: '#ddd6c8', ceil: '#ebe8e0', light: 0.62, back: 2, lamps: 3, box: [0.50, 0.90, 3.0, 0.8, 1.10, 0], c: '#7d6348', item: [0.2, 0.42], goods: '#8b8478' },   // 7 lobby, bank
   { floor: '#8a7a68', wall: '#d9cfbf', ceil: '#dcd6ca', light: 0.42, back: 3, lamps: 0, box: [0, 0, 1, 0, 0, 0], c: '#8a7a68', item: [0.2, 0.42], goods: '#cbbfa9' },                // 8 hotel, home: curtains, nothing else
   { floor: '#6f7072', wall: '#8b8c8d', ceil: '#77787a', light: 0.16, back: 0, lamps: 0, box: [0.1, 0.5, 1.5, 1.0, 1.2, 0], c: '#7d7568', item: [0.2, 0.42], goods: '#7d7568' },      // 9 store, closed
+  { floor: '#a8aaa8', wall: '#c4c8c8', ceil: '#dadcda', light: 0.60, back: 0, lamps: 1, box: [0, 0, 1, 0, 0, 0], c: '#a8aaa8', item: [0.2, 0.42], goods: '#a8aaa8' },               // 10 hall over a stair
 ];
 function roomRows() {
   const out = new Float32Array(ROOM.length * TEXELS * 4);
@@ -403,7 +404,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
       int rk = int(floor(vT4.a + 0.5));
       #ifdef TW_LOW
         // plain glass, a little of the room's colour behind the fronts of shops
-        vec3 g = mix(t7.rgb, vec3(0.34, 0.5, 0.68), 0.38);
+        vec3 g = mix(t7.rgb, vec3(0.30, 0.46, 0.64), 0.22);
         if (rk >= 0 && (kind == ${ZONE.shop} || gdr > 0.0 || open_ > 0.0)) { vec3 m = TW_ROW(6, int(twRooms + 0.5) + rk).rgb; g = mix(g, m, 0.45) * mix(0.6, 1.0, smoothstep(0.9, 2.3, p.y)); twAdd += m * 0.5 * open_; }
         A += g * gsum + vec3(0.06) * open_;
       #else
@@ -423,7 +424,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
             float wide = span > 0.5 ? cs.x * span : TW_ROW(9, int(twRow())).x - vT0.z, cell = span > 0.5 ? floor(c.x / span) : 0.0;
             float rs = twHash(vec2(cell, id.y) + seed * 0.37 + 5.0), lit = shop && rk > 0 && rk < 8 ? 1.0 : mix(mix(0.35, 1.0, t6.a), rs < t6.a ? 1.0 : 0.35, see);
             float far = smoothstep(0.65, 1.0, dist / max(tw_roomTo, 0.01));
-            in3 = mean * lit;
+            in3 = mean * lit * (shop ? mix(0.45, 1.1, smoothstep(0.25, 0.95, fract(c.y))) : 1.0);      // (from afar: dark below, the lamps above)
             #ifndef TW_NOROOM
             if (far < 1.0) {
               float y0 = id.y * cs.y, side = 0.0;
@@ -435,10 +436,13 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
             #endif
           }
           // the glass itself: its colour, what is behind it, and the sky in it
-          float clear_ = shop ? 0.88 : 0.62;
+          // (by day a room above the street is far darker than the street; milky and very pale panes let nothing through)
+          float pale = smoothstep(0.12, 0.34, dot(t7.rgb, vec3(0.3, 0.6, 0.1)));
+          in3 *= shop ? 0.72 : rk > 0 && rk < 8 ? 0.42 : 0.26;
+          float clear_ = shop ? 0.88 : 0.62 * (1.0 - 0.9 * pale);
           vec3 g = mix(t7.rgb * 0.75, in3 * mix(vec3(1.0), t7.rgb / max(max(t7.r, max(t7.g, t7.b)), 0.02), shop ? 0.12 : 0.4), clear_) * (shop ? 1.0 : 0.88 + 0.24 * h);
-          float k = shop ? 0.10 + 0.60 * fr : 0.26 + 0.56 * fr;
-          vec3 sky = twMirror(d, vTw.y, h);
+          float k = shop ? 0.08 + 0.55 * fr : 0.12 + 0.60 * fr;
+          vec3 sky = twMirror(d, vTw.y, h) * (shop ? vec3(1.0) : mix(vec3(0.9), t7.rgb / max(max(t7.r, max(t7.g, t7.b)), 0.02), 0.35));
           twAdd += mix(g, sky, k) * gsum + in3 * open_;
           if (blw > 0.0) { twAdd += sky * k * 0.45 * blw; A -= vec3(0.44) * k * 0.45 * blw; }
         }
@@ -479,23 +483,22 @@ function patchBoard(sh, U, renderer) {
       ${HELP}
       // a big screen: slow fields of quiet colour, from the place on it (0 … 1) and the time alone
       vec3 twScreen(vec2 p, vec2 m, float kind, float seed) {
-        float t = tw_time * 0.22 + seed * 40.0, k;
-        vec3 a = vec3(0.10, 0.16, 0.24), b = vec3(0.42, 0.50, 0.56), c = vec3(0.62, 0.56, 0.47);
-        if (kind < 0.5) k = 0.5 + 0.5 * sin(p.y * 4.0 + sin(p.x * 2.6 + t * 0.7) * 1.1 - t);                       // broad waves rising
-        else if (kind < 1.5) k = 0.5 + 0.5 * sin((p.x * m.x + p.y * m.y * 0.6) / max(m.x, m.y) * 6.0 - t * 1.3);     // slanting bands
-        else if (kind < 2.5) { float n = p.x * 7.0; float i = floor(n); k = mix(0.5 + 0.5 * sin(i * 2.1 + t), 0.5 + 0.5 * sin((i + 1.0) * 2.1 + t), smoothstep(0.8, 1.0, n - i)); }   // upright fields
-        else { vec2 n = p * vec2(max(floor(m.x / m.y * 3.0 + 0.5), 1.0), 3.0), i = floor(n); vec2 s = smoothstep(vec2(0.90), vec2(1.0), n - i);                                        // a grid of fields
-          #define TW_F(o) (0.5 + 0.5 * sin(twHash(i + o + seed * 91.0) * 6.28 + t * 1.2))
-          k = mix(mix(TW_F(vec2(0.0)), TW_F(vec2(1.0, 0.0)), s.x), mix(TW_F(vec2(0.0, 1.0)), TW_F(vec2(1.0)), s.x), s.y); }
-        float warm = 0.5 + 0.5 * sin(t * 0.31 + p.x * 1.7 - p.y);
-        return mix(a, mix(b, c, warm), smoothstep(0.05, 0.95, k));
+        float t = tw_time * 0.22 + seed * 40.0, k, l = max(m.x, m.y);
+        vec2 q = p * m / l;                                                                                        // (the same waves on a wide and on a high one)
+        if (kind < 0.5) k = q.y * 2.6 + sin(q.x * 2.6 + t * 0.7) * 0.5 - t * 0.35;                                 // broad waves rising
+        else if (kind < 1.5) k = q.x * 1.9 + q.y * 1.3 - t * 0.4;                                                  // slanting bands
+        else if (kind < 2.5) k = q.x * 3.4 - t * 0.6;                                                              // upright bands passing by
+        else k = length(q - vec2(0.5 + 0.3 * sin(t * 0.31), 0.25 + 0.2 * cos(t * 0.23))) * 2.8 - t * 0.35;         // rings going out
+        float a = 0.5 + 0.5 * sin(k * 3.1416), b = 0.5 + 0.5 * sin(k * 1.3 + 1.7 + seed * 9.0), c = 0.5 + 0.5 * sin(t * 0.17 + q.x * 1.4 + seed * 5.0);
+        vec3 col = mix(mix(vec3(0.012, 0.03, 0.10), vec3(0.02, 0.13, 0.22), b), mix(vec3(0.05, 0.26, 0.38), vec3(0.42, 0.20, 0.13), c), smoothstep(0.05, 0.95, a));
+        return col;
       }`)
     .replace('#include <clipping_planes_fragment>', DISSOLVE)
     .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
       {
         vec2 m = vAt.xy, s = max(vAt.zw, vec2(0.01)), f = vec2(twPix(m.x), twPix(m.y));
         if (vKd.x > 0.5 && vKd.x < 1.5) {
-          float rim = clamp(min(s.x, s.y) * 0.02, 0.04, 0.16), on = twBox(rim, s.x - rim, m.x, f.x) * twBox(rim, s.y - rim, m.y, f.y);
+          float rim = 0.02, on = twBox(rim, s.x - rim, m.x, f.x) * twBox(rim, s.y - rim, m.y, f.y);
           float lamp = 1.0 - 0.35 * (1.0 - twCov(m.x / 0.02, 0.7, f.x / 0.02) * twCov(m.y / 0.02, 0.7, f.y / 0.02)) * twSee(max(f.x, f.y) / 0.02);      // (the single lamps, from close by)
           twAdd = (twScreen(m / s, s, floor(vKd.z + 0.5), floor(vKd.w * 64.0 + 0.5) / 64.0) * 0.8 + 0.02) * on * lamp;
           diffuseColor.rgb = mix(vec3(0.022), vec3(0.035), on);
@@ -508,6 +511,12 @@ function patchBoard(sh, U, renderer) {
             ${soft ? 'k = clamp((k - 0.5) * 1.35 + 0.42, 0.0, 1.0); diffuseColor.a = k; if (k < 0.1) discard;' : 'if (k < 0.4) discard;'}
             c = vFg;
           } else {
+            if (vKd.z > 0.5 && vKd.x < 0.5) {                                              // a place for advertisements: standing fields of quiet colour, no picture, no word
+              vec2 q = m / max(s.x, s.y); float t = vKd.w * 6.2832, l = dot(vBg, vec3(0.3, 0.6, 0.1)), y = m.y / s.y;
+              vec3 a = 0.5 + 0.5 * cos(t + vec3(0.0, 1.9, 3.8)), hue = mix(vBg, mix(vec3(0.13, 0.20, 0.27), vec3(0.42, 0.27, 0.22), a.x) * mix(vec3(1.0), 0.6 + 0.8 * a, 0.4), l > 0.25 ? 1.0 : 0.35);
+              float wave = smoothstep(-0.12, 0.12, sin(q.x * 3.1 + q.y * 2.3 + t) * 0.35 + (y - 0.42)), low_ = 1.0 - smoothstep(0.17 - f.y / s.y, 0.17 + f.y / s.y, y);
+              c = mix(hue, mix(hue, vBg, 0.72), wave); c = mix(c, vBg * 0.92, low_);
+            }
             float edge = 1.0 - twBox(0.035, s.x - 0.035, m.x, f.x) * twBox(0.035, s.y - 0.035, m.y, f.y);
             c *= 1.0 - 0.38 * edge;
           }
@@ -646,7 +655,8 @@ export function dispose(mesh) {
 /** 'low' | 'mid' | 'high', at the start and whenever it changes. */
 export function setQuality(name) {
   low = name === 'low';
-  shared.depthTo.value = shared.roomTo.value = low ? 0 : name === 'high' ? 100 : 60;
+  shared.roomTo.value = low ? 0 : name === 'high' ? 100 : 60;
+  shared.depthTo.value = low ? 0 : name === 'high' ? 200 : 130;      // (deep ribs and recesses hide the glass at an angle: that is seen from across the square)
   for (const mat of all) if (('TW_LOW' in mat.defines) !== low) { if (low) mat.defines.TW_LOW = ''; else delete mat.defines.TW_LOW; mat.needsUpdate = true; }
 }
 /** One material of each kind, made once: their programs are prepared behind the title (js/programs.js). */

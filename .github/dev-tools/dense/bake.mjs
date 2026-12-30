@@ -195,7 +195,7 @@ function building(sheet, B, H) {
         if (share > 1.12) stop(`windows ${wide} m wide in bays of ${r2(cw)} m`);
         share = Math.min(0.985, share);
         const frame = hex(wn.frame_color) ? (got(), wn.frame_color) : hex(z.frame_color) ? z.frame_color : (rule('window frame #5b6064'), '#5b6064'), tint = hex(wn.glass_tint) ? (got(), wn.glass_tint) : (rule('glass #3d474c'), '#3d474c');
-        const note = (z.note || '') + ' ' + (wn.blinds || ''), blinds = /no curtains/.test(note) ? 0 : /white curtains/.test(note) ? 0.95 : /blinds/.test(note) ? 0.6 : (rule('blinds in 15 % of the windows'), 0.15);
+        const note = (z.note || '') + ' ' + (wn.blinds || ''), blinds = /no curtains/.test(note) ? 0 : /white curtains/.test(note) ? 0.95 : /blinds/.test(note) ? 0.6 : tp === 'curtain' ? 0 : (rule('blinds in 15 % of the windows'), 0.15);
         const inside = (yy) => { const q = room(yy); return q !== undefined ? q : (rule(`room behind the windows: ${H.room || 0}, by the use of the building`), H.room || 0); };
         const winOf = (sill, up, pn, R) => once(wins, { w: [r2(share), r2(up)], sill: r2(sill), deep: num(wn.deep_m) ? wn.deep_m : DEEP[tp], frame: wall(frame), fw: wn.fw_m || FW[tp], panes: pn, tint: wall(tint), blinds, lit: R == null ? 0 : R === 0 || R === 9 ? 0.3 : 0.8, sp: null });
         const pn = wn.panes || [tp === 'curtain' || cw * share < 1.3 ? 1 : 2, 1];
@@ -301,7 +301,7 @@ function building(sheet, B, H) {
       if (r[1] + r[3] > g.v[1] + 0.02) { const d = r[1] + r[3] - g.v[1]; if (d > 0.6) return stop(`screen "${s.name}" ${r2(d)} m above the wall`); rule(`screen "${s.name}": ${r2(d)} m above the wall cut off`); r[3] -= d; }
       front.push([r, z, '#101216']); got();
       const p = num(s.p) ? s.p : /ticker/.test(s.name) ? 2 : i % 2 ? 3 : 1;
-      for (const q of pieces(id, r, z, `screen "${s.name}"`)) faces.get(q.id).o.screens.push({ r: q.r.map(r2), p, rim: s.rim == null ? 0.12 : s.rim, z: r2(z), ...(s.of ? { of: s.of } : q.of ? { of: q.of.map((t) => Math.round(t * 1e4) / 1e4) } : {}), ...(s.seed ? { seed: s.seed } : {}) });
+      for (const q of pieces(id, r, z, `screen "${s.name}"`)) faces.get(q.id).o.screens.push({ r: q.r.map(r2), p, rim: s.rim == null ? 0.06 : s.rim, z: r2(z), ...(s.of ? { of: s.of } : q.of ? { of: q.of.map((t) => Math.round(t * 1e4) / 1e4) } : {}), ...(s.seed ? { seed: s.seed } : {}) });
     });
     // boards
     for (const s of f.signs || []) {
@@ -341,10 +341,11 @@ function building(sheet, B, H) {
       if (r[1] + r[3] > g.v[1] + 0.03) { const d = r[1] + r[3] - g.v[1]; if (d <= 0.35) { rule(`${what}: moved down ${r2(d)} m to the top of the wall`); r[1] -= d; } else { stop(`${what}: ${r2(d)} m above the top of the wall`); continue; } }
       if (r[1] < g.v[0] - 0.05) { const d = g.v[0] - r[1]; if (d > 0.35) { stop(`${what}: ${r2(d)} m below the wall`); continue; } r[1] += d; }
       const cjk = /[\u3040-\u9fff]/.test(t0), d = s.across ? 'h' : s.down || (s.kind === 'vertical' && cjk && r[3] > 1.2 * r[2]) || r[3] > 2.2 * r[2] ? 'v' : 'h';
+      const ad = !text.length && /banner|billboard|rooftop|vertical/.test(s.kind) && r[2] * r[3] > 6;      // a place for advertisements: quiet fields of colour, see densemat.js
       const many = text.length && text.some((l) => Array.isArray(l)), t = text, put = (rect, kk, tt, zz) => {
         for (const p of pieces(id, rect, zz, what)) {
           const q = { t: tt, d, r: p.r.map(r2), k: kk, fg, bg: kk === 'letters' ? null : wall(bg), lit, z: r2(zz), src: p.id === id ? src : src };
-          if (s.thin) q.f = 'r'; if (e.back) q.back = r2(e.back); if (p.of) q.of = p.of.map((x) => Math.round(x * 1e4) / 1e4);
+          if (s.thin) q.f = 'r'; if (ad && !tt.length) q.p = 1; if (e.back) q.back = r2(e.back); if (p.of) q.of = p.of.map((x) => Math.round(x * 1e4) / 1e4);
           faces.get(p.id).o.signs.push(q);
         }
       };
@@ -359,7 +360,10 @@ function building(sheet, B, H) {
 
   // one picture over several faces: each screen shows its share of it
   for (const c of H.chain || []) {
-    const L = c.map(([i, n]) => faces.get(i).o.screens[n]), all = L.reduce((s, x) => s + x.r[2], 0); let a = 0;
+    const L = c.map(([i, n]) => faces.get(i).o.screens[n]);
+    // (they stand in front of the wall: at an outer corner each goes on until they meet)
+    c.forEach(([i], n) => { if (!n) return; const p = L[n - 1], q = L[n]; let t = dirOf(known.get(c[n - 1][0])) - dirOf(known.get(i)); while (t > Math.PI) t -= 2 * Math.PI; while (t < -Math.PI) t += 2 * Math.PI; if (Math.abs(t) > 1.2) return; const e = (Math.max(p.z, q.z) + 0.04) * Math.tan(t / 2); p.r[2] = r2(p.r[2] + e); q.r[0] = r2(q.r[0] - e); q.r[2] = r2(q.r[2] + e); });
+    const all = L.reduce((s, x) => s + x.r[2], 0); let a = 0;
     for (const x of L) { x.of = [a / all, (a + x.r[2]) / all].map((t) => Math.round(t * 1e4) / 1e4); a += x.r[2]; x.p = L[0].p; x.seed = 0.37; }
   }
   // last look: rooms against the names on the front; a letter nobody could read never gets here
@@ -382,8 +386,13 @@ function building(sheet, B, H) {
   const R = H.rest || {}, big = [...faces.values()].filter((F) => S.get(F.g.id) && S.get(F.g.id).base && hex(S.get(F.g.id).base.color)).sort((a, b) => b.g.area - a.g.area)[0];
   const base = wall(hex(R.c) ? R.c : big ? S.get(big.g.id).base.color : '#9a9a98');
   rule(`walls on no face (roof structures, small steps): ${R.m || 'concrete'} ${base}, ${R.win === false ? 'no windows' : 'windows one per 3.2 m and storey'}`);
+  for (const q of H.bars || []) { fid = q.f; say('fix', `${q.n} bars: ${q.why}`); const F = faces.get(q.f), V = (y) => y + (H.datum - B.floor); for (const x of q.x) for (const y of q.y) F.o.parts.push({ k: 'slab', r: [x, V(y), q.w, q.h].map(r2), z: 0.03, c: wall(q.c), src: 0 }); }
   const out = { id: B.id, at, box: B.box, h: B.h, base, seed: parseInt(B.id.replace(/\D/g, '').slice(-5), 10), rest: { mat: once(mats, { m: R.m || 'concrete', c: base }), win: R.win === false ? null : once(wins, { w: [0.5, 0.42], sill: 0.3, deep: 0.15, frame: '#6a6f73', fw: 0.05, panes: [1, 1], tint: '#3d474c', blinds: 0.4, lit: 0.2, sp: null }), cell: [3.2, storey] }, faces: [...faces.values()].map((F) => F.o) };
+  if (H.high) { const q = H.high; say('fix', `walls without a face above ${q.from} m: ${q.why}`); out.rest.high = { from: r2(q.from + H.datum - B.floor), mat: once(mats, q.mat), win: once(wins, q.win), cell: q.cell }; }
+  if (H.ring) out.ring = H.ring.map(({ why, base: y, ...q }) => { say('fix', `glazed ring: ${why}`); return { ...q, v: r2(y + H.datum - B.floor) }; });
   if (H.roof) out.roof = H.roof;
+  // houses over the stairs of the underground: `y` = the ground there, world height
+  if (H.sheds) out.sheds = H.sheds.map(({ x, z, y, why, ...q }) => { say('fix', `house over a stair at ${x}, ${z}: ${why}`); return { at: [r2(x - at[0]), r2(z - at[1])], v: r2(y - B.floor), ...q }; });
   if (H.skip || B.cut) { out.skip = true; lines.push([lab, '-', 'SKIP', B.cut ? 'the game opens this model above a street: it stays as published' : H.skip].join('\t')); }
   return out;
 }
@@ -397,10 +406,11 @@ for (const B of block.buildings) {
 }
 // limits of the whole block
 lab = 'all'; fid = '';
+const hide = list.flatMap(([, b], i) => (b.skip ? [] : (hand[list[i][0].label].sheds || []).map((q) => [q.x, q.z, b.id])));
 const use = list.filter(([, b]) => !b.skip), n = (k) => use.reduce((s, [, b]) => s + b.faces.reduce((q, f) => q + (f[k] || []).length, 0), 0), small = use.reduce((s, [, b]) => s + b.faces.reduce((q, f) => q + (f.parts || []).filter((p) => !LARGE.includes(p.k)).reduce((a, p) => a + (p.n || (p.k === 'fire_stair' ? 6 * p.rows : 1)), 0), 0), 0);
 if (small > 4000) stop(`${small} small parts, at most 4000`);
 if (n('signs') * 10 + n('parts') * 10 > 9000) stop('more than 9000 triangles of boards and large parts');
-const pack = { v: 1, set: block.set, edition: block.edition, mats, wins, buildings: list.map(([, b]) => b) };
+const pack = { v: 1, set: block.set, edition: block.edition, mats, wins, buildings: list.map(([, b]) => b), hide };
 const body = JSON.stringify(pack);
 if (body.length > 400000) stop('the pack is larger than 400 KB');
 const log = arg('log', '');
@@ -413,7 +423,7 @@ if (!process.argv.includes('--dry')) {
   fs.mkdirSync(outDir, { recursive: true });
   // one line per face: small, and a change of one value is one line in the history
   const q = (o) => JSON.stringify(o), bl = pack.buildings.map((b) => { const { faces, ...h } = b; return q(h).slice(0, -1) + ',"faces":[\n' + faces.map(q).join(',\n') + ']}'; });
-  fs.writeFileSync(path.join(outDir, block.file), `{"v":1,"set":${q(pack.set)},"edition":${q(pack.edition)},\n"mats":[\n${mats.map(q).join(',\n')}],\n"wins":[\n${wins.map(q).join(',\n')}],\n"buildings":[\n${bl.join(',\n')}]}\n`);
+  fs.writeFileSync(path.join(outDir, block.file), `{"v":1,"set":${q(pack.set)},"edition":${q(pack.edition)},\n"mats":[\n${mats.map(q).join(',\n')}],\n"wins":[\n${wins.map(q).join(',\n')}],\n"buildings":[\n${bl.join(',\n')}],\n"hide":${q(hide)}}\n`);
   fs.writeFileSync(path.join(outDir, 'index.json'), q(index) + '\n');
 }
 console.log(`${list.length} buildings, ${mats.length} materials, ${wins.length} windows, ${small} small parts, pack ${(body.length / 1024).toFixed(0)} KB`);

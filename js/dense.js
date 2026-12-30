@@ -44,7 +44,7 @@ class Dense {
     this.live = new Set();           // tiles on screen that have dressed buildings (t.dress)
     this.redo = new Set();           // tiles that came without them although there may be some: asked for once more
     this.redone = new WeakMap();
-    this.hide = [];                  // x, z of map houses to leave out
+    this.hide = [];                  // [x, z, id]: map houses to leave out while this building (or any, without id) is dressed
     this.worker = null; this.noWorker = false; this.asked = new Map(); this.seq = 0; this.used = 0;
     this.todo = []; this.frame = 0;   // builds whose walls are still to be gathered
     this.quality = CONFIG.quality; this.tick = 0; this.said = new Set();
@@ -84,9 +84,11 @@ class Dense {
       // (tiles that are on screen already, and hold one of these buildings: once more)
       const P = this.G.plateau;
       for (const t of P.tiles.values()) if (t.state === SHOWN && !t.dress && k.recs.some((r) => meets(r.box, hmBox(t.hm))) && match(t.bld, k.recs).some((i) => i >= 0 && !(t.cut && t.cut.has(i)))) this._again(t);
-      for (const p of h) { this.hide.push(p[0], p[1]); P._markCells({ x0: p[0] - 2, z0: p[1] - 2, x1: p[0] + 2, z1: p[1] + 2 }); }
+      this.hide.push(...h); this._houseMarks(h);
     });
   }
+  _houseMarks(L) { for (const p of L) this.G.plateau._markCells({ x0: p[0] - 2, z0: p[1] - 2, x1: p[0] + 2, z1: p[1] + 2 }); }
+  _hidBy(D) { return this.hide.filter((p) => p[2] !== undefined && D.recs.some((r) => r.id === p[2])); }
   // what is near enough is fetched; what failed, again
   _near() {
     const p = this.G.focus || (this.G.player && this.G.player.pos), t = performance.now(), due = (S) => S.state === 0 || (S.state === 3 && S.tries < TRIES && t - S.at > AGAIN_MS);
@@ -220,6 +222,7 @@ class Dense {
         t.dress = D; this.live.add(t); this.smallRev++;
         this._seat(t, D);
         this._look(t, D);
+        this._houseMarks(this._hidBy(D));
       }
       if (t.state === SHOWN && !!t.dressed !== !!t.dress) this._signs(t);      // (it was on screen with the other look: its shop signs)
     } catch (e) { this._say('placed', e); }
@@ -229,8 +232,10 @@ class Dense {
   cleared(t) {
     t.dressed = !!t.dress;
     if (!t.dress) return;
-    try { this._forget(t.dress); } catch (e) { this._say('cleared', e); }
+    const D = t.dress;
+    try { this._forget(D); } catch (e) { this._say('cleared', e); }
     t.dress = null; this.live.delete(t); this.smallRev++;
+    this._houseMarks(this._hidBy(D));
   }
   /** A tile that was built is thrown away before it came on screen. */
   dropped(p) {
@@ -360,8 +365,8 @@ class Dense {
   // the map houses that are left out only while the dressed look is shown
   _houses() {
     const P = this.G.plateau, H = this.hide, done = new Set();
-    for (let j = 0; j < H.length; j += 2) for (const c of this.G.world.cells.values()) {
-      if (done.has(c) || !c.meshes || !meets([c.x0, c.z0, c.x1, c.z1], [H[j], H[j + 1], H[j], H[j + 1]], 2)) continue;
+    for (const [x, z] of H) for (const c of this.G.world.cells.values()) {
+      if (done.has(c) || !c.meshes || !meets([c.x0, c.z0, c.x1, c.z1], [x, z, x, z], 2)) continue;
       if (!done.size) P._coverRev = (P._coverRev | 0) + 1;
       done.add(c); P._refreshCell(c, false, Infinity); this.G.props.regenerate(c);
     }
@@ -475,8 +480,12 @@ class Dense {
   }
   /** Is this house of the map to be left out, because something else stands there? */
   hides(b) {
-    const H = this.hide;
-    if (this.shown) for (let j = 0; j < H.length; j += 2) if (Math.hypot(b.cx - H[j], b.cz - H[j + 1]) < 2) return true;
+    if (!this.shown) return false;
+    for (const [x, z, id] of this.hide) {
+      if (Math.hypot(b.cx - x, b.cz - z) > 2) continue;
+      if (id === undefined) return true;
+      for (const t of this.live) if (t.dress.recs.some((r) => r.id === id)) return true;
+    }
     return false;
   }
   /** What will be drawn with, for the programs made behind the title. */
