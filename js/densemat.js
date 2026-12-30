@@ -26,7 +26,7 @@ const all = new Set();       // the materials that are in use
 // box: the one piece of furniture: [from, to: share of the width, turned round where the door is on that side], [front, depth: m behind the glass], height, 1: goods on its front · item: width and height of a place on the shelves
 const ROOM = [
   { floor: '#8d8f8e', wall: '#d9d8d2', ceil: '#e6e6e2', light: 0.50, back: 0, lamps: 1, box: [0.28, 0.88, 1.6, 1.5, 0.95, 0], c: '#b9b2a4', item: [0.2, 0.42], goods: '#9aa4ad' },   // 0 office
-  { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', item: [0.24, 0.5], goods: '#b08a6a' },    // 1 shop
+  { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', item: [0.15, 0.36], goods: '#c9b48f' },   // 1 shop
   { floor: '#7c5f47', wall: '#b79a78', ceil: '#6e5a49', light: 0.56, back: 2, lamps: 2, box: [0.36, 0.92, 1.9, 0.8, 0.95, 0], c: '#6a4630', item: [0.2, 0.42], goods: '#8a5a3a' },   // 2 cafe, restaurant
   { floor: '#e4e4e0', wall: '#f0f0ec', ceil: '#f4f4f2', light: 0.92, back: 1, lamps: 1, box: [0.30, 0.94, 1.5, 0.9, 1.45, 1], c: '#dcdcd8', item: [0.13, 0.34], goods: '#b9a08c' },   // 3 convenience store, drugstore
   { floor: '#b9a78e', wall: '#d8cdbb', ceil: '#e9e6de', light: 0.72, back: 1, lamps: 1, box: [0.40, 0.92, 1.8, 0.9, 1.30, 1], c: '#8a6a4a', item: [0.07, 0.36], goods: '#5f7a94' },   // 4 books, media
@@ -196,8 +196,8 @@ const BODY_HEAD = /* glsl */`#include <common>
     if (back < 0.5) return wall;
     if (back < 1.5) {                                    // shelves up to 2.1 m
       float on = twBox(0.15, 2.1, y, f), sy = y / twItem.y, sx = s / twItem.x, see = twSee(f / twItem.x), h = twHash(vec2(floor(sx), floor(sy)) + seed);
-      vec3 g = mix(goods, mix(goods, 0.12 + 0.6 * twHue(h), 0.45) * (0.3 + 1.2 * fract(h * 7.3)), see * 0.8);
-      float full = twCov(sx, 0.9, f / twItem.x) * twCov(sy - 0.08, 0.6 + 0.25 * mix(0.5, fract(h * 3.7), see), f / twItem.y);
+      vec3 g = mix(goods, mix(goods, 0.12 + 0.6 * twHue(h), twItem.x > 0.1 ? 0.24 : 0.45) * (0.3 + 1.2 * fract(h * 7.3)), see * 0.8);
+      float full = twCov(sx, twItem.x > 0.1 ? 0.5 + 0.35 * mix(0.5, fract(h * 5.1), see) : 0.9, f / twItem.x) * twCov(sy - 0.08, 0.6 + 0.25 * mix(0.5, fract(h * 3.7), see), f / twItem.y);
       return mix(wall, mix(wall * 0.4, g, full), on);
     }
     float sx = s / 1.7, h = twHash(vec2(floor(sx), seed)), on = twBox(1.05, 1.95, y, f) * twCov(sx - 0.15, 0.7, f / 1.7);

@@ -341,7 +341,7 @@ function building(sheet, B, H) {
       if (r[1] + r[3] > g.v[1] + 0.03) { const d = r[1] + r[3] - g.v[1]; if (d <= 0.35) { rule(`${what}: moved down ${r2(d)} m to the top of the wall`); r[1] -= d; } else { stop(`${what}: ${r2(d)} m above the top of the wall`); continue; } }
       if (r[1] < g.v[0] - 0.05) { const d = g.v[0] - r[1]; if (d > 0.35) { stop(`${what}: ${r2(d)} m below the wall`); continue; } r[1] += d; }
       const cjk = /[\u3040-\u9fff]/.test(t0), d = s.across ? 'h' : s.down || (s.kind === 'vertical' && cjk && r[3] > 1.2 * r[2]) || r[3] > 2.2 * r[2] ? 'v' : 'h';
-      const ad = !text.length && /banner|billboard|rooftop|vertical/.test(s.kind) && r[2] * r[3] > 6;      // a place for advertisements: quiet fields of colour, see densemat.js
+      const ad = !text.length && (s.transient || /banner|billboard|rooftop|vertical/.test(s.kind)) && r[2] * r[3] > 6;      // a place for advertisements: quiet fields of colour, see densemat.js
       const many = text.length && text.some((l) => Array.isArray(l)), t = text, put = (rect, kk, tt, zz) => {
         for (const p of pieces(id, rect, zz, what)) {
           const q = { t: tt, d, r: p.r.map(r2), k: kk, fg, bg: kk === 'letters' ? null : wall(bg), lit, z: r2(zz), src: p.id === id ? src : src };
@@ -362,7 +362,7 @@ function building(sheet, B, H) {
   for (const c of H.chain || []) {
     const L = c.map(([i, n]) => faces.get(i).o.screens[n]);
     // (they stand in front of the wall: at an outer corner each goes on until they meet)
-    c.forEach(([i], n) => { if (!n) return; const p = L[n - 1], q = L[n]; let t = dirOf(known.get(c[n - 1][0])) - dirOf(known.get(i)); while (t > Math.PI) t -= 2 * Math.PI; while (t < -Math.PI) t += 2 * Math.PI; if (Math.abs(t) > 1.2) return; const e = (Math.max(p.z, q.z) + 0.04) * Math.tan(t / 2); p.r[2] = r2(p.r[2] + e); q.r[0] = r2(q.r[0] - e); q.r[2] = r2(q.r[2] + e); });
+    c.forEach(([i], n) => { if (!n) return; const p = L[n - 1], q = L[n]; let t = dirOf(known.get(c[n - 1][0])) - dirOf(known.get(i)); while (t > Math.PI) t -= 2 * Math.PI; while (t < -Math.PI) t += 2 * Math.PI; if (Math.abs(t) > 1.2) return; const e = (Math.max(p.z, q.z) + 0.04) * Math.tan(t / 2) + 0.02; p.r[2] = r2(p.r[2] + e); q.r[0] = r2(q.r[0] - e); q.r[2] = r2(q.r[2] + e); });
     const all = L.reduce((s, x) => s + x.r[2], 0); let a = 0;
     for (const x of L) { x.of = [a / all, (a + x.r[2]) / all].map((t) => Math.round(t * 1e4) / 1e4); a += x.r[2]; x.p = L[0].p; x.seed = 0.37; }
   }
