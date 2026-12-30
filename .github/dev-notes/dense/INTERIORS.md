@@ -292,3 +292,4 @@ Times from this machine are only an indication; the phone is measured by the own
 - d, camera: furniture of 1.85 m and higher stops the camera like a wall.
 - g, limits per room: 920 triangles full, 650 low (were 800 and 500 in the test, 600 and 360 here). The total stays: 9,000, all rooms have 7,750 (low 5,832).
 - b, `apply` is called by bake.mjs; `--bare` leaves the rooms out, which is the input of test-units.mjs.
+- c, pane material: `forceSinglePass`: without it three.js draws a two-sided transparent mesh twice (back, then front), which made 3 draw calls and 9,573 triangles of the 7,750. Now 2 and 7,750.

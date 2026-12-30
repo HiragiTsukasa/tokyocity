@@ -87,7 +87,7 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
     diffuseColor.rgb = c;
   }`]);
 // glass and door leaves: one layer, whatever is behind it shows through; more sky in it the flatter one looks
-const paneMaterial = () => paint('pane', { transparent: true, depthWrite: false, side: THREE.DoubleSide }, ['attribute float twLeaf; uniform vec2 twSlide[' + LEAVES + ']; varying highp vec3 vE;', 'transformed.xz += twSlide[int(twLeaf + 0.5)]; vE = (modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition;'], ['varying highp vec3 vE;', /* glsl */`
+const paneMaterial = () => paint('pane', { transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }, ['attribute float twLeaf; uniform vec2 twSlide[' + LEAVES + ']; varying highp vec3 vE;', 'transformed.xz += twSlide[int(twLeaf + 0.5)]; vE = (modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition;'], ['varying highp vec3 vE;', /* glsl */`
   {
     vec3 c = pow(vC.rgb, vec3(2.2)); float a = vC.a;
     if (abs(vN.y) > 0.5) c = vec3(0.012, 0.010, 0.008);      // (a soft shadow on the floor, or under the ceiling)
