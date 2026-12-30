@@ -1,9 +1,4 @@
-// Dressed buildings (?dense=1): the letters of their boards, painted with the fonts of the device into one picture with a single channel (0 board, 255 letter).
-// The colours are not in it: the corners of a board carry them (js/densemat.js). Runs in js/denseworker.js, or on the page where no worker can paint.
-//
-// A plan (js/densemake.js: boards) is { w, h, items: [{ x, y, w, h, lines: [text], dir: 'h' | 'v', f: 'b' | 'r' }] }: rectangles in pixels from the upper left
-// corner of the picture, the text to be fitted into each. Every text comes from a record; nothing is added to it and nothing left out.
-// Letters differ from device to device, so every text is measured here: too long for its board, it is squeezed to 0.72 of its width at most, then set smaller.
+// Dressed buildings (?dense=1)
 
 const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic','Meiryo',sans-serif";      // (as in js/signs.js)
 // upright text turns these …
@@ -14,30 +9,30 @@ const JA = /[\u3000-\u9fff\uf900-\ufaff\uff01-\uff9f]/;
 const SQUEEZE = 0.72, PROBE = 100;      // px: every text is measured at this size and scaled from there
 
 const face = (it, px) => `${it.f === 'r' ? '' : 'bold '}${px}px ${FONT}`;
-/** The ink of a text at PROBE px: width of the line, how far the letters rise and sink. */
+// The ink of a text at PROBE px: width of the line, how far the letters rise and sink.
 function ink(g, it, text) {
   g.font = face(it, PROBE);
   const m = g.measureText(text), up = m.actualBoundingBoxAscent, down = m.actualBoundingBoxDescent;
   return { w: Math.max(m.width, 1), up: Number.isFinite(up) && up + down > 1 ? up : 72, down: Number.isFinite(down) && up + down > 1 ? down : 8 };
 }
-/** One line along a strip of w × h with its middle at 0, 0 (the context is moved there). high: share of the strip's height that the letters fill. */
+// One line along a strip of w × h with its middle at 0, 0 (the context is moved there).
 function along(g, it, text, w, h, high) {
   const m = ink(g, it, text), pad = Math.min(h * 0.3, w * 0.06), room = w - 2 * pad;
-  // (kanji and kana fill their square, capitals only two thirds of it: both may fill the board alike, but a line of small letters keeps to its size)
+  // (kanji and kana fill their square, capitals only two thirds of it
   let px = h * high / Math.max(m.up + m.down, 62) * PROBE, sx = 1;
   const wide = m.w * px / PROBE;
   if (wide > room) { sx = Math.max(SQUEEZE, room / wide); px *= Math.min(1, room / (wide * sx)); }
   g.font = face(it, px);
   g.save(); g.scale(sx, 1); g.fillText(text, 0, (m.up - m.down) / 2 * px / PROBE); g.restore();
 }
-/** One line down a strip of w × h, letter under letter, its middle at 0, 0. */
+// One line down a strip of w × h, letter under letter, its middle at 0, 0.
 function down(g, it, text, w, h) {
   const ch = Array.from(text).map((c) => (/\s/.test(c) ? null : c)), many = ch.reduce((n, c) => n + (c ? 1 : 0.4), 0) || 1;
   const pad = Math.min(w * 0.12, h * 0.04), room = h - 2 * pad;
   let px = w * 0.92, step = px * 1.04, sy = 1;
   if (many * step > room) { sy = Math.max(SQUEEZE, room / (many * step)); const k = Math.min(1, room / (many * step * sy)); px *= k; step *= k; }
   g.font = face(it, px);
-  // (a word in Latin letters stands on one line with the rest: every letter by its own middle, the height by the capitals)
+  // (a word in Latin letters stands on one line with the rest
   let y = -many * step * sy / 2;
   for (const c of ch) {
     const s = step * (c ? 1 : 0.4) * sy;
@@ -56,10 +51,10 @@ function down(g, it, text, w, h) {
     y += s;
   }
 }
-/** Down a board, but in Latin letters that nobody would set one under the other: the whole line lies on its side. */
+// Down a board, but in Latin letters that nobody would set one under the other
 const lies = (it, text) => (typeof it.turn === 'boolean' ? it.turn : !JA.test(text) && (/[a-z]{2}/.test(text) || Array.from(text).length > 9));
 
-/** Paints a plan on a 2D context of its size, one item per step. */
+// Paints a plan on a 2D context of its size, one item per step.
 export function* paint(g, plan) {
   g.fillStyle = '#000'; g.fillRect(0, 0, plan.w, plan.h);
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
@@ -84,13 +79,13 @@ export function* paint(g, plan) {
     yield;
   }
 }
-/** The red channel of what has been painted → { w, h, data: Uint8Array }, rows from the top. */
+// The red channel of what has been painted → { w, h, data: Uint8Array }, rows from the top.
 export function channel(g, w, h) {
   const p = g.getImageData(0, 0, w, h).data, data = new Uint8Array(w * h);
   for (let i = 0; i < data.length; i++) data[i] = p[i * 4];
   return { w, h, data };
 }
-/** The letters of a plan in one go, or null where there is no canvas away from the page. */
+// The letters of a plan in one go, or null where there is no canvas away from the page.
 export function letters(plan) {
   if (!plan || typeof OffscreenCanvas === 'undefined') return null;
   try {
@@ -100,7 +95,7 @@ export function letters(plan) {
     return channel(g, plan.w, plan.h);
   } catch (e) { return null; }                       // (some browsers have the canvas, but not for writing on: the page does it)
 }
-/** The same on the page, a generator that yields after every item (js/step.js); its value is the picture, or null. */
+// The same on the page, a generator that yields after every item (js/step.js)
 export function* lettersHere(plan) {
   if (!plan) return null;
   const c = document.createElement('canvas'); c.width = plan.w; c.height = plan.h;

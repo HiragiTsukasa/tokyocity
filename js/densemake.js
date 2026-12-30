@@ -1,16 +1,9 @@
-// Dressed buildings (?dense=1): the calculation. From the walls of the city model and a record of data/dense/ it makes what is drawn instead of
-// them: the walls again with metres on them, a table that says what is where on them, boards, large and small parts. Nothing is drawn or
-// loaded here: plain numbers in, plain arrays out, the same in a worker (js/denseworker.js), on the page and in node.
-//
-// Frames: x and z in metres of the world, less the origin of the tile (t.ox, t.oz). y in metres above the lowest point of the building's own model:
-// js/dense.js adds the height it stands at. A face of a building is walked from left to right as seen from outside: with the outward normal
-// (nx, nz), right is (nz, -nx). On a face u runs to the right in metres from its left edge, v up from the lowest point of the model.
-// All colours in the arrays are linear.
+// Dressed buildings (?dense=1)
 
 export const VERSION = 1;             // of the records (data/dense/*.json: v)
 export const BST = 12;                // numbers per building in t.bld (js/plateauworker.js)
 export const WALL_NY = 0.35;          // a triangle whose normal rises less than this is a wall
-// the words of a record → the numbers in the table. js/densemat.js draws by these numbers: new ones go at the end
+// the words of a record → the numbers in the table.
 export const ZONE = { blank: 0, grid: 1, shop: 2, open: 3, soffit: 4, stair_down: 5, bars: 6 };
 export const MAT = { plain: 0, glass_curtain: 1, metal_panel: 2, tile: 3, brick: 4, stone: 5, concrete: 6, stucco: 7, louver: 8, fins: 9, mesh: 10, shutter: 11 };
 export const DOOR = { glass_auto: 0, glass_swing: 1, solid: 2, shutter: 3, open: 4, stair_down: 5 };
@@ -21,7 +14,7 @@ const FOUND = 0.5;                   // so much of the described wall must be th
 export const SMALL_N = 16;            // numbers per small part
 
 const bad = (v) => !Array.isArray(v) || v.some((x) => !Number.isFinite(x));
-/** '#rrggbb' → [r, g, b], linear, 0 … 1; anything else gives a middle grey. */
+// '#rrggbb' → [r, g, b], linear, 0 … 1; anything else gives a middle grey.
 export function rgb(hex) {
   const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
   if (!m) return [0.4, 0.4, 0.4];
@@ -29,12 +22,9 @@ export function rgb(hex) {
   return [n >> 16, (n >> 8) & 255, n & 255].map((c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 }
 
-/** A face can be placed: two points or more, all of them numbers, and some length. */
+// A face can be placed: two points or more, all of them numbers, and some length.
 const drawn = (f) => f && Array.isArray(f.path) && f.path.length > 1 && !f.path.some((p) => bad(p) || p.length < 2) && f.path.some((p, i) => i && Math.hypot(p[0] - f.path[i - 1][0], p[1] - f.path[i - 1][1]) > 0);
-/**
- * The buildings of a pack that can be used, each by itself from then on: the numbers of its materials and windows (mat, win) are replaced by what
- * they stand for. A record that does not hold together, or with skip, is left out; a pack of another version gives none.
- */
+// The buildings of a pack that can be used, each by itself from then on
 export function open(pack) {
   const out = [];
   if (!pack || pack.v !== VERSION || !Array.isArray(pack.buildings)) return out;
@@ -48,10 +38,7 @@ export function open(pack) {
   return out;
 }
 
-/**
- * Which building of a tile is meant by each record: bld = t.bld (world metres). → Int32Array: number of the building, or -1.
- * Every side of the box within 1.5 m, the height within 2 m, and the next best 1.5 m worse; otherwise none.
- */
+// Which building of a tile is meant by each record
 export function match(bld, recs) {
   const out = new Int32Array(recs.length).fill(-1), used = new Set();
   for (let k = 0; k < recs.length; k++) {
@@ -70,12 +57,7 @@ export function match(bld, recs) {
   return out;
 }
 
-/**
- * The walls of the buildings that are dressed. parts: the meshes of a tile, [{ pos, index (or null: three corners after each other), bid, skip }], skip: so many
- * corners at the start are no building; want: Int16Array per building of the tile, its place in the job or -1.
- * → { n, pos, own, keep, gone }: n triangles, pos 9 numbers each (as they come, the outside counter-clockwise), own the place in the job of each;
- *   per mesh: keep = its index without them (null: nothing to change), gone = the index of what was taken out (null: nothing).
- */
+// The walls of the buildings that are dressed.
 export function collect(parts, want) {
   const keep = [], gone = [], pos = [], own = [];
   for (const { pos: P, index: I, bid, skip } of parts) {
@@ -103,7 +85,7 @@ export function collect(parts, want) {
 const COS12 = Math.cos(12 * Math.PI / 180), COS3 = Math.cos(3 * Math.PI / 180), EPS = 2e-3;   // m: borders closer than this to a corner do not cut
 const mix = (a, b, t) => a + (b - a) * t;
 
-/** The faces of a record ready to be compared with walls: per face its pieces with normal, distance and the u they start at, tile frame. */
+// The faces of a record ready to be compared with walls
 export function facesOf(rec, ox, oz) {
   return rec.faces.map((f, i) => {
     const seg = [];
@@ -116,25 +98,22 @@ export function facesOf(rec, ox, oz) {
     return { i, seg, len: u, v: f.v || null };
   });
 }
-/** Metres along a piece of a face for a point of the tile. */
+// Metres along a piece of a face for a point of the tile.
 export const along = (s, x, z) => s.u0 + (x - s.ax) * s.dx + (z - s.az) * s.dz;
-/** How much of the wall that the faces of a record describe is there (tris: its triangles): 1 all, 0 nothing. */
+// How much of the wall that the faces of a record describe is there (tris
 export function found(tris, faces) {
   let want = 0, got = 0;
   for (const f of faces) if (f.v) want += f.len * (f.v[1] - f.v[0]);
   for (const P of tris) if (faceOf(P, faces)) got += Math.hypot((P[4] - P[1]) * (P[8] - P[2]) - (P[5] - P[2]) * (P[7] - P[1]), (P[5] - P[2]) * (P[6] - P[0]) - (P[3] - P[0]) * (P[8] - P[2]), (P[3] - P[0]) * (P[7] - P[1]) - (P[4] - P[1]) * (P[6] - P[0])) / 2;
   return want > 0 ? got / want : 0;
 }
-/** The normal of a triangle (9 numbers), length 1; null: it has no area. */
+// The normal of a triangle (9 numbers), length 1; null: it has no area.
 export function normal(P) {
   const ux = P[3] - P[0], uy = P[4] - P[1], uz = P[5] - P[2], vx = P[6] - P[0], vy = P[7] - P[1], vz = P[8] - P[2];
   const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.sqrt(nx * nx + ny * ny + nz * nz);
   return l > 1e-9 ? [nx / l, ny / l, nz / l] : null;
 }
-/**
- * The face a wall triangle lies on: P its 9 numbers → { face, seg } (numbers), or null. Normal within 12 degrees, all corners within 0.6 m of the plane, the
- * middle within the piece (and, if the record says from where to where the face goes up, within that) with 0.5 m to spare; the nearest plane wins.
- */
+// The face a wall triangle lies on
 export function faceOf(P, faces) {
   const n = normal(P);
   if (!n) return null;
@@ -156,17 +135,12 @@ export function faceOf(P, faces) {
   return out;
 }
 
-/**
- * A triangle cut at the borders of the zones of its face. tri = [u, v]×3, up[e]: is the end of side e (corner e → e + 1) the higher one of the two in the order
- * everybody uses (js: `less`), zones [{ x: [u0, u1], v: [v0, v1] }], later ones lie over earlier ones.
- * → [{ zone (-1: none), p: [{ u, v, on, t }] }], convex pieces in the order of the triangle; on = bits of the sides of the triangle the point lies on, t = [t0, t1, t2]
- * how far along each of these sides, always counted from its lower end, so that the triangle on the other side gets the same numbers.
- */
+// A triangle cut at the borders of the zones of its face.
 export function cut(tri, zones, up = [true, true, true]) {
   const C = [0, 1, 2].map((c) => ({ u: tri[c * 2], v: tri[c * 2 + 1] }));
   const end = (e, hi) => C[up[e] === hi ? (e + 1) % 3 : e];
   const corner = (c) => { const t = [0, 0, 0], a = c, b = (c + 2) % 3; t[a] = up[a] ? 0 : 1; t[b] = up[b] ? 1 : 0; return { u: C[c].u, v: C[c].v, on: (1 << a) | (1 << b), t }; };
-  // where the side p → q meets u = x (k 'u') or v = x: on a side of the triangle calculated from that side's own ends
+  // where the side p → q meets u = x (k 'u') or v = x
   const meet = (p, q, k, x) => {
     const on = p.on & q.on, o = k === 'u' ? 'v' : 'u', r = { u: 0, v: 0, on, t: [0, 0, 0] };
     r[k] = x;
@@ -212,10 +186,10 @@ export function cut(tri, zones, up = [true, true, true]) {
   return out;
 }
 
-/** The order of two corners (x, y, z) in which sides are run through: lower first, then x, then z. */
+// The order of two corners (x, y, z) in which sides are run through: lower first, then x, then z.
 const less = (P, a, Q, b) => (P[a + 1] - Q[b + 1] || P[a] - Q[b] || P[a + 2] - Q[b + 2]) < 0;
 
-/** A convex piece with points on straight sides → triangles that use every point: [i, j, k, …]. */
+// A convex piece with points on straight sides → triangles that use every point: [i, j, k, …].
 function fan(p) {
   const q = p.map((_, i) => i), out = [], area = (a, b, c) => (p[b].u - p[a].u) * (p[c].v - p[a].v) - (p[c].u - p[a].u) * (p[b].v - p[a].v);
   let all = 0;
@@ -238,7 +212,7 @@ function fan(p) {
   return out;
 }
 
-/** A number 0 … 1 that belongs to a few whole numbers. */
+// A number 0 … 1 that belongs to a few whole numbers.
 export function chance(a, b = 0, c = 0) {
   let h = (Math.imul(a | 0, 374761393) ^ Math.imul((b | 0) + 1, 668265263) ^ Math.imul((c | 0) + 7, 1274126177)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
@@ -248,7 +222,7 @@ export function chance(a, b = 0, c = 0) {
 // ---- the table
 
 const plainMat = { m: 'plain' };
-/** The numbers of a zone as in INTERFACES (T0 … T11); d = { door: first row, n, g0, g1 } */
+// The numbers of a zone as in INTERFACES (T0 … T11); d = { door: first row, n, g0, g1 }
 function zoneRow(z, seed, d) {
   const m = z.mat || plainMat, w = z.win, W = z.x[1] - z.x[0], H = z.v[1] - z.v[0], mod = m.mod || [0, 0], c = rgb(m.c), j = m.j ? rgb(m.j) : c.map((x) => x * 0.6);
   const cw = W / Math.max(1, z.cols || 1), ch = H / Math.max(1, z.rows || 1), fr = w ? rgb(w.frame) : j, gl = w ? rgb(w.tint) : [0.03, 0.04, 0.05], sp = w && w.sp;
@@ -266,13 +240,10 @@ function zoneRow(z, seed, d) {
     m.sh || 0, m.dir === 'v' ? 1 : 0, m.off || 0, m.tone || 0];
 }
 const colourRow = (c, seed = 0, kind = 'blank', cell = 0) => zoneRow({ x: [0, 1e4], v: [0, 1e4], k: kind, mat: { m: 'plain', c }, cols: cell ? 1e4 / cell : 1, rows: cell ? 1e4 / cell : 1 }, seed, {});
-/** Height of the ground above the floor of the model at u. */
+// Height of the ground above the floor of the model at u.
 export const footAt = (f, u, len) => { const g = f.foot || [0, 0]; return mix(g[0], g[1], len > 0 ? Math.min(1, Math.max(0, u / len)) : 0); };
 
-/**
- * The rows of the table for the records of a job. Row 0: plain grey. → { w, h, data, base: [row per record], zone: [per record, per face: [row per zone]],
- * colour(hex, kind, cell) → the row of a part of one colour, add(row) → its number, done() → { w, h, data } as the program takes it, with the doors at its end }
- */
+// The rows of the table for the records of a job.
 export function table(recs) {
   const rows = [], doors = [], seen = new Map();
   const T = {
@@ -319,10 +290,7 @@ export function table(recs) {
 
 // ---- walls
 
-/**
- * The walls of record k: tris = its triangles, [9 numbers, …]; T from table(). Calls out(pos ×3, n, u, v, row) for every corner.
- * All cut points of a side are written down with the side first and then used by every piece that touches it.
- */
+// The walls of record k
 function walls(rec, k, tris, faces, T, out) {
   const ids = new Map(), sides = new Map(), pieces = [], loose = [];
   const id = (P, c) => { const s = P[c] + ' ' + P[c + 1] + ' ' + P[c + 2]; let i = ids.get(s); if (i === undefined) ids.set(s, i = ids.size); return i; };
@@ -334,7 +302,7 @@ function walls(rec, k, tris, faces, T, out) {
       pieces.push({ P, n, uv: [0, 3, 6].flatMap((c) => [along(s, P[c], P[c + 2]), P[c + 1]]), zones: f.zones, row: (z) => (z < 0 ? T.base[k] : R[z]) });
     } else loose.push({ P, n });
   }
-  // a zone that ends within 2 cm of the end of its face covers the wall to the end: no slivers from rounded numbers
+  // a zone that ends within 2 cm of the end of its face covers the wall to the end
   const ends = new Map();
   for (const e of pieces) { const E = ends.get(e.zones) || [Infinity, -Infinity, Infinity, -Infinity]; ends.set(e.zones, E); for (let c = 0; c < 6; c += 2) { E[0] = Math.min(E[0], e.uv[c]); E[1] = Math.max(E[1], e.uv[c]); E[2] = Math.min(E[2], e.uv[c + 1]); E[3] = Math.max(E[3], e.uv[c + 1]); } }
   const upTo = (r, lo, hi) => [Math.abs(r[0] - lo) < 0.02 ? lo - 0.02 : r[0], Math.abs(r[1] - hi) < 0.02 ? hi + 0.02 : r[1]];
@@ -413,9 +381,9 @@ function walls(rec, k, tris, faces, T, out) {
 
 export const LARGE = ['canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet', 'beam'];
 const ROOF = ['billboard_frame', 'billboard', 'plant_room', 'water_tank'];
-/** A place on a face: u along it, z metres in front of it → [x, z] of the tile; s: the piece of the face. */
+// A place on a face
 const spot = (s, u, z) => [s.ax + s.dx * (u - s.u0) + s.nx * z, s.az + s.dz * (u - s.u0) + s.nz * z];
-/** From u0 to u1 in front of a face, cut at its folds: [{ s, u0, u1, a, b }], a and b lengthened or shortened so that two pieces z in front of the wall meet. */
+// From u0 to u1 in front of a face, cut at its folds
 function strips(F, u0, u1, z) {
   const out = [];
   F.seg.forEach((s, j) => {
@@ -426,12 +394,12 @@ function strips(F, u0, u1, z) {
   });
   return out;
 }
-/** A standing frame for something that is on no face: middle x, z and the heading of its front. */
+// A standing frame for something that is on no face: middle x, z and the heading of its front.
 const alone = (x, z, turn, w) => { const a = turn * Math.PI / 180, nx = Math.sin(a), nz = -Math.cos(a); return { seg: [{ ax: x - nz * w / 2, az: z + nx * w / 2, dx: nz, dz: -nx, nx, nz, u0: 0, len: w }], len: w }; };
 
-/** The four corners of a side, counter-clockwise from outside, its normal and its size → two triangles. */
+// The four corners of a side, counter-clockwise from outside, its normal and its size → two …
 function quad(out, c, n, w, h, row) { for (const i of [0, 1, 2, 0, 2, 3]) out(c[i], n, i === 1 || i === 2 ? w : 0, i > 1 ? h : 0, row); }
-/** A box in front of a face: [u, v, w, h], from z0 to z1. no: letters of the sides to leave out (f front, l left, r right, t top, b bottom, k back); under: the row of its underside. */
+// A box in front of a face
 function block(out, F, [u, v, w, h], z0, z1, row, no = 'k', under = row) {
   for (const S of strips(F, u, u + w, z1)) {
     const { s } = S, first = S.u0 <= u + 1e-6, last = S.u1 >= u + w - 1e-6, N = [s.nx, 0, s.nz], R = [s.dx, 0, s.dz], a0 = spot(s, S.u0, z0), b0 = spot(s, S.u1, z0), a1 = spot(s, S.a, z1), b1 = spot(s, S.b, z1), W = S.u1 - S.u0, D = z1 - z0, y0 = v, y1 = v + h;
@@ -444,14 +412,14 @@ function block(out, F, [u, v, w, h], z0, z1, row, no = 'k', under = row) {
     if (!no.includes('b')) quad(out, [p(a0, y0), p(b0, y0), p(b1, y0), p(a1, y0)], [0, -1, 0], W, D, under);
   }
 }
-/** A square bar between two places of a face, r = [u, v, along u, up], w thick, its middle z in front of the wall: a brace, a piece of a lattice. Four sides, no ends. */
+// A square bar between two places of a face, r = [u, v, along u, up], w thick, its middle z in …
 function beam(out, F, [u, v, du, dv], w, z, row) {
   const at = (q) => F.seg.find((x) => q <= x.u0 + x.len) || F.seg[F.seg.length - 1], a = at(u), b = at(u + du), l = Math.hypot(du, dv) || 1, e = [-dv / l * w / 2, du / l * w / 2], N = [a.nx, 0, a.nz], M = [a.dx * -dv / l, du / l, a.dz * -dv / l];
   const c = (end, side, deep) => { const [x, y] = spot(end ? b : a, u + end * du + side * e[0], z + deep * w / 2); return [x, v + end * dv + side * e[1], y]; }, neg = (n) => n.map((x) => -x);
   const h = (n) => Math.hypot(n[0], n[2]) || 1;
   for (const [n, s0, d0, s1, d1] of [[N, -1, 1, 1, 1], [neg(N), 1, -1, -1, -1], [M, 1, 1, 1, -1], [neg(M), -1, -1, -1, 1]]) { const C = [c(0, s0, d0), c(1, s0, d0), c(1, s1, d1), c(0, s1, d1)]; for (const i of [0, 1, 2, 0, 2, 3]) out(C[i], n, ((C[i][0] - C[0][0]) * n[2] - (C[i][2] - C[0][2]) * n[0]) / h(n), C[i][1] - C[0][1], row); }
 }
-/** A part once or as often as `every` says → [[u, v, w, h, depth], …] */
+// A part once or as often as `every` says → [[u, v, w, h, depth], …]
 export function places(part, face) {
   if (!part.every) return [[...part.r, part.z || 0.1]];
   const z = face.zones[part.zone], out = [];
@@ -460,7 +428,7 @@ export function places(part, face) {
   for (let r = 0; r < (z.rows || 1); r += part.every[1]) for (let c = 0; c < (z.cols || 1); c += part.every[0]) out.push([z.x[0] + (c + at[0]) * cw - w / 2, z.v[0] + (r + at[1]) * ch, w, h, d]);
   return out;
 }
-/** Large parts of record k and the boxes behind its boards; out as for walls. low: nothing under 2 m. */
+// Large parts of record k and the boxes behind its boards
 export function boxes(rec, k, faces, T, out, low) {
   const big = (w, h, d) => !low || Math.max(w, h, d) >= 2;
   rec.faces.forEach((f, i) => {
@@ -499,7 +467,7 @@ export function boxes(rec, k, faces, T, out, low) {
   for (const p of rec.ring || []) ring(out, p, faces, T);
 }
 
-// A glazed ring in front of the walls: path = [[x, z], …] its lower outer edge from `at`, left to right; h high, leaning out by `lean`, floor and roof as deep as `deep`.
+// A glazed ring in front of the walls
 function ring(out, p, faces, T) {
   const n = p.path.length, c = T.colour(p.c), [low, high] = p.bands || [0.35, 0.3], P = p.path.map(([x, z]) => [x + faces.ox, z + faces.oz]);
   const side = (c, m, w, h, row) => { for (const i of [0, 1, 2, 0, 2, 3]) out(c[i], m, m[1] ? (i === 1 || i === 2 ? w : 0) : (c[i][0] - c[0][0]) * m[2] - (c[i][2] - c[0][2]) * m[0], i > 1 ? h : 0, row); };      // (leaning: u by the place itself)
@@ -518,8 +486,7 @@ function ring(out, p, faces, T) {
     side(s < 0 ? A : [A[1], A[0], A[3], A[2]], m, p.deep, p.h, c);
   }
 }
-// A glass house over the stairs of the underground, on the square in front of a building: at = its middle, s = [across, height, along], turn = where its open end
-// looks. A flat roof that stands out, glass on a tiled foot, the stair down at the open end, a tower for the air on the roof over the closed one.
+// A glass house over the stairs of the underground, on the square in front of a building
 const SHED = { edge: 0.65, over: 0.32, foot: 0.45 };
 const HALL = { w: [0.95, 0.97], sill: 0.015, deep: 0.05, fw: 0.05, frame: '#8d9396', tint: '#7f9094', panes: [1, 1], blinds: 0, lit: 1 };
 const shedFront = (p, faces) => { const w = p.s[0] + 2 * SHED.over; return { F: alone(faces.ox + p.at[0], faces.oz + p.at[1], p.turn, w), w, z: p.s[2] / 2 + SHED.over }; };
@@ -549,7 +516,7 @@ function shed(out, p, faces, T) {
   }
 }
 
-/** Small parts of record k: calls put(16 numbers). */
+// Small parts of record k: calls put(16 numbers).
 export function small(rec, k, faces, put) {
   const one = (F, u, v, w, h, d, kind, c, seed, tilt = 0, off = 0) => {
     const s = F.seg.find((x) => u + w / 2 <= x.u0 + x.len) || F.seg[F.seg.length - 1], [x, z] = spot(s, u + w / 2, off + d / 2);
@@ -590,12 +557,12 @@ export function small(rec, k, faces, put) {
 // ---- boards and letters
 
 const wide = (s) => { let w = 0; for (const c of s) w += c.codePointAt(0) > 0x2e7f ? 1 : c === ' ' ? 0.35 : /[A-Z@&%WM]/.test(c) ? 0.72 : 0.56; return w; };
-/** How high a letter of this text stands on a board of w × h metres, in metres. */
+// How high a letter of this text stands on a board of w × h metres, in metres.
 export function letterSize(lines, dir, w, h) {
   const n = lines.length, long = Math.max(...lines.map(wide), 0.5);
   return dir === 'v' ? Math.min(w / n * 0.92, h * 0.94 / Math.max(...lines.map((l) => [...l].length), 1)) : Math.min(h / n * 0.9, w * 0.94 / (long * 0.8));
 }
-/** Places for the items (w, h in pixels) in a picture of at most px: shelves, highest first. → { w, h } or null if they do not fit; writes x and y. */
+// Places for the items (w, h in pixels) in a picture of at most px
 function pack(items, [W, H]) {
   let x = 8, y = 0, row = 8;                                      // (the first square stays empty: boards without letters look there)
   for (const it of [...items].sort((a, b) => b.h - a.h || b.w - a.w)) {
@@ -607,9 +574,7 @@ function pack(items, [W, H]) {
   let h = 64; while (h < y + row) h *= 2;
   return { w: W, h: Math.min(h, H) };
 }
-/**
- * Boards and screens of the records (faces: facesOf of each). px: the picture may be so large, [width, height]. → { boards, plan } (see make)
- */
+// Boards and screens of the records (faces
 export function boards(recs, faces, px) {
   const Q = [], items = new Map();
   const letters = (t, dir, w, h, f, low, turn) => {                     // → the item for this text on a board of this size
@@ -684,12 +649,7 @@ export function boards(recs, faces, px) {
   return { boards: B, plan: size ? { w: size.w, h: size.h, items: list.map(({ x, y, w, h, lines, dir, turn, f }) => ({ x, y, w, h, lines, dir, turn, f })) } : null };
 }
 
-/**
- * All that is drawn for the dressed buildings of a tile.
- * job: { ox, oz, n, pos, own (from collect), recs (from open, in the order of own), low, px: [width, height] of the letter picture at most }
- * → { bad: [places in recs] } when the walls of these buildings are not where the record says: the caller asks again without them and they stay published; else
- *   { body: { n corners, pos ×3, nrm Int8 ×3, uv ×2, zone Uint16, own Uint16 }, table: { w, h, data Float32 ×4 }, small, boards, plan }
- */
+// All that is drawn for the dressed buildings of a tile.
 export function make(job) {
   const { ox, oz, recs, low } = job, T = table(recs), pos = [], nrm = [], uv = [], zone = [], own = [], sd = [], so = [], tris = recs.map(() => []);
   const faces = recs.map((rec) => Object.assign(facesOf(rec, ox, oz), { ox: rec.at[0] - ox, oz: rec.at[1] - oz }));
@@ -708,7 +668,7 @@ export function make(job) {
     table: T.done(), small: { n: so.length, data: Float32Array.from(sd), own: Uint16Array.from(so) }, boards: B.boards, plan: B.plan,
   };
 }
-/** The buffers in a job or a result, for handing it over without a copy. */
+// The buffers in a job or a result, for handing it over without a copy.
 export function buffers(o, out = new Set()) {
   if (ArrayBuffer.isView(o)) out.add(o.buffer);
   else if (o && typeof o === 'object') for (const k in o) if (k !== 'recs') buffers(o[k], out);

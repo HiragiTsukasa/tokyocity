@@ -1,17 +1,8 @@
-// Dressed buildings (?dense=1): what they are drawn with. Three materials: the body (walls and large parts), the boards and screens, the small parts.
-// Everything about the graphics card is here: which array becomes which attribute, the textures, the uniforms. js/dense.js only holds the results.
-//
-// The body reads what is where on a wall from a table (js/densemake.js: table; one row per zone) and draws it by calculation. No picture is involved,
-// so nothing can stretch, and there is nothing to load. Every repeating thing (windows, bars, joints, slats) goes through twCov(): the share of the
-// pixel that it covers. Close by that is a sharp edge, far away it is the mean colour by itself: no steps between levels, and no flicker.
-//   window   sill, sides and head of a recess, seen under the angle of the eye; frame and bars; glass with blinds, the sky and a room behind it
-//   room     one box behind the glass, hit by calculation: floor, ceiling with lamps, walls with shelves or pictures, one piece of furniture
-//   door     leaves, shutter, stair down or an open front, on the sloping ground; drawn in the wall, not built
-// Low quality (TW_LOW): no recess, no rooms, plain glass.
+// Dressed buildings (?dense=1)
 import * as THREE from '../lib/three.module.min.js';
 import { SMALL_N, ZONE, MAT, DOOR, SMALL, BOARD, TEXELS, rgb } from './densemake.js?v=11';
 
-/** What all these materials share, as uniforms. */
+// What all these materials share, as uniforms.
 export const shared = {
   time: { value: 0 },        // s, for the screens; stands still with prefers-reduced-motion
   depthTo: { value: 130 },    // m, so far windows have depth
@@ -21,9 +12,7 @@ export const shared = {
 let low = false;
 const all = new Set();       // the materials that are in use
 
-// ---- the kinds of rooms: rows that are added below the table of every tile, by number (a record's `room`: 0 office … 9 store, 10 a hall over a stair, 11 a porch)
-// light: of a lit room · back: 0 bare, 1 shelves with goods, 2 pictures and screens, 3 curtains · lamps: 0 none, 1 rows of tubes, 2 spots, 3 panels
-// box: the one piece of furniture: [from, to: share of the width, turned round where the door is on that side], [front, depth: m behind the glass], height, 1: goods on its front · item: width and height of a place on the shelves
+// ---- the kinds of rooms
 const ROOM = [
   { floor: '#8d8f8e', wall: '#d9d8d2', ceil: '#e6e6e2', light: 0.50, back: 0, lamps: 1, box: [0.28, 0.88, 1.6, 1.5, 0.95, 0], c: '#b9b2a4', item: [0.2, 0.42], goods: '#9aa4ad' },   // 0 office
   { floor: '#cfcac0', wall: '#ece8e0', ceil: '#f0eeea', light: 0.72, back: 1, lamps: 2, box: [0.52, 0.86, 1.8, 0.9, 1.0, 1], c: '#a98e6d', item: [0.38, 0.48], goods: '#c9b48f' },   // 1 shop
@@ -69,8 +58,7 @@ const DISSOLVE = `#include <clipping_planes_fragment>
   if (twFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > twFade) discard;`;
 export const HELP = /* glsl */`
   uniform float twFade; uniform float tw_time; uniform float tw_depthTo; uniform float tw_roomTo; uniform float tw_src;
-  // share of a pixel, f wide, around x that lies in one of the bands [n, n + w). Before the bands get as narrow as two pixels it passes over into
-  // the mean: from there on a sharp pixel edge would beat against them (moiré)
+  // share of a pixel, f wide, around x that lies in one of the bands [n, n + w).
   float twCov(float x, float w, float f) {
     x = fract(x); w = clamp(w, 0.0, 1.0);
     #ifdef TW_RAW
@@ -87,7 +75,7 @@ export const HELP = /* glsl */`
     return mix(mix(twHash(i), twHash(i + vec2(1.0, 0.0)), f.x), mix(twHash(i + vec2(0.0, 1.0)), twHash(i + vec2(1.0, 1.0)), f.x), f.y);
   }
   float twPix(float x) { return max(length(vec2(dFdx(x), dFdy(x))), 1e-4); }
-  // how much of a pattern may still be seen one by one: 1 while a pixel is a small part of it, 0 when it holds several
+  // how much of a pattern may still be seen one by one
   float twSee(float f) { return 1.0 - smoothstep(0.3, 0.9, f); }
   vec3 twHue(float h) { return 0.5 + 0.5 * cos(6.2832 * (h * 0.62 - 0.04 - vec3(0.0, 0.33, 0.67))); }      // red over yellow to blue`;
 
@@ -185,7 +173,7 @@ const BODY_HEAD = /* glsl */`#include <common>
   }
 
   #ifndef TW_LOW
-  // the sky, or the houses across the street, as the wall mirrors them (as on the other buildings: js/meshers.js)
+  // the sky, or the houses across the street, as the wall mirrors them (as on the other buildings
   vec3 twMirror(vec3 d, float high, float pane) {
     float up = d.y + (pane - 0.5) * 0.10 + (twNoise(vec2(d.x / max(-d.z, 0.15) * 1.6 + vTw.x * 0.06, floor(vT3.w + 0.5))) - 0.5) * 0.36;
     vec3 sky = mix(vec3(0.60, 0.74, 0.86), vec3(0.17, 0.42, 0.80), clamp(up * 1.3, 0.0, 1.0));
@@ -205,7 +193,7 @@ const BODY_HEAD = /* glsl */`#include <common>
     float sx = s / 1.7, h = twHash(vec2(floor(sx), seed)), on = twBox(1.05, 1.95, y, f) * twCov(sx - 0.15, 0.7, f / 1.7);
     return mix(wall, mix(goods, (0.25 + 0.75 * twHue(h)) * 0.5, 0.45), on * 0.85);
   }
-  // o: where the ray enters the room (metres from its lower left front corner), d: its direction, z into the room; pix: width of a pixel at 1 m
+  // o
   vec3 twRoom(int kind, vec3 o, vec3 d, vec3 size, float seed, float lit, float dist, float pix, float mirror) {
     int r = int(twRooms + 0.5) + kind;
     vec4 F = TW_ROW(0, r), W = TW_ROW(1, r), K = TW_ROW(2, r), B = TW_ROW(3, r), P = TW_ROW(4, r), G = TW_ROW(5, r);
@@ -425,7 +413,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
           #endif
           if (rk >= 0) {
             vec3 mean = TW_ROW(6, int(twRooms + 0.5) + rk).rgb;
-            // behind the front of a shop: one room as wide as the zone; in an office three windows share one; a home or hotel room has one
+            // behind the front of a shop
             float span = shop || (rk > 0 && rk < 8) ? 0.0 : rk == 0 || rk == 9 ? 3.0 : 1.0;
             float wide = span > 0.5 ? cs.x * span : TW_ROW(9, int(twRow())).x - vT0.z, cell = span > 0.5 ? floor(c.x / span) : 0.0;
             float rs = twHash(vec2(cell, id.y) + seed * 0.37 + 5.0), lit = shop && t6.a < 0.02 ? 0.3 : shop && rk > 0 && rk < 8 ? 1.0 : mix(mix(0.35, 1.0, t6.a), rs < t6.a ? 1.0 : 0.35, see);
@@ -441,8 +429,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
             }
             #endif
           }
-          // the glass itself: its colour, what is behind it, and the sky in it
-          // (by day a room above the street is far darker than the street; milky and very pale panes let nothing through)
+          // the glass itself
           float pale = smoothstep(0.12, 0.34, dot(t7.rgb, vec3(0.3, 0.6, 0.1)));
           in3 *= shop ? 0.72 : rk > 0 && rk < 8 ? 0.42 : 0.26;
           float clear_ = shop ? 0.88 : 0.62 * (1.0 - 0.9 * pale);
@@ -470,7 +457,7 @@ function patchBody(sh, U) {
     .replace('#include <common>', BODY_HEAD.replace('#define TW_ROW', 'varying float vRow;\n  float twRow() { return floor(vRow + 0.5); }\n  #define TW_ROW'))
     .replace('#include <clipping_planes_fragment>', DISSOLVE).replace('#include <color_fragment>', BODY_COLOR).replace('#include <opaque_fragment>', BODY_OUT);
 }
-// (its front sides throw the shadow, not the backs as usual: under a canopy that is 20 cm thick the sun would shine through on the uppermost hand's breadth of the wall)
+// (its front sides throw the shadow, not the backs as usual
 const bodyMaterial = () => { const m = material('body', { shadowSide: THREE.FrontSide }, patchBody); m.userData.rooms = { value: 0 }; m.userData.open = { value: 0 }; return m; };
 
 // ---- boards and screens
@@ -532,7 +519,7 @@ function patchBoard(sh, U, renderer) {
       }`)
     .replace('#include <opaque_fragment>', 'outgoingLight += twAdd;\n#include <opaque_fragment>');
 }
-// (blended, not by coverage: single letters keep smooth edges from afar, also where the canvas has none. Boards are opaque, so the order does not matter)
+// (blended, not by coverage
 const boardMaterial = () => material('board', { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, transparent: true }, patchBoard);
 
 // ---- small parts: boxes, set out in the vertex program
@@ -602,7 +589,7 @@ function patchSmall(sh, U, renderer) {
 
 const smallMaterial = () => material('small', { alphaToCoverage: true }, patchSmall);
 
-/** The table of a tile as a texture without filtering: row = zone, js/densemake.js TEXELS wide; the kinds of rooms follow below. */
+// The table of a tile as a texture without filtering
 export function tableTexture(t) {
   if (!rows) rows = roomRows();
   const data = new Float32Array(t.w * 4 * (t.h + ROOM.length));
@@ -611,14 +598,14 @@ export function tableTexture(t) {
   tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
   return tex;
 }
-/** The letters of a tile ({ w, h, data }, null: boards without any). */
+// The letters of a tile ({ w, h, data }, null: boards without any).
 export function letterTexture(L) {
   const tex = L ? new THREE.DataTexture(L.data, L.w, L.h, THREE.RedFormat) : new THREE.DataTexture(new Uint8Array(16), 4, 4, THREE.RedFormat);
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = true; tex.anisotropy = 4; tex.needsUpdate = true;
   return tex;
 }
 
-/** The body of a tile → Mesh. dispose(mesh) gives everything back. */
+// The body of a tile → Mesh. dispose(mesh) gives everything back.
 export function bodyMesh(body, table) {
   const geo = new THREE.BufferGeometry();
   attr(geo, 'position', body.pos, 3); attr(geo, 'normal', body.nrm, 3, true); attr(geo, 'uv', body.uv, 2); attr(geo, 'twZone', body.zone, 1);
@@ -626,7 +613,7 @@ export function bodyMesh(body, table) {
   mat.userData.map.value = tableTexture(table); mat.userData.rooms.value = table.h;
   return new THREE.Mesh(geo, mat);
 }
-/** Boards and screens of a tile → Mesh. */
+// Boards and screens of a tile → Mesh.
 export function boardMesh(b, letters) {
   const geo = new THREE.BufferGeometry();
   attr(geo, 'position', b.pos, 3); attr(geo, 'normal', b.nrm, 3, true); attr(geo, 'uv', b.uv, 2);
@@ -636,7 +623,7 @@ export function boardMesh(b, letters) {
   mat.userData.map.value = letterTexture(letters);
   return new THREE.Mesh(geo, mat);
 }
-/** One mesh with room for `cap` small parts, for all tiles together: mesh.userData.data takes SMALL_N numbers for each (at: x and z from mesh.position). */
+// One mesh with room for `cap` small parts, for all tiles together
 export function smallMesh(cap) {
   const geo = new THREE.InstancedBufferGeometry(), box = new THREE.BoxGeometry(1, 1, 1), data = new Float32Array(cap * SMALL_N);
   geo.setIndex(box.index); geo.setAttribute('position', box.attributes.position); geo.setAttribute('normal', box.attributes.normal);
@@ -647,7 +634,7 @@ export function smallMesh(cap) {
   mesh.frustumCulled = false; mesh.visible = false; mesh.userData.data = data;
   return mesh;
 }
-/** The first n places of smallMesh have been written anew. */
+// The first n places of smallMesh have been written anew.
 export function smallFilled(mesh, n) {
   const buf = mesh.geometry.attributes.twAt.data;
   mesh.geometry.instanceCount = n; mesh.visible = n > 0;
@@ -660,13 +647,13 @@ export function dispose(mesh) {
   mesh.material.dispose();
 }
 
-/** 'low' | 'mid' | 'high', at the start and whenever it changes. */
+// 'low' | 'mid' | 'high', at the start and whenever it changes.
 export function setQuality(name) {
   low = name === 'low';
   shared.roomTo.value = low ? 0 : name === 'high' ? 100 : 60;
   shared.depthTo.value = low ? 0 : name === 'high' ? 200 : 130;      // (deep ribs and recesses hide the glass at an angle: that is seen from across the square)
   for (const mat of all) if (('TW_LOW' in mat.defines) !== low) { if (low) mat.defines.TW_LOW = ''; else delete mat.defines.TW_LOW; mat.needsUpdate = true; }
 }
-/** One material of each kind, made once: their programs are prepared behind the title (js/programs.js). */
+// One material of each kind, made once
 let made = null;
 export const coming = () => made || (made = [bodyMaterial(), boardMaterial(), smallMaterial()]);
