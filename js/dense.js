@@ -24,7 +24,7 @@ const REST_MS = 20000;         // the worker ends after so long without work
 const AGAIN_MS = 30000;        // a file that failed is asked for again after this, TRIES times
 const TRIES = 3;
 const PIECE_MS = 2;            // what the page does itself, it does in pieces of about this length
-const PIECE_N = 9000;          // corners looked at in one of them
+const PIECE_N = [900, 9000];   // corners looked at in one of them: few at first (a program that has just been loaded is slow), more when that went fast
 // small parts: how many are drawn, how far (m)
 const SMALL = { low: [300, 20], mid: [1200, 45], high: [4000, 80] };
 const SMALL_STEP = 12;         // m walked: chosen again
@@ -46,7 +46,7 @@ class Dense {
     this.redone = new WeakMap();
     this.hide = [];                  // [x, z, id]: map houses to leave out while this building (or any, without id) is dressed
     this.worker = null; this.noWorker = false; this.asked = new Map(); this.seq = 0; this.used = 0;
-    this.todo = []; this.frame = 0;   // builds whose walls are still to be gathered
+    this.todo = []; this.frame = 0; this.pieceN = PIECE_N[0];   // builds whose walls are still to be gathered
     this.quality = CONFIG.quality; this.tick = 0; this.said = new Set();
     this.still = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
     this.stats = { wakeMs: 0, takeMs: 0, readyMs: 0, placedMs: 0, updateMs: 0, matched: 0, walls: 0, late: 0, page: 0 };      // (the longest of each)
@@ -152,9 +152,11 @@ class Dense {
       const geo = B.meshes[k].geometry, bid = B.bids[k], P = geo.attributes.position.array, K = [], O = [];
       let I = geo.index ? geo.index.array : null;
       if (!I) { I = new (bid.length > 65535 ? Uint32Array : Uint16Array)(bid.length); for (let v = 0; v < I.length; v++) I[v] = v; }
-      for (let f = 0; f < I.length; f += PIECE_N) {
+      for (let f = 0; f < I.length;) {
         yield;
-        const part = I.subarray(f, f + PIECE_N), C = collect([{ pos: P, index: part, bid, skip: B.skirt && B.skirt.k === k ? B.skirt.cap * 6 : 0 }], want);
+        const n0 = this.pieceN, t0 = performance.now(), part = I.subarray(f, f + n0), C = collect([{ pos: P, index: part, bid, skip: B.skirt && B.skirt.k === k ? B.skirt.cap * 6 : 0 }], want);
+        const ms = performance.now() - t0; f += n0;
+        if (ms < 0.4) this.pieceN = Math.min(PIECE_N[1], n0 * 2); else if (ms > 1.2) this.pieceN = Math.max(PIECE_N[0], n0 / 2);
         K.push(C.keep[0] || part);
         if (C.n) { O.push(C.gone[0]); pos.push(C.pos); own.push(C.own); }
       }

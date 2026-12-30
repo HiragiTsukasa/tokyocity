@@ -34,7 +34,7 @@ function along(g, it, text, w, h, high) {
 function down(g, it, text, w, h) {
   const ch = Array.from(text).map((c) => (/\s/.test(c) ? null : c)), many = ch.reduce((n, c) => n + (c ? 1 : 0.4), 0) || 1;
   const pad = Math.min(w * 0.12, h * 0.04), room = h - 2 * pad;
-  let px = w * 0.84, step = px * 1.04, sy = 1;
+  let px = w * 0.92, step = px * 1.04, sy = 1;
   if (many * step > room) { sy = Math.max(SQUEEZE, room / (many * step)); const k = Math.min(1, room / (many * step * sy)); px *= k; step *= k; }
   g.font = face(it, px);
   // (a word in Latin letters stands on one line with the rest: every letter by its own middle, the height by the capitals)
@@ -77,7 +77,7 @@ export function* paint(g, plan) {
         });
       } else {
         const all = it.h * (n > 1 ? 0.92 : 1), h = all / n;
-        lines.forEach((t, i) => { g.save(); g.translate(0, (i + 0.5) * h - all / 2); along(g, it, t, it.w, h, n > 1 ? 0.76 : 0.68); g.restore(); });
+        lines.forEach((t, i) => { g.save(); g.translate(0, (i + 0.5) * h - all / 2); along(g, it, t, it.w, h, n > 1 ? 0.84 : 0.8); g.restore(); });
       }
       g.restore();
     }

@@ -556,7 +556,7 @@ const wide = (s) => { let w = 0; for (const c of s) w += c.codePointAt(0) > 0x2e
 /** How high a letter of this text stands on a board of w × h metres, in metres. */
 export function letterSize(lines, dir, w, h) {
   const n = lines.length, long = Math.max(...lines.map(wide), 0.5);
-  return dir === 'v' ? Math.min(w / n * 0.86, h * 0.94 / Math.max(...lines.map((l) => [...l].length), 1)) : Math.min(h / n * 0.82, w * 0.94 / (long * 0.8));
+  return dir === 'v' ? Math.min(w / n * 0.92, h * 0.94 / Math.max(...lines.map((l) => [...l].length), 1)) : Math.min(h / n * 0.9, w * 0.94 / (long * 0.8));
 }
 /** Places for the items (w, h in pixels) in a picture of at most px: shelves, highest first. → { w, h } or null if they do not fit; writes x and y. */
 function pack(items, [W, H]) {
