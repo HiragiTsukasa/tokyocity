@@ -55,7 +55,7 @@ function fewer(off, gone, bid) {
   return out;
 }
 
-// The published walls of its dressed buildings for the camera (js/camera.js Faces), whichever look is shown: outside it keeps clear of them as ever.
+// The published walls of its dressed buildings for the camera (js/camera.js Faces), whichever look is shown, and what the dressed look puts before them: outside it keeps clear of them as ever.
 // While the rooms answer for it, it may look through an open door: then they are left out.
 function wallsFor(t, F, x, y, z, R) {
   if (this.eyes()) return;
@@ -64,6 +64,12 @@ function wallsFor(t, F, x, y, z, R) {
   for (let k = 0; k < this.gone.length; k++) {
     const I = this.gone[k], P = I && t.meshes[k] && t.meshes[k].geometry.attributes.position.array;
     if (P) for (let f = 0; f < I.length; f += 3) F._put(P, I[f], I[f + 1], I[f + 2], x - t.ox, y, z - t.oz, R);
+  }
+  // (and of what is drawn: awnings, blinds and signs that stand out from the walls)
+  for (const m of [this.body, this.boards]) {
+    if (!m || !m.visible) continue;
+    const P = m.geometry.attributes.position.array, I = m.geometry.index && m.geometry.index.array;
+    for (let f = 0, e = I ? I.length : P.length / 3; f < e; f += 3) if (I) F._put(P, I[f], I[f + 1], I[f + 2], x - t.ox, y, z - t.oz, R); else F._put(P, f, f + 1, f + 2, x - t.ox, y, z - t.oz, R);
   }
 }
 
@@ -94,8 +100,8 @@ class Dense {
   }
   /** What the camera asks instead of G.world while he is in a room or before its door, else undefined. */
   get eyes() { return this.rooms ? this.rooms.eyes : undefined; }
-  /** Before the camera gathers what stands around: when the rooms begin or cease to answer for it, it gathers anew (see wallsFor). */
-  seen(cam) { const e = !!this.eyes; if (e !== !!this.eyed) { this.eyed = e; cam._faces.clear(); } }
+  /** Before the camera gathers what stands around: when the rooms begin or cease to answer for it, or the look is changed, it gathers anew (see wallsFor). */
+  seen(cam) { const e = (this.eyes ? 1 : 0) + (this.shown ? 2 : 0); if (e !== this.eyed) { this.eyed = e; cam._faces.clear(); } }
   _say(key, ...what) { if (!this.said.has(key)) { this.said.add(key); console.info('[dense]', ...what); } }
   _time(key, t0) { const ms = performance.now() - t0; if (ms > this.stats[key]) this.stats[key] = ms; }
 
