@@ -17,3 +17,7 @@ Without the switch none of it is loaded. This folder is not published with the g
 | `shot.js` | pictures of the game with and without the switch, from fixed places; its head lists the options | there |
 
 Sheets, photographs and cut-outs are working material: they stay outside the repository. Only numbers and texts derived from them are in `data/dense/`.
+
+Fields of `fixes-shibuya.json` beyond the corrections: `sheds` (glass houses over the stairs of the underground on the square in front of a building, world x, z, y;
+the map houses standing there are left out while that building is dressed), `ring` (a glazed deck in front of the walls), `bars` (slabs repeated at given places, as
+red window bars), `high` (another finish for walls on no face above a height). A board with `p: 1` is a place for advertisements: quiet fields of colour, no word.

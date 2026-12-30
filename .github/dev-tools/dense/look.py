@@ -22,7 +22,7 @@ FONT = next((f for f in ('/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf', '/
 font = lambda s: ImageFont.truetype(FONT, max(5, int(s))) if FONT else ImageFont.load_default()
 col = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
 mix = lambda a, b, t: tuple(int(x + (y - x) * t) for x, y in zip(a, b))
-ROOM = {0: '#5a6066', 1: '#8a7a5c', 2: '#8f6a45', 3: '#a9b5b0', 4: '#8a7f62', 5: '#a08c86', 6: '#7d8ea6', 7: '#9c9a90', 8: '#8d8478', 9: '#3c4044'}
+ROOM = {0: '#5a6066', 1: '#8a7a5c', 2: '#8f6a45', 3: '#a9b5b0', 4: '#8a7f62', 5: '#a08c86', 6: '#7d8ea6', 7: '#9c9a90', 8: '#8d8478', 9: '#3c4044', 10: '#a8aaa8'}
 LARGE = ('canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet')
 TINT = {0: (40, 160, 60), 1: (40, 110, 220), 2: (220, 170, 30), 3: (220, 60, 50)}
 
