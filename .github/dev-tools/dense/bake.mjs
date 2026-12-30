@@ -1,11 +1,13 @@
 // bake.mjs: facade sheets (what a reader saw in photographs, one JSON per building) + shapes (block-shibuya.json) + decisions by hand (fixes-shibuya.json)
 // → data/dense/<tile>.json and index.json, the records js/densemake.js draws from. Every decision is made here, none in the game.
-//   node .github/dev-tools/dense/bake.mjs <folder of the sheets> [--out data/dense] [--log bake.log] [--only B23,B27] [--dry]
+//   node .github/dev-tools/dense/bake.mjs <folder of the sheets> [--out data/dense] [--log bake.log] [--only B23,B27] [--dry] [--bare]
+// The rooms one can walk into (units-shibuya.json) are put in by units.mjs at the end; --bare leaves them out (the input of test-units.mjs).
 // It STOPS with building and face named (exit 1, nothing written) when a rule is broken; bake.log lists every value that came from a rule and not from a
 // reader, every correction made by hand and everything that was left out, each with its reason.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ZONE, MAT, DOOR, SMALL, LARGE, rgb } from '../../../js/densemake.js';
+import { load as unitTable, apply as addRooms } from './units.mjs';
 
 const here = new URL('.', import.meta.url).pathname, read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -423,7 +425,11 @@ const use = list.filter(([, b]) => !b.skip), n = (k) => use.reduce((s, [, b]) =>
 if (small > 4000) stop(`${small} small parts, at most 4000`);
 if (n('signs') * 10 + n('parts') * 10 > 9000) stop('more than 9000 triangles of boards and large parts');
 const pack = { v: 1, set: block.set, edition: block.edition, mats, wins, buildings: list.map(([, b]) => b), hide };
-const body = JSON.stringify(pack);
+const bareSize = JSON.stringify(pack).length;
+if (!process.argv.includes('--bare')) for (const [B, b] of list) { if (b.skip) continue; lab = B.label; try { addRooms(b, unitTable(), wins); if (b.units) lines.push([lab, '-', 'ROOMS', b.units.map((u) => `${u.id} ${u.n || '(no name)'}: ${u.k}`).join(', ')].join('\t')); } catch (e) { stop('rooms: ' + e.message); } }
+lab = 'all';
+const body = JSON.stringify(pack), roomSize = body.length - bareSize;
+if (roomSize > 12288) stop(`the rooms take ${roomSize} bytes of the pack, at most 12288`);
 if (body.length > 400000) stop('the pack is larger than 400 KB');
 const log = arg('log', '');
 lines.push(''); for (const [k, c] of Object.entries(count)) lines.push(`${k}\tread ${c.read}\tfilled by rule ${c.rule}\tcorrected by hand ${c.fix}\tleft out ${c.out}`);
@@ -438,4 +444,4 @@ if (!process.argv.includes('--dry')) {
   fs.writeFileSync(path.join(outDir, block.file), `{"v":1,"set":${q(pack.set)},"edition":${q(pack.edition)},\n"mats":[\n${mats.map(q).join(',\n')}],\n"wins":[\n${wins.map(q).join(',\n')}],\n"buildings":[\n${bl.join(',\n')}],\n"hide":${q(hide)}}\n`);
   fs.writeFileSync(path.join(outDir, 'index.json'), q(index) + '\n');
 }
-console.log(`${list.length} buildings, ${mats.length} materials, ${wins.length} windows, ${small} small parts, pack ${(body.length / 1024).toFixed(0)} KB`);
+console.log(`${list.length} buildings, ${mats.length} materials, ${wins.length} windows, ${small} small parts, pack ${(body.length / 1024).toFixed(0)} KB, ${roomSize} bytes of it for the rooms`);

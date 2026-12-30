@@ -99,12 +99,15 @@ for (const t of tiles().values()) {
     });
     ok('faces');
     // the table read back
+    const units = new Set();
     const w = T.w * 4, X = (r, x, c) => T.data[r * w + x * 4 + c], close = (a, b) => Math.abs(a - b) < 2e-3 * Math.max(1, Math.abs(b));
     mine.forEach((r, k) => r.faces.forEach((f, i) => f.zones.forEach((z, j) => {
       const R0 = V.zone[k][i][j], e = [[0, 0, D.ZONE[z.k]], [0, 1, D.MAT[(z.mat || { m: 'plain' }).m]], [0, 2, z.x[0]], [0, 3, z.v[0]], [9, 0, z.x[1]], [9, 1, z.v[1]], [1, 0, (z.x[1] - z.x[0]) / Math.max(1, z.cols || 1)], [1, 1, (z.v[1] - z.v[0]) / Math.max(1, z.rows || 1)], [9, 3, z.src], [4, 0, D.rgb(z.mat && z.mat.c)[0]]];
-      if (z.win) e.push([1, 2, z.win.w[0]], [1, 3, z.win.w[1]], [2, 0, z.win.sill], [2, 1, z.win.deep], [7, 2, D.rgb(z.win.tint)[2]], [4, 3, z.room == null ? -1 : z.room], [2, 3, z.win.panes[0] + z.win.panes[1] / 16]);
+      if (z.win) e.push([1, 2, z.win.w[0]], [1, 3, z.win.w[1]], [2, 0, z.win.sill], [2, 1, z.win.deep], [7, 2, D.rgb(z.win.tint)[2]], ...(z.u == null ? [[4, 3, z.room == null ? -1 : z.room]] : []), [2, 3, z.win.panes[0] + z.win.panes[1] / 16]);
+      if (z.u != null) { const q = X(R0, 4, 3); assert.equal(q % 32, z.room == null ? 9 : z.room); units.add(q >> 5); assert.ok(q >= 32); }      // (a front with a room behind it: the room's number + 1 on top)
       for (const [x, c, v] of e) assert.ok(close(X(R0, x, c), v), `${r.id} face ${i} zone ${j} texel ${x}.${c}: ${X(R0, x, c)} ≠ ${v}`);
     })));
+    assert.equal(units.size, mine.reduce((n, r) => n + (r.units || []).length, 0));
     let doors = 0;
     mine.forEach((r, k) => r.faces.forEach((f, i) => (f.doors || []).forEach((d) => {
       const hit = f.zones.some((z, j) => { const R0 = V.zone[k][i][j]; for (let n = 0; n < X(R0, 8, 1); n++) { const q = X(R0, 8, 0) + n; if (close(X(q, 0, 0), d.x) && close(X(q, 0, 2), d.w) && close(X(q, 0, 3), d.h) && X(q, 1, 0) === D.DOOR[d.k]) return true; } return false; });
