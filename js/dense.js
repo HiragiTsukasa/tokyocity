@@ -15,6 +15,8 @@ import { worldToLonLat } from './geo.js?v=10';
 import { open, match, collect, make, rgb, BST, SMALL_N } from './densemake.js?v=10';
 import { shared, bodyMesh, boardMesh, smallMesh, smallFilled, dispose, setQuality, coming } from './densemat.js?v=10';
 import { lettersHere } from './densetext.js?v=10';
+import { rooms } from './denseplan.js?v=10';
+import { Rooms, roomMaterials } from './denseroom.js?v=10';
 
 const VER = '?v=10', DATA = new URL('../data/dense/', import.meta.url);
 const SHOWN = 3;               // t.state of a tile on screen (js/plateau.js)
@@ -55,10 +57,13 @@ class Dense {
     setQuality(this.quality);
     // the small parts of all tiles: one mesh
     this.holder = new THREE.Group(); this.holder.name = 'dense'; G.scene.add(this.holder);
+    this.rooms = null;               // the ground floors one can walk into (js/denseroom.js); null: none yet
     this.small = null; this.smallN = 0; this.smallRev = 0; this.job = null; this.from = new THREE.Vector3(Infinity, 0, 0); this.gone = new Map();
     this._controls(qs.get('densefps') === '1');
     this._loadIndex();
   }
+  /** What the camera asks instead of G.world while he is in a room or before its door, else undefined. */
+  get eyes() { return this.rooms ? this.rooms.eyes : undefined; }
   _say(key, ...what) { if (!this.said.has(key)) { this.said.add(key); console.info('[dense]', ...what); } }
   _time(key, t0) { const ms = performance.now() - t0; if (ms > this.stats[key]) this.stats[key] = ms; }
 
@@ -205,6 +210,7 @@ class Dense {
     D.keep.forEach((I, k) => { if (I) M[k].geometry.setIndex(new THREE.BufferAttribute(I, 1)); });
     D.skc = D.who.map((i, k) => { const c = p.m.skc, o = i * 3, was = [c[o], c[o + 1], c[o + 2]]; return { i, was, own: rgb(D.recs[k].base).map((v) => Math.round(v * 255)) }; });
     this._foot(p.m.skc, D, true);
+    D.rooms = V.rooms && V.rooms.length ? V.rooms : null;
     D.keep = D.value = D.job = D.paint = null; D.ok = true;
     return true;
   }
@@ -223,6 +229,7 @@ class Dense {
         this._seat(t, D);
         this._look(t, D);
         this._houseMarks(this._hidBy(D));
+        if (D.rooms) { if (!this.rooms) this.rooms = new Rooms(this.G, this.holder); this.rooms.placed(t, D); }
       }
       if (t.state === SHOWN && !!t.dressed !== !!t.dress) this._signs(t);      // (it was on screen with the other look: its shop signs)
     } catch (e) { this._say('placed', e); }
@@ -233,6 +240,7 @@ class Dense {
     t.dressed = !!t.dress;
     if (!t.dress) return;
     const D = t.dress;
+    try { if (this.rooms) this.rooms.cleared(t); } catch (e) { this._say('rooms', e); }
     try { this._forget(D); } catch (e) { this._say('cleared', e); }
     t.dress = null; this.live.delete(t); this.smallRev++;
     this._houseMarks(this._hidBy(D));
@@ -291,7 +299,7 @@ class Dense {
   _here() {
     for (const [id, D] of this.asked) {
       this.asked.delete(id); this.stats.page++;
-      try { D.value = make(D.job); D.value.letters = null; } catch (e) { D.error = String(e && e.message || e); }
+      try { D.value = make(D.job); D.value.letters = null; try { D.value.rooms = rooms(D.job.recs, D.job.low); } catch (e) { D.value.rooms = null; } } catch (e) { D.error = String(e && e.message || e); }
       return;
     }
   }
@@ -348,6 +356,7 @@ class Dense {
   }
   /** Shows the dressed buildings or the published ones: in the next frame, whatever stands there. */
   show(on) {
+    if (this.rooms) this.rooms.show(!!on);      // (he is put in front of the door first)
     this.shown = !!on;
     this.holder.visible = this.shown;
     for (const t of this.live) { this._look(t, t.dress); this._signs(t); }
@@ -383,7 +392,7 @@ class Dense {
       if (this.worker && !this.asked.size && t0 - this.used > REST_MS) { this.worker.terminate(); this.worker = null; }
     }
     const turned = this.quality !== CONFIG.quality;
-    if (turned) { this.quality = CONFIG.quality; setQuality(this.quality); this._noSmall(); }
+    if (turned) { this.quality = CONFIG.quality; setQuality(this.quality); this._noSmall(); if (this.rooms) this.rooms.setQuality(this.quality); }
     for (const t of this.live) {
       const D = t.dress, f = t.fading ? t.fade : 1;
       if (turned) { this._shade(D); if (D.low !== (this.quality === 'low')) { this.redone.delete(t); this._again(t); } }
@@ -395,6 +404,7 @@ class Dense {
       if (D.pub.length || !this.shown) this._pub(t, D);
     }
     if (!G.noRender) this._parts();
+    if (this.rooms) this.rooms.update(dt);
     if (this._fps) this._fps(dt);
     this._time('updateMs', t0);
   }
@@ -489,7 +499,7 @@ class Dense {
     return false;
   }
   /** What will be drawn with, for the programs made behind the title. */
-  materials() { try { return coming(); } catch (e) { this._say('materials', e); return []; } }
+  materials() { try { return coming().concat(roomMaterials()); } catch (e) { this._say('materials', e); return []; } }
 
   // ---- the two controls under the menu button ---------------------------------------------------------------------------------
   _controls(fps) {
@@ -509,7 +519,7 @@ class Dense {
     // the same place without any of this: the exact comparison
     const a = document.createElement('a'); a.id = 'dense-open'; a.className = 'ui btn'; a.style.cssText = css; a.textContent = '公開版で開く'; a.href = './';
     const aim = () => {
-      const q = new URLSearchParams(location.search), p = this.G.player && this.G.player.pos;
+      const q = new URLSearchParams(location.search), p = (this.rooms && this.rooms.outside()) || (this.G.player && this.G.player.pos);
       for (const k of [...q.keys()]) if (k.startsWith('dense')) q.delete(k);
       if (p) { const l = worldToLonLat(p.x, p.z); q.set('lat', l.lat.toFixed(6)); q.set('lon', l.lon.toFixed(6)); }
       a.href = location.pathname + '?' + q;

@@ -62,7 +62,7 @@ export class FollowCamera {
    * view then becomes first-person.
    */
   _limit(want) {
-    const w = this.G.world;
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world;
     if (!w || typeof w.isBlocked !== 'function') return want;
     const cp = Math.cos(this.pitch);
     const hx = -Math.sin(this.yaw) * cp, hz = Math.cos(this.yaw) * cp; // horizontal boom per metre of length
@@ -103,7 +103,7 @@ export class FollowCamera {
    * side: higher ground stands close beside the camera (it is not looked over: the near plane is pulled in instead).
    */
   _reach(dx, dz, want, ideal) {
-    const w = this.G.world, floor = this._py - PIVOT_H, py = this._py, out = this._fit;
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world, floor = this._py - PIVOT_H, py = this._py, out = this._fit;
     out.d = want; out.need = floor + CAM_MIN_Y; out.side = false;
     if (!w || typeof w.floorY !== 'function') return out;
     // (a sample every third of a metre: with TERRAIN_CLEAR, no crest between two samples reaches the line on slopes up to 180 %)
@@ -152,7 +152,7 @@ export class FollowCamera {
   }
   // the steepest rise of the line from the pivot over the ground (with TERRAIN_CLEAR) along the first l metres of the boom
   _rise(dx, dz, l, floor) {
-    const w = this.G.world, n = Math.max(1, Math.ceil(l * 3));
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world, n = Math.max(1, Math.ceil(l * 3));
     let r = -Infinity;
     for (let i = 1; i <= n; i++) { const t = l * i / n, g = w.floorY(this._px - dx * t, this._pz - dz * t, floor + t * RAMP); r = Math.max(r, (g + TERRAIN_CLEAR - this._py) / t); }
     return r;
@@ -160,7 +160,7 @@ export class FollowCamera {
 
   /** Near plane: as far as the surroundings allow so its corners never cut a wall beside the camera. */
   _nearFor(x, z) {
-    const w = this.G.world;
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world;
     if (!w || typeof w.isBlocked !== 'function') return NEAR_FAR;
     try { return w.isBlocked(x, z, NEAR_CLEAR, false, this._py - PIVOT_H) ? NEAR_TIGHT : NEAR_FAR; } catch (e) { return NEAR_FAR; }
   }
@@ -190,6 +190,7 @@ export class FollowCamera {
     this._lift = Math.max(lift, Math.min(Math.min(LIFT_MAX, d * LIFT_PER), (this._lift || 0) + (lift - (this._lift || 0)) * 0.12));
     y += this._lift;
     const cx = this._px - dx * d, cz = this._pz - dz * d;
+    if (this.G.dense && this.G.dense.eyes) y = this.G.dense.eyes.under(cx, cz, y);      // (?dense=1: not into the ceiling of a shop)
     cam.position.set(cx, y, cz);
     cam.rotation.order = 'YXZ';
     // a lifted camera looks down a little more, so the character stays where it was in the frame
@@ -252,7 +253,7 @@ export class FollowCamera {
 
     // boom length with collision: pull in at once, ease back out slowly
     const lim = this._limit(this._distNow());
-    if (lim < this._cur) this._cur = lim;      // never leave the camera behind a wall, not even for a frame
+    if (lim < this._cur) this._cur = this.G.dense && this.G.dense.eyes ? this.G.dense.eyes.draw(this._cur, lim, dt) : lim;      // never leave the camera behind a wall, not even for a frame
     else this._cur += (lim - this._cur) * (1 - Math.exp(-3.2 * dt));
 
     this._apply();
