@@ -36,6 +36,15 @@ const four = (a) => Array.isArray(a) && a.length === 4 && a.every(Number.isFinit
 const joined = (L) => { let n = 0; for (const a of L) n += a.length; const out = new L[0].constructor(n); n = 0; for (const a of L) { out.set(a, n); n += a.length; } return out; };
 const hmBox = (h) => [h.x0, h.z0, h.x1, h.z1];
 
+const LIFT_N = 1024;             // corners at a time
+// corners from the v-th on, up by what their building moves; their box grows with them
+function lift(P, own, by, v, lo, hi) {
+  for (const e = Math.min(own.length, v + LIFT_N); v < e; v++) {
+    const o = v * 3, x = P[o], y = P[o + 1] += by[own[v]], z = P[o + 2];
+    if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x; if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y; if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
+  }
+}
+
 class Dense {
   constructor(G) {
     this.G = G; this.shown = true;
@@ -167,7 +176,7 @@ class Dense {
     this.stats.walls = Math.max(this.stats.walls, N.length);
     yield 'next';
     return { since, who, recs: mine, keep, gone, low, value: null, error: null, id: 0, job: { ox: t.ox, oz: t.oz, n: N.length, pos: joined(pos), own: N, recs: mine, low, px: [low ? Math.min(1024, side) : side, Math.min(1024, side)] },
-      ok: false, paint: null, body: null, boards: null, small: null, seat: null, rev: -1, skc: null, pub: [] };
+      ok: false, paint: null, body: null, boards: null, small: null, seat: null, lift: 0, rev: -1, skc: null, pub: [] };
   }
   /** May this tile go on? false: its answer is still to come, ask again in the next frame. true: its walls are out and the new ones made, or it stays as published. */
   ready(p) {
@@ -198,6 +207,14 @@ class Dense {
       D.body = bodyMesh(V.body, V.table); D.body.userData.own = V.body.own;
       if (V.boards && V.boards.n) { D.boards = boardMesh(V.boards, V.letters); D.boards.userData.own = V.boards.own; }
       if (V.small && V.small.n) D.small = V.small;
+      return false;
+    }
+    // (moving the corners to the height of the ground takes several times as long the first time it is done: once for nothing here, in pieces,
+    // so that it is quick in the frame that puts the tile on screen)
+    if (!this.lifted) {
+      const own = D.body.userData.own, P = D.body.geometry.attributes.position.array, none = new Float32Array(D.who.length), lo = [0, 0, 0], hi = [0, 0, 0];
+      while (D.lift < own.length) { lift(P, own, none, D.lift, lo, hi); D.lift += LIFT_N; if (performance.now() - t0 > PIECE_MS) return false; }
+      this.lifted = true;
       return false;
     }
     // (its pictures go to the graphics card now, not with the first frame that shows them)
@@ -307,11 +324,8 @@ class Dense {
     for (let k = 0; k < by.length; k++) { const y = t.seat[D.who[k]]; by[k] = y - D.seat[k]; D.seat[k] = y; if (by[k]) any = true; }
     if (!any) return false;
     for (const m of this._own(D)) {
-      const a = m.geometry.attributes.position, P = a.array, own = m.userData.own, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-      for (let v = 0, o = 0; v < own.length; v++, o += 3) {
-        const x = P[o], y = P[o + 1] += by[own[v]], z = P[o + 2];
-        if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x; if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y; if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
-      }
+      const a = m.geometry.attributes.position, own = m.userData.own, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let v = 0; v < own.length; v += LIFT_N) lift(a.array, own, by, v, lo, hi);
       a.needsUpdate = true;
       const g = m.geometry; if (!g.boundingBox) { g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); }
       g.boundingBox.min.fromArray(lo); g.boundingBox.max.fromArray(hi); g.boundingBox.getBoundingSphere(g.boundingSphere);
