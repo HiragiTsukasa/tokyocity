@@ -586,7 +586,8 @@ function patchSmall(sh, U, renderer) {
             ${soft ? 'diffuseColor.a = on; if (on < 0.1) discard;' : 'if (on < 0.4) discard;'}
           } else discard;
         } else if (kind == ${SMALL.lamp}) {
-          float on = (front || vFace.y < -0.5) ? 1.0 : 0.0;
+          float on = (front || vFace.y < -0.5) ? smoothstep(0.62, 0.68, vC.g) : 0.0;      // (a pale one is a lamp that is on; a dark housing: a floodlight, off by day)
+          if (front) c = mix(c, vec3(0.42, 0.46, 0.50), 0.6 * twBox(-h.x + 0.03, h.x - 0.03, q.x, f.x) * twBox(-h.y + 0.03, h.y - 0.03, q.y, f.y));
           twAdd = vec3(1.25, 1.17, 1.0) * on; c *= 1.0 - 0.8 * on;
         } else if (kind == ${SMALL.handle}) c = mix(c, vec3(0.55), 0.4);
         diffuseColor.rgb = c;
