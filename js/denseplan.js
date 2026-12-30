@@ -482,24 +482,24 @@ const KIND = {
   },
   cosmetics(p) {
     // (two sets of colours, so that two such shops are not the same one)
-    const { L } = p, [ware, C] = [['#f0d48c', ['#e2b03c', '#7f6aa8', '#f1ead2', '#c8643c', '#8fa65c']], ['#cfe3dc', ['#e07fa6', '#6fb7c9', '#f0d24e', '#8cc46f', '#b58ad0', '#f4efe6']]][p.P.seed & 1]; p.till();
+    const { L } = p, [ware, C] = [['#f0d48c', ['#cfa648', '#8a7ba6', '#e9e1c8', '#b5694a', '#93a36b']], ['#cfe3dc', ['#cf86a2', '#7fb0bb', '#dcc562', '#93b47e', '#a68dba', '#ece7dd']]][p.P.seed & 1]; p.till();
     for (const e of [...p.side, p.back]) p.line('shelf', e, 0.4, 1.8, (r) => { p.shelf(1.8, PAT.bottles, ware)(r); const m = p.part(r, 0, -r.hw + 0.02, Math.min(1.2, 1.4 * r.hl), 0.02); p.box(m, 1.85, Math.min(2.5, p.P.h - 0.2), '#c3d0d4', { sides: 'f', cap: false, fine: true }); }, { most: 3.5 });
     for (const F of p.P.fronts) p.line('bins', F.edge, 0.4, 0.85, (r) => p.box(r, 0, 0.85, ware, { p: PAT.bottles, top: L.wood }), { least: 1, most: 2, count: 3 });
     // the islands: soap and jars in small heaps of one colour each
     const island = (r) => {
       p.box(r, 0, 0.88, L.wood, { p: PAT.bottles, top: '#efe8da' });
-      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.6, (i < 3 ? -0.5 : 0.5) * r.hw, r.hl * 0.44, r.hw * 0.62), 0.88, 0.96 + 0.16 * p.chance(i + p.no), C[(i * 2 + p.no) % C.length], { fine: i > 0 });
+      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.6, (i < 3 ? -0.5 : 0.5) * r.hw, Math.min(0.34, r.hl * 0.44), 0.24), 0.88, 0.93 + 0.1 * p.chance(i + p.no), C[(i * 2 + p.no) % C.length], { fine: i > 0 });
     };
     p.rows('island', 1.0, 1.2, 2.2, island);
   },
   // fruit and presents on low tables, a cool case along a wall
   fruit(p) {
-    const { L } = p, C = ['#d8452e', '#efa12c', '#f0d24a', '#8fb648', '#e8708a', '#7c3f63']; p.till();
+    const { L } = p, C = ['#b8432f', '#d6943a', '#d8c258', '#8aa352', '#cf7c86', '#6d4358']; p.till();
     p.line('case', p.side[0] || p.back, 0.7, 1.3, (r) => { p.box(r, 0, 1.3, L.goods, { p: PAT.shelves, top: '#dfe5e4', sides: 'flr' }); }, { least: 1.5, most: 3, count: 1 });
     for (const e of [...p.side.slice(1), p.back]) p.line('shelf', e, 0.4, 1.7, p.shelf(1.7, PAT.shelves, L.goods), { least: 1, most: 3 });
     const heaps = (r) => {
-      p.box(r, 0, 0.7, L.wood, { top: L.dark });
-      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.5 : 0.5) * r.hw, r.hl * 0.56, r.hw * 0.8), 0.7, 0.8 + 0.1 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 0 });
+      p.box(r, 0, 0.7, L.wood, { top: '#cdbb98' });
+      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.46 : 0.46) * r.hw, 0.38, 0.34), 0.7, 0.76 + 0.08 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 0 });
     };
     p.grid('table', 1.6, 1.1, 0.85, 8, heaps, { cost: 70 });
   },
