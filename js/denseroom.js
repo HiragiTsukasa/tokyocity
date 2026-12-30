@@ -372,6 +372,11 @@ export class Rooms {
   }
   _leaf(back, free) { const L = this.leafs || (this.leafs = new Set()); if (free) { L.delete(back); slide.value[back].set(0, 0); return 0; } for (let k = 1; k < LEAVES; k++) if (!L.has(k)) { L.add(k); return k; } return 0; }
   _slide(d) { for (const l of d.leaves) slide.value[l.k].set(l.x * d.open, l.z * d.open); }
+  // Is the ground under it there, and before its doors? (Not world.isReadyAt: a "no" of that one makes the game load the map around the place.)
+  _land(E) {
+    const w = this.G.world, [x0, z0, x1, z1] = E.box, on = (x, z) => !!w.cellAt(E.ax + x, E.az + z);
+    return on(x0, z0) && on(x1, z0) && on(x0, z1) && on(x1, z1) && E.doors.every((d) => on(d.x + d.nx, d.z + d.nz));
+  }
   _ready(E) {
     const s = E.D.seat[E.R.rec], raised = E.S.v, was = E.src && E.ground ? Array.from(E.S.doors) : null;
     const moved = s !== E.seat;
@@ -392,7 +397,7 @@ export class Rooms {
       for (const E of this.list) {
         if (left <= 0 || (left === 1 && performance.now() - t0 > 1.5)) break;
         if (E.swaps === swaps && E.seat === E.D.seat[E.R.rec]) continue;
-        if (!E.ground && !G.world.isReadyAt(E.ax + E.doors[0].x, E.az + E.doors[0].z)) continue;
+        if (!E.ground && !this._land(E)) continue;
         E.swaps = swaps; this._ready(E); this.near = 0; left--;
       }
     }
