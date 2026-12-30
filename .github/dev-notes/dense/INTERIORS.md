@@ -282,3 +282,13 @@ Times from this machine are only an indication; the phone is measured by the own
 - d, `loose` hook: it also keeps the place as the last good one (`this._open`), so that the published "get him out of here" does not start.
 - d, compare button: he is put 1.2 m in front of the nearest door and stays there when the dressed look comes back.
 - e: the uniform is one integer `twOpen` per tile (one bit per room, at most 30 rooms in a tile).
+
+2026-12-30, JOIN (rooms and outsides in one tree):
+
+- a, B23 F1 from 13 m on: no recess. The passage is a glass front with a shut glass door (`glaze` in units-shibuya.json). As an open porch it looked like a hole nobody can enter.
+- c, new in the pane mesh: soft shadows (where furniture stands on the floor, along the walls, under the ceiling). They are the pieces whose normal looks up or down; the 4th number of `col` fades to 0 at their edge. They come first in `index`, glass lies over them.
+- c, new in the shell: `band`, a strip of colour over the shelves; the back of every board, screen or closed field that hangs before the glass outside, so that inside and outside hide the same; a beam over a door on which the posts above it end, seen from the street.
+- c, kinds: colours changed (drugstore white boards, event light walls with large pictures); PAT cakes draws pieces of cake, PAT shelves packages with labels and tags. A picture is one picture in one frame.
+- d, camera: furniture of 1.85 m and higher stops the camera like a wall.
+- g, limits per room: 920 triangles full, 650 low (were 800 and 500 in the test, 600 and 360 here). The total stays: 9,000, all rooms have 7,750 (low 5,832).
+- b, `apply` is called by bake.mjs; `--bare` leaves the rooms out, which is the input of test-units.mjs.
