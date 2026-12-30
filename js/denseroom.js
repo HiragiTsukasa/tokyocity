@@ -72,8 +72,8 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
       float q = p.x / 0.09, h = f.x / 0.09, see = twSee(h), a = twHash(vec2(floor(q), k));
       c = mix(vec3(0.20, 0.19, 0.19), mix(vec3(0.42), twTint(a), 0.45) * (0.15 + 0.85 * fract(a * 5.3)), see) * (1.0 - 0.45 * (1.0 - twCov(q, 0.82, h)));
     } else if (kind == ${PAT.steps}) c *= 1.0 - 0.5 * twCov(p.y / 0.18, 0.14, f.y / 0.18);
-    vec3 n = vN.xyz; float up = max(n.y, 0.0), low_ = abs(n.y) > 0.5 ? 1.0 : mix(0.72, 1.0, smoothstep(0.0, 0.45, vN.w)) * mix(1.0, 0.9, smoothstep(0.8, 1.0, vN.w)), down = n.y < -0.5 ? 0.16 : 0.0;      // (the ceiling: light thrown back by the floor)
-    c *= vC.a * 1.992 * mix((0.70 + 0.30 * up + 0.07 * abs(n.x) + down) * low_ * 0.86, 1.5, lamp);
+    vec3 n = vN.xyz; float up = max(n.y, 0.0), low_ = abs(n.y) > 0.5 ? 1.0 : mix(0.72, 1.0, smoothstep(0.0, 0.45, vN.w)) * mix(1.0, 0.9, smoothstep(0.8, 1.0, vN.w)), down = n.y < -0.5 ? 0.20 : 0.0;      // (the ceiling: light thrown back by the floor)
+    c *= vC.a * 1.992 * mix((0.68 + 0.22 * up + 0.11 * abs(n.x) + down) * low_ * 0.86, 1.5, lamp);
     diffuseColor.rgb = c;
   }`]);
 // glass and door leaves: one layer, whatever is behind it shows through; more sky in it the flatter one looks
