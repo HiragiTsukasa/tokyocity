@@ -38,21 +38,24 @@ const slide = { value: Array.from({ length: LEAVES }, () => new THREE.Vector2())
 // Light from the ceiling: things are as bright as they lie open to it, darker towards the floor. No sun and no shadow in here.
 const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying highp vec4 vP;', 'vP = twPat;'], [/* glsl */`varying highp vec4 vP;
   ${HELP.replace('uniform float twFade;', '')}
-  // goods in places of w × h metres: each has its own colour and size
-  vec3 twGoods(vec3 c, vec2 p, vec2 f, vec2 m, float full, float own, float k) {
-    vec2 q = p / m, g = f / m; float see = twSee(max(g.x, g.y)), a = twHash(floor(q) + k * 7.0 + 0.5), b = fract(a * 7.3), d = fract(a * 3.7);
-    vec3 t = mix(vec3(0.30, 0.27, 0.24), mix(vec3(0.5), twHue(a), own) * (0.25 + 0.75 * b), see);
+  vec3 twTint(float a) { return a < 0.26 ? vec3(0.58, 0.14, 0.10) : a < 0.42 ? vec3(0.72, 0.48, 0.13) : a < 0.60 ? vec3(0.12, 0.23, 0.48) : a < 0.86 ? vec3(0.68, 0.66, 0.61) : vec3(0.16, 0.38, 0.24); }
+  // goods in places of w × h metres, \`row\` of the same kind side by side: each kind has its own colour and size. neck: narrow above (bottles)
+  vec3 twGoods(vec3 c, vec2 p, vec2 f, vec2 m, float full, float own, float k, float row, float neck) {
+    vec2 q = p / m, g = f / m; float see = twSee(max(g.x, g.y)), a = twHash(floor(vec2(q.x / row, q.y)) + k * 7.0 + 0.5), b = fract(a * 7.3), d = fract(a * 3.7);
+    vec3 t = mix(vec3(0.30, 0.27, 0.24), mix(vec3(0.46, 0.43, 0.39), twTint(a), own) * (0.4 + 0.75 * b), see);
     float on = twCov(q.x, mix(full, full * (0.8 + 0.25 * b), see), g.x) * twCov(q.y - 0.06, mix(0.72, 0.55 + 0.33 * d, see), g.y), board = twCov(q.y, 0.06, g.y);
+    if (neck > 0.0) on *= 1.0 - see * step(0.28 + 0.2 * d, fract(q.y)) * step(neck * 0.5, abs(fract(q.x) - 0.5 * full));
+    if (row > 1.5) t *= 1.0 - 0.3 * see * twBox(0.45, 0.62, fract(q.y) / (0.55 + 0.33 * d), g.y);      // (a band across the packing)
     return mix(mix(c * 0.30, t, on), c, board);
   }`, /* glsl */`
   {
     vec3 c = pow(vC.rgb, vec3(2.2)); int kind = int(vP.x + 0.5);
     vec2 p = vP.yz, f = vec2(twPix(vP.y), twPix(vP.z)); float k = floor(vP.w + 0.5), g = max(f.x, f.y);
     float lamp = 0.0;
-    if (kind == ${PAT.shelves}) c = twGoods(c, p, f, vec2(0.16, 0.36), 0.9, 0.42, k);
-    else if (kind == ${PAT.books}) c = twGoods(c, p, f, vec2(0.05, 0.30), 0.94, 0.40, k);
-    else if (kind == ${PAT.bottles}) c = twGoods(c, p, f, vec2(0.09, 0.30), 0.62, 0.30, k);
-    else if (kind == ${PAT.cakes}) c = twGoods(c, p, f, vec2(0.14, 0.24), 0.8, 0.22, k) * vec3(1.15, 1.0, 0.86);
+    if (kind == ${PAT.shelves}) c = twGoods(c, p, f, vec2(0.10, 0.36), 0.93, 0.62, k, 4.0, 0.0);
+    else if (kind == ${PAT.books}) c = twGoods(c, p, f, vec2(0.05, 0.30), 0.94, 0.70, k, 1.0, 0.0);
+    else if (kind == ${PAT.bottles}) c = twGoods(c, p, f, vec2(0.10, 0.30), 0.66, 0.45, k, 5.0, 0.24);
+    else if (kind == ${PAT.cakes}) c = twGoods(c, p, f, vec2(0.16, 0.34), 0.72, 0.30, k, 3.0, 0.0) * vec3(1.15, 1.0, 0.86);
     else if (kind == ${PAT.pictures}) {
       vec2 q = p / vec2(1.6, 1.0), h = f / vec2(1.6, 1.0); float a = twHash(floor(q) + k), on = twCov(q.x - 0.12, 0.76, h.x) * twCov(q.y - 0.1, 0.8, h.y);
       vec3 t = mix(vec3(0.34), twHue(a), 0.35) * (0.45 + 0.4 * smoothstep(0.3, 0.7, fract(q.y) + 0.25 * sin(q.x * 5.0 + a * 9.0)));
@@ -67,10 +70,10 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
     else if (kind == ${PAT.lattice}) c *= 1.0 - 0.45 * twCov(p.y / 0.08, 0.2, f.y / 0.08);
     else if (kind == ${PAT.cloth}) {
       float q = p.x / 0.09, h = f.x / 0.09, see = twSee(h), a = twHash(vec2(floor(q), k));
-      c = mix(vec3(0.20, 0.19, 0.19), mix(vec3(0.42), twHue(a), 0.35) * (0.12 + 0.75 * fract(a * 5.3)), see) * (1.0 - 0.45 * (1.0 - twCov(q, 0.82, h)));
+      c = mix(vec3(0.20, 0.19, 0.19), mix(vec3(0.42), twTint(a), 0.45) * (0.15 + 0.85 * fract(a * 5.3)), see) * (1.0 - 0.45 * (1.0 - twCov(q, 0.82, h)));
     } else if (kind == ${PAT.steps}) c *= 1.0 - 0.5 * twCov(p.y / 0.18, 0.14, f.y / 0.18);
-    vec3 n = vN.xyz; float up = max(n.y, 0.0), low_ = n.y > 0.5 ? 1.0 : mix(0.74, 1.0, smoothstep(0.0, 0.45, vN.w));
-    c *= vC.a * 1.992 * mix((0.70 + 0.30 * up + 0.07 * abs(n.x)) * low_ * 0.86, 1.5, lamp);
+    vec3 n = vN.xyz; float up = max(n.y, 0.0), low_ = abs(n.y) > 0.5 ? 1.0 : mix(0.72, 1.0, smoothstep(0.0, 0.45, vN.w)) * mix(1.0, 0.9, smoothstep(0.8, 1.0, vN.w)), down = n.y < -0.5 ? 0.16 : 0.0;      // (the ceiling: light thrown back by the floor)
+    c *= vC.a * 1.992 * mix((0.70 + 0.30 * up + 0.07 * abs(n.x) + down) * low_ * 0.86, 1.5, lamp);
     diffuseColor.rgb = c;
   }`]);
 // glass and door leaves: one layer, whatever is behind it shows through; more sky in it the flatter one looks
@@ -196,7 +199,7 @@ class Eyes {
   _in(x, z) { const E = this.E, lx = x - E.ax, lz = z - E.az; if (within(E, lx, lz) >= LENS) return 1; return doorAt(E, lx, lz, LENS, LENS + 0.3) ? 2 : 0; }
   isBlocked(x, z, r, water, y) {
     const k = this._in(x, z);
-    if (!k) return this.w.isBlocked(x, z, r, water, y);
+    if (!k) return this.w.isBlocked(x, z, r, water, y) || !!(this.rooms.G.plateau && this.rooms.G.plateau.footAt(x, z));      // (in the building, though not near one of its walls)
     if (r >= 0.5) return true;                       // (the near plane: drawn in)
     if (k === 2) { const lx = x - this.E.ax, lz = z - this.E.az, d = doorAt(this.E, lx, lz); if (d && d.leaf === 1 && d.open < 0.4 && Math.abs(ahead(d, lx, lz)) < 0.2) return true; }
     return false;
@@ -217,12 +220,15 @@ class Eyes {
     }
     return false;
   }
-  floorY(x, z, y) { const f = this.rooms.floor(x, z, y); return f === undefined ? this.w.floorY(x, z, y) : f; }
+  floorY(x, z, y) { const E = this.E, f = floorAt(E.R, x - E.ax, z - E.az); return f === f ? f + E.seat : this.w.floorY(x, z, y); }
+  /** The highest place for a lens that wants to be at height y: a hand below the ceiling, or below the head of a door. */
+  under(x, z, y) { const E = this.E, lx = x - E.ax, lz = z - E.az; return within(E, lx, lz) > -0.3 || doorAt(E, lx, lz, 0, 0.3) ? Math.min(y, this.roofY(x, z, y) - 0.15) : y; }
   /** The boom has to get shorter, from cur to lim. When he has gone through a door and the camera has not, it follows him through the door in a moment; else at once. */
   draw(cur, lim, dt) {
     const c = this.rooms.G.camera.position, E = this.E;
-    if ((within(E, c.x - E.ax, c.z - E.az) > 0) !== (this.rooms.at === E && this.rooms.inner)) this.cross = CROSS; else this.cross = Math.max(0, this.cross - dt);
-    return this.cross > 0 ? Math.max(lim, cur + (lim - cur) * (1 - Math.exp(-11 * dt)) - 0.4 * dt) : lim;
+    const lens = within(E, c.x - E.ax, c.z - E.az) > 0, he = this.rooms.at === E && this.rooms.inner;
+    if (lens !== he && (lens || !this.isBlocked(c.x, c.z, 0.1, false, this.rooms.G.player.terrainY))) this.cross = CROSS; else this.cross = Math.max(0, this.cross - dt);
+    return this.cross > 0 ? Math.max(lim, cur + (lim - cur) * (1 - Math.exp(-9 * dt)) - 0.4 * dt) : lim;
   }
 }
 
@@ -396,7 +402,7 @@ export class Rooms {
     this._doors(dt, p);
     if (this.dirty) this._draw();
     this._look(p);
-    this._time('updateMs', t0);
+    if (!G.noRender) this._time('updateMs', t0);
   }
   _choose(p) {
     const far = REACH[CONFIG.quality] || 80;

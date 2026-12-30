@@ -14,7 +14,7 @@ const page = {
     const G = window.__tw, D = G.dense, P = G.player, C = G.followCam, W = G.world, T = window.__wk = {};
     let seed = 7; T.rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     const inp = { enabled: true, move: { x: 0, y: 1 }, run: false, consumeLook: () => ({ dx: 0, dy: 0 }), consumeZoom: () => 0, update() {} };
-    T.own = (f) => { const was = G.input; G.input = inp; try { return f(); } finally { G.input = was; } };
+    T.own = (f) => { const was = G.input, halt = G.paused; G.input = inp; G.paused = false; try { return f(); } finally { G.input = was; G.paused = halt; } };
     // one frame of the clock: he goes in direction a (compass), the camera behind him
     T.step = (a, run, dt = 1 / 30) => { inp.move = a === null ? { x: 0, y: 0 } : { x: 0, y: 1 }; inp.run = !!run; if (a !== null) C.yaw = a; P.update(dt); D.update(dt); C.update(dt); };
     T.E = (id) => D.rooms && D.rooms.list.find((E) => E.id === id);
@@ -47,7 +47,7 @@ const page = {
       if (m >= 0.15) { if (c.y > E.seat + E.R.v + E.R.h - 0.05) B.ceiling++; if (c.y < D.rooms.floor(c.x, c.z, P.terrainY) + 0.1) B.low++; if (T.solid(E, c.x, c.z, 0.02) > 0) { const L = E.R.solids; for (let o = 0; o < L.length; o += 8) { const dx = c.x - E.ax - L[o], dz = c.z - E.az - L[o + 1]; if (Math.abs(dx * L[o + 2] + dz * L[o + 3]) < L[o + 4] && Math.abs(-dx * L[o + 3] + dz * L[o + 2]) < L[o + 5] && E.seat + L[o + 6] > c.y) { B.inThing++; break; } } } }
       else if (door) B.inDoor++;
       else if (W.isBlocked(c.x, c.z, 0.05, false, P.terrainY)) B.behind++;
-      else B.outside++;
+      else { B.outside++; const L = B.far || (B.far = []); if (L.length < 12 && !(B.outside % 23)) L.push([P.pos.x - E.ax, P.pos.z - E.az, c.x - E.ax, c.z - E.az].map((v) => +v.toFixed(1)).join(' ')); }
     };
     T.bag = () => ({ inside: 0, height: 0, under: 0, solid: 0, wall: 0, street: 0, jump: 0, cam: 0, ceiling: 0, low: 0, inThing: 0, inDoor: 0, behind: 0, outside: 0 });
   },
@@ -61,7 +61,7 @@ const page = {
         P.teleport(p.x, p.z, T.to(from.x, from.z), W.terrainY(p.x, p.z)); for (let i = 0; i < 3; i++) T.step(null); B.last = undefined;
         out.ways++;
         const name = q + (run ? 'r' : 'w') + a; let least = 9, last = null, k = 0;
-        const go = (x, z, till, most) => { for (k = 0; k < most; k++) { const t0 = performance.now(); T.step(T.to(x, z), run); out.ms = Math.max(out.ms, performance.now() - t0); T.watch(E, B); const c = P.pos, w = T.within(E, c.x, c.z) >= 0; if (w) { T.lens(E, B); if (last && Math.hypot(c.x - last[0], c.z - last[1]) < 1) out.camStep = Math.max(out.camStep, Math.abs(Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z) - last[2])); last = [c.x, c.z, Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z)]; } const n = T.n(E, d); least = Math.min(least, n); if (till(n)) return true; } return false; };
+        const go = (x, z, till, most) => { for (k = 0; k < most; k++) { const t0 = performance.now(); T.step(T.to(x, z), run); out.ms = Math.max(out.ms, performance.now() - t0); T.watch(E, B); const c = P.pos, w = T.within(E, c.x, c.z) >= 0; if (w) { T.lens(E, B); if (last && Math.abs(G.followCam.yaw - last[3]) < 0.02) out.camStep = Math.max(out.camStep, Math.abs(Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z) - last[2])); last = [c.x, c.z, Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z), G.followCam.yaw]; } const n = T.n(E, d); least = Math.min(least, n); if (till(n)) return true; } return false; };
         // to the door, in at the same slant, then straight on
         const slant = T.world(E, d, -1, a ? -Math.sign(a) * Math.min(d.w / 2 - 0.45, 0.6) : 0), deepest = T.world(E, d, -6, 0);
         go(from.x, from.z, (n) => n < 0.35, 240); go(slant.x, slant.z, (n) => n < -0.9, 200); go(deepest.x, deepest.z, (n) => n < -5, 200);
@@ -69,7 +69,7 @@ const page = {
         if (least > -1) { out.fail.push(name + ' in: ' + least.toFixed(2)); continue; }
         out.inn++;
         const inner = T.world(E, d, -0.8, 0), o = T.world(E, d, 4, a / 30 * 1.5);
-        go(inner.x, inner.z, (n) => n > -1.1, 400); const ok = go(o.x, o.z, (n) => n > 2.5, 300);
+        go(inner.x, inner.z, (n) => n > -1.1 && Math.abs(T.s(E, d)) < 0.3, 400); const ok = go(o.x, o.z, (n) => n > 2.5, 300);
         if (ok) out.back++; else out.fail.push(name + ' out: ' + T.n(E, d).toFixed(2) + '/' + T.s(E, d).toFixed(2));
       } });
       delete B.last; out.deep = [Math.min(...out.deep), Math.max(...out.deep)];
@@ -85,18 +85,18 @@ const page = {
       const h = home(); if (!h) return 'no free place'; T.put(E, h[0], h[1], 0);
       for (let i = 0; i < N; i++) {
         const a = T.rnd() * 6.2832, x0 = P.pos.x, z0 = P.pos.z, run = T.rnd() < 0.3; o.n++; B.last = undefined;
-        let gone = false;
+        let gone = false, door = false;
         for (let k = 0; k < 45; k++) {
           T.step(a, run); T.watch(E, B); T.lens(E, B);
-          const p = P.pos;
-          if (T.within(E, p.x, p.z) < 0 && !E.doors.some((d) => Math.abs(T.s(E, d)) < d.w / 2 && T.n(E, d) > -d.thick - 0.1 && T.n(E, d) < 1.2)) { o.through++; gone = true; }
+          const p = P.pos, at = E.doors.some((d) => Math.abs(T.s(E, d)) < d.w / 2 && T.n(E, d) > -d.thick - 0.1 && T.n(E, d) < 1.2), was = door; door = at;
+          if (T.within(E, p.x, p.z) < 0 && !at) { if (was) o.out++; else o.through++; gone = true; }
           else if (T.within(E, p.x, p.z) < 0 && E.doors.some((d) => T.n(E, d) > 0.6 && Math.abs(T.s(E, d)) < d.w / 2)) { o.out++; gone = true; }
           if (gone) break;
         }
         if (gone) { const q = home(); T.put(E, q[0], q[1], 0); continue; }
         if (Math.hypot(P.pos.x - x0, P.pos.z - z0) < 0.05) { o.still++; let free = 0; for (let q = 0; q < 16; q++) { const u = Math.sin(q * Math.PI / 8) * 0.1, v = Math.cos(q * Math.PI / 8) * 0.1, r = P._hop(P.pos.x, P.pos.z, u, v, P.terrainY); if (r && Math.hypot(r.x - P.pos.x, r.z - P.pos.z) > 0.05) free++; } if (!free) o.stuck++; }
       }
-      delete B.last; for (const k in B) B[k] = +B[k].toFixed(3); return { ...o, B };
+      delete B.last; for (const k in B) if (typeof B[k] === 'number') B[k] = +B[k].toFixed(3); return { ...o, B };
     });
   },
   front(id) {

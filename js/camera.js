@@ -190,6 +190,7 @@ export class FollowCamera {
     this._lift = Math.max(lift, Math.min(Math.min(LIFT_MAX, d * LIFT_PER), (this._lift || 0) + (lift - (this._lift || 0)) * 0.12));
     y += this._lift;
     const cx = this._px - dx * d, cz = this._pz - dz * d;
+    if (this.G.dense && this.G.dense.eyes) y = this.G.dense.eyes.under(cx, cz, y);      // (?dense=1: not into the ceiling of a shop)
     cam.position.set(cx, y, cz);
     cam.rotation.order = 'YXZ';
     // a lifted camera looks down a little more, so the character stays where it was in the frame
