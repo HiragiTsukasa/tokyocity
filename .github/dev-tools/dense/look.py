@@ -100,7 +100,9 @@ def draw(f, g, px, src=False):
             if not s.get('bg'): bgd = img.crop([int(q[0] - of[0] * full), int(q[1]), int(q[0] - of[0] * full) + t.size[0], int(q[1]) + t.size[1]])
             text(bgd, [0, 0, *t.size], s['t'], s['d'], s['fg']); img.paste(bgd.crop([int(of[0] * full), 0, int(of[1] * full), t.size[1]]), (int(q[0]), int(q[1])))
         else: text(img, q, s['t'], s['d'], s['fg'])
-    for p in [p for p in f.get('parts', []) if p['k'] not in LARGE]:
+    for p in [p for p in f.get('parts', []) if p['k'] == 'beam']:
+        u, v, w, h = p['r']; dr.line([X(u), Y(v), X(u + w), Y(v + h)], fill=col(p['c']), width=max(1, int(p['s'] * px)))
+    for p in [p for p in f.get('parts', []) if p['k'] not in LARGE and p['k'] != 'beam']:
         for i in range(p.get('n', 1)):
             u, v, w, h = p['r']; n = p.get('n', 1)
             if n > 1 and w >= h: e = min(.35, w / n * .6); u += (w - e) * i / (n - 1); w = e
