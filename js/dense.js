@@ -19,6 +19,7 @@ const PIECE_MS = 2;            // what the page does itself, it does in pieces o
 const PIECE_N = [900, 9000];   // corners looked at in one of them: few at first (a program that has just been loaded is slow), more when that went fast
 // small parts: how many are drawn, how far (m)
 const PARTS = { low: [300, 20], mid: [1200, 45], high: [4000, 80] };
+const TREES = 28;              // m
 const LAMP_FAR = 3;            // times as far: floodlights, few and high up on the fronts
 const SMALL_STEP = 12;         // m walked: chosen again
 const SMALL_MS = 0.8;          // of a frame for choosing them
@@ -40,7 +41,7 @@ function lift(P, own, by, v, lo, hi) {
 
 // Does the graphics card take what it is given? (asked after each picture sent ahead
 const calm = (gl) => { for (let i = 0; i < 9 && gl.getError(); i++); };
-function takes(R, tex) { const gl = R.getContext(); calm(gl); R.initTexture(tex); return !gl.getError(); }
+function takes(R, tex) { const gl = R.getContext(); calm(gl); tex.needsUpdate = true; R.initTexture(tex); return !gl.getError(); }
 
 // What the camera asks while he is in a room
 class Guarded {
@@ -309,11 +310,18 @@ class Dense {
       return false;
     }
     // (its pictures go to the graphics card now, one in a step, not with the first …
+    // (asking for errors waits for the card: only when a mark set behind the picture has been passed. An error may be somebody else's: then once more, alone)
+    const R = this.G.renderer, gl = R.getContext(), pic = (k) => { const m = [D.body, D.boards][k]; return m && m.material.userData.map.value; };
     D.sent = D.sent || 0;
-    while (D.sent < 2) {
-      const m = [D.body, D.boards][D.sent++], tex = m && m.material.userData.map.value;
-      if (!tex) continue;
-      if (!takes(this.G.renderer, tex)) throw new Error('the graphics card has no room for its pictures');
+    if (D.mark) {
+      if (gl.getSyncParameter(D.mark, gl.SYNC_STATUS) !== gl.SIGNALED && D.polls++ < 60) return false;
+      gl.deleteSync(D.mark); D.mark = null;
+      if (gl.getError() && !gl.isContextLost() && ![0, 1].every((k) => k >= D.sent || !pic(k) || takes(R, pic(k)))) { this._dead('the graphics card has refused a picture'); throw new Error('no pictures'); }
+      return false;
+    }
+    if (D.sent < 2) {
+      const tex = pic(D.sent++);
+      if (tex) { R.initTexture(tex); D.mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); D.polls = 0; gl.flush(); }
       return false;
     }
     const M = p.built.meshes;
@@ -475,7 +483,7 @@ class Dense {
     const G = this.G, D = t.dress, B = t.bld;
     for (const c of G.world.cells.values()) {
       const box = [c.x0, c.z0, c.x1, c.z1];
-      if (D ? D.who.some((i) => meets(box, [B[i * BST], B[i * BST + 1], B[i * BST + 2], B[i * BST + 3]], 3)) : meets(box, hmBox(t.hm))) G.props.regenerate(c);
+      if (D ? D.who.some((i) => meets(box, [B[i * BST], B[i * BST + 1], B[i * BST + 2], B[i * BST + 3]], TREES)) : meets(box, hmBox(t.hm))) G.props.regenerate(c);
     }
   }
   // the map houses that are left out only while the dressed look is shown
@@ -620,19 +628,28 @@ class Dense {
     if (!this.shown) return false;
     for (const t of this.live) {
       const B = t.bld, L = t.segs, px = x - t.ox, pz = z - t.oz;
-      for (let k0 = 0; k0 < t.dress.who.length; k0++) {
-        const o = t.dress.who[k0] * BST;
+      for (const i of t.dress.who) {
+        const o = i * BST;
         if (x < B[o] - 2 || x > B[o + 2] + 2 || z < B[o + 1] - 2 || z > B[o + 3] + 2) continue;
         for (let k = B[o + 8] * 4, e = k + B[o + 9] * 4; k < e; k += 4) {
           const dx = L[k + 2] - L[k], dz = L[k + 3] - L[k + 1], s = Math.max(0, Math.min(1, ((px - L[k]) * dx + (pz - L[k + 1]) * dz) / (dx * dx + dz * dz || 1)));
-          if (Math.hypot(px - L[k] - dx * s, pz - L[k + 1] - dz * s) < 1.5) return t.dress.recs[k0];
+          if (Math.hypot(px - L[k] - dx * s, pz - L[k + 1] - dz * s) < 1.5) return true;
         }
       }
     }
     return false;
   }
-  // Are the trees that js/props.js plants by rule left out before this wall? Yes, …
-  bare(x, z) { const b = this.owns(x, z); return !!b && !b.trees; }
+  /** Trees that js/props.js plants by rule: none within TREES m of a dressed building, but `trees` m around some they stay (photographs show some there). */
+  bare(x, z) {
+    if (!this.shown) return false;
+    let no = false;
+    for (const t of this.live) for (const { box: b, trees } of t.dress.recs) {
+      const d = Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
+      if (d < trees) return false;
+      if (d < TREES) no = true;
+    }
+    return no;
+  }
   // Is this house of the map to be left out, because something else stands …
   hides(b) {
     if (!this.shown) return false;
@@ -696,10 +713,6 @@ class Dense {
 export function start(G) {
   if (!G.renderer.capabilities.isWebGL2) return null;
   try {
-    // (the walls are drawn from a table of numbers
-    const probe = new THREE.DataTexture(new Float32Array(16), 2, 2, THREE.RGBAFormat, THREE.FloatType); probe.needsUpdate = true;
-    const ok = takes(G.renderer, probe); probe.dispose();
-    if (!ok) { console.info('[dense]', 'as published: no pictures of numbers on this graphics card'); return null; }
     return new Dense(G);
   } catch (e) { console.info('[dense]', e); return null; }
 }

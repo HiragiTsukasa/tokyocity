@@ -499,7 +499,7 @@ const KIND = {
     for (const e of [...p.side.slice(1), p.back]) p.line('shelf', e, 0.4, 1.7, p.shelf(1.7, PAT.shelves, L.goods), { least: 1, most: 3 });
     const heaps = (r) => {
       p.box(r, 0, 0.7, L.wood, { top: '#cdbb98' });
-      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.46 : 0.46) * r.hw, 0.38, 0.34), 0.7, 0.76 + 0.08 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 0 });
+      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.46 : 0.46) * r.hw, 0.38, 0.34), 0.7, 0.76 + 0.08 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 1 });
     };
     p.grid('table', 1.6, 1.1, 0.85, 8, heaps, { cost: 70 });
   },

@@ -293,3 +293,13 @@ Times from this machine are only an indication; the phone is measured by the own
 - g, limits per room: 920 triangles full, 650 low (were 800 and 500 in the test, 600 and 360 here). The total stays: 9,000, all rooms have 7,750 (low 5,832).
 - b, `apply` is called by bake.mjs; `--bare` leaves the rooms out, which is the input of test-units.mjs.
 - c, pane material: `forceSinglePass`: without it three.js draws a two-sided transparent mesh twice (back, then front), which made 3 draw calls and 9,573 triangles of the 7,750. Now 2 and 7,750.
+
+## Changes after the review (2026-12-30)
+- A ground-floor shop front without a room always shows the calculated room 9 (closed: dark, empty). `units.mjs` writes that at the end, for every building.
+- New kind `fruit` (till, cool case, shelves, fruit on low tables). The ground floor of 西村 is made with it by rule: map and signs put the parlour on the second storey.
+- `trees` in `units-shibuya.json`: so many metres around these buildings the trees of js/props.js stay, because photographs show street trees there (1132: the square before the station). Elsewhere none is planted by rule within 28 m of a dressed building.
+- js/player.js and js/camera.js ask js/dense.js only (`floor`, `hop`, `loose`, `eyes`, and `t.dress.near`). An error in the rooms shuts all of them, puts him before the door and leaves the published rules; it never reaches the picture.
+- A graphics card or driver that refuses the table or one of the programs: the published look for the rest of the visit, without the compare button.
+- `value.bad` of js/densemake.js: records whose walls are not those of the model; they stay published, the rest of the tile is made again.
+- Behind the front line of a door his height goes over from the pavement to the slope within 0.45 m.
+- The lens: inside the room, or outside before an open door through which it sees him.

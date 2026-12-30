@@ -51,7 +51,7 @@ const number = (id) => id.replace(/^.*-/, '');
 /** Makes the rooms of one baked building: writes b.units, `u` of the zones, the doors. wins = the list of windows of the pack (new ones are added). Throws with building and face. → b */
 export function apply(b, table, wins) {
   const mine = table.units.filter((u) => u.id.startsWith(number(b.id) + '-') && !u.later), shut = (table.shut || []).filter((s) => s.id === number(b.id));
-  if ((table.trees || []).includes(number(b.id))) b.trees = 1;      // (js/props.js leaves the trees before it: the photographs show some)
+  if ((table.trees || {})[number(b.id)]) b.trees = table.trees[number(b.id)];      // (m: so near to it js/props.js leaves the trees: the photographs show some)
   if (b.skip || (!mine.length && !shut.length && !(table.glaze || []).some((s) => s.id === number(b.id)))) return close(b);
   let where = b.id; const stop = (t) => { throw new Error(`${where}: ${t}`); };
   if (b.units) stop('has rooms already');
@@ -161,7 +161,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       u.ground = r2(hi); u.poly = P;
       for (const d of u.doors) { const s = line(b, d.f); let g = -9; for (let k = 0; k <= 8; k++) { const [x, z] = s.at(d.x + (k / 8 - 0.5) * d.w, 0.6); g = Math.max(g, G.y(x + b.at[0], z + b.at[1]) - S); } d.g = r2(g); }
     }
-    const rows = (l) => '[\n' + l.map((q) => JSON.stringify(q)).join(',\n'); fs.writeFileSync(FILE, `{"note":${JSON.stringify(table.note)},\n"shut":${rows(table.shut)}],\n"glaze":${rows(table.glaze || [])}],\n"split":${rows(table.split)}],\n"trees":${JSON.stringify(table.trees || [])},\n"units":${rows(table.units)}\n]}\n`);
+    const rows = (l) => '[\n' + l.map((q) => JSON.stringify(q)).join(',\n'); fs.writeFileSync(FILE, `{"note":${JSON.stringify(table.note)},\n"shut":${rows(table.shut)}],\n"glaze":${rows(table.glaze || [])}],\n"split":${rows(table.split)}],\n"trees":${JSON.stringify(table.trees || {})},\n"units":${rows(table.units)}\n]}\n`);
   }
   const done = structuredClone(pack); applyAll(done, table);
   const rooms = done.buildings.flatMap((b) => (b.units || []).map((u) => ({ b, u }))), size = JSON.stringify(done).length - JSON.stringify(pack).length;
