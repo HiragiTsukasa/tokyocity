@@ -59,7 +59,10 @@
   {"f": "F1", "lattice": {"x": [7, 41.3], "y": [31.65, 33.75], "n": 10}, "w": 0.16, "z": 0.12, "c": "#7c8286", "why": "steel lattice on the roof edge, bays of about 3.4 m, dark behind (part of the sheet, photograph 29)"},
   {"f": "F1", "lattice": {"x": [46, 51], "y": [31.65, 33.75], "n": 2}, "w": 0.16, "z": 0.12, "c": "#7c8286", "why": "the same lattice beyond the banner"},
   {"f": "F1", "b": [[41.55, 12, 41.55, 34.3], [45.85, 12, 45.85, 34.3], [41.55, 34.2, 45.85, 34.2], [41.55, 32.4, 45.85, 32.4]], "w": 0.14, "z": 0.3, "c": "#6d7276", "why": "steel frame that carries the banner, its rails down to 12 m (part of the sheet, photograph 29)"},
-  {"f": "F2", "b": [[6.4, 40.9, 6.4, 44.2], [7.0, 40.9, 7.0, 44.6], [7.6, 40.9, 7.6, 44.2], [10.6, 40.9, 10.6, 43.9]], "w": 0.09, "z": -0.3, "c": "#565c61", "why": "two groups of thin masts on the edge of the glass roof (roof list; photograph 6); heights by eye"}
+  {"f": "F2", "b": [[6.4, 40.9, 6.4, 44.2], [7.0, 40.9, 7.0, 44.6], [7.6, 40.9, 7.6, 44.2], [10.6, 40.9, 10.6, 43.9]], "w": 0.09, "z": -0.3, "c": "#565c61", "why": "two groups of thin masts on the edge of the glass roof (roof list; photograph 6); heights by eye"},
+  {"f": "F1", "b": [[31.45, 9.0, 33.0, 6.8], [33.0, 6.8, 34.55, 9.0], [34.63, 9.0, 36.18, 6.8], [36.18, 6.8, 37.730000000000004, 9.0], [37.81, 9.0, 39.36, 6.8], [39.36, 6.8, 40.910000000000004, 9.0], [40.99, 9.0, 42.54, 6.8], [42.54, 6.8, 44.09, 9.0], [44.17, 9.0, 45.72, 6.8], [45.72, 6.8, 47.27, 9.0], [47.2, 9.0, 48.75, 6.8], [48.75, 6.8, 50.300000000000004, 9.0]], "w": 0.2, "z": 0.3, "c": "#6c7175", "why": "V-shaped trusses hanging under the beam of the main entrance, two to a bay (note of the zone, photographs 29, 60, 63, 64)"},
+  {"f": "F1", "b": [[31.3, 9.15, 50.4, 9.15]], "w": 0.5, "z": 0.35, "c": "#3a3d40", "why": "dark steel beam along the top of the main entrance (note of the zone)"},
+  {"f": "F1", "b": [[31.6, 0, 31.6, 9.0], [36.5, 0, 36.5, 9.0], [44.0, 0, 44.0, 9.0], [50.1, 0, 50.1, 9.0]], "w": 0.45, "z": 0.3, "c": "#4a4e52", "why": "square columns of the main entrance: 3 to 4 counted, only one placed in a photograph; the others at the bays, by rule, clear of the door"}
  ],
  "ring": [
   {"path": [[-7.47, 15.84], [-7.93, 18.03], [-7.65, 19.13], [-6.87, 20.05], [-5.71, 20.74], [-3.68, 21.17]], "base": 31.2, "h": 3.2, "lean": 0.35, "deep": 1.1, "pane": 1.9, "bands": [0.3, 0.22], "c": "#8b9398", "win": {"w": [0.92, 0.98], "sill": 0.01, "deep": 0.04, "fw": 0.05, "frame": "#a2aaaf", "tint": "#5f727b", "panes": [2, 1], "blinds": 0, "lit": 0.4}, "why": "stands out about half a metre, light steel, wide panes (photographs 6 and 29); viewing deck on the round corner: at least five sides, two or three panes each, glass leaning out (note of the part, photographs 6 and 29); 1.1 m in front of the wall is by rule"}
@@ -72,8 +75,8 @@
  "datum": 15.0,
  "says": "y = 0 is absolute 15.0 m",
  "room": 5,
- "next": {"F6>": ["F7", "F3"], "F6<": ["F1"]},
- "rooms": [["F1", 8.6, 29.8, 0, 16.1, 5], ["F1", 31.3, 50.4, 0, 9.4, 7], ["F3", -2.1, 5.4, 0, 2.9, 1], ["F3", 5.4, 9.16, 0, 3.2, 5], ["F3", 5.4, 9.16, 4.3, 9.5, 2], ["F2", 0, 4.2, 0, 3.2, 5], ["F2", 4.2, 10, 0, 3, 2], ["F2", 0, 11.5, 4.3, 8.7, 2], ["F1", 0, 53, 16.1, 34, null], ["F6", 0, 3, 9, 34, null], ["F7", 0, 3, 9, 34, null], ["F2", 0, 11.5, 9.9, 45, null], ["F2", 0, 11.5, 4.3, 6.25, null], ["F4", 0, 20, 9, 45, null], ["F5", 0, 7, 9, 45, null], ["F8", 0, 3, 9, 45, null], ["F9", 0, 7, 9, 45, null], ["F11", 0, 5, 9, 45, null], ["F12", 0, 60, 9, 45, null], ["F13", 0, 60, 9, 45, null], ["F2", 11.75, 15.73, 7.6, 26, 0], ["F2", 11.75, 15.73, 0, 7.6, 1], ["F14", 0, 12.8, 3, 28.5, 0]],
+ "next": {"F6>": ["F7"], "F6<": ["F1"]},
+ "rooms": [["F1", 8.6, 29.8, 0, 16.1, 5], ["F1", 31.3, 50.4, 0, 9.4, 7], ["F3", -2.1, 5.4, 0, 2.9, 1], ["F3", 5.4, 9.16, 0, 3.2, 5], ["F3", 5.4, 9.16, 4.3, 9.5, 2], ["F2", 0, 4.2, 0, 3.2, 5], ["F2", 4.2, 10, 0, 3, 2], ["F2", 0, 11.5, 4.3, 8.7, 2], ["F1", 0, 53, 16.1, 34, null], ["F6", 0, 3, 9, 34, null], ["F7", 0, 3, 9, 34, null], ["F2", 0, 11.5, 9.9, 45, null], ["F2", 0, 11.5, 4.3, 6.25, null], ["F4", 0, 20, 9, 45, null], ["F5", 0, 7, 9, 45, null], ["F8", 0, 3, 9, 45, null], ["F9", 0, 7, 9, 45, null], ["F11", 0, 5, 9, 45, null], ["F12", 0, 60, 9, 45, null], ["F13", 0, 60, 9, 45, null], ["F2", 11.75, 15.73, 7.6, 26, 0], ["F2", 11.75, 15.73, 0, 7.6, 1], ["F14", 0, 12.8, 3, 28.5, 0], ["F14", 28.5, 50, 7, 38, 0]],
  "fix": [
   {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "from_m": 22.7, "to_m": 27.9, "x_from_m": 8.6}, "set": {"window": {"type": "ribbon", "panes": [1, 1], "blinds": "no curtains", "frame_color": "#1e2327", "glass_tint": "#15191d", "w_m": 31.1, "h_m": 1.1}}, "why": "in daylight the ribbons are nearly black with hardly visible bars (photographs 6 and 29)"},
   {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "from_m": 14.4, "to_m": 27.9, "x_from_m": 47.5}, "set": {"window": {"type": "ribbon", "panes": [1, 1], "blinds": "no curtains", "frame_color": "#1e2327", "glass_tint": "#15191d", "w_m": 5.3, "h_m": 1.1}}, "why": "in daylight the ribbons are nearly black with hardly visible bars (photographs 6 and 29)"},
@@ -81,14 +84,13 @@
   {"f": "F7", "in": "zones", "is": {"kind": "window_grid", "from_m": 26.8, "to_m": 27.9}, "set": {"window": {"type": "ribbon", "panes": [1, 1], "blinds": "no curtains", "frame_color": "#1e2327", "glass_tint": "#15191d", "w_m": 1.2, "h_m": 1.1}}, "why": "in daylight the ribbons are nearly black with hardly visible bars (photographs 6 and 29)"},
   {"f": "F3", "in": "zones", "is": {"kind": "window_grid"}, "set": {"window": {"w_m": 1.9, "h_m": 1.0, "type": "curtain", "frame_color": "#3a3f42", "glass_tint": "#14181b"}}, "why": "black glass; only thin light bars lie in it (note of the wall, photograph 6)"},
   {"f": "F3", "in": "zones", "add": {"x_from_m": 7.9, "x_to_m": 9.16, "from_m": 9.8, "to_m": 31.1, "kind": "blank", "material": "metal_panel", "color": "#4b4f55", "over": true}, "why": "the second facet of the turned-back side of the sign slab (note of the slab)"},
-  {"f": "F2", "in": "zones", "add": {"x_from_m": 0.2, "x_to_m": 9.4, "from_m": 13.0, "to_m": 24.6, "kind": "blank", "material": "metal_panel", "color": "#292d31", "over": true}, "why": "the two screens lie in a dark field of the slab (photographs 6 and 29)"},
-  {"f": "F1", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 31.3}, "set": {"color": "#4b5054", "material": "metal_panel", "glass_ratio": 0.8, "bays": 6}, "why": "dark steel portal with glass set back (note; photograph 29)"},
+  {"f": "F1", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 31.3}, "set": {"color": "#3a3d40", "material": "metal_panel", "glass_ratio": 0.8, "bays": 6}, "why": "dark steel portal with glass set back (note; photograph 29)"},
   {"f": "F1", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 8.6, "to_m": 9.4}, "set": {"color": "#4b5054", "material": "metal_panel", "bays": 8}, "why": "dark front in the recess (note)"},
   {"f": "F1", "in": "zones", "is": {"kind": "parapet"}, "set": {"x_from_m": 5.7}, "why": "the top window of the north strip (tops_m 29.6) would lie under it"},
   {"f": "F1", "in": "zones", "is": {"kind": "mechanical"}, "set": {"x_from_m": 7.0, "color": "#363b3f", "material": "metal_panel"}, "why": "the note says from x 7; dark net behind the lattice (photograph 29)"},
   {"f": "F1", "in": "signs", "is": {"x_m": 14.0, "y_m": 16.9}, "drop": true, "why": "film poster that hung there in August 2026 only"},
   {"f": "F1", "in": "signs", "is": {"x_m": 26.5, "y_m": 16.9}, "drop": true, "why": "film poster that hung there in August 2026 only"},
-  {"f": "F1", "in": "signs", "is": {"text": "MAGNET", "x_m": 38.0}, "set": {"sure": true}, "why": "only its place is uncertain, not the text"},
+  {"f": "F1", "in": "signs", "is": {"text": "MAGNET", "x_m": 38.0}, "why": "hangs inside on the back wall of the hall, seen once and its place uncertain; on the glass it was a second name board that is not there", "drop": true},
   {"f": "F1", "in": "parts", "is": {"kind": "other", "x_m": 41.5}, "drop": true, "why": "an open steel frame; as a closed box it would hide the wall"},
   {"f": "F6", "in": "parts", "is": {"kind": "other", "x_m": -3.5}, "drop": true, "why": "the viewing deck: drawn as a glazed ring of five sides, see ring"},
   {"f": "F4", "in": "zones", "is": {"kind": "window_grid"}, "set": {"window": {"w_m": 1.05, "h_m": 1.6, "type": "curtain", "frame_color": "#5c656d", "glass_tint": "#17222e"}}, "why": "in both daylight photographs (6, 29) the glass is nearly black in shade and deep blue under a clear sky, with thin grey bars"},
@@ -106,12 +108,40 @@
   {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "from_m": 10.0, "to_m": 12.2}, "set": {"rows": 1}, "why": "two rows of 1.6 m do not fit into 2.2 m: the slab in front cuts the second one"},
   {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "x_from_m": 13.3}, "set": {"color": "#c6c9cc", "material": "metal_panel"}, "why": "white panel bands between the windows, from the note"},
   {"f": "F2", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 11.75}, "set": {"bays": 2, "glass_ratio": 0.5, "color": "#c6c9cc", "material": "metal_panel"}, "why": "hidden behind a tree: plain front in the colour of the panels above"},
-  {"f": "F2", "in": "signs", "is": {"text": "by SHIBUYA109", "x_m": 3.5}, "set": {"y_m": 25.65}, "why": "the plate stands below the word, not in front of its letters (photograph 6)"},
-  {"f": "F2", "in": "signs", "is": {"text": "GINZA Cozy Corner 銀座コージーコーナー"}, "set": {"lines": ["GINZA Cozy Corner", "銀座コージーコーナー"]}, "why": "two scripts, two lines"},
-  {"f": "F2", "in": "signs", "is": {"text": "アイフル", "x_m": 11.9}, "set": {"transient": true}, "why": "empty in the newest photograph (August 2026)"},
-  {"f": "F2", "in": "signs", "is": {"text": "イースト駅前クリニック"}, "set": {"lines": ["イースト駅前", "クリニック"], "down": true}, "why": "long text on a narrow board"}
+  {"f": "F2", "in": "signs", "is": {"text": "by SHIBUYA109", "x_m": 3.5}, "set": {"y_m": 25.65, "depth_m": 1.35}, "why": "the plate stands below the word, not in front of its letters (photograph 6)"},
+  {"f": "F2", "in": "signs", "is": {"text": "アイフル", "x_m": 11.9}, "set": {"text": "", "kind": "fascia", "logo": null, "note": ""}, "why": "the board of a tenant, bare in the newest photograph that shows it (August 2026): a plain board"},
+  {"f": "F2", "in": "signs", "is": {"text": "イースト駅前クリニック"}, "set": {"lines": ["イースト駅前", "クリニック"], "down": true}, "why": "long text on a narrow board"},
+  {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "from_m": 15.0}, "set": {"cols": 8, "window": {"type": "ribbon", "frame_color": "#5d6266", "glass_tint": "#4a5357", "w_m": 2.6, "h_m": 1.1, "panes": [1, 1]}}, "why": "about 8 panes (note of the zone)"},
+  {"f": "F1", "in": "parts", "is": {"kind": "other", "x_m": 50.7}, "set": {"y_m": 2.0, "h_m": 7.4}, "why": "the pillar stands over the counter of the stall"},
+  {"f": "F1", "in": "zones", "add": {"x_from_m": 50.7, "x_to_m": 52.5, "from_m": 0, "to_m": 2.0, "kind": "blank", "material": "metal_panel", "color": "#3b2d25", "over": true}, "why": "sweet-chestnut stall: dark opening over a counter to the street (list of the ground floor, photograph 29)"},
+  {"f": "F1", "in": "parts", "add": {"kind": "other", "x_m": 50.75, "y_m": 0, "w_m": 1.7, "h_m": 0.95, "depth_m": 0.35, "color": "#8a6f56"}, "why": "its counter; size by eye"},
+  {"f": "F1", "in": "signs", "is": {"text": "天津甘栗", "y_m": 4.3}, "split": [{"h_m": 4.1}, {"text": "名物", "x_m": 51.1, "y_m": 8.5, "w_m": 1.0, "h_m": 0.5, "kind": "fascia", "note": ""}], "why": "two small characters on top in one row, the four large ones under them (note of the sign, photograph 29)"},
+  {"f": "F2", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 0, "x_to_m": 4.2}, "set": {"color": "#b1aca4", "material": "stone"}, "why": "granite sill and pier, the recess beside them (photographs 10, 79, 80); its colour is that of the stone band beside it"},
+  {"f": "F2", "in": "zones", "add": {"x_from_m": 0, "x_to_m": 4.2, "from_m": 3.2, "to_m": 4.3, "kind": "blank", "material": "metal_panel", "color": "#aaa39c", "over": true}, "why": "band of brushed metal over the side entrance and the shop window (note of the sign)"},
+  {"f": "F2", "in": "signs", "is": {"text": "MAGNET", "x_m": 0.8}, "set": {"bg": null}, "why": "raised letters on the metal band, no plate"},
+  {"f": "F2", "in": "signs", "is": {"text": "by SHIBUYA109", "x_m": 1.3}, "set": {"bg": null}, "why": "raised letters on the metal band, no plate"},
+  {"f": "F2", "in": "parts", "is": {"kind": "canopy", "x_m": 4.4}, "set": {"depth_m": 1.0}, "why": "1 m: the depth is an estimate, and the whole board over it is free in the photographs (9, 79)"},
+  {"f": "F2", "in": "signs", "is": {"text": "GINZA Cozy Corner 銀座コージーコーナー"}, "split": [{"text": "", "logo": null}, {"text": "GINZA", "x_m": 4.6, "y_m": 3.85, "w_m": 0.9, "h_m": 0.32, "bg": null, "logo": null}, {"text": "Cozy Corner", "x_m": 4.6, "y_m": 3.15, "w_m": 3.3, "h_m": 0.75, "bg": null, "logo": null}, {"text": "銀座コージーコーナー", "x_m": 7.95, "y_m": 3.35, "w_m": 1.95, "h_m": 0.4, "bg": null, "logo": null}], "why": "one line: Cozy Corner large, GINZA and the Japanese name small beside it (note of the sign, photographs 9 and 79)"},
+  {"f": "F2", "in": "parts", "add": {"kind": "other", "x_m": 0, "y_m": 12.2, "w_m": 10.05, "h_m": 18.9, "depth_m": 1.2, "color": "#54585e"}, "why": "the slab stands out in front of the glass (1.5 to 2 m, low confidence; photographs 6 and 29): 1.2 m"},
+  {"f": "F2", "in": "parts", "add": {"kind": "other", "x_m": 0.1, "y_m": 12.05, "w_m": 9.85, "h_m": 0.15, "depth_m": 1.1, "color": "#17191b"}, "why": "its black underside"},
+  {"f": "F2", "in": "signs", "add": {"text": "", "x_m": 0.2, "y_m": 13.0, "w_m": 9.2, "h_m": 11.6, "kind": "fascia", "bg": "#292d31", "lit": false, "depth_m": 1.25}, "first": true, "why": "the two screens lie in a dark field of the slab (photographs 6 and 29)"},
+  {"f": "F2", "in": "screens", "is": {"x_m": 0.2}, "set": {"depth_m": 1.35}, "why": "on the slab"},
+  {"f": "F2", "in": "screens", "is": {"x_m": 1.7}, "set": {"depth_m": 1.35}, "why": "on the slab"},
+  {"f": "F2", "in": "signs", "is": {"text": "MAGNET", "x_m": 1.75}, "set": {"depth_m": 1.32}, "why": "on the slab"},
+  {"f": "F3", "in": "signs", "is": {"text": "STARTS", "x_m": 0.6}, "drop": true, "why": "name of the company that advertises on this board: no word on advertising boards"},
+  {"f": "F3", "in": "signs", "is": {"text": "STARTS", "x_m": 0.3}, "drop": true, "why": "name of the company that advertises on this board: no word on advertising boards"},
+  {"f": "F3", "in": "parts", "is": {"kind": "canopy", "x_m": -2.0}, "set": {"color": "#b9bab6", "depth_m": 0.3}, "why": "pale grey and folded in the newest photograph (71, November 2026)"},
+  {"f": "F2", "in": "signs", "is": {"text": "レイク", "x_m": 11.9}, "set": {"lines": ["レ", "イク"]}, "why": "two lines that fill the board (photographs 1 and 6)"},
+  {"f": "F2", "in": "signs", "is": {"text": "EAST", "x_m": 11.8}, "split": [{"text": "", "kind": "fascia", "logo": null, "note": "", "w_m": 3.25, "depth_m": 0.05}, {"kind": "fascia", "bg": null, "logo": null, "x_m": 12.75, "y_m": 11.85, "w_m": 2.1, "h_m": 0.7}], "why": "EAST small in the middle of the pale row (photograph 1)"},
+  {"f": "F2", "in": "signs", "is": {"text": "アコム", "x_m": 11.8}, "set": {"w_m": 3.25}, "why": "ends at the sign mast"},
+  {"f": "F14", "in": "zones", "add": {"x_from_m": 41.4, "x_to_m": 49.9, "from_m": 27.2, "to_m": 28.5, "kind": "window_grid", "rows": 1, "cols": 5, "window": {"w_m": 1.65, "h_m": 1.1, "sill_m": 0.1, "type": "ribbon", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true}, "why": "ribbon of windows (note of the zone)"},
+  {"f": "F14", "in": "zones", "add": {"x_from_m": 41.4, "x_to_m": 49.9, "from_m": 23.0, "to_m": 24.3, "kind": "window_grid", "rows": 1, "cols": 5, "window": {"w_m": 1.65, "h_m": 1.1, "sill_m": 0.1, "type": "ribbon", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true}, "why": "ribbon of windows (note of the zone)"},
+  {"f": "F14", "in": "zones", "add": {"x_from_m": 28.5, "x_to_m": 40.9, "from_m": 7.0, "to_m": 35.7, "kind": "window_grid", "rows": 7, "cols": 4, "window": {"w_m": 0.8, "h_m": 0.9, "sill_m": 1.0, "type": "punched", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true, "src": "rule"}, "why": "about 25 small windows are scattered over this wall (note of the zone); their places by rule"}
  ],
- "rest": {"m": "metal_panel", "c": "#8c9296", "win": false}
+ "rest": {"m": "metal_panel", "c": "#8c9296", "win": false},
+ "bars": [
+  {"f": "F1", "x": [10.5, 20.0, 21.9, 30.0, 31.9], "y": [22.75, 26.85], "w": 0.09, "h": 1.05, "z": 0.03, "c": "#4a5056", "n": 10, "why": "the five bars of the two long bands of glass, from the sheet"}
+ ]
 },
 "B10": {
  "beams": [
