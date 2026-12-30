@@ -104,6 +104,7 @@ const LOOK = {
   cafe: { floor: ['#8d6b4c', PAT.boards], wall: '#cdb89a', ceil: '#7a6655', lamp: 'spots', wood: '#8a6240', dark: '#3d332c', goods: '#d8b98a' },
   restaurant: { floor: ['#5e4433', PAT.boards], wall: '#b99a74', ceil: '#6b5746', lamp: 'spots', wood: '#6e4a30', dark: '#2c2a29', goods: '#a5583a' },
   cosmetics: { floor: ['#c6bdae', PAT.tiles], wall: '#e9e2d5', ceil: '#efebe3', lamp: 'spots', wood: '#c4a87c', dark: '#6b5f51', goods: '#efe6d6', band: '#b39a6e' },
+  fruit: { floor: ['#cfc6b4', PAT.tiles], wall: '#efe8d8', ceil: '#f2efe6', lamp: 'panels', wood: '#a9825a', dark: '#4f6b4a', goods: '#dfe6cf', band: '#5f8a55' },
   fashion: { floor: ['#cbb79a', PAT.boards], wall: '#ece7de', ceil: '#dcd8d0', lamp: 'spots', wood: '#d5c3a6', dark: '#55514c', goods: '#7e7f8c' },
   cake: { floor: ['#e4dfd4', PAT.tiles], wall: '#f3ead9', ceil: '#f4f1ea', lamp: 'panels', wood: '#e9e2d6', dark: '#8a5a52', goods: '#e6c9a0', band: '#a8646a' },
   toys: { floor: ['#e2e0da', PAT.tiles], wall: '#f1efe9', ceil: '#f4f3ef', lamp: 'panels', wood: '#f2f0ea', dark: '#7d8790', goods: '#eec6cc', band: '#d9788a' },
@@ -486,11 +487,27 @@ const KIND = {
     p.grid('booth', 1.6, 1.2, 0.72, 4, (r) => booth(r, 1.6));
   },
   cosmetics(p) {
-    const { L } = p; p.till();
-    for (const e of [...p.side, p.back]) p.line('shelf', e, 0.4, 1.8, (r) => { p.shelf(1.8, PAT.bottles, L.goods)(r); const m = p.part(r, 0, -r.hw + 0.02, Math.min(1.2, 1.4 * r.hl), 0.02); p.box(m, 1.85, Math.min(2.5, p.P.h - 0.2), '#c3d0d4', { sides: 'f', cap: false, fine: true }); }, { most: 3.5 });
-    for (const F of p.P.fronts) p.line('bins', F.edge, 0.4, 0.85, (r) => p.box(r, 0, 0.85, L.goods, { p: PAT.bottles, top: L.wood }), { least: 1, most: 2, count: 3 });
-    const island = (r) => { p.box(r, 0, 0.88, L.wood, { p: PAT.bottles, top: '#efe8da' }); p.box(p.part(r, 0, 0, 1.5 * r.hl, 0.3), 0.88, 1.2, L.goods, { p: PAT.bottles, top: L.wood, fine: true }); };
+    // (two sets of colours, so that two such shops are not the same one)
+    const { L } = p, [ware, C] = [['#f0d48c', ['#e2b03c', '#7f6aa8', '#f1ead2', '#c8643c', '#8fa65c']], ['#cfe3dc', ['#e07fa6', '#6fb7c9', '#f0d24e', '#8cc46f', '#b58ad0', '#f4efe6']]][p.P.seed & 1]; p.till();
+    for (const e of [...p.side, p.back]) p.line('shelf', e, 0.4, 1.8, (r) => { p.shelf(1.8, PAT.bottles, ware)(r); const m = p.part(r, 0, -r.hw + 0.02, Math.min(1.2, 1.4 * r.hl), 0.02); p.box(m, 1.85, Math.min(2.5, p.P.h - 0.2), '#c3d0d4', { sides: 'f', cap: false, fine: true }); }, { most: 3.5 });
+    for (const F of p.P.fronts) p.line('bins', F.edge, 0.4, 0.85, (r) => p.box(r, 0, 0.85, ware, { p: PAT.bottles, top: L.wood }), { least: 1, most: 2, count: 3 });
+    // the islands: soap and jars in small heaps of one colour each
+    const island = (r) => {
+      p.box(r, 0, 0.88, L.wood, { p: PAT.bottles, top: '#efe8da' });
+      for (let i = 0; i < 8; i++) if (p.room(10)) p.box(p.part(r, ((i % 4) - 1.5) * r.hl * 0.47, (i < 4 ? -0.5 : 0.5) * r.hw, r.hl * 0.34, r.hw * 0.62), 0.88, 0.96 + 0.16 * p.chance(i + p.no), C[(i * 2 + p.no) % C.length], { fine: i > 3 });
+    };
     p.rows('island', 1.0, 1.2, 2.2, island);
+  },
+  // fruit and presents on low tables, a cool case along a wall
+  fruit(p) {
+    const { L } = p, C = ['#d8452e', '#efa12c', '#f0d24a', '#8fb648', '#e8708a', '#7c3f63']; p.till();
+    p.line('case', p.side[0] || p.back, 0.7, 1.3, (r) => { p.box(r, 0, 1.3, L.goods, { p: PAT.shelves, top: '#dfe5e4', sides: 'flr' }); }, { least: 1.5, most: 3 });
+    for (const e of [...p.side.slice(1), p.back]) p.line('shelf', e, 0.4, 1.7, p.shelf(1.7, PAT.shelves, L.goods), { least: 1, most: 3 });
+    const heaps = (r) => {
+      p.box(r, 0, 0.7, L.wood, { top: L.dark });
+      for (let i = 0; i < 6; i++) if (p.room(10)) p.box(p.part(r, ((i % 3) - 1) * r.hl * 0.64, (i < 3 ? -0.5 : 0.5) * r.hw, r.hl * 0.56, r.hw * 0.8), 0.7, 0.8 + 0.1 * p.chance(i + p.no), C[(i + p.no) % C.length], { fine: i > 2 });
+    };
+    p.grid('table', 1.6, 1.1, 0.85, 8, heaps, { cost: 70 });
   },
   fashion(p) {
     const { L } = p; p.till(p.side.length ? [...p.side, p.back] : [p.back]);

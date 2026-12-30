@@ -159,9 +159,9 @@ function layout(r, F) {                                           // the rules o
 }
 {
   for (const r of R) layout(r, fronts(r));
-  const kinds = new Set(R.map((r) => r.kind)); assert.equal(kinds.size, 11);
+  const kinds = new Set(R.map((r) => r.kind)); assert.equal(kinds.size, 12);
   const has = (id, ...n) => { const r = R.find((q) => q.id === id); for (const w of n) assert.ok(r.names.includes(w), `${id}: no ${w}`); };
-  has('1695-1', 'till', 'shelf'); has('1695-2', 'bar', 'bench', 'set'); has('1695-3', 'booth', 'desk'); has('1695-4', 'till', 'shelf'); has('1695-5', 'till', 'books', 'table', 'rack'); has('2102-1', 'till', 'gondola', 'shelf'); has('2102-2', 'till', 'gondola'); has('2102-3', 'till', 'island', 'shelf'); has('2102-4', 'till', 'island');
+  has('1695-1', 'till', 'shelf'); has('1695-2', 'till', 'case', 'table'); has('1695-3', 'booth', 'desk'); has('1695-4', 'till', 'shelf'); has('1695-5', 'till', 'books', 'table', 'rack'); has('2102-1', 'till', 'gondola', 'shelf'); has('2102-2', 'till', 'gondola'); has('2102-3', 'till', 'island', 'shelf'); has('2102-4', 'till', 'island');
   has('223-1', 'till', 'books', 'plinth', 'partition'); has('223-2', 'bar', 'set'); has('1314-1', 'till', 'rail', 'cubicles', 'figure'); has('1314-2', 'escalator', 'lifts', 'desk'); has('1314-3', 'till', 'shelf', 'island'); has('1314-4', 'case', 'worktop');
   // each check once with something that must fail
   const bad = (id, s, re) => { const r = { ...R.find((q) => q.id === id) }; r.solids = Float32Array.from([...r.solids, ...s]); r.names = [...r.names, 'added']; fails(() => layout(r, fronts(r)), re); };

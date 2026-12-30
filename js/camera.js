@@ -63,7 +63,7 @@ class Faces {
       }
     });
     for (const t of shown) {
-      if (t.dress) t.dress.faces(t, this, x, y, z, R);      // (?dense=1: walls that are drawn anew stand where they stood)
+      if (t.dress) t.dress.near(t, this, x, y, z, R);      // (?dense=1: walls that are drawn anew stand where they stood)
       const B = t.bld, h = t.hm;
       if (!t.group || !B || x + R < h.x0 || x - R > h.x1 || z + R < h.z0 || z - R > h.z1) continue;
       const lx = x - t.ox, lz = z - t.oz, cut = t.cut && t.cut.size ? t.cut : null;

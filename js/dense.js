@@ -12,7 +12,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { CONFIG } from './config.js?v=11';
 import { worldToLonLat } from './geo.js?v=11';
-import { open, match, collect, make, rgb, BST, SMALL_N } from './densemake.js?v=11';
+import { open, match, collect, make, rgb, BST, SMALL, SMALL_N } from './densemake.js?v=11';
 import { shared, bodyMesh, boardMesh, smallMesh, smallFilled, dispose, setQuality, coming } from './densemat.js?v=11';
 import { lettersHere } from './densetext.js?v=11';
 import { rooms } from './denseplan.js?v=11';
@@ -28,7 +28,8 @@ const TRIES = 3;
 const PIECE_MS = 2;            // what the page does itself, it does in pieces of about this length
 const PIECE_N = [900, 9000];   // corners looked at in one of them: few at first (a program that has just been loaded is slow), more when that went fast
 // small parts: how many are drawn, how far (m)
-const SMALL = { low: [300, 20], mid: [1200, 45], high: [4000, 80] };
+const PARTS = { low: [300, 20], mid: [1200, 45], high: [4000, 80] };
+const LAMP_FAR = 3;            // times as far: floodlights, few and high up on the fronts
 const SMALL_STEP = 12;         // m walked: chosen again
 const SMALL_MS = 0.8;          // of a frame for choosing them
 const CLEAR = 1;               // m around the camera without small parts (it does not know them, and nobody wants to look through one)
@@ -45,6 +46,24 @@ function lift(P, own, by, v, lo, hi) {
     const o = v * 3, x = P[o], y = P[o + 1] += by[own[v]], z = P[o + 2];
     if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x; if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y; if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
   }
+}
+
+// Does the graphics card take what it is given? (asked after each picture sent ahead: what was refused would be drawn black)
+const calm = (gl) => { for (let i = 0; i < 9 && gl.getError(); i++); };
+function takes(R, tex) { const gl = R.getContext(); calm(gl); R.initTexture(tex); return !gl.getError(); }
+
+/** What the camera asks while he is in a room: js/denseroom.js Eyes. When that throws, the rooms are given up and the published game answers. */
+class Guarded {
+  constructor(D) { this.D = D; }
+  get e() { return this.D.rooms._eyes; }
+  get w() { return this.D.G.world; }
+  limit(cam, want) { try { return this.e.limit(cam, want); } catch (e) { this.D._broken(e); return cam._limit(want); } }
+  isBlocked(x, z, r, water, y) { try { return this.e.isBlocked(x, z, r, water, y); } catch (e) { this.D._broken(e); return this.w.isBlocked(x, z, r, water, y); } }
+  roofY(x, z, y) { try { return this.e.roofY(x, z, y); } catch (e) { this.D._broken(e); return this.w.roofY(x, z, y); } }
+  wallAt(x, z, r, y) { try { return this.e.wallAt(x, z, r, y); } catch (e) { this.D._broken(e); return this.w.wallAt(x, z, r, y); } }
+  floorY(x, z, y) { try { return this.e.floorY(x, z, y); } catch (e) { this.D._broken(e); return this.w.floorY(x, z, y); } }
+  under(x, z, y) { try { return this.e.under(x, z, y); } catch (e) { this.D._broken(e); return y; } }
+  draw(cur, lim, dt) { try { return this.e.draw(cur, lim, dt); } catch (e) { this.D._broken(e); return lim; } }
 }
 
 // The table of a mesh that says which triangles belong to which building (js/plateau.js _tris), when the triangles `gone` have been taken out of it
@@ -78,6 +97,9 @@ class Dense {
     this.G = G; this.shown = true;
     this.index = { state: 0, at: 0, tries: 0 }; this.packs = [];         // state: 0 not asked for, 1 on its way, 2 there, 3 failed
     this.rev = 0;                    // counts what has arrived
+    this.unfit = new Set();          // records whose walls are not those of the model
+    this.good = new WeakSet(); this.dead = false;      // programs the driver has accepted; it has refused one: published from then on
+    this.begun = performance.now(); this.nearWalls = (t, F, x, y, z, R) => this.faces(t, F, x, y, z, R);
     this.live = new Set();           // tiles on screen that have dressed buildings (t.dress)
     this.redo = new Set();           // tiles that came without them although there may be some: asked for once more
     this.redone = new WeakMap();
@@ -85,7 +107,7 @@ class Dense {
     this.worker = null; this.noWorker = false; this.asked = new Map(); this.seq = 0; this.used = 0;
     this.todo = []; this.frame = 0; this.pieceN = PIECE_N[0];   // builds whose walls are still to be gathered
     this.quality = CONFIG.quality; this.tick = 0; this.said = new Set();
-    this.warm = ['body', 'boards', 'small']; this.dot = null;     // what has not been drawn with yet
+    this.warm = ['body', 'boards', 'small', 'room', 'pane']; this.dot = null;     // what has not been drawn with yet
     this.still = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
     this.stats = { wakeMs: 0, takeMs: 0, readyMs: 0, placedMs: 0, updateMs: 0, matched: 0, walls: 0, late: 0, page: 0 };      // (the longest of each)
     const qs = new URLSearchParams(location.search);
@@ -93,13 +115,53 @@ class Dense {
     setQuality(this.quality);
     // the small parts of all tiles: one mesh
     this.holder = new THREE.Group(); this.holder.name = 'dense'; G.scene.add(this.holder);
-    this.rooms = null;               // the ground floors one can walk into (js/denseroom.js); null: none yet
+    this.rooms = null; this.noRooms = false; this.out = null; this.safe = new Guarded(this);      // the ground floors one can walk into (js/denseroom.js); null: none yet
     this.small = null; this.smallN = 0; this.smallRev = 0; this.job = null; this.from = new THREE.Vector3(Infinity, 0, 0); this.gone = new Map();
     this._controls(qs.get('densefps') === '1');
     this._loadIndex();
   }
   /** What the camera asks instead of G.world while he is in a room or before its door, else undefined. */
-  get eyes() { return this.rooms ? this.rooms.eyes : undefined; }
+  get eyes() { return this.rooms && this.rooms.eyes ? this.safe : undefined; }
+  // What js/player.js and js/camera.js ask in every frame. An error in here must not stop the picture: the rooms are shut and the published game goes on.
+  floor(x, z, y) { if (!this.rooms) return undefined; try { return this.rooms.floor(x, z, y); } catch (e) { return this._broken(e); } }
+  hop(x, z, sx, sz, r, y) { if (!this.rooms) return undefined; try { return this.rooms.hop(x, z, sx, sz, r, y); } catch (e) { return this._broken(e); } }
+  loose(p, r, y) { if (!this.rooms) return false; try { return this.rooms.loose(p, r, y); } catch (e) { this._broken(e); return false; } }
+  faces(t, F, x, y, z, R) { if (this.blind) return; try { t.dress.faces(t, F, x, y, z, R); } catch (e) { this.blind = true; this._say('faces', 'the camera does without the dressed walls:', e); } }
+  // the rooms have failed: every wall is closed again, and he is put in front of the door in the next frame
+  _broken(e) {
+    const R = this.rooms;
+    if (!R) return undefined;
+    this._say('rooms', 'the shops stay closed:', e);
+    let o = null;
+    try { o = R.outside(); } catch (x) { const E = R.at, d = E && R.inner && E.doors[0]; if (d) { const x1 = E.ax + d.x + d.nx * 1.5, z1 = E.az + d.z + d.nz * 1.5; o = { x: x1, z: z1, y: this.G.world.terrainY(x1, z1), heading: Math.atan2(d.nx, -d.nz) }; } }
+    this.rooms = null; this.noRooms = true; this.out = o;
+    for (const S of [R.walls, R.panes]) this.holder.remove(S.mesh);
+    for (const t of this.live) t.dress.body.material.userData.open.value = 0;
+    return undefined;
+  }
+  // the graphics card has refused something the dressed look cannot be drawn without: the published buildings, for good
+  _dead(what) {
+    if (this.dead) return;
+    this.dead = true; this._say('dead', 'as published, because ' + what);
+    this.show(false);
+    const b = document.getElementById('dense-look'); if (b) b.style.display = 'none';
+  }
+  // a program that was refused draws nothing, and one would look through the building → false: not known yet, or refused
+  _accepted(m) {
+    const p = this.G.renderer.properties.get(m.material).currentProgram;
+    if (!p) return false;
+    if (this.good.has(p)) return true;
+    if (!p.isReady()) return false;
+    const gl = this.G.renderer.getContext();
+    if (gl.getProgramParameter(p.program, gl.LINK_STATUS) || gl.isContextLost()) { this.good.add(p); return true; }
+    this._dead('the graphics driver has refused a program');
+    return false;
+  }
+  _programs() {
+    for (const t of this.live) for (const m of this._own(t.dress)) this._accepted(m);
+    if (this.small) this._accepted(this.small);
+    if (this.rooms && !this.dead) for (const S of [this.rooms.walls, this.rooms.panes]) this._accepted(S.mesh);
+  }
   /** Before the camera gathers what stands around: when the rooms begin or cease to answer for it, or the look is changed, it gathers anew (see wallsFor). */
   seen(cam) { const e = (this.eyes ? 1 : 0) + (this.shown ? 2 : 0); if (e !== this.eyed) { this.eyed = e; cam._faces.clear(); } }
   _say(key, ...what) { if (!this.said.has(key)) { this.said.add(key); console.info('[dense]', ...what); } }
@@ -156,6 +218,9 @@ class Dense {
   /** The meshes of a tile have been built (p.built), in memory only: note its buildings that are described, send their walls off. */
   take(t, p) {
     p.dress = null;
+    if (this.dead) return;
+    // (the list of what there is does not come: no tile waits for it any more; once it is there, this one is looked at again)
+    if (this.index.state < 2 && performance.now() - this.begun > WAIT_MS) { this._again(t); return; }
     if (this.index.state > 1 && !this.packs.some((k) => meets(k.box, hmBox(p.m.hm)))) return;
     this._note(p, performance.now());
   }
@@ -182,7 +247,7 @@ class Dense {
     const B = p.built, bld = p.m.bld, found = match(bld, recs), mine = [], who = [], want = new Int16Array(bld.length / BST).fill(-1);
     for (let j = 0; j < recs.length; j++) {
       const i = found[j];
-      if (i < 0 || (t.cut && t.cut.has(i))) continue;      // (what the game has opened over a street is left to it)
+      if (i < 0 || this.unfit.has(recs[j].id) || (t.cut && t.cut.has(i))) continue;      // (what the game has opened over a street is left to it)
       want[i] = who.length; mine.push(recs[j]); who.push(i);
     }
     this.stats.matched = Math.max(this.stats.matched, who.length);
@@ -209,7 +274,7 @@ class Dense {
     const N = joined(own), low = CONFIG.quality === 'low', side = Math.min(2048, this.G.renderer.capabilities.maxTextureSize || 2048);
     this.stats.walls = Math.max(this.stats.walls, N.length);
     yield 'next';
-    return { since, who, recs: mine, keep, gone, low, faces: wallsFor, eyes: () => !!this.eyes, value: null, error: null, id: 0, job: { ox: t.ox, oz: t.oz, n: N.length, pos: joined(pos), own: N, recs: mine, low, px: [low ? Math.min(1024, side) : side, Math.min(1024, side)] },
+    return { since, who, recs: mine, keep, gone, low, faces: wallsFor, near: this.nearWalls, eyes: () => !!this.eyes, value: null, error: null, id: 0, job: { ox: t.ox, oz: t.oz, n: N.length, pos: joined(pos), own: N, recs: mine, low, px: [low ? Math.min(1024, side) : side, Math.min(1024, side)] },
       ok: false, paint: null, body: null, boards: null, small: null, seat: null, lift: 0, rev: -1, skc: null, pub: [] };
   }
   /** May this tile go on? false: its answer is still to come, ask again in the next frame. true: its walls are out and the new ones made, or it stays as published. */
@@ -219,6 +284,10 @@ class Dense {
     const t0 = performance.now();
     try {
       if (D.error) { this._say('make', 'as published:', D.error); this._forget(D); p.dress = null; return true; }
+      if (D.value && D.value.bad && D.value.bad.length) {      // (walls the records do not describe: these stay published, the others once more)
+        for (const k of D.value.bad) { this.unfit.add(D.recs[k].id); this._say('unfit' + D.recs[k].id, 'as published, its walls are not as described:', D.recs[k].id); }
+        this._forget(D); this._note(p, t0); return false;
+      }
       if (D.value) { const done = this._made(p, D, t0); this._time('readyMs', t0); return done; }
       if (D.wait && D.rev !== this.rev) this._note(p, D.since);
       if (t0 - D.since < WAIT_MS) return false;
@@ -251,9 +320,14 @@ class Dense {
       this.lifted = true;
       return false;
     }
-    // (its pictures go to the graphics card now, not with the first frame that shows them)
-    const R = this.G.renderer;
-    for (const m of [D.body, D.boards]) { const tex = m && m.material.userData.tex; if (tex && R.initTexture) R.initTexture(tex); }
+    // (its pictures go to the graphics card now, one in a step, not with the first frame that shows them)
+    D.sent = D.sent || 0;
+    while (D.sent < 2) {
+      const m = [D.body, D.boards][D.sent++], tex = m && m.material.userData.map.value;
+      if (!tex) continue;
+      if (!takes(this.G.renderer, tex)) throw new Error('the graphics card has no room for its pictures');
+      return false;
+    }
     const M = p.built.meshes;
     D.keep.forEach((I, k) => { if (I) { M[k].geometry.setIndex(new THREE.BufferAttribute(I, 1)); p.built.offs[k] = fewer(p.built.offs[k], D.gone[k], p.built.bids[k]); } });
     D.skc = D.who.map((i, k) => { const c = p.m.skc, o = i * 3, was = [c[o], c[o + 1], c[o + 2]]; return { i, was, own: rgb(D.recs[k].base).map((v) => Math.round(v * 255)) }; });
@@ -277,7 +351,7 @@ class Dense {
         this._seat(t, D);
         this._look(t, D);
         this._houseMarks(this._hidBy(D));
-        if (D.rooms) { if (!this.rooms) this.rooms = new Rooms(this.G, this.holder); this.rooms.placed(t, D); }
+        if (D.rooms && !this.noRooms) { if (!this.rooms) this.rooms = new Rooms(this.G, this.holder); this.rooms.placed(t, D); }
       }
       if (t.state === SHOWN && !!t.dressed !== !!t.dress) this._signs(t);      // (it was on screen with the other look: its shop signs)
     } catch (e) { this._say('placed', e); }
@@ -315,8 +389,9 @@ class Dense {
   _repost() {
     const P = this.G.plateau;
     for (const t of this.redo) {
-      if (P.tiles.get(t.key) !== t) { this.redo.delete(t); continue; }
-      if (t.state !== SHOWN || t.job || P.jobs.size >= P.q.concurrency || !P.worker || !P._want.includes(t.leaf) || !this._recs(hmBox(t.hm))) continue;
+      if (P.tiles.get(t.key) !== t || this.dead) { this.redo.delete(t); continue; }
+      const L = t.hm && this._recs(hmBox(t.hm)); if (L && !L.length) { this.redo.delete(t); continue; }      // (nothing of it is described)
+      if (t.state !== SHOWN || t.job || P.jobs.size >= P.q.concurrency || !P.worker || !P._want.includes(t.leaf) || !L) continue;
       this.redo.delete(t);
       P._post(t, t.leaf, t.leaf.bud);
       return;
@@ -401,7 +476,8 @@ class Dense {
   }
   /** Shows the dressed buildings or the published ones: in the next frame, whatever stands there. */
   show(on) {
-    if (this.rooms) this.rooms.show(!!on);      // (he is put in front of the door first)
+    if (this.dead) on = false;
+    if (this.rooms) try { this.rooms.show(!!on); } catch (e) { this._broken(e); }      // (he is put in front of the door first)
     this.shown = !!on;
     this.holder.visible = this.shown;
     for (const t of this.live) { this._look(t, t.dress); this._signs(t); }
@@ -448,8 +524,10 @@ class Dense {
       }
       if (D.pub.length || !this.shown) this._pub(t, D);
     }
-    if (!G.noRender) this._parts(); else if (G.world.hurry && this.warm.length && this.live.size) { try { this._warm(); } catch (e) { this.warm = []; this._say('warm', e); } }      // (behind the title, or in the dark of a trip)
-    if (this.rooms) this.rooms.update(dt);
+    if (!this.dead) this._programs();
+    if (!G.noRender) this._parts(); else if (G.world.hurry && !this.dead && this.warm.length && this.live.size) { try { this._warm(); } catch (e) { this.warm = []; this._say('warm', e); } }      // (behind the title, or in the dark of a trip)
+    if (this.rooms) try { this.rooms.update(dt); } catch (e) { this._broken(e); }
+    if (this.out) { const o = this.out; this.out = null; G.player.teleport(o.x, o.z, o.heading, o.y); if (G.followCam) G.followCam.snap(); }
     if (this._fps) this._fps(dt);
     this._time('updateMs', t0);
   }
@@ -457,9 +535,10 @@ class Dense {
   // A driver finishes a program only when something is drawn with it, and these are long ones: together with the first picture of the game that
   // would hold it up. So in the dark, as soon as there is something to draw, one point is drawn with each of them, into a target of its own.
   _warm() {
-    const R = this.G.renderer, S = this.G.scene, C = this.G.camera, kind = this.warm[0], [t] = this.live, small = kind === 'small';
-    let m = small ? this.small : t.dress[kind];
-    if (small && !m && t.dress.small) { this.small = m = smallMesh((SMALL[this.quality] || SMALL.mid)[0]); m.castShadow = m.receiveShadow = false; this.holder.add(m); }
+    const R = this.G.renderer, S = this.G.scene, C = this.G.camera, kind = this.warm[0], [t] = this.live, small = kind === 'small', room = kind === 'room' || kind === 'pane';
+    let m = small ? this.small : room ? this.rooms && this.rooms[kind === 'room' ? 'walls' : 'panes'].mesh : t.dress[kind];
+    if (room && !this.noRooms && !(m && m.visible)) return;      // (they open one after the other, with the ground under them)
+    if (small && !m && t.dress.small) { this.small = m = smallMesh((PARTS[this.quality] || PARTS.mid)[0]); m.castShadow = m.receiveShadow = false; this.holder.add(m); }
     if (m) {
       const p = R.properties.get(m.material).currentProgram;
       if (small) smallFilled(m, 1);      // (one part without any size: of the zeros it starts with)
@@ -506,13 +585,13 @@ class Dense {
   }
   // those within the reach of the quality, and if they are too many the nearest: counted by distance first
   *_choose(c) {
-    const [cap, reach] = SMALL[this.quality] || SMALL.mid, hist = new Uint32Array(65), from = [], at = [], step = [];
+    const [cap, reach] = PARTS[this.quality] || PARTS.mid, hist = new Uint32Array(65), from = [], at = [], step = [];
     for (const t of this.live) {
       const D = t.dress, S = D.small && D.small.data;
       if (S) for (let j = 0, o = 0; j < D.small.n; j++, o += SMALL_N) {
         if (!(j & 255) && performance.now() > this.until) yield;
-        const d = Math.hypot(S[o] + t.ox - c.x, S[o + 1] + D.seat[D.small.own[j]] - c.y, S[o + 2] + t.oz - c.z);
-        if (d > reach || d > S[o + 14]) continue;
+        const lamp = S[o + 12] === SMALL.lamp, d = Math.hypot(S[o] + t.ox - c.x, S[o + 1] + D.seat[D.small.own[j]] - c.y, S[o + 2] + t.oz - c.z) / (lamp ? LAMP_FAR : 1);
+        if (d > reach || (!lamp && d > S[o + 14])) continue;
         const q = Math.floor(d / reach * 64); hist[q]++; from.push(t); at.push(j); step.push(q);
       }
     }
@@ -525,6 +604,7 @@ class Dense {
       if (step[q] > last || (step[q] === last && room-- <= 0)) continue;
       const t = from[q], S = t.dress.small, o = at[q] * SMALL_N, w = n++ * SMALL_N;
       for (let j = 0; j < SMALL_N; j++) out[w + j] = S.data[o + j];
+      if (out[w + 12] === SMALL.lamp) out[w + 14] = reach * LAMP_FAR;
       out[w] += t.ox - x0; out[w + 1] += t.dress.seat[S.own[at[q]]]; out[w + 2] += t.oz - z0;
     }
     if (!this.small) { this.small = smallMesh(cap); this.small.castShadow = this.small.receiveShadow = false; this.holder.add(this.small); }
@@ -550,22 +630,24 @@ class Dense {
   }
 
   // ---- questions of js/props.js, js/plateau.js and js/main.js ----------------------------------------------------------------
-  /** Does a dressed building stand at this place of a wall (world)? Then it has its own signs. */
+  /** Does a dressed building stand at this place of a wall (world)? → its record, or false. Then it has its own signs. */
   owns(x, z) {
     if (!this.shown) return false;
     for (const t of this.live) {
       const B = t.bld, L = t.segs, px = x - t.ox, pz = z - t.oz;
-      for (const i of t.dress.who) {
-        const o = i * BST;
+      for (let k0 = 0; k0 < t.dress.who.length; k0++) {
+        const o = t.dress.who[k0] * BST;
         if (x < B[o] - 2 || x > B[o + 2] + 2 || z < B[o + 1] - 2 || z > B[o + 3] + 2) continue;
         for (let k = B[o + 8] * 4, e = k + B[o + 9] * 4; k < e; k += 4) {
           const dx = L[k + 2] - L[k], dz = L[k + 3] - L[k + 1], s = Math.max(0, Math.min(1, ((px - L[k]) * dx + (pz - L[k + 1]) * dz) / (dx * dx + dz * dz || 1)));
-          if (Math.hypot(px - L[k] - dx * s, pz - L[k + 1] - dz * s) < 1.5) return true;
+          if (Math.hypot(px - L[k] - dx * s, pz - L[k + 1] - dz * s) < 1.5) return t.dress.recs[k0];
         }
       }
     }
     return false;
   }
+  /** Are the trees that js/props.js plants by rule left out before this wall? Yes, unless the photographs show some there (`trees` of the record). */
+  bare(x, z) { const b = this.owns(x, z); return !!b && !b.trees; }
   /** Is this house of the map to be left out, because something else stands there? */
   hides(b) {
     if (!this.shown) return false;
@@ -628,5 +710,11 @@ class Dense {
 /** Starts it: sends off the request for the data and does not wait for it. → what js/main.js keeps as G.dense, or null */
 export function start(G) {
   if (!G.renderer.capabilities.isWebGL2) return null;
-  try { return new Dense(G); } catch (e) { console.info('[dense]', e); return null; }
+  try {
+    // (the walls are drawn from a table of numbers: a card that refuses such a picture would draw them black)
+    const probe = new THREE.DataTexture(new Float32Array(16), 2, 2, THREE.RGBAFormat, THREE.FloatType); probe.needsUpdate = true;
+    const ok = takes(G.renderer, probe); probe.dispose();
+    if (!ok) { console.info('[dense]', 'as published: no pictures of numbers on this graphics card'); return null; }
+    return new Dense(G);
+  } catch (e) { console.info('[dense]', e); return null; }
 }

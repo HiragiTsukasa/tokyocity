@@ -17,6 +17,7 @@ const WAY = 0.9;               // m in front of a door that belong to the room
 const LIFT = 0.2;              // m: so much a floor is raised for ground that is higher than expected; more: the room stays shut
 const LEAST = 2.6;             // m under the ceiling
 const STEP = 0.18;             // m: the highest step at a door
+const WEAVE = 0.45;            // m behind the front of a door
 const TALL = 1;                // m: somebody with his feet further from the floor is not in this room
 const LENS = 0.2;              // m between the camera and a wall
 const CROSS = 0.35;            // s: so long the camera takes to come after him through a door
@@ -45,6 +46,7 @@ const roomMaterial = () => paint('room', {}, ['attribute vec4 twPat; varying hig
   vec3 twGoods(vec3 c, vec2 p, vec2 f, vec2 m, float full, float own, float k, float row, float neck) {
     vec2 q = p / m, g = f / m; float see = twSee(max(g.x, g.y)), a = twHash(floor(vec2(q.x / row, q.y)) + k * 7.0 + 0.5), b = fract(a * 7.3), d = fract(a * 3.7);
     vec3 t = mix(vec3(0.30, 0.27, 0.24), mix(vec3(0.46, 0.43, 0.39), twTint(a), own) * (0.4 + 0.75 * b), see);
+    if (neck > 0.0) t = mix(c * 0.7, mix(c, twTint(a) * 1.5, own) * (0.65 + 0.5 * b), see);      // (light glass and labels, in the colours of the shop)
     float on = twCov(q.x, mix(full, full * (0.8 + 0.25 * b), see), g.x) * twCov(q.y - 0.06, mix(0.72, 0.55 + 0.33 * d, see), g.y), board = twCov(q.y, 0.06, g.y);
     if (neck > 0.0) on *= 1.0 - see * step(0.28 + 0.2 * d, fract(q.y)) * step(neck * 0.5, abs(fract(q.x) - 0.5 * full));
     float tag = 0.0;
@@ -120,8 +122,10 @@ class Store {
     return s;
   }
   give(s) { const k = this.used.indexOf(s); if (k >= 0) this.used.splice(k, 1); }
-  _grow(n) {
-    this.cap = Math.ceil(n * 1.2);
+  /** There will be n more corners. */
+  reserve(n) { let e = 0; for (const s of this.used) e = Math.max(e, s.at + s.n); if (e + n > this.cap) this._grow(e + n, 1); }
+  _grow(n, by = 1.2) {
+    this.cap = Math.ceil(n * by);
     const g = new THREE.BufferGeometry();
     for (const [name, T, size, norm] of this.form) {
       const a = new T(this.cap * size); if (this.a[name]) a.set(this.a[name]);
@@ -291,7 +295,13 @@ export class Rooms {
       this.list.push(E);
       if (this.lost && this.lost.id === E.id) { this._ready(E); if (!E.shut) { this._open(E); this.at = E; this.inner = true; this.lost = null; } }
     }
-    this.near = 0; this._time('placedMs', t0);
+    this.near = 0;
+    // (room for all of them at once: making the meshes larger for each would copy them again and again)
+    for (const [S, n] of [[this.walls, (R) => R.pos.length / 3], [this.panes, (R) => (R.pane && R.pane.pos.length / 3) || 0]]) {
+      let more = 0; for (const E of this.list) if (!(S === this.walls ? E.slot : E.pane)) more += n(E.src || E.R);
+      S.reserve(more);
+    }
+    this._time('placedMs', t0);
   }
   cleared(t) { this._drop(t); }
   _drop(t) {
@@ -309,14 +319,15 @@ export class Rooms {
   }
   // his room goes, though he is in it: remembered where its door leads to
   _leave(E) { const p = this.G.player.pos, o = this._front(E, p.x - E.ax, p.z - E.az); this.at = null; if (this.inner) this.lost = { id: E.id, ...o }; this.inner = false; }
-  /** A free place in front of the nearest door of a room (world) */
-  _front(E, lx, lz) {
+  /** A free place in front of the nearest door of a room (world). look: 4 m away if there is room, and facing the door */
+  _front(E, lx, lz, look) {
     const w = this.G.world;
     let best = E.doors[0], far = Infinity;
     for (const d of E.doors) { const l = Math.hypot(d.x - lx, d.z - lz); if (l < far) { far = l; best = d; } }
-    const heading = Math.atan2(best.nx, -best.nz);
+    const heading = look ? Math.atan2(-best.nx, best.nz) : Math.atan2(best.nx, -best.nz);
     let first = null;
-    for (let n = 1.2; n < 4.3; n += 0.4) for (const s of [0, -0.8, 0.8]) {
+    for (let k = 0; k < 8; k++) for (const s of [0, -0.8, 0.8]) {
+      const n = look ? 4 - k * 0.4 : 1.2 + k * 0.4;
       const x = E.ax + best.x + best.nx * n - best.nz * s, z = E.az + best.z + best.nz * n + best.nx * s, y = w.terrainY(x, z);
       if (!first) first = { x, z, y, heading };
       const c = w.collide(x, z, R0, y);
@@ -326,10 +337,10 @@ export class Rooms {
   }
   _put(o) { this.G.player.teleport(o.x, o.z, o.heading, o.y); if (this.G.followCam) this.G.followCam.snap(); }
   /** Where he would stand without these rooms: { x, z } in front of the door while he is in one, else null. */
-  outside() { const E = this.at, p = this.G.player.pos; return E && this.inner ? this._front(E, p.x - E.ax, p.z - E.az) : null; }
-  /** The compare button: false puts the player in front of the nearest door first. */
+  outside(look) { const E = this.at, p = this.G.player.pos; return E && this.inner ? this._front(E, p.x - E.ax, p.z - E.az, look) : null; }
+  /** The compare button: false puts the player in front of the nearest door first, looking at it: that is what he wants to compare. */
   show(on) {
-    if (!on) { const o = this.outside(); if (o) { this.at = null; this.inner = false; this.eyes = undefined; this.shown = false; this._put(o); } }
+    if (!on) { const o = this.outside(true); if (o) { this.at = null; this.inner = false; this.eyes = undefined; this.shown = false; this._put(o); } }
     this.shown = !!on; this.near = 0;
     if (!on) { for (const E of this.list) this._close(E); this.at = null; this.inner = false; this.eyes = undefined; }
   }
@@ -425,7 +436,7 @@ export class Rooms {
     if (this.shown) {
       let left = G.noRender ? 99 : 2;        // (a second one only if the first was quick)
       for (const E of this.list) {
-        if (left <= 0 || (left === 1 && performance.now() - t0 > 1.5)) break;
+        if (left <= 0 || (left === 1 && performance.now() - t0 > 1.5) || (left < 99 && performance.now() - t0 > 3)) break;
         if (E.swaps === swaps && E.seat === E.D.seat[E.R.rec]) continue;
         if (!E.ground && !this._land(E)) continue;
         E.swaps = swaps; this._ready(E); this.near = 0; left--;
@@ -528,7 +539,18 @@ export class Rooms {
     let f = floorAt(E.R, x - E.ax, z - E.az);
     // (a hair beside the opening, or between it and a wall that is not quite parallel to it: the floor next to it, not the ground below)
     if (f !== f) { const lx = x - E.ax, lz = z - E.az, d = doorAt(E, lx, lz, 0, 0.1); if (d && ahead(d, lx, lz) <= 0) { const k = d.thick * 0.5 + ahead(d, lx, lz); f = floorAt(E.R, lx - d.nx * k, lz - d.nz * k); } else if (within(E, lx, lz) >= -1e-3) f = E.R.v; }
-    return f === f ? f + E.seat : undefined;
+    if (f !== f) return undefined;
+    f += E.seat;
+    // (the slope behind a door begins level, the pavement along it is not: the first WEAVE metres lead from the one to the other)
+    const lx = x - E.ax, lz = z - E.az;
+    for (const d of E.doors) {
+      const n = -ahead(d, lx, lz);
+      if (n > WEAVE || n < -0.02 || Math.abs(across(d, lx, lz)) > d.w / 2) continue;
+      const s = across(d, lx, lz), y0 = this.G.world.terrainY(E.ax + d.x + d.nx * 0.05 - d.nz * s, E.az + d.z + d.nz * 0.05 + d.nx * s), k = Math.max(0, n / WEAVE);
+      if (Math.abs(y0 - f) < STEP) f = y0 + (f - y0) * k;
+      break;
+    }
+    return f;
   }
   /** The player is in a room and wedged: puts him on the nearest free place → true when it was the business of a room. */
   loose(p, r, y) {
