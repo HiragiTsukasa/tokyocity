@@ -1668,6 +1668,7 @@ export class Props {
       if (inB) { if (nr) wl = exitWall(inB, p.x, p.z, rx, rz); if (!wl) { const o = { x: 0, z: 0, nx: 0, nz: 0, ex: 1, ez: 0, t0: 0, t1: 0, b: null, d: 0 }; wallOnRing(inB, p.x, p.z, Infinity, o); if (o.b) wl = orient(o); } }
       else wl = nearestWall(p.x, p.z, 12, true);
       if (wl && wl.b && wl.b.hidden && !this._realWall(wl)) continue;   // the real model has no wall there to mount on
+      if (wl && wl.b && this.G.dense && this.G.dense.owns(wl.x, wl.z)) continue;   // (it has its own signs: ?dense=1)
       if (wl && wl.b) {
         // heights: above the ground in front of the wall (or the floor of the building), up to the top of the wall
         const edge = wl.t0 + wl.t1, room = this._wallRoom(wl, Math.min(edge, 4));
