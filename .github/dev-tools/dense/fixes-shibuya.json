@@ -1,10 +1,10 @@
 {
 "B23": {
  "beams": [
-  {"f": "F2", "b": [[1.25, 1.5, 2.6, 4.68], [10.95, 1.5, 9.5, 4.68]], "w": 0.5, "z": 0.03, "c": "#aeb2b5", "why": "the round corner column and the end pier branch out under the overhang like a Y (parts of the sheet, photograph 14)"},
-  {"f": "F1", "b": [[16.45, 1.5, 15.0, 4.68]], "w": 0.5, "z": 0.03, "c": "#aeb2b5", "why": "the other arm of the corner column (part of the sheet, photographs 14 and 39)"},
-  {"f": "F1", "b": [[3.0, 5.95, 4.85, 9.7], [6.8, 5.95, 4.95, 9.7], [11.0, 5.95, 11.6, 7.2]], "w": 0.36, "z": -0.11, "c": "#84898c", "why": "slanting steel behind the glass of 2F, as an upside-down V (parts of the sheet, photographs 39 and 54); drawn on the glass, behind the fins"},
-  {"f": "F2", "b": [[3.4, 5.95, 6.65, 9.7], [10.0, 5.95, 6.75, 9.7]], "w": 0.4, "z": -0.13, "c": "#84898c", "why": "slanting steel behind the glass of 2F (part of the sheet, photograph 14)"}
+  {"f": "F2", "b": [[0.6, 1.9, 2.6, 4.68], [11.4, 1.9, 9.5, 4.68]], "w": 0.5, "z": 0.03, "c": "#aeb2b5", "why": "the round corner column and the end pier branch out under the overhang like a Y (parts of the sheet, photograph 14)"},
+  {"f": "F1", "b": [[16.8, 1.9, 15.0, 4.68]], "w": 0.5, "z": 0.03, "c": "#aeb2b5", "why": "the other arm of the corner column (part of the sheet, photographs 14 and 39)"},
+  {"f": "F1", "b": [[3.0, 5.95, 4.85, 9.7], [6.8, 5.95, 4.95, 9.7], [11.0, 5.95, 11.6, 7.2]], "w": 0.36, "z": -0.11, "c": "#c3c8cb", "why": "slanting steel behind the glass of 2F, as an upside-down V (parts of the sheet, photographs 39 and 54); drawn on the glass, behind the fins"},
+  {"f": "F2", "b": [[3.4, 5.95, 6.65, 9.7], [10.0, 5.95, 6.75, 9.7]], "w": 0.4, "z": -0.13, "c": "#c3c8cb", "why": "slanting steel behind the glass of 2F (part of the sheet, photograph 14)"}
  ],
  "bars": [
   {"f": "F1", "x": [0.02, 0.85, 1.74, 2.64, 3.54, 4.43, 5.33, 6.23, 7.12, 8.02, 8.92, 9.82, 10.71, 11.61, 12.51, 13.4, 14.3, 15.2, 16.09, 16.92], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.27, "c": "#dfe2e3", "n": 20, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
@@ -21,6 +21,8 @@
  "room": 4,
  "rooms": [["F1", 0, 17.04, 0, 4.7, 4], ["F1", 0, 17.04, 5.85, 9.8, 2], ["F1", 0, 17.04, 9.8, 14.5, 2], ["F2", 0, 13, 0, 4.7, 11], ["F2", 13, 19.19, 0, 3.8, 11], ["F2", 0, 13, 5.85, 14.5, 2], ["F2", 1.25, 13, 14.5, 41.4, null], ["F3", 0, 19.98, 0, 4.7, 4], ["F3", 0, 19.98, 5.85, 14.5, 2], ["F3", 0, 19.98, 14.5, 41.4, null], ["F5", 0, 17.09, 10, 33, 0]],
  "fix": [
+  {"f": "F1", "in": "signs", "is": {"text": "STARBUCKS", "x_m": 2.11}, "set": {"lines": ["S T A R B U C K S"]}, "why": "wide-set letters, one in each pane (photographs 14 and 39)"},
+  {"f": "F2", "in": "signs", "is": {"text": "STARBUCKS", "x_m": 2.3}, "set": {"lines": ["S T A R B U C K S"]}, "why": "wide-set letters, one in each pane (photographs 14 and 39)"},
   {"f": "F2", "in": "parts", "is": {"kind": "column", "x_m": 1}, "drop": true, "why": "a slanting brace: drawn as one, see beams"},
   {"f": "F2", "in": "signs", "is": {"text": "TSUTAYA", "kind": "projecting"}, "set": {"across": true}, "why": "the word stands small and level on the blade (photographs 14 and 39)"},
   {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "from_m": 14.5}, "set": {"window": {"w_m": 0.85, "h_m": 4.2, "sill_m": 0, "type": "curtain", "frame_color": "#b3b6b8", "glass_tint": "#2f353b"}}, "why": "in shade and at noon the panes of 4F to 8F are nearly black between the light fins (photographs 39 and 52)"},
@@ -38,7 +40,7 @@
   {"f": "F1", "lattice": {"x": [7, 41.3], "y": [31.65, 33.75], "n": 10}, "w": 0.16, "z": 0.12, "c": "#7c8286", "why": "steel lattice on the roof edge, bays of about 3.4 m, dark behind (part of the sheet, photograph 29)"},
   {"f": "F1", "lattice": {"x": [46, 51], "y": [31.65, 33.75], "n": 2}, "w": 0.16, "z": 0.12, "c": "#7c8286", "why": "the same lattice beyond the banner"},
   {"f": "F1", "b": [[41.55, 12, 41.55, 34.3], [45.85, 12, 45.85, 34.3], [41.55, 34.2, 45.85, 34.2], [41.55, 32.4, 45.85, 32.4]], "w": 0.14, "z": 0.3, "c": "#6d7276", "why": "steel frame that carries the banner, its rails down to 12 m (part of the sheet, photograph 29)"},
-  {"f": "F2", "b": [[0.5, 41.9, 0.5, 45.2], [1.1, 41.9, 1.1, 44.4], [6.4, 41.9, 6.4, 44.2], [7.0, 41.9, 7.0, 44.6], [7.6, 41.9, 7.6, 44.2], [10.6, 41.9, 10.6, 43.9]], "w": 0.09, "z": -0.3, "c": "#565c61", "why": "three groups of thin masts on the edge of the glass roof (roof list; photograph 6); heights by eye"}
+  {"f": "F2", "b": [[6.4, 40.9, 6.4, 44.2], [7.0, 40.9, 7.0, 44.6], [7.6, 40.9, 7.6, 44.2], [10.6, 40.9, 10.6, 43.9]], "w": 0.09, "z": -0.3, "c": "#565c61", "why": "two groups of thin masts on the edge of the glass roof (roof list; photograph 6); heights by eye"}
  ],
  "ring": [{"path": [[-8.01, 15.73], [-8.47, 17.92], [-8.07, 19.49], [-7.29, 20.41], [-5.82, 21.28], [-3.79, 21.71]], "base": 31.2, "h": 3.2, "lean": 0.45, "deep": 1.1, "pane": 1.0, "bands": [0.4, 0.35], "c": "#6d7276", "win": {"w": [0.92, 0.98], "sill": 0.01, "deep": 0.04, "fw": 0.06, "frame": "#7b8084", "tint": "#5d7078", "panes": [1, 2], "blinds": 0, "lit": 0.4}, "why": "viewing deck on the round corner: at least five sides, two or three panes each, glass leaning out (note of the part, photographs 6 and 29); 1.1 m in front of the wall is by rule"}],
  "high": {"from": 34.2, "mat": {"m": "glass_curtain", "c": "#27384c", "j": "#3b4754"}, "win": {"w": [0.94, 0.95], "sill": 0.03, "deep": 0.05, "frame": "#3b4754", "fw": 0.05, "tint": "#1f2f42", "panes": [1, 1], "blinds": 0, "lit": 0}, "cell": [1.05, 1.6], "why": "the upper block and the block behind the roof edge are of the same dark mirror glass (photographs 6 and 29)"},
