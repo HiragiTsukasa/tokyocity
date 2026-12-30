@@ -241,7 +241,7 @@ function building(sheet, B, H) {
           if (open) { leave(`entrance at ${d.x_m} m (${d.w_m} × ${d.h_m} m, ${d.type}): the whole zone is drawn as an open recess`); continue; }
           if (u - d.w_m / 2 < x[0] - 0.35 || u + d.w_m / 2 > x[1] + 0.35 || u < 0 || u > g.w) stop(`door at ${d.x_m} m outside its shop front`);
           const L0 = Math.max(0, d.x_m), L1 = Math.min(g.w, d.x_m + d.w_m); if (L1 - L0 < d.w_m - 0.02) rule(`door at ${d.x_m} m: ${r2(L1 - L0)} m of ${d.w_m} m lie on this face`);
-          for (const p of [{ id, r: [(L0 + L1) / 2 - 0.05, G, 0.1] }]) { got(); faces.get(p.id).o.doors.push({ x: r2(p.r[0] + p.r[2] / 2), w: r2(L1 - L0), h: r2(Math.min(d.h_m, v1 - G - 0.05)), k, n: k === 'open' ? 1 : 2 }); }
+          for (const p of [{ id, r: [(L0 + L1) / 2 - 0.05, G, 0.1] }]) { got(); faces.get(p.id).o.doors.push({ x: r2(p.r[0] + p.r[2] / 2), w: r2(L1 - L0), h: r2(Math.min(d.h_m, v1 - G - 0.05)), k, n: k === 'open' ? 1 : 2, ...(hex(d.color) ? { leaf: d.color } : {}) }); }
         }
       } else {
         if (!['blank', 'billboard', 'parapet', 'mechanical', 'open_level', 'open_scaffold', 'mixed', 'unknown'].includes(K)) stop('unknown kind of zone "' + K + '"');

@@ -116,7 +116,7 @@
   {"f": "F1", "in": "zones", "add": {"x_from_m": 50.7, "x_to_m": 52.5, "from_m": 0, "to_m": 2.0, "kind": "blank", "material": "metal_panel", "color": "#3b2d25", "over": true}, "why": "sweet-chestnut stall: dark opening over a counter to the street (list of the ground floor, photograph 29)"},
   {"f": "F1", "in": "parts", "add": {"kind": "other", "x_m": 50.75, "y_m": 0, "w_m": 1.7, "h_m": 0.95, "depth_m": 0.35, "color": "#8a6f56"}, "why": "its counter; size by eye"},
   {"f": "F1", "in": "signs", "is": {"text": "天津甘栗", "y_m": 4.3}, "split": [{"h_m": 4.1}, {"text": "名物", "x_m": 51.1, "y_m": 8.5, "w_m": 1.0, "h_m": 0.5, "kind": "fascia", "note": ""}], "why": "two small characters on top in one row, the four large ones under them (note of the sign, photograph 29)"},
-  {"f": "F2", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 0, "x_to_m": 4.2}, "set": {"color": "#b1aca4", "material": "stone"}, "why": "granite sill and pier, the recess beside them (photographs 10, 79, 80); its colour is that of the stone band beside it"},
+  {"f": "F2", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 0, "x_to_m": 4.2}, "set": {"color": "#b1aca4", "material": "stone", "entrances": [{"x_m": 2.6, "w_m": 1.6, "h_m": 3.0, "type": "open", "color": "#8a8074", "confidence": "medium", "note": "steel door leaf at the back of the recess, brushed"}]}, "why": "granite sill and pier, the recess beside them (photographs 10, 79, 80); its colour is that of the stone band beside it"},
   {"f": "F2", "in": "zones", "add": {"x_from_m": 0, "x_to_m": 4.2, "from_m": 3.2, "to_m": 4.3, "kind": "blank", "material": "metal_panel", "color": "#aaa39c", "over": true}, "why": "band of brushed metal over the side entrance and the shop window (note of the sign)"},
   {"f": "F2", "in": "signs", "is": {"text": "MAGNET", "x_m": 0.8}, "set": {"bg": null}, "why": "raised letters on the metal band, no plate"},
   {"f": "F2", "in": "signs", "is": {"text": "by SHIBUYA109", "x_m": 1.3}, "set": {"bg": null}, "why": "raised letters on the metal band, no plate"},
@@ -125,8 +125,8 @@
   {"f": "F2", "in": "parts", "add": {"kind": "other", "x_m": 0, "y_m": 12.2, "w_m": 10.05, "h_m": 18.9, "depth_m": 1.2, "color": "#54585e"}, "why": "the slab stands out in front of the glass (1.5 to 2 m, low confidence; photographs 6 and 29): 1.2 m"},
   {"f": "F2", "in": "parts", "add": {"kind": "other", "x_m": 0.1, "y_m": 12.05, "w_m": 9.85, "h_m": 0.15, "depth_m": 1.1, "color": "#17191b"}, "why": "its black underside"},
   {"f": "F2", "in": "signs", "add": {"text": "", "x_m": 0.2, "y_m": 13.0, "w_m": 9.2, "h_m": 11.6, "kind": "fascia", "bg": "#292d31", "lit": false, "depth_m": 1.25}, "first": true, "why": "the two screens lie in a dark field of the slab (photographs 6 and 29)"},
-  {"f": "F2", "in": "screens", "is": {"x_m": 0.2}, "set": {"depth_m": 1.35}, "why": "on the slab"},
-  {"f": "F2", "in": "screens", "is": {"x_m": 1.7}, "set": {"depth_m": 1.35}, "why": "on the slab"},
+  {"f": "F2", "in": "screens", "is": {"x_m": 0.2}, "set": {"depth_m": 1.55}, "why": "on the slab"},
+  {"f": "F2", "in": "screens", "is": {"x_m": 1.7}, "set": {"depth_m": 1.55}, "why": "on the slab"},
   {"f": "F2", "in": "signs", "is": {"text": "MAGNET", "x_m": 1.75}, "set": {"depth_m": 1.32}, "why": "on the slab"},
   {"f": "F3", "in": "signs", "is": {"text": "STARTS", "x_m": 0.6}, "drop": true, "why": "name of the company that advertises on this board: no word on advertising boards"},
   {"f": "F3", "in": "signs", "is": {"text": "STARTS", "x_m": 0.3}, "drop": true, "why": "name of the company that advertises on this board: no word on advertising boards"},
@@ -136,7 +136,8 @@
   {"f": "F2", "in": "signs", "is": {"text": "アコム", "x_m": 11.8}, "set": {"w_m": 3.25}, "why": "ends at the sign mast"},
   {"f": "F14", "in": "zones", "add": {"x_from_m": 41.4, "x_to_m": 49.9, "from_m": 27.2, "to_m": 28.5, "kind": "window_grid", "rows": 1, "cols": 5, "window": {"w_m": 1.65, "h_m": 1.1, "sill_m": 0.1, "type": "ribbon", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true}, "why": "ribbon of windows (note of the zone)"},
   {"f": "F14", "in": "zones", "add": {"x_from_m": 41.4, "x_to_m": 49.9, "from_m": 23.0, "to_m": 24.3, "kind": "window_grid", "rows": 1, "cols": 5, "window": {"w_m": 1.65, "h_m": 1.1, "sill_m": 0.1, "type": "ribbon", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true}, "why": "ribbon of windows (note of the zone)"},
-  {"f": "F14", "in": "zones", "add": {"x_from_m": 28.5, "x_to_m": 40.9, "from_m": 7.0, "to_m": 35.7, "kind": "window_grid", "rows": 7, "cols": 4, "window": {"w_m": 0.8, "h_m": 0.9, "sill_m": 1.0, "type": "punched", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true, "src": "rule"}, "why": "about 25 small windows are scattered over this wall (note of the zone); their places by rule"}
+  {"f": "F14", "in": "zones", "add": {"x_from_m": 28.5, "x_to_m": 40.9, "from_m": 7.0, "to_m": 35.7, "kind": "window_grid", "rows": 7, "cols": 4, "window": {"w_m": 0.8, "h_m": 0.9, "sill_m": 1.0, "type": "punched", "glass_tint": "#2f3c45", "frame_color": "#5b6064", "panes": [1, 1]}, "over": true, "src": "rule"}, "why": "about 25 small windows are scattered over this wall (note of the zone); their places by rule"},
+  {"f": "F1", "in": "signs", "is": {"x_m": 41.7}, "set": {"transient": true}, "why": "changing advertising banner: quiet fields of colour (note of the sign)"}
  ],
  "rest": {"m": "metal_panel", "c": "#8c9296", "win": false},
  "bars": [
@@ -160,7 +161,7 @@
   {"f": "F1", "x": [14.8], "y": [4.5], "w": 1.7, "h": 0.33, "c": "#353c41", "n": 1, "why": "dark strip under the red bar (2F: the free window beside the cladding only)"},
   {"f": "F1", "x": [16.5], "y": [4.5], "w": 0.35, "h": 2.45, "c": "#b8323b", "n": 1, "why": "red bar (2F: the free window beside the cladding only)"},
   {"f": "F1", "x": [14.8], "y": [4.85], "w": 1.7, "h": 0.35, "c": "#b8323b", "n": 1, "why": "red bar under the main pane (2F: the free window beside the cladding only)"},
-  {"f": "F1", "x": [2.36, 6.01, 9.61, 13.21, 16.86], "y": [7.75, 11.0, 14.35, 17.65, 21.0, 24.3, 27.65], "w": 0.66, "h": 2.45, "z": 0.025, "c": "#2b3338", "n": 35, "why": "dark side pane right of the red bar (window layout of the zone; half as light as the wall in photograph 22)"},
+  {"f": "F1", "x": [2.36, 6.01, 9.61, 13.21, 16.86], "y": [7.75, 11.0, 14.35, 17.65, 21.0, 24.3, 27.65], "w": 0.66, "h": 2.45, "z": 0.025, "c": "#646c70", "n": 35, "why": "dark side pane right of the red bar (window layout of the zone; half as light as the wall in photograph 22)"},
   {"f": "F3", "x": [1.2, 2.8, 4.4, 6.0, 7.61, 9.21, 10.81, 12.41, 14.01, 15.56], "y": [11.0], "w": 0.1, "h": 18.4, "z": 0.04, "c": "#a3a9ab", "n": 10, "why": "steel uprights run through the red bands, one per bay (photographs 61 and 75)"}
  ],
  "sheds": [
@@ -180,7 +181,7 @@
   {"f": "F5", "in": "zones", "is": {"kind": "mechanical"}, "set": {"kind": "blank", "material": "metal_panel", "color": "#23272b"}, "why": "open steel lattice, no louvres"},
   {"f": "F6", "in": "zones", "is": {"kind": "mechanical"}, "set": {"kind": "blank", "material": "metal_panel", "color": "#23272b"}, "why": "open steel lattice, no louvres"},
   {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "x_to_m": 17.65}, "set": {"window": {"w_m": 2.9, "h_m": 2.45, "sill_m": 0.9, "type": "punched", "frame_color": "#6e7478", "glass_tint": "#3a4449", "blinds": "blinds", "panes": [1, 1]}}, "why": "the glass is far darker than the wall in daylight; only the bar is red, not the whole frame (photograph 22); the red bar divides the window, there is no other bar"},
-  {"f": "F1", "in": "zones", "is": {"kind": "blank", "material": "louver"}, "set": {"over": true, "pattern": {"dir": "v", "module_w_m": 0.25, "bar_share": 0.72, "joint_color": "#6a6059"}}, "why": "the cladding covers the lowest windows, as the sheet says; its slats stand upright (note)"},
+  {"f": "F1", "in": "zones", "is": {"kind": "blank", "material": "louver"}, "set": {"over": true, "pattern": {"dir": "v", "module_w_m": 0.25, "bar_share": 0.72, "joint_color": "#8a7f76"}}, "why": "the cladding covers the lowest windows, as the sheet says; its slats stand upright (note)"},
   {"f": "F3", "in": "zones", "is": {"kind": "window_grid", "x_to_m": 6.1}, "set": {"over": true}, "why": "red panels in front of the storey above"},
   {"f": "F1", "in": "signs", "is": {"text": "当ビル5F"}, "set": {"lines": ["当ビル", "5F"], "y_m": 26.3, "h_m": 2.6}, "why": "two lines, from the note; height by photograph 22"},
   {"f": "F1", "in": "signs", "is": {"text": "コンタクトのアイシティ", "x_m": 17.7}, "set": {"lines": ["コンタクトの", "アイシティ"], "down": true}, "why": "two columns, from the note"},
@@ -209,7 +210,7 @@
   {"f": "F1", "in": "signs", "add": {"text": "", "x_m": 24.4, "y_m": 2.6, "w_m": 10.05, "h_m": 1.0, "kind": "fascia", "bg": "#c08d2c", "lit": 0.5, "depth_m": 0.08}, "first": true, "why": "golden yellow front, the strongest colour at the foot (photographs 11, 22, 32, 77): as a board without word, so that it keeps its colour in the shade"},
   {"f": "F1", "in": "signs", "add": {"text": "", "x_m": 24.4, "y_m": 3.6, "w_m": 2.3, "h_m": 6.9, "kind": "fascia", "bg": "#d0961f", "lit": 0.5, "depth_m": 0.08}, "first": true, "why": "golden yellow front, the strongest colour at the foot (photographs 11, 22, 32, 77): as a board without word, so that it keeps its colour in the shade"},
   {"f": "F2", "in": "signs", "add": {"text": "", "x_m": 0, "y_m": 2.6, "w_m": 8.6, "h_m": 1.0, "kind": "fascia", "bg": "#c08d2c", "lit": 0.5, "depth_m": 0.08}, "first": true, "why": "golden yellow front, the strongest colour at the foot (photographs 11, 22, 32, 77): as a board without word, so that it keeps its colour in the shade"},
-  {"f": "F2", "in": "signs", "add": {"text": "", "x_m": 6.0, "y_m": 3.6, "w_m": 2.5, "h_m": 6.45, "kind": "fascia", "bg": "#d0961f", "lit": 0.5, "depth_m": 0.08}, "first": true, "why": "golden yellow front, the strongest colour at the foot (photographs 11, 22, 32, 77): as a board without word, so that it keeps its colour in the shade"},
+  {"f": "F2", "in": "signs", "add": {"text": "", "x_m": 6.0, "y_m": 3.75, "w_m": 2.5, "h_m": 6.3, "kind": "fascia", "bg": "#d0961f", "lit": 0.5, "depth_m": 0.08}, "first": true, "why": "golden yellow front, the strongest colour at the foot (photographs 11, 22, 32, 77): as a board without word, so that it keeps its colour in the shade"},
   {"f": "F1", "in": "zones", "add": {"x_from_m": 24.9, "x_to_m": 26.2, "from_m": 11.6, "to_m": 13.2, "kind": "blank", "material": "louver", "color": "#565c61", "over": true}, "why": "dark louvre opening at about 4F (note of the silver panel)"},
   {"f": "F2", "in": "zones", "add": {"x_from_m": 6.8, "x_to_m": 7.8, "from_m": 10.9, "to_m": 12.5, "kind": "blank", "material": "louver", "color": "#565c61", "over": true}, "why": "a dark louvre field per storey (note of the silver panels)"},
   {"f": "F2", "in": "zones", "add": {"x_from_m": 6.8, "x_to_m": 7.8, "from_m": 14.2, "to_m": 15.799999999999999, "kind": "blank", "material": "louver", "color": "#565c61", "over": true}, "why": "a dark louvre field per storey (note of the silver panels)"},
@@ -218,7 +219,10 @@
   {"f": "F3", "in": "signs", "is": {"text": "薄毛 抜毛 発毛"}, "split": [{"text": "", "logo": null}, {"text": "薄毛", "x_m": 1.8, "y_m": 13.0, "w_m": 2.0, "h_m": 0.9, "bg": "#c8343a"}, {"text": "抜毛", "x_m": 4.05, "y_m": 13.0, "w_m": 2.0, "h_m": 0.9, "bg": "#c8343a"}, {"text": "発毛", "x_m": 6.3, "y_m": 13.0, "w_m": 2.0, "h_m": 0.9, "bg": "#c8343a"}], "why": "each word on its own red field (note of the sign, photograph 61)"},
   {"f": "F3", "in": "signs", "is": {"text": "薬 DRUG & COSMETIC サンドラッグ"}, "split": [{"text": "薬", "y_m": 9.85, "h_m": 1.05, "fg": "#1c1c1c", "bg": "#f2c01e", "logo": null}, {"text": "DRUG & COSMETIC サンドラッグ", "lines": ["DRUG & COSMETIC", "サンドラッグ"], "h_m": 2.05, "logo": null}], "why": "薬 black on yellow, the other two lines white on red (photographs 32, 61, 75)"},
   {"f": "F3", "in": "signs", "is": {"text": "アコム"}, "split": [{"text": "アコム 3F", "lines": ["アコム", "3F"], "h_m": 2.35, "logo": null}, {"text": "", "y_m": 9.35, "h_m": 1.15, "bg": "#c9ccce", "logo": null}], "why": "silver field over the word, 3F under it (note of the sign, photographs 61 and 75); the mark is not drawn"},
-  {"f": "F3", "in": "zones", "add": {"x_from_m": 6.2, "x_to_m": 15.66, "from_m": 5.9, "to_m": 7.0, "kind": "blank", "material": "metal_panel", "color": "#25282b", "over": true}, "why": "dark band over the whole shop window (note of the sign LUSH)"}
+  {"f": "F3", "in": "zones", "add": {"x_from_m": 6.2, "x_to_m": 15.66, "from_m": 5.9, "to_m": 7.0, "kind": "blank", "material": "metal_panel", "color": "#25282b", "over": true}, "why": "dark band over the whole shop window (note of the sign LUSH)"},
+  {"f": "F1", "in": "zones", "is": {"kind": "blank", "from_m": 3.4}, "set": {"color": "#7d8286"}, "why": "the yellow of this part is a board of its own (see signs), so that it keeps its colour; behind it plain panel"},
+  {"f": "F1", "in": "zones", "is": {"kind": "billboard", "from_m": 2.6}, "set": {"color": "#7d8286"}, "why": "the yellow of this part is a board of its own (see signs), so that it keeps its colour; behind it plain panel"},
+  {"f": "F2", "in": "zones", "is": {"kind": "blank", "from_m": 2.6}, "set": {"color": "#7d8286"}, "why": "the yellow of this part is a board of its own (see signs), so that it keeps its colour; behind it plain panel"}
  ],
  "rest": {"m": "metal_panel", "c": "#7e8b91", "win": false}
 },

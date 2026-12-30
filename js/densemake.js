@@ -254,7 +254,7 @@ export function table(recs) {
       const all = rows.slice();
       for (const [r, D] of doors) {
         r[32] = all.length; r[33] = D.length;
-        for (const d of D) all.push([d.x, d.v, d.w, d.h, DOOR[d.k] || 0, d.n || 1, 0.06, 0, ...rgb(d.c || '#5a5e62'), 0, ...rgb(d.g || '#3a4448'), 0]);
+        for (const d of D) all.push([d.x, d.v, d.w, d.h, DOOR[d.k] || 0, d.n || 1, 0.06, 0, ...rgb(d.c || '#5a5e62'), 0, ...rgb(d.leaf || '#3a4448'), 0]);
       }
       const data = new Float32Array(all.length * TEXELS * 4);
       all.forEach((r, i) => data.set(r, i * TEXELS * 4));
