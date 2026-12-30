@@ -25,7 +25,7 @@ const lib = () => {
   if (what === 'walk') { await pg.evaluate(() => { window.__tw.followCam.yaw = 0.6; window.__hi.start(); }); const r = await pg.evaluate((s) => window.__hi.walk(s), +opt('secs', 60)); say(at, { ...r, ...(await pg.evaluate(() => window.__hi.tell())) }); }
   else for (const [nm, t] of ARR) {
     await pg.evaluate(() => window.__hi.start());
-    const ok = await pg.evaluate(async (t) => { const G = window.__tw; if (typeof t === 'string') return G.ui.travelToStation(G.rail.byId(t.slice(2))); const g = await import(new URL('js/geo.js?v=10', document.baseURI).href), w = g.lonLatToWorld(t[1], t[0]); return G.ui.travelToPoint({ x: w.x, z: w.z }); }, t);
+    const ok = await pg.evaluate(async (t) => { const G = window.__tw; if (typeof t === 'string') return G.ui.travelToStation(G.rail.byId(t.slice(2))); const g = await import(new URL('js/geo.js?v=11', document.baseURI).href), w = g.lonLatToWorld(t[1], t[0]); return G.ui.travelToPoint({ x: w.x, z: w.z }); }, t);
     for (let i = 0; i < 300 && !(await pg.evaluate(() => window.__hi.on && performance.now() - window.__hi.on > 10000)); i++) await sleep(200);
     say(nm, { ok: !!ok, ...(await pg.evaluate(() => window.__hi.tell())) });
   }

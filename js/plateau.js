@@ -16,19 +16,19 @@
 // Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
 // wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
-import { feet } from './stairfeet.js?v=10';
-import { CONFIG } from './config.js?v=10';
-import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=10';
-import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=10';
-import { clip, split } from './cutout.js?v=10';
-import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=10';
-import { ask as askHelper } from './helper.js?v=10';
-import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=10';
-import { deckAt } from './levels.js?v=10';
-import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=10';
-import { begin, due, run } from './step.js?v=10';
+import { feet } from './stairfeet.js?v=11';
+import { CONFIG } from './config.js?v=11';
+import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=11';
+import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=11';
+import { clip, split } from './cutout.js?v=11';
+import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=11';
+import { ask as askHelper } from './helper.js?v=11';
+import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=11';
+import { deckAt } from './levels.js?v=11';
+import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=11';
+import { begin, due, run } from './step.js?v=11';
 
-const VER = '?v=10';
+const VER = '?v=11';
 // Per quality preset (distances in metres: the world is at true scale):
 //  radius      tiles whose box is nearer than this are loaded, nearest first. It reaches past the end of the fog of
 //              the preset (js/config.js: 325 / 425 / 565 m), so the real shapes cover everything that can be seen and

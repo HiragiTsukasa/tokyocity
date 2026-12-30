@@ -8,10 +8,10 @@
 //    station data (js/platforms.js). modelRoof() decides, here and nowhere else
 //  - what stops a walker at the piers of the landmarks (their boxes are added to the columns of the cells they stand in)
 import * as THREE from '../lib/three.module.min.js';
-import './structdata.js?v=10';
-import './structshapes.js?v=10';
-import { pointInRing } from './grid.js?v=10';
-import { piece } from './meshers.js?v=10';
+import './structdata.js?v=11';
+import './structshapes.js?v=11';
+import { pointInRing } from './grid.js?v=11';
+import { piece } from './meshers.js?v=11';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
 const LAY_UNDER = 0.05, LAY_OVER = 0.3;         // m: how far the slab of a bridge goes below the ground at its ends, and where it lies no higher than this above it
@@ -77,7 +77,7 @@ export class Structures {
     this.group = new THREE.Group(); this.group.name = 'landmarks';
     G.scene.add(this.group);
     const TW = globalThis.TWStruct;
-    this.P = TW && TW.page ? TW.page({ base: STRUCT, query: '?v=10', marks: 16 }) : null;
+    this.P = TW && TW.page ? TW.page({ base: STRUCT, query: '?v=11', marks: 16 }) : null;
     this.L = this.P ? this.P.landmarks : null;
     if (G.world && G.world.onCellBuilt) G.world.onCellBuilt((c) => this._cellBuilt(c));
   }

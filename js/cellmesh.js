@@ -17,24 +17,24 @@
 // a mask of them (groundCut), and the ground and all flat layers on it are drawn with a material that leaves out what lies
 // inside (js/meshers.js: patchCut). Bank walls, track beds and their slopes go into the 'elevated' mesh, in absolute heights. Any other
 // opening of the ground (stairs, an underpass) works the same way: outlines into the mask, walls and floor into that mesh.
-import { CONFIG } from './config.js?v=10';
-import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=10';
-import { maskSteps, openBlocks } from './opening.js?v=10';
-import { buildWalls, append, byQuads, ballOf, BALL_BOX } from './wallfaces.js?v=10';
-import { fillArea, takenSquares } from './fill.js?v=10';
-import { due } from './step.js?v=10';
-import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=10';
-import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=10';
-import { SLAB } from './tracks.js?v=10';
-import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=10';
-import { buildStairs } from './stairs.js?v=10';
-import { buildLow } from './lowways.js?v=10';
-import { buildSkirts } from './skirts.js?v=10';
-import { terraceAt, buildTerraces } from './terraces.js?v=10';
-import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=10';
-import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=10';
-import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=10';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=10';
+import { CONFIG } from './config.js?v=11';
+import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=11';
+import { maskSteps, openBlocks } from './opening.js?v=11';
+import { buildWalls, append, byQuads, ballOf, BALL_BOX } from './wallfaces.js?v=11';
+import { fillArea, takenSquares } from './fill.js?v=11';
+import { due } from './step.js?v=11';
+import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=11';
+import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=11';
+import { SLAB } from './tracks.js?v=11';
+import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=11';
+import { buildStairs } from './stairs.js?v=11';
+import { buildLow } from './lowways.js?v=11';
+import { buildSkirts } from './skirts.js?v=11';
+import { terraceAt, buildTerraces } from './terraces.js?v=11';
+import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=11';
+import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=11';
+import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=11';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=11';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
 // below, which reason about real buildings and real lane widths, stay right if the layout is ever compressed.

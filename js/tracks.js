@@ -19,10 +19,10 @@
 //
 // The level is a pure function of the place: it rests on the map tiles and the elevation data around it (within 200 m), not
 // on the cell that asks. So tracks meet at the borders of cells and map tiles. The samples are kept with the map tile.
-import { CONFIG } from './config.js?v=10';
-import { due, run } from './step.js?v=10';
-import { Streets } from './streets.js?v=10';
-import { isTrack, profileY } from './levels.js?v=10';
+import { CONFIG } from './config.js?v=11';
+import { due, run } from './step.js?v=11';
+import { Streets } from './streets.js?v=11';
+import { isTrack, profileY } from './levels.js?v=11';
 
 const K = CONFIG.CELLS, KEYM = 1048576;
 const DS = 6;                 // spacing of the samples (m)

@@ -5,10 +5,10 @@
 //   boards: […], w, h         → the pixels (RGBA) of a picture with all of these boards
 //   survey: job               → what the real models of a tile over streets and tracks are (js/openings.js: surveyAll)
 //   posts: job                → what stands under those that are opened (js/openings.js: postsAll)
-import { SETS } from './textures.js?v=10';
-import { setName, paintBoards } from './signs.js?v=10';
-import { surveyAll, postsAll } from './openings.js?v=10';
-import { run } from './step.js?v=10';
+import { SETS } from './textures.js?v=11';
+import { setName, paintBoards } from './signs.js?v=11';
+import { surveyAll, postsAll } from './openings.js?v=11';
+import { run } from './step.js?v=11';
 
 let cv = null, g = null;
 const ctx = (w, h) => {

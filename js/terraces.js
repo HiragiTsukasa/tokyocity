@@ -8,11 +8,11 @@
 //   buildTerraces(g, cell, …)   paving, edge and railing, and the wall below it down to the ground, unless something passes below there
 //
 // Runs in the cell worker: no three.js, no DOM.
-import { TERRACES } from './terracedata.js?v=10';
-import { clipRing, pointInRing, bounds } from './grid.js?v=10';
-import { gridY, deckAt } from './levels.js?v=10';
-import { floorAt } from './footways.js?v=10';
-import { due } from './step.js?v=10';
+import { TERRACES } from './terracedata.js?v=11';
+import { clipRing, pointInRing, bounds } from './grid.js?v=11';
+import { gridY, deckAt } from './levels.js?v=11';
+import { floorAt } from './footways.js?v=11';
+import { due } from './step.js?v=11';
 
 const THICK = 0.7;            // the slab with its beams (m)
 const RAIL_H = 1.15;
