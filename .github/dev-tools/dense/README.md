@@ -18,6 +18,7 @@ Without the switch none of it is loaded. This folder is not published with the g
 | `test-units.mjs` | the rooms on the real walls: doors, glass, floors, ways between the furniture. Needs a pack without rooms: `bake.mjs <sheets> --bare --out <folder>`, then `DENSE_PACK=<folder>/16_58199_25811.json`; run it after every change of a door or front | there |
 | `walkin.js` | walks through every door in the game, in and out, and takes pictures; its head lists the options | there |
 | `shot.js` | pictures of the game with and without the switch, from fixed places; its head lists the options | there |
+| `pose.js` | the game seen from where photographs were taken (`poses-shibuya.json`: place, direction and lens of 75 of them, numbers only) | there |
 
 Sheets, photographs and cut-outs are working material: they stay outside the repository. Only numbers and texts derived from them are in `data/dense/`.
 
