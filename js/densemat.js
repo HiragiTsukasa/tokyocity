@@ -35,7 +35,7 @@ const ROOM = [
   { floor: '#cfc8bb', wall: '#ddd6c8', ceil: '#ebe8e0', light: 0.62, back: 2, lamps: 3, box: [0.50, 0.90, 3.0, 0.8, 1.10, 0], c: '#7d6348', item: [0.2, 0.42], goods: '#8b8478' },   // 7 lobby, bank
   { floor: '#8a7a68', wall: '#d9cfbf', ceil: '#dcd6ca', light: 0.42, back: 3, lamps: 0, box: [0, 0, 1, 0, 0, 0], c: '#8a7a68', item: [0.2, 0.42], goods: '#cbbfa9' },                // 8 hotel, home: curtains, nothing else
   { floor: '#6f7072', wall: '#8b8c8d', ceil: '#77787a', light: 0.16, back: 0, lamps: 0, box: [0.1, 0.5, 1.5, 1.0, 1.2, 0], c: '#7d7568', item: [0.2, 0.42], goods: '#7d7568' },      // 9 store, closed
-  { floor: '#a8aaa8', wall: '#c4c8c8', ceil: '#dadcda', light: 0.60, back: 0, lamps: 1, box: [0, 0, 1, 0, 0, 0], c: '#a8aaa8', item: [0.2, 0.42], goods: '#a8aaa8' },               // 10 hall over a stair
+  { floor: '#a8aaa8', wall: '#c4c8c8', ceil: '#dadcda', light: 0.36, back: 0, lamps: 1, box: [0, 0, 1, 0, 0, 0], c: '#a8aaa8', item: [0.2, 0.42], goods: '#a8aaa8' },               // 10 hall over a stair
   { floor: '#8b8d8c', wall: '#3a4044', ceil: '#6a6f72', light: 0.62, back: 2, lamps: 2, box: [0, 0, 1, 0, 0, 0], c: '#3a4044', item: [0.2, 0.42], goods: '#4c565c' },               // 11 open porch: dark glass at its back
 ];
 function roomRows() {
@@ -412,7 +412,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
         // plain glass, a little of the room's colour behind the fronts of shops
         vec3 g = mix(t7.rgb, vec3(0.30, 0.46, 0.64), 0.22);
         if (rk >= 0 && (kind == ${ZONE.shop} || gdr > 0.0 || open_ > 0.0)) { vec3 m = TW_ROW(6, int(twRooms + 0.5) + rk).rgb; g = mix(g, m, 0.45) * mix(0.6, 1.0, smoothstep(0.9, 2.3, p.y)); twAdd += m * 0.5 * open_; }
-        A += g * gsum + vec3(0.06) * open_;
+        A += g * gsum + (kind == ${ZONE.stair_down} ? vec3(0.17) * (0.55 + 0.45 * twCov(p.y / 0.3, 0.72, f.y / 0.3)) * smoothstep(cs.y, 0.0, p.y) + 0.035 : vec3(0.06)) * open_;      // (a stair going down: steps, dark at the top)
       #else
         if (gsum + blw + open_ > 0.003) {
           bool shop = kind == ${ZONE.shop} || kind == ${ZONE.open} || cover > 0.5;
@@ -428,7 +428,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
             // behind the front of a shop: one room as wide as the zone; in an office three windows share one; a home or hotel room has one
             float span = shop || (rk > 0 && rk < 8) ? 0.0 : rk == 0 || rk == 9 ? 3.0 : 1.0;
             float wide = span > 0.5 ? cs.x * span : TW_ROW(9, int(twRow())).x - vT0.z, cell = span > 0.5 ? floor(c.x / span) : 0.0;
-            float rs = twHash(vec2(cell, id.y) + seed * 0.37 + 5.0), lit = shop && rk > 0 && rk < 8 ? 1.0 : mix(mix(0.35, 1.0, t6.a), rs < t6.a ? 1.0 : 0.35, see);
+            float rs = twHash(vec2(cell, id.y) + seed * 0.37 + 5.0), lit = shop && t6.a < 0.02 ? 0.3 : shop && rk > 0 && rk < 8 ? 1.0 : mix(mix(0.35, 1.0, t6.a), rs < t6.a ? 1.0 : 0.35, see);
             float far = smoothstep(0.65, 1.0, dist / max(tw_roomTo, 0.01));
             in3 = mean * lit * (shop ? mix(0.45, 1.1, smoothstep(0.25, 0.95, fract(c.y))) : 1.0);      // (from afar: dark below, the lamps above)
             #ifndef TW_NOROOM
@@ -447,7 +447,7 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
           in3 *= shop ? 0.72 : rk > 0 && rk < 8 ? 0.42 : 0.26;
           float clear_ = shop ? 0.88 : 0.62 * (1.0 - 0.9 * pale);
           vec3 g = mix(t7.rgb * 0.75, in3 * mix(vec3(1.0), t7.rgb / max(max(t7.r, max(t7.g, t7.b)), 0.02), shop ? 0.12 : 0.4), clear_) * (shop ? 1.0 : 0.88 + 0.24 * h);
-          float k = (shop ? 0.08 + 0.55 * fr : 0.12 + 0.60 * fr) * mix(0.35, 1.0, smoothstep(0.008, 0.028, dot(t7.rgb, vec3(0.3, 0.6, 0.1))));      // (glass covered with black film hardly mirrors)
+          float k = (shop ? 0.08 + 0.55 * fr : 0.12 + 0.60 * fr) * mix(0.35, 1.0, smoothstep(0.008, 0.028, dot(t7.rgb, vec3(0.3, 0.6, 0.1)))) * (rk == 10 ? 0.45 : 1.0);      // (glass covered with black film hardly mirrors)
           vec3 sky = twMirror(d, vTw.y, h) * (shop ? vec3(1.0) : mix(vec3(0.9), t7.rgb / max(max(t7.r, max(t7.g, t7.b)), 0.02), 0.35));
           twAdd += mix(g, sky, k) * gsum + in3 * open_;
           if (blw > 0.0) { twAdd += sky * k * 0.45 * blw; A -= vec3(0.44) * k * 0.45 * blw; }
@@ -597,7 +597,7 @@ function patchSmall(sh, U, renderer) {
         vec3 pz = normalize(vAxis), px = normalize(vSide); vec2 a = vQ.xz / max(vS.xz * 0.5, vec2(1e-3));
         normal = normalize(px * a.x + pz * (abs(vFace.x) > 0.5 ? a.y : sqrt(max(1.0 - a.x * a.x, 0.0))));
       }`)
-    .replace('#include <opaque_fragment>', 'outgoingLight += twAdd;\n#include <opaque_fragment>');
+    .replace('#include <opaque_fragment>', 'outgoingLight += twAdd;\n#undef OPAQUE\n#include <opaque_fragment>');      // (three.js would set the coverage in alpha back to 1)
 }
 
 const smallMaterial = () => material('small', { alphaToCoverage: true }, patchSmall);

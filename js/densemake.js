@@ -459,7 +459,7 @@ export function boxes(rec, k, faces, T, out, low) {
       if (!LARGE.includes(p.k)) continue;
       if (p.k === 'beam') { if (!low || p.s >= 0.2) beam(out, F, p.r, p.s, p.z, T.colour(p.c)); continue; }
       for (const [u, v, w, h, d] of places(p, f)) {
-        if (!big(w, h, d)) continue;
+        if (!big(w, h, d) || (low && Math.min(w, h) < 0.1 && Math.max(w, h) > 2)) continue;      // (low: bars thinner than a pixel would flicker; the frames of the windows, drawn in the wall, stand for them)
         const row = T.colour(p.c || rec.base), r = [u, v, w, h];
         if (p.k === 'canopy') block(out, F, r, 0, d, row, 'k', p.lamps ? T.colour(p.under || p.c || rec.base, 'soffit', p.lamps) : p.under ? T.colour(p.under) : row);
         else if (p.k === 'balcony') {
@@ -525,11 +525,16 @@ function shed(out, p, faces, T) {
   const tiles = { k: 'blank', mat: { m: 'tile', c: '#d4d5d1', j: '#a9aaa6', mod: [0.2, 0.2], jw: 0.012 } }, metal = { m: 'metal_panel', c: steel, j: '#7f8587', mod: [1.2, 0], jw: 0.02 };
   const glass = { k: 'shop', mat: metal, win: HALL, cols: Math.max(1, Math.round(l / 1.3)), rows: 1, room: 10, deep: Math.max(2, w - 0.6) };
   for (const by of [90, -90]) side(by, w / 2, l, [[0, SHED.foot, tiles], [SHED.foot, under, glass]]);
-  side(180, l / 2, w, [[0, SHED.foot, tiles], [SHED.foot, under, { k: 'blank', mat: metal }]]);
+  side(180, l / 2, w, [[0, SHED.foot, tiles], [SHED.foot, under, p.end === 'glass' ? { ...glass, cols: 2, deep: l - 0.6 } : { k: 'blank', mat: metal }]]);
   side(0, l / 2, w, [[0, under, { k: 'stair_down', mat: metal, win: { ...HALL, w: [0.9, 0.98], sill: 0 }, cols: 1, rows: 1 }]]);
   if (p.tower) {
     const [tw, th, tl] = p.tower, at = -l / 2 + tl / 2 + 0.3, box = (y0, y1, r) => { const G = alone(x + nx * at, z + nz * at, p.turn, tw); block(out, G, [0, v + y0, tw, y1 - y0], -tl / 2, tl / 2, r, 'b'); };
-    block(out, alone(x + nx * (at + tl / 2 + 1.5), z + nz * (at + tl / 2 + 1.5), p.turn, w * 0.5), [0, v + h, w * 0.5, 0.45], -1.1, 1.1, T.colour('#c8cfd0'), 'b');      // (a light in the roof)
+    // a glazed ridge in the roof: two slopes and two gables
+    const ridge = l - tl - 1.2, G = alone(x + nx * (at + tl / 2 + 0.4 + ridge / 2), z + nz * (at + tl / 2 + 0.4 + ridge / 2), p.turn + 90, ridge), s = G.seg[0], hw = w * 0.27, hh = 0.5, n = Math.hypot(hw, hh);
+    const pane = add({ x: [0, ridge], v: [0, n], k: 'grid', mat: { m: 'plain', c: '#a9b2b5' }, win: { ...HALL, tint: '#a3b4b8', lit: 0 }, cols: Math.max(2, Math.round(ridge / 0.8)), rows: 1 }), at3 = (u, d, y) => { const q = spot(s, u, d); return [q[0], v + h + y, q[1]]; };
+    quad(out, [at3(0, hw, 0), at3(ridge, hw, 0), at3(ridge, 0, hh), at3(0, 0, hh)], [s.nx * hh / n, hw / n, s.nz * hh / n], ridge, n, pane);
+    quad(out, [at3(ridge, -hw, 0), at3(0, -hw, 0), at3(0, 0, hh), at3(ridge, 0, hh)], [-s.nx * hh / n, hw / n, -s.nz * hh / n], ridge, n, pane);
+    for (const [u, d, k] of [[0, -hw, -1], [ridge, hw, 1]]) [at3(u, d, 0), at3(u, -d, 0), at3(u, 0, hh)].forEach((q, i) => out(q, [s.dx * k, 0, s.dz * k], [0, 2 * hw, hw][i], i > 1 ? hh : 0, T.colour(steel)));
     box(h, h + th * 0.62, T.colour('#b4b9bb')); box(h + th * 0.62, h + th - 0.12, add({ x: [0, 99], v: [0, 99], k: 'blank', mat: { m: 'louver', c: '#a4a9ab', j: '#3c4042', mod: [0, 0.16], sh: 0.6, dir: 'h' } })); box(h + th - 0.12, h + th, T.colour('#c3c7c8'));
   }
 }
@@ -626,7 +631,7 @@ export function boards(recs, faces, px) {
     rec.faces.forEach((f, i) => {
       const F = FF[i];
       (f.signs || []).forEach((s, j) => {
-        const [u, v, w, h] = s.r, seed = chance(rec.seed, 300 + i, j), up = v - Math.min(...(f.foot || [0, 0]));
+        const [u, v, w, h] = s.r, seed = s.seed ?? chance(rec.seed, 300 + i, j), up = v - Math.min(...(f.foot || [0, 0]));
         if (s.k !== 'projecting') return board(k, F, s.r, Math.max(0.05, s.z || 0.05), s, seed, up);
         // two boards back to back, at right angles to the wall
         const S = F.seg.find((x) => u <= x.u0 + x.len) || F.seg[F.seg.length - 1], half = (s.z || 0.2) / 2, a = 0.05, b = 0.05 + w;

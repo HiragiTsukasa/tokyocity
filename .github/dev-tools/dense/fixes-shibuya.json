@@ -4,22 +4,28 @@
   {"f": "F2", "b": [[0.6, 1.9, 2.6, 4.68], [11.4, 1.9, 9.5, 4.68]], "w": 0.5, "z": 0.03, "c": "#aeb2b5", "why": "the round corner column and the end pier branch out under the overhang like a Y (parts of the sheet, photograph 14)"},
   {"f": "F1", "b": [[16.8, 1.9, 15.0, 4.68]], "w": 0.5, "z": 0.03, "c": "#aeb2b5", "why": "the other arm of the corner column (part of the sheet, photographs 14 and 39)"},
   {"f": "F1", "b": [[3.0, 5.95, 4.85, 9.7], [6.8, 5.95, 4.95, 9.7], [11.0, 5.95, 11.6, 7.2]], "w": 0.36, "z": -0.11, "c": "#c3c8cb", "why": "slanting steel behind the glass of 2F, as an upside-down V (parts of the sheet, photographs 39 and 54); drawn on the glass, behind the fins"},
-  {"f": "F2", "b": [[3.4, 5.95, 6.65, 9.7], [10.0, 5.95, 6.75, 9.7]], "w": 0.4, "z": -0.13, "c": "#c3c8cb", "why": "slanting steel behind the glass of 2F (part of the sheet, photograph 14)"}
+  {"f": "F2", "b": [[3.4, 5.95, 6.65, 9.7], [10.0, 5.95, 6.75, 9.7]], "w": 0.4, "z": -0.13, "c": "#c3c8cb", "why": "slanting steel behind the glass of 2F (part of the sheet, photograph 14)"},
+  {"f": "F2", "b": [[1.88, 41.26, 2.36, 41.26], [3.33, 41.26, 3.81, 41.26], [4.79, 41.26, 5.27, 41.26], [6.23, 41.26, 6.71, 41.26], [7.68, 41.26, 8.16, 41.26], [9.14, 41.26, 9.62, 41.26], [10.58, 41.26, 11.06, 41.26], [12.04, 41.26, 12.52, 41.26]], "w": 0.32, "z": 1.75, "c": "#5b5f62", "why": "row of flood lamps on arms at the belt (part of the sheet; photographs 5 and 41), as large parts: small ones are not drawn from the street"},
+  {"f": "F3", "b": [[2.36, 41.26, 2.84, 41.26], [3.56, 41.26, 4.04, 41.26], [4.76, 41.26, 5.24, 41.26], [5.96, 41.26, 6.44, 41.26], [7.16, 41.26, 7.64, 41.26], [8.36, 41.26, 8.84, 41.26], [9.56, 41.26, 10.04, 41.26], [10.76, 41.26, 11.24, 41.26], [11.96, 41.26, 12.44, 41.26], [13.16, 41.26, 13.64, 41.26], [14.36, 41.26, 14.84, 41.26], [15.56, 41.26, 16.04, 41.26]], "w": 0.32, "z": 1.75, "c": "#5b5f62", "why": "row of flood lamps on arms at the belt (part of the sheet; photographs 5 and 41), as large parts: small ones are not drawn from the street"}
  ],
  "bars": [
-  {"f": "F1", "x": [0.02, 0.85, 1.74, 2.64, 3.54, 4.43, 5.33, 6.23, 7.12, 8.02, 8.92, 9.82, 10.71, 11.61, 12.51, 13.4, 14.3, 15.2, 16.09, 16.92], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.27, "c": "#dfe2e3", "n": 20, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
+  {"f": "F1", "x": [0.02, 0.85, 1.74, 2.64, 3.54, 4.43, 5.33, 6.23, 7.12, 8.02, 8.92, 9.82, 10.71, 11.61, 12.51, 13.4, 14.3], "y": [-0.23], "w": 0.06, "h": 51.83, "z": 0.27, "c": "#dfe2e3", "n": 17, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the pavement to the roof frame (mullion note; photographs 14, 39, 52)"},
+  {"f": "F1", "x": [15.2, 16.09, 16.92], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.27, "c": "#dfe2e3", "n": 3, "why": "the same fins over the open porch: from the first floor up"},
   {"f": "F1", "x": [0], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 17.04, "h": 0.07, "z": 0.05, "c": "#c3c6c8", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"},
   {"f": "F2", "x": [1.2, 2.18, 3.16, 4.14, 5.12, 6.1, 7.08, 8.05, 9.03, 10.01, 10.99, 11.97, 12.95], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.13, "c": "#e2e5e6", "n": 13, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
   {"f": "F2", "x": [1.25], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 11.75, "h": 0.07, "z": 0.05, "c": "#c9cdce", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"},
-  {"f": "F3", "x": [0.02, 1.2, 2.45, 3.7, 4.95, 6.19, 7.44, 8.69, 9.94, 11.19, 12.44, 13.69, 14.93, 16.18, 17.43, 18.68, 19.86], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.13, "c": "#e2e5e6", "n": 17, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
-  {"f": "F3", "x": [0], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 19.98, "h": 0.07, "z": 0.05, "c": "#c9cdce", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"}
+  {"f": "F3", "x": [0.02, 0.88, 1.79, 2.69, 3.6, 4.51, 5.42, 6.33, 7.24, 8.14, 9.05, 9.96, 10.87, 11.78, 12.68, 13.59, 14.5, 15.41, 16.32, 17.23, 18.13, 19.04, 19.9], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.13, "c": "#e2e5e6", "n": 23, "why": "thin light fins as on the front, at the pitch of the front (0.91 m; the sheet has 0.9 m panels)"},
+  {"f": "F3", "x": [0], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 19.98, "h": 0.07, "z": 0.05, "c": "#c9cdce", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"},
+  {"f": "F2", "x": [2.08, 3.53, 4.99, 6.43, 7.88, 9.34, 10.78, 12.24], "y": [41.3], "w": 0.08, "h": 0.08, "z": 1.7, "c": "#5b5f62", "n": 8, "why": "row of flood lamps on arms at the belt (part of the sheet; photographs 5 and 41), as large parts: small ones are not drawn from the street"},
+  {"f": "F3", "x": [2.56, 3.76, 4.96, 6.16, 7.36, 8.56, 9.76, 10.96, 12.16, 13.36, 14.56, 15.76], "y": [41.3], "w": 0.08, "h": 0.08, "z": 1.7, "c": "#5b5f62", "n": 12, "why": "row of flood lamps on arms at the belt (part of the sheet; photographs 5 and 41), as large parts: small ones are not drawn from the street"}
  ],
  "sheds": [
-  {"x": -6032.48, "z": 2386.46, "y": 15.27, "s": [3.42, 3.6, 7.89], "turn": 83, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.46, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.59, 0.07, 1.27, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [2.90, 0.07, 1.08, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A6b on the map; boards at the east end in photograph 14, no tower is seen there in photograph 39"}],
+  {"x": -6032.48, "z": 2386.46, "y": 15.27, "s": [3.42, 3.6, 7.89], "turn": 83, "signs": [{"t": ["A6b", "渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.46, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか", "SHIBUCHIKA"], "r": [1.59, 0.07, 1.27, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線", "田園都市線・半蔵門線"], "r": [2.9, 0.07, 1.08, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A6b on the map; boards at the east end in photograph 14; tower with louvres at the west end of the roof and glass on that end too in photographs 60 and 63 (2026), 15 and 26 (2025); in 2024 there was no tower", "tower": [1.5, 3.4, 1.3], "c": "#e6e8e8", "end": "glass"}
+ ],
  "datum": 15.6,
  "says": "model bottom \\+ 0.4 m",
  "room": 4,
- "rooms": [["F1", 0, 17.04, 0, 4.7, 4], ["F1", 0, 17.04, 5.85, 9.8, 2], ["F1", 0, 17.04, 9.8, 14.5, 2], ["F2", 0, 13, 0, 4.7, 11], ["F2", 13, 19.19, 0, 3.8, 11], ["F2", 0, 13, 5.85, 14.5, 2], ["F2", 1.25, 13, 14.5, 41.4, null], ["F3", 0, 19.98, 0, 4.7, 4], ["F3", 0, 19.98, 5.85, 14.5, 2], ["F3", 0, 19.98, 14.5, 41.4, null], ["F5", 0, 17.09, 10, 33, 0]],
+ "rooms": [["F1", 0, 17.04, 0, 4.7, 4], ["F1", 0, 17.04, 5.85, 9.8, 2], ["F1", 0, 17.04, 9.8, 14.5, 2], ["F2", 0, 13, 0, 4.7, 11], ["F2", 13, 19.19, 0, 3.8, 11], ["F2", 0, 13, 5.85, 14.5, 2], ["F2", 1.25, 13, 14.5, 41.4, null], ["F3", 0, 19.98, 0, 4.7, 4], ["F3", 0, 19.98, 5.85, 14.5, 2], ["F3", 0, 19.98, 14.5, 41.4, null], ["F5", 0, 17.09, 10, 33, 0], ["F1", 0, 17.04, 14.5, 40.3, null]],
  "fix": [
   {"f": "F1", "in": "signs", "is": {"text": "STARBUCKS", "x_m": 2.11}, "set": {"lines": ["S T A R B U C K S"]}, "why": "wide-set letters, one in each pane (photographs 14 and 39)"},
   {"f": "F2", "in": "signs", "is": {"text": "STARBUCKS", "x_m": 2.3}, "set": {"lines": ["S T A R B U C K S"]}, "why": "wide-set letters, one in each pane (photographs 14 and 39)"},
@@ -31,7 +37,20 @@
   {"f": "F1", "in": "screens", "is": {"name": {"like": "wide low-resolution"}}, "drop": true, "why": "looks like dark glass by day (note); the main screen and the ticker in it are drawn"},
   {"f": "F1", "in": "zones", "add": {"x_from_m": 10.76, "x_to_m": 17.04, "from_m": 4.7, "to_m": 5.95, "kind": "blank", "material": "metal_panel", "color": "#63666b", "over": true}, "why": "dark fascia board behind TSUTAYA, from the note of the zone 4.7-5.85 m and of the sign"},
   {"f": "F1", "in": "screens", "is": {"name": "main screen"}, "set": {"p": 0, "rim": 0}, "why": "pattern of the picture"},
-  {"f": "F5", "in": "zones", "is": {"kind": "window_grid"}, "set": {"uneven": "centres of the windows are measured"}, "why": "storeys measured"}
+  {"f": "F5", "in": "zones", "is": {"kind": "window_grid"}, "set": {"uneven": "centres of the windows are measured"}, "why": "storeys measured"},
+  {"f": "F1", "in": "zones", "is": {"kind": "shopfront"}, "set": {"bays": 19, "frame_color": "#b3b6b8"}, "why": "thin light bars in the glass of the ground floor, one per panel and in line with the fins (material note of the zone, photograph 14)"},
+  {"f": "F3", "in": "zones", "is": {"kind": "window_grid", "from_m": 5.85}, "set": {"cols": 22}, "why": "panels as wide as on the front (0.9 m by the sheet) over the whole face: one unbroken band of glass (photograph 39)"},
+  {"f": "F3", "in": "zones", "is": {"kind": "window_grid", "from_m": 14.5}, "set": {"cols": 22}, "why": "the same panels above"},
+  {"f": "F3", "in": "zones", "is": {"kind": "window_grid", "from_m": 9.8}, "set": {"windows_x_m": [7.26, 15.44], "note": "no curtains"}, "why": "strip on the panels of the glass in front; the photographs show no blinds in it"},
+  {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "from_m": 9.8}, "set": {"note": "no curtains"}, "why": "the photographs show no blinds in this strip (10, 54, 63)"},
+  {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "from_m": 9.8}, "set": {"note": "no curtains"}, "why": "the photographs show no blinds in this strip"},
+  {"f": "F1", "in": "screens", "is": {"name": "1F window screen"}, "set": {"depth_m": 0.02, "rim": 0}, "why": "stands behind the glass: flat, without a frame, so that bars and fins pass in front of it (note of the screen)"},
+  {"f": "F2", "in": "signs", "add": {"text": "", "x_m": 16.3, "y_m": 3.0, "w_m": 2.4, "h_m": 0.75, "kind": "fascia", "bg": "#e9eaea", "lit": true}, "why": "right half of the white light box: small names that cannot be read (note of the sign, photograph 14)"},
+  {"f": "F2", "in": "zones", "is": {"kind": "blank", "from_x_m": 0}, "set": {"from_m": 9.8}, "why": "the glass of 2F runs round the corner: the closed corner begins at 9.8 m (note of the zone, photograph 41)"},
+  {"f": "F2", "in": "zones", "add": {"x_from_m": 0, "x_to_m": 1.25, "from_m": 5.85, "to_m": 9.8, "kind": "window_grid", "rows": 1, "cols": 1, "window": {"w_m": 1.1, "h_m": 3.7, "sill_m": 0.1, "type": "curtain", "frame_color": "#b3b6b8", "glass_tint": "#454b4e"}, "material": "metal_panel", "color": "#b3b9bb"}, "why": "glass of 2F at the corner"},
+  {"f": "F2", "in": "zones", "add": {"x_from_m": 0, "x_to_m": 1.25, "from_m": 4.7, "to_m": 5.85, "kind": "blank", "material": "metal_panel", "color": "#a2a7aa"}, "why": "grey band under it"},
+  {"f": "F2", "in": "parts", "is": {"kind": "railing", "y_m": 40.8}, "drop": true, "why": "drawn as large parts, see bars and beams"},
+  {"f": "F3", "in": "parts", "is": {"kind": "railing", "y_m": 40.8}, "drop": true, "why": "drawn as large parts, see bars and beams"}
  ],
  "rest": {"m": "metal_panel", "c": "#8b9295", "win": false}
 },
@@ -42,11 +61,14 @@
   {"f": "F1", "b": [[41.55, 12, 41.55, 34.3], [45.85, 12, 45.85, 34.3], [41.55, 34.2, 45.85, 34.2], [41.55, 32.4, 45.85, 32.4]], "w": 0.14, "z": 0.3, "c": "#6d7276", "why": "steel frame that carries the banner, its rails down to 12 m (part of the sheet, photograph 29)"},
   {"f": "F2", "b": [[6.4, 40.9, 6.4, 44.2], [7.0, 40.9, 7.0, 44.6], [7.6, 40.9, 7.6, 44.2], [10.6, 40.9, 10.6, 43.9]], "w": 0.09, "z": -0.3, "c": "#565c61", "why": "two groups of thin masts on the edge of the glass roof (roof list; photograph 6); heights by eye"}
  ],
- "ring": [{"path": [[-7.47, 15.84], [-7.93, 18.03], [-7.65, 19.13], [-6.87, 20.05], [-5.71, 20.74], [-3.68, 21.17]], "base": 31.2, "h": 3.2, "lean": 0.35, "deep": 1.1, "pane": 1.9, "bands": [0.3, 0.22], "c": "#8b9398", "win": {"w": [0.92, 0.98], "sill": 0.01, "deep": 0.04, "fw": 0.05, "frame": "#a2aaaf", "tint": "#5f727b", "panes": [2, 1], "blinds": 0, "lit": 0.4}, "why": "stands out about half a metre, light steel, wide panes (photographs 6 and 29); viewing deck on the round corner: at least five sides, two or three panes each, glass leaning out (note of the part, photographs 6 and 29); 1.1 m in front of the wall is by rule"}],
+ "ring": [
+  {"path": [[-7.47, 15.84], [-7.93, 18.03], [-7.65, 19.13], [-6.87, 20.05], [-5.71, 20.74], [-3.68, 21.17]], "base": 31.2, "h": 3.2, "lean": 0.35, "deep": 1.1, "pane": 1.9, "bands": [0.3, 0.22], "c": "#8b9398", "win": {"w": [0.92, 0.98], "sill": 0.01, "deep": 0.04, "fw": 0.05, "frame": "#a2aaaf", "tint": "#5f727b", "panes": [2, 1], "blinds": 0, "lit": 0.4}, "why": "stands out about half a metre, light steel, wide panes (photographs 6 and 29); viewing deck on the round corner: at least five sides, two or three panes each, glass leaning out (note of the part, photographs 6 and 29); 1.1 m in front of the wall is by rule"}
+ ],
  "high": {"from": 34.2, "mat": {"m": "glass_curtain", "c": "#1b2733", "j": "#5c656d"}, "win": {"w": [0.94, 0.95], "sill": 0.03, "deep": 0.05, "frame": "#5c656d", "fw": 0.035, "tint": "#17222e", "panes": [1, 1], "blinds": 0, "lit": 0}, "cell": [1.05, 1.6], "why": "the upper block and the block behind the roof edge are of the same dark mirror glass (photographs 6 and 29)"},
  "sheds": [
-  {"x": -5987.32, "z": 2404.35, "y": 14.68, "s": [3.42, 3.6, 8.9], "turn": 96, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.46, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.59, 0.07, 1.27, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [2.90, 0.07, 1.08, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "tower": [1.5, 3.4, 1.3], "why": "exit A7b on the map; roof, glass, tower and boards at the east end in photograph 3"},
-  {"x": -6003.1, "z": 2397.82, "y": 15.07, "s": [3.1, 3.6, 8.11], "turn": 317, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.33, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.46, 0.07, 1.16, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [2.67, 0.07, 0.99, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "tower": [1.5, 3.4, 1.3], "why": "exit A7a on the map; roof, glass and tower at the south end in photographs 3 and 10, boards by the pattern of the others"}],
+  {"x": -5987.32, "z": 2404.35, "y": 14.68, "s": [3.42, 3.6, 8.9], "turn": 96, "signs": [{"t": ["A7b", "渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.46, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか", "SHIBUCHIKA"], "r": [1.59, 0.07, 1.27, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線", "田園都市線・半蔵門線"], "r": [2.9, 0.07, 1.08, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "tower": [1.5, 3.4, 1.3], "why": "exit A7b on the map; roof, glass, tower and boards at the east end in photograph 3"},
+  {"x": -6003.1, "z": 2397.82, "y": 15.07, "s": [3.1, 3.6, 8.11], "turn": 317, "signs": [{"t": ["A7a", "渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.33, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか", "SHIBUCHIKA"], "r": [1.46, 0.07, 1.16, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線", "田園都市線・半蔵門線"], "r": [2.67, 0.07, 0.99, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "tower": [1.5, 3.4, 1.3], "why": "exit A7a on the map; roof, glass and tower at the south end in photographs 3 and 10, boards at the north-west end in photograph 71"}
+ ],
  "datum": 15.0,
  "says": "y = 0 is absolute 15.0 m",
  "room": 5,
@@ -100,10 +122,16 @@
   {"f": "F5", "lattice": {"x": [0.05, 2.23], "y": [0.2, 2.7], "n": 1}, "w": 0.12, "z": 0.12, "c": "#7d8488", "why": "the same"},
   {"f": "F2", "lattice": {"x": [3.7, 12.4], "y": [31.3, 32.3], "n": 5}, "w": 0.1, "z": 0.12, "c": "#7d8488", "why": "the same"}
  ],
- "bars": [{"f": "F1", "x": [0.3, 3.95, 7.55, 11.15, 14.8], "y": [21.0, 24.3, 27.65], "w": 1.7, "h": 0.6, "c": "#353c41", "n": 15, "why": "dark strip under the main pane (window layout of the zone, photograph 22)"}, {"f": "F1", "x": [0.3, 3.95, 7.55, 11.15, 14.8], "y": [4.5, 7.75, 11.0, 14.35, 17.65], "w": 1.7, "h": 0.33, "c": "#353c41", "n": 25, "why": "dark strip under the red bar (window layout of the zone)"}, {"f": "F1", "x": [2.0, 5.65, 9.25, 12.85, 16.5], "y": [4.5, 7.75, 11.0, 14.35, 17.65, 21.0, 24.3, 27.65], "w": 0.35, "h": 2.45, "c": "#b8323b", "n": 40, "why": "window layout of the zone: main pane 1.7 m, then a red bar 0.35 m, then a dark side pane, full height"}, {"f": "F1", "x": [0.3, 3.95, 7.55, 11.15, 14.8], "y": [4.85, 8.1, 11.35, 14.7, 18.0], "w": 1.7, "h": 0.35, "c": "#b8323b", "n": 25, "why": "red bar under the main pane on 2F to 6F (red_sill_bar)"}],
+ "bars": [
+  {"f": "F1", "x": [0.3, 3.95, 7.55, 11.15, 14.8], "y": [21.0, 24.3, 27.65], "w": 1.7, "h": 0.6, "c": "#353c41", "n": 15, "why": "dark strip under the main pane (window layout of the zone, photograph 22)"},
+  {"f": "F1", "x": [0.3, 3.95, 7.55, 11.15, 14.8], "y": [4.5, 7.75, 11.0, 14.35, 17.65], "w": 1.7, "h": 0.33, "c": "#353c41", "n": 25, "why": "dark strip under the red bar (window layout of the zone)"},
+  {"f": "F1", "x": [2.0, 5.65, 9.25, 12.85, 16.5], "y": [4.5, 7.75, 11.0, 14.35, 17.65, 21.0, 24.3, 27.65], "w": 0.35, "h": 2.45, "c": "#b8323b", "n": 40, "why": "window layout of the zone: main pane 1.7 m, then a red bar 0.35 m, then a dark side pane, full height"},
+  {"f": "F1", "x": [0.3, 3.95, 7.55, 11.15, 14.8], "y": [4.85, 8.1, 11.35, 14.7, 18.0], "w": 1.7, "h": 0.35, "c": "#b8323b", "n": 25, "why": "red bar under the main pane on 2F to 6F (red_sill_bar)"}
+ ],
  "sheds": [
-  {"x": -6060.89, "z": 2429.52, "y": 15.24, "s": [3.86, 3.6, 9.6], "turn": 186, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.63, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.76, 0.07, 1.41, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [3.22, 0.07, 1.20, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A5a on the map; pale flat roof between the trees in photograph 32, the rest by the pattern of the others"},
-  {"x": -6063.83, "z": 2450.21, "y": 15.4, "s": [3.52, 3.6, 7.87], "turn": 191, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.49, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.62, 0.07, 1.30, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [2.98, 0.07, 1.10, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A5b on the map; boards close up in photograph 2, which end they are at is not certain"}],
+  {"x": -6060.89, "z": 2429.52, "y": 15.24, "s": [3.86, 3.6, 9.6], "turn": 186, "signs": [{"t": [], "r": [0.08, 0.07, 1.63, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": [], "r": [1.76, 0.07, 1.41, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": [], "r": [3.22, 0.07, 1.2, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A5a on the map; pale flat roof between the trees in photograph 32; its boards are in no photograph: boards without letters"},
+  {"x": -6063.83, "z": 2450.21, "y": 15.4, "s": [3.52, 3.6, 7.87], "turn": 191, "signs": [{"t": ["A5b", "渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.49, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか", "SHIBUCHIKA"], "r": [1.62, 0.07, 1.3, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線", "田園都市線・半蔵門線"], "r": [2.98, 0.07, 1.1, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A5b on the map; boards close up in photograph 2, which end they are at is not certain"}
+ ],
  "datum": 15.23,
  "says": "bottom edge of the face picture, 0.37 m BELOW",
  "datums": {"F4": 44.93, "F5": 44.93, "F6": 44.93, "F7": 44.93, "F11": 44.93},
@@ -140,7 +168,8 @@
 },
 "B18": {
  "sheds": [
-  {"x": -6057.28, "z": 2390.3, "y": 15.25, "s": [3.36, 3.6, 7.83], "turn": 263, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.43, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.56, 0.07, 1.25, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [2.86, 0.07, 1.06, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A6a on the map; the flat roof in photographs 39 and 52, the rest by the pattern of the others"}],
+  {"x": -6057.28, "z": 2390.3, "y": 15.25, "s": [3.36, 3.6, 7.83], "turn": 263, "signs": [{"t": [], "r": [0.08, 0.07, 1.43, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": [], "r": [1.56, 0.07, 1.25, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": [], "r": [2.86, 0.07, 1.06, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A6a on the map; the flat roof in photographs 39 and 52; its boards are in no photograph: boards without letters"}
+ ],
  "datum": 15.8,
  "says": "Heights are above the pavement \\(face picture bottom is 0.48 m lower\\)",
  "room": 0,
@@ -173,9 +202,25 @@
  "fix": [
   {"f": "F1", "in": "signs", "is": {"text": "SEIBU"}, "set": {"reach_m": 1.7, "thick_m": 0.8, "h_m": 5.4, "turn": true}, "why": "the lettered side is 1.7 m wide and looks along the street, the narrow side 0.8 m; the word lies on its side in the lowest third (lettering of the sheet, photographs 14 and 39)"},
   {"f": "F1", "in": "signs", "add": {"text": "", "x_m": 0.2, "y_m": 19.9, "w_m": 0.8, "h_m": 10.4, "reach_m": 1.7, "thick_m": 0.8, "kind": "projecting", "fg": "#f2f2ee", "bg": "#0a3da6", "lit": true}, "why": "the plain blue two thirds of the same board"},
-  {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "rows": 7}, "set": {"stagger": true, "color": "#d6d4ca", "material": "concrete", "window": {"w_m": 0.72, "h_m": 2.9, "sill_m": 0.3, "type": "punched", "frame_color": "#a9a7a0", "glass_tint": "#3a4242", "deep_m": 0.5, "blinds": "blinds"}}, "why": "windows deep behind the ribs (note); seen at an angle the ribs hide most of the glass"},
-  {"f": "F1", "in": "zones", "is": {"kind": "blank", "x_to_m": 2.15}, "set": {"over": true}, "why": "the corner pier stands in front of the grid"}
- ]
+  {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "rows": 7}, "set": {"stagger": "low", "color": "#d6d4ca", "material": "concrete", "window": {"w_m": 0.72, "h_m": 2.9, "sill_m": 0.3, "type": "punched", "frame_color": "#a9a7a0", "glass_tint": "#3a4242", "deep_m": 0.5, "blinds": "blinds"}, "x_from_m": 2.15, "x_to_m": 42.5}, "why": "windows deep behind the ribs (note); seen at an angle the ribs hide most of the glass; the lowest and every second row above it are shifted, with half windows at the ends; the grid ends at 42.5 m (measured_grid)"},
+  {"f": "F1", "in": "zones", "is": {"kind": "blank", "x_to_m": 2.15}, "set": {"over": true}, "why": "the corner pier stands in front of the grid"},
+  {"f": "F1", "in": "signs", "is": {"text": "SAISON"}, "set": {"transient": true}, "why": "advertising cloth that changes: other cloths in 2021 and 2024, none in 2025"},
+  {"f": "F1", "in": "parts", "is": {"kind": "canopy"}, "set": {"w_m": 40.5}, "why": "its end was hidden, not seen; continued by rule to the end of the windows"},
+  {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "rows": 1}, "set": {"x_from_m": 2.15, "x_to_m": 42.5}, "why": "under the same windows"},
+  {"f": "F1", "in": "zones", "is": {"kind": "shopfront"}, "set": {"entrances": [{"x_m": 22.5, "w_m": 3, "h_m": 2.6, "type": "glass_auto"}]}, "why": "the map has the store closed: one shut glass door by rule, where the plan of the rooms has it"},
+  {"f": "F18", "set": {"y_zero_abs_m": null}, "why": "the rows of this corner stand at the heights of F1 (the model's own picture)"},
+  {"f": "F18", "in": "zones", "is": {"kind": "window_grid", "rows": 7}, "set": {"from_m": 6.35, "stagger": "low", "color": "#d6d4ca", "material": "concrete", "window": {"w_m": 0.72, "h_m": 2.9, "sill_m": 0.3, "type": "punched", "frame_color": "#a9a7a0", "glass_tint": "#3a4242", "deep_m": 0.5, "blinds": "blinds"}}, "why": "the same wall and windows as F1, at the same heights"},
+  {"f": "F18", "in": "zones", "is": {"kind": "window_grid", "rows": 1}, "set": {"from_m": 5.3, "to_m": 6.35, "window": {"w_m": 1.0, "h_m": 0.55, "sill_m": 0.25, "type": "punched", "frame_color": "#8d8d89", "glass_tint": "#2f3232"}}, "why": "at the heights of F1"},
+  {"f": "F18", "in": "zones", "is": {"kind": "blank"}, "set": {"to_m": 5.3}, "why": "at the heights of F1"},
+  {"f": "F18", "in": "signs", "add": {"text": "", "x_m": 0.2, "y_m": 1.3, "w_m": 3.2, "h_m": 3.0, "kind": "billboard", "bg": "#c9ccd0", "transient": true}, "why": "poster panel at the foot of the corner; its picture is not readable (note of the zone)"},
+  {"f": "F8", "in": "zones", "is": {"kind": "window_grid"}, "set": {"from_m": 16.44, "to_m": 29.9, "cols": 15, "stagger": true, "color": "#d6d4ca", "material": "concrete", "window": {"w_m": 0.72, "h_m": 2.9, "sill_m": 0.3, "type": "punched", "frame_color": "#a9a7a0", "glass_tint": "#3a4242", "deep_m": 0.5, "blinds": "blinds"}}, "why": "the four rows that are seen, at the heights of F1"},
+  {"f": "F8", "in": "zones", "add": {"from_m": 6.35, "to_m": 16.44, "kind": "window_grid", "rows": 3, "cols": 15, "stagger": "low", "src": "rule", "color": "#d6d4ca", "material": "concrete", "window": {"w_m": 0.72, "h_m": 2.9, "sill_m": 0.3, "type": "punched", "frame_color": "#a9a7a0", "glass_tint": "#3a4242", "deep_m": 0.5, "blinds": "blinds"}}, "why": "three rows below, hidden by a neighbour in the aerial picture: the grid of F1 continued, by rule"},
+  {"f": "F8", "in": "zones", "add": {"from_m": 5.3, "to_m": 6.35, "cols": 15, "kind": "window_grid", "rows": 1, "window": {"w_m": 1.0, "h_m": 0.55, "sill_m": 0.25, "type": "punched", "frame_color": "#8d8d89", "glass_tint": "#2f3232"}, "src": "rule"}, "why": "low recesses as on F1, by rule"},
+  {"f": "F8", "in": "signs", "add": {"text": "", "x_m": 1.3, "y_m": 39.82, "w_m": 14.4, "h_m": 3.0, "kind": "fascia", "bg": "#2a78b8"}, "why": "blue band round the roof block, on its north side too, no letters legible (model's own picture)"},
+  {"f": "F11", "in": "zones", "is": {"kind": "window_grid"}, "set": {"from_m": 6.35, "to_m": 23.17, "rows": 5, "cols": 16, "stagger": "low", "src": "rule", "color": "#d6d4ca", "material": "concrete", "window": {"w_m": 0.72, "h_m": 2.9, "sill_m": 0.3, "type": "punched", "frame_color": "#a9a7a0", "glass_tint": "#3a4242", "deep_m": 0.5, "blinds": "blinds"}}, "why": "two upper rows are seen, no height read: the grid and the heights of F1 over the whole wall, by rule"},
+  {"f": "F11", "in": "zones", "add": {"from_m": 5.3, "to_m": 6.35, "cols": 16, "kind": "window_grid", "rows": 1, "window": {"w_m": 1.0, "h_m": 0.55, "sill_m": 0.25, "type": "punched", "frame_color": "#8d8d89", "glass_tint": "#2f3232"}, "src": "rule"}, "why": "low recesses as on F1, by rule"}
+ ],
+ "rooms": [["F1", 0, 44.87, 0, 5.3, 9]]
 },
 "B17": {
  "datum": 15.2,
@@ -191,7 +236,11 @@
  "rest": {"m": "concrete", "c": "#88806b", "win": false},
  "fix": [
   {"f": "F2", "in": "signs", "is": {"x_m": 2.5}, "drop": true, "why": "stands on a post over the roof edge, its text not read"},
-  {"f": "F1", "in": "signs", "is": {"text": "まとめて掲載!"}, "drop": true, "why": "an advertisement; the empty board of the zone stays"}
+  {"f": "F1", "in": "signs", "is": {"text": "まとめて掲載!"}, "why": "one printed poster over the whole front in every photograph but one, always another: an advertising board without a word", "set": {"text": "", "transient": true, "x_m": 0, "y_m": 0.9, "w_m": 13.1, "h_m": 2.9, "depth_m": 0.12, "note": ""}},
+  {"f": "F2", "set": {"base": {"material": "metal_panel", "color": "#c6c8c6", "pattern": {"type": "grid", "module_w_m": 5.5, "module_h_m": null, "joint_color": "#9a9c9b"}}}, "why": "two upright joints seen at about 2.0 and 7.5 m: one per 5.5 m"},
+  {"f": "F1", "in": "parts", "is": {"kind": "lamp", "x_m": 2.1}, "set": {"w_m": 0.3, "h_m": 0.2, "depth_m": 0.25, "color": "#5f6264"}, "why": "small dark flood lamp, not a white cube"},
+  {"f": "F1", "in": "parts", "is": {"kind": "lamp", "x_m": 5.8}, "set": {"w_m": 0.3, "h_m": 0.2, "depth_m": 0.25, "color": "#5f6264"}, "why": "small dark flood lamp, not a white cube"},
+  {"f": "F1", "in": "parts", "is": {"kind": "lamp", "x_m": 8.6}, "set": {"w_m": 0.3, "h_m": 0.2, "depth_m": 0.25, "color": "#5f6264"}, "why": "small dark flood lamp, not a white cube"}
  ]
 },
 "B04": {
@@ -200,7 +249,16 @@
  "room": 9,
  "rest": {"m": "mesh", "c": "#6f7274", "win": false},
  "fix": [
-  {"f": "F1", "in": "signs", "is": {"role": "board panel"}, "set": {"h_m": 5.36}, "why": "the board ends at 13.75 m, the model at 12.66 m: cut off there"}
+  {"f": "F1", "in": "signs", "is": {"role": "board panel"}, "set": {"h_m": 5.36}, "why": "the board ends at 13.75 m, the model at 12.66 m: cut off there"},
+  {"f": "F1", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#bcc4ca", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
+  {"f": "F2", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#bcc4ca", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
+  {"f": "F4", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#bcc4ca", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
+  {"f": "F1", "in": "parts", "is": {"kind": "column", "x_m": 12.9}, "drop": true, "why": "belongs to the structure behind; the one beside it is left out for the same reason"},
+  {"f": "F1", "in": "parts", "is": {"kind": "scaffold_deck", "y_m": 12.9}, "set": {"y_m": 12.5}, "why": "the model's wall ends at 12.66 m: the deck lies on it, not above it"}
+ ],
+ "beams": [
+  {"f": "F2", "b": [[0.2, 3.1, 3.6, 7.3], [3.6, 7.3, 7.0, 3.1], [0.2, 7.4, 3.6, 11.8]], "w": 0.08, "z": 0.08, "c": "#8a8d8f", "why": "slanting tubes at the end of the scaffold, number by eye"},
+  {"f": "F4", "b": [[0.2, 3.1, 3.6, 7.3], [3.6, 7.3, 7.0, 3.1], [0.2, 7.4, 3.6, 11.8]], "w": 0.08, "z": 0.08, "c": "#8a8d8f", "why": "slanting tubes at the end of the scaffold, number by eye"}
  ]
 }
 }

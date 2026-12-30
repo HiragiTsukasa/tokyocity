@@ -39,7 +39,7 @@ const material = (s) => { if (!s) return null; const w = String(s).trim().toLowe
 function matOf({ m, c, pattern }, what) {
   const P = pattern || {}, o = { m, c: wall(c) };
   if (P.type === 'fins_v') { o.m = 'fins'; o.dir = 'v'; o.sh = 0.5; o.mod = [P.module_w_m || 0.4, 0]; if (!P.module_w_m) rule(`${what}: spacing of the upright ribs 0.4 m`); if (hex(P.joint_color)) o.j = wall(P.joint_color); return o; }
-  if (m === 'louver' || m === 'fins' || m === 'mesh') { o.dir = m === 'fins' ? 'v' : 'h'; o.sh = m === 'mesh' ? 0.35 : 0.5; o.mod = m === 'mesh' ? [P.module_w_m || 0.6, P.module_h_m || 0.6] : [0.25, 0.25]; return o; }
+  if (m === 'louver' || m === 'fins' || m === 'mesh') { o.dir = m === 'fins' ? 'v' : 'h'; o.sh = P.bar_share || (m === 'mesh' ? 0.35 : 0.5); if (P.bar_share && hex(P.joint_color)) o.j = wall(P.joint_color); o.mod = m === 'mesh' ? [P.module_w_m || 0.6, P.module_h_m || 0.6] : [0.25, 0.25]; return o; }
   if (hex(P.joint_color)) o.j = wall(P.joint_color);
   if (P.module_w_m || P.module_h_m) { o.mod = [P.type === 'bands_h' ? 0 : P.module_w_m || 0, P.module_h_m || 0]; o.jw = JW[m] || 0.015; }
   if (m === 'brick' && !o.mod) { o.mod = [0.22, 0.075]; o.jw = 0.01; o.off = 0.5; }
@@ -214,9 +214,9 @@ function building(sheet, B, H) {
           h = Math.min(h, ch * 0.985);
           let sill = num(wn.sill_m) ? wn.sill_m : (rule('window in the middle of its storey'), (ch - h) / 2); sill = Math.max(0, Math.min(sill, ch - h));
           const R = inside();
-          if (z.stagger && z.rows > 1) {                          // every other row half a bay to the side: a zone per row, plain wall behind
+          if (z.stagger && z.rows > 1) {                          // every other row half a bay to the side ('low': the lowest one too), half windows at its ends: a zone per row, plain wall behind
             put({ x: [x0, x1], v: [v0, v1], k: 'blank', mat: plain, src: zs }, [x, y]);
-            for (let i = 0; i < z.rows; i++) { const o = i % 2 ? cw / 2 : 0; put({ x: [x0 + o, x1 - o], v: [v0 + i * ch, v0 + (i + 1) * ch], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols: cols - (o ? 1 : 0), rows: 1, room: R, st: Math.max(0, Math.round((v0 + i * ch - foot(g, 0)) / storey)), src: zs }, [x, y]); }
+            for (let i = 0; i < z.rows; i++) { const o = (i % 2 === 1) === (z.stagger !== 'low') ? cw / 2 : 0, half = { v: [v0 + i * ch, v0 + (i + 1) * ch], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols: 1, rows: 1, room: R, src: zs }; if (o) { put({ ...half, x: [x0, x0 + o] }, [x, y]); put({ ...half, x: [x1 - o, x1] }, [x, y]); } put({ x: [x0 + o, x1 - o], v: [v0 + i * ch, v0 + (i + 1) * ch], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols: cols - (o ? 1 : 0), rows: 1, room: R, st: Math.max(0, Math.round((v0 + i * ch - foot(g, 0)) / storey)), src: zs }, [x, y]); }
           } else put({ x: [x0, x1], v: [v0, v1], k: 'grid', mat: plain, win: winOf(sill / ch, h / ch, pn, R), cols, rows: z.rows, room: R, st: Math.max(0, Math.round((v0 - foot(g, 0)) / storey)), src: zs }, [x, y]);
         }
         for (const l of [...(z.layers_from_below || []).filter((l) => !/window/.test(l.what)), ...(z.bands || [])]) { got(); put({ x, v: [V(l.from_m), V(l.to_m)], k: 'blank', mat: once(mats, { m: 'metal_panel', c: wall(l.color) }), src: zs }); }
@@ -307,7 +307,7 @@ function building(sheet, B, H) {
       if (r[1] + r[3] > g.v[1] + 0.02) { const d = r[1] + r[3] - g.v[1]; if (d > 0.6) return stop(`screen "${s.name}" ${r2(d)} m above the wall`); rule(`screen "${s.name}": ${r2(d)} m above the wall cut off`); r[3] -= d; }
       front.push([r, z, '#101216']); got();
       const p = num(s.p) ? s.p : /ticker/.test(s.name) ? 2 : i % 2 ? 3 : 1;
-      for (const q of pieces(id, r, z, `screen "${s.name}"`)) faces.get(q.id).o.screens.push({ r: q.r.map(r2), p, rim: s.rim == null ? 0.06 : s.rim, z: r2(z), ...(s.of ? { of: s.of } : q.of ? { of: q.of.map((t) => Math.round(t * 1e4) / 1e4) } : {}), ...(s.seed ? { seed: s.seed } : {}) });
+      for (const q of pieces(id, r, z, `screen "${s.name}"`)) faces.get(q.id).o.screens.push({ r: q.r.map(r2), p, rim: s.rim == null ? 0.06 : s.rim, z: r2(z), ...(s.of ? { of: s.of } : q.of ? { of: q.of.map((t) => Math.round(t * 1e4) / 1e4) } : {}), ...(s.seed || q.of ? { seed: s.seed || 0.37 } : {}) });      // (pieces of one screen share its colours)
     });
     // boards
     for (const s of f.signs || []) {
@@ -352,7 +352,7 @@ function building(sheet, B, H) {
       const many = text.length && text.some((l) => Array.isArray(l)), t = text, put = (rect, kk, tt, zz) => {
         for (const p of pieces(id, rect, zz, what)) {
           const q = { t: tt, d, r: p.r.map(r2), k: kk, fg, bg: kk === 'letters' ? null : wall(bg), lit, z: r2(zz), src: p.id === id ? src : src };
-          if (s.thin) q.f = 'r'; if (ad && !tt.length) q.p = 1; if (e.back) q.back = r2(e.back); if (p.of) q.of = p.of.map((x) => Math.round(x * 1e4) / 1e4);
+          if (s.thin) q.f = 'r'; if (ad && !tt.length) q.p = 1; if (e.back) q.back = r2(e.back); if (p.of) { q.of = p.of.map((x) => Math.round(x * 1e4) / 1e4); if (q.p) q.seed = 0.37; }
           faces.get(p.id).o.signs.push(q);
         }
       };
@@ -427,6 +427,8 @@ if (n('signs') * 10 + n('parts') * 10 > 9000) stop('more than 9000 triangles of 
 const pack = { v: 1, set: block.set, edition: block.edition, mats, wins, buildings: list.map(([, b]) => b), hide };
 const bareSize = JSON.stringify(pack).length;
 if (!process.argv.includes('--bare')) for (const [B, b] of list) { if (b.skip) continue; lab = B.label; try { addRooms(b, unitTable(), wins); if (b.units) lines.push([lab, '-', 'ROOMS', b.units.map((u) => `${u.id} ${u.n || '(no name)'}: ${u.k}`).join(', ')].join('\t')); } catch (e) { stop('rooms: ' + e.message); } }
+// a shop on the ground floor that nobody can walk into looks closed: empty behind the glass, no lamps on
+for (const [B, b] of list) for (const f of b.faces) for (const z of f.zones) if (z.k === 'shop' && z.u == null && z.win != null && z.v[0] < Math.max(...f.foot) + 1) { lab = B.label; fid = ''; z.room = 9; z.win = once(wins, { ...wins[z.win], lit: 0 }); rule(`shop front ${z.x} m without a room to walk into: dark and empty behind the glass`); }
 lab = 'all';
 const body = JSON.stringify(pack), roomSize = body.length - bareSize;
 if (roomSize > 12288) stop(`the rooms take ${roomSize} bytes of the pack, at most 12288`);
