@@ -84,6 +84,7 @@
   {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "from_m": 10.0, "to_m": 12.2}, "set": {"rows": 1}, "why": "two rows of 1.6 m do not fit into 2.2 m: the slab in front cuts the second one"},
   {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "x_from_m": 13.3}, "set": {"color": "#c6c9cc", "material": "metal_panel"}, "why": "white panel bands between the windows, from the note"},
   {"f": "F2", "in": "zones", "is": {"kind": "shopfront", "x_from_m": 11.75}, "set": {"bays": 2, "glass_ratio": 0.5, "color": "#c6c9cc", "material": "metal_panel"}, "why": "hidden behind a tree: plain front in the colour of the panels above"},
+  {"f": "F2", "in": "signs", "is": {"text": "by SHIBUYA109", "x_m": 3.5}, "set": {"y_m": 25.65}, "why": "the plate stands below the word, not in front of its letters (photograph 6)"},
   {"f": "F2", "in": "signs", "is": {"text": "GINZA Cozy Corner 銀座コージーコーナー"}, "set": {"lines": ["GINZA Cozy Corner", "銀座コージーコーナー"]}, "why": "two scripts, two lines"},
   {"f": "F2", "in": "signs", "is": {"text": "アイフル", "x_m": 11.9}, "set": {"transient": true}, "why": "empty in the newest photograph (August 2026)"},
   {"f": "F2", "in": "signs", "is": {"text": "イースト駅前クリニック"}, "set": {"lines": ["イースト駅前", "クリニック"], "down": true}, "why": "long text on a narrow board"}
