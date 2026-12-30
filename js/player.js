@@ -273,6 +273,8 @@ export class Player {
     let ty = 0, kerb = 0;
     if (w && typeof w.floorY === 'function') {
       try { ty = +w.floorY(this.pos.x, this.pos.z, from) || 0; kerb = +w.kerbAt(this.pos.x, this.pos.z, ty) || 0; } catch (e) { ty = 0; kerb = 0; }
+      // (?dense=1: the floor of a shop he has walked into, js/denseroom.js)
+      const f = this.G.dense ? this.G.dense.floor(this.pos.x, this.pos.z, from) : undefined; if (f !== undefined) { ty = f; kerb = 0; }
     } else if (w && typeof w.groundY === 'function') { try { kerb = +w.groundY(this.pos.x, this.pos.z) || 0; } catch (e) { kerb = 0; } }
     const p = this.pos, e = Math.exp(-14 * (dt || 0));
     if (snap || this._kerb === undefined) { this._kerb = kerb; this._step = 0; }
@@ -308,6 +310,7 @@ export class Player {
   _hop(x, z, sx, sz, y) {
     const w = this.G.world, r = this.radius, nx = x + sx, nz = z + sz;
     if (!this._worldReady(nx, nz)) return null;
+    if (this.G.dense) { const q = this.G.dense.hop(x, z, sx, sz, r, y); if (q !== undefined) return q; }      // (?dense=1: in a shop)
     let res = null;
     try {
       res = w.collide(nx, nz, r, y);
@@ -397,6 +400,7 @@ export class Player {
   * _freeSteps(a) {
     const w = this.G.world, p = this.pos, x0 = p.x, z0 = p.z, y = this.terrainY;
     if (!w || typeof w.floorY !== 'function') return;
+    if (this.G.dense && this.G.dense.loose(p, this.radius, y)) { this._open = { x: p.x, z: p.z, y, t: this._t }; return; }      // (?dense=1: in a shop)
     const shut = [], isShut = (x, z) => { for (let k = 0; k < shut.length; k += 2) if (Math.abs(shut[k] - x) < 0.3 && Math.abs(shut[k + 1] - z) < 0.3) return true; return false; };
     if (this._canLeave(x0, z0, y, 0.8, a + Math.PI)) {
       const pen = yield* this._pennedSteps(x0, z0, y);

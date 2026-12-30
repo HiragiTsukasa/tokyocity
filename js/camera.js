@@ -63,6 +63,7 @@ class Faces {
       }
     });
     for (const t of shown) {
+      if (t.dress) t.dress.near(t, this, x, y, z, R);      // (?dense=1: walls that are drawn anew stand where they stood)
       const B = t.bld, h = t.hm;
       if (!t.group || !B || x + R < h.x0 || x - R > h.x1 || z + R < h.z0 || z - R > h.z1) continue;
       const lx = x - t.ox, lz = z - t.oz, cut = t.cut && t.cut.size ? t.cut : null;
@@ -190,6 +191,7 @@ export class FollowCamera {
    * view then becomes first-person.
    */
   _limit(want) {
+    if (this.G.dense && this.G.dense.eyes) return this.G.dense.eyes.limit(this, want);      // (?dense=1: he is in a shop, js/denseroom.js)
     const sp = Math.sin(this.pitch), cp = Math.cos(this.pitch), d = this._clear(want), k = this._short(d, sp, cp, 0);
     if (k >= d || k < 0.05) return k;
     const c = this._clear(k);       // (ends now where nothing was asked before: not in the corner of a house)
@@ -209,7 +211,7 @@ export class FollowCamera {
     return d > 0.05 && F.reach(this._px, this._py, this._pz, this._px + hx * d, this._ideal(d, sp) + up, this._pz + hz * d) < 1 ? 0 : d;
   }
   // (as far as the boom may get, in steps: while he zooms out they are gathered a few times and not in every frame)
-  _near() { const G = this.G; this._faces.gather(G.plateau, G.world, G.structures, this._px, this._py, this._pz, Math.ceil((this._distNow() + 1.5) / NEAR_ZOOM) * NEAR_ZOOM, performance.now()); }
+  _near() { const G = this.G; if (G.dense) G.dense.seen(this); this._faces.gather(G.plateau, G.world, G.structures, this._px, this._py, this._pz, Math.ceil((this._distNow() + 1.5) / NEAR_ZOOM) * NEAR_ZOOM, performance.now()); }
   _clear(want) {
     const w = this.G.world;
     if (!w || typeof w.isBlocked !== 'function') return want;
@@ -260,7 +262,7 @@ export class FollowCamera {
    * side: higher ground stands close beside the camera (it is not looked over: the near plane is pulled in instead).
    */
   _reach(dx, dz, want, ideal) {
-    const w = this.G.world, floor = this._py - PIVOT_H, py = this._py, out = this._fit;
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world, floor = this._py - PIVOT_H, py = this._py, out = this._fit;
     out.d = want; out.need = floor + CAM_MIN_Y; out.side = false;
     if (!w || typeof w.floorY !== 'function') return out;
     // (a sample every third of a metre: with TERRAIN_CLEAR, no crest between two samples reaches the line on slopes up to 180 %)
@@ -309,7 +311,7 @@ export class FollowCamera {
   }
   // the steepest rise of the line from the pivot over the ground (with TERRAIN_CLEAR) along the first l metres of the boom
   _rise(dx, dz, l, floor) {
-    const w = this.G.world, n = Math.max(1, Math.ceil(l * 3));
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world, n = Math.max(1, Math.ceil(l * 3));
     let r = -Infinity;
     for (let i = 1; i <= n; i++) { const t = l * i / n, g = w.floorY(this._px - dx * t, this._pz - dz * t, floor + t * RAMP); r = Math.max(r, (g + TERRAIN_CLEAR - this._py) / t); }
     return r;
@@ -317,7 +319,7 @@ export class FollowCamera {
 
   /** Near plane: as far as the surroundings allow so its corners never cut a wall beside the camera. */
   _nearFor(x, z) {
-    const w = this.G.world;
+    const w = (this.G.dense && this.G.dense.eyes) || this.G.world;
     if (!w || typeof w.isBlocked !== 'function') return NEAR_FAR;
     try { return w.isBlocked(x, z, NEAR_CLEAR, false, this._py - PIVOT_H) ? NEAR_TIGHT : NEAR_FAR; } catch (e) { return NEAR_FAR; }
   }
@@ -351,6 +353,7 @@ export class FollowCamera {
     }
     y += this._lift;
     const cx = this._px - dx * d, cz = this._pz - dz * d;
+    if (this.G.dense && this.G.dense.eyes) y = this.G.dense.eyes.under(cx, cz, y);      // (?dense=1: not into the ceiling of a shop)
     cam.position.set(cx, y, cz);
     cam.rotation.order = 'YXZ';
     // a lifted camera looks down a little more, so the character stays where it was in the frame
@@ -417,7 +420,7 @@ export class FollowCamera {
     // (what the ground and the lift over it took off its length in the last frame is not tried again before he moves or looks elsewhere: it would go to and fro)
     const c = this._cut;
     if (Math.abs(c.x - this._px) + Math.abs(c.z - this._pz) + Math.abs(c.y - this._py) < 0.03 && Math.abs(c.yaw - this.yaw) + Math.abs(c.pitch - this.pitch) < 0.01) { if (c.d < to) to = c.d; } else c.x = Infinity;
-    if (to < this._cur) this._cur = to;      // never leave the camera behind a wall, not even for a frame
+    if (to < this._cur) this._cur = this.G.dense && this.G.dense.eyes ? this.G.dense.eyes.draw(this._cur, to, dt) : to;      // never leave the camera behind a wall, not even for a frame
     else this._cur += Math.min((to - this._cur) * (1 - Math.exp(-3.2 * dt)), OUT_V * dt);
 
     const was = this._cur;

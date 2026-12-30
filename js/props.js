@@ -13,12 +13,12 @@
 //  - every prop is listed in rec.items with its foot. When the ground there changes afterwards (a neighbouring cell arrives,
 //    a cell is built again on better elevation data) it is moved up or down by the difference
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=11';
-import { footLine } from './drape.js?v=11';
-import { deckAt } from './levels.js?v=11';
-import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=11';
-import { ask } from './helper.js?v=11';
-import { layerBias } from './meshers.js?v=11';
+import { CONFIG } from './config.js?v=12';
+import { footLine } from './drape.js?v=12';
+import { deckAt } from './levels.js?v=12';
+import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=12';
+import { ask } from './helper.js?v=12';
+import { layerBias } from './meshers.js?v=12';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -1668,6 +1668,7 @@ export class Props {
       if (inB) { if (nr) wl = exitWall(inB, p.x, p.z, rx, rz); if (!wl) { const o = { x: 0, z: 0, nx: 0, nz: 0, ex: 1, ez: 0, t0: 0, t1: 0, b: null, d: 0 }; wallOnRing(inB, p.x, p.z, Infinity, o); if (o.b) wl = orient(o); } }
       else wl = nearestWall(p.x, p.z, 12, true);
       if (wl && wl.b && wl.b.hidden && !this._realWall(wl)) continue;   // the real model has no wall there to mount on
+      if (wl && wl.b && this.G.dense && this.G.dense.owns(wl.x, wl.z)) continue;   // (it has its own signs: ?dense=1)
       if (wl && wl.b) {
         // heights: above the ground in front of the wall (or the floor of the building), up to the top of the wall
         const edge = wl.t0 + wl.t1, room = this._wallRoom(wl, Math.min(edge, 4));
@@ -1816,6 +1817,7 @@ export class Props {
       if (i % 56 === 49) yield;
       const x = trees[i], z = trees[i + 1], sc = trees[i + 3], h = hash(x, z, 71);
       if (!occFree(x, z, 1.9) || deck(x, z, 2.5) || !firm(x, z, 0.8, 1.6)) continue;
+      if (this.G.dense && this.G.dense.bare(x, z)) continue;      // (?dense=1: no tree by rule before fronts made after photographs)
       let tp = trees[i + 2], s = sc * (0.92 + h * 0.2), sy = sc;
       const wl = nearestWall(x, z, TREE_R[tp] * s + 0.2);
       if (wl) {

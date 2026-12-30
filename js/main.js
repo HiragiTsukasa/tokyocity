@@ -1,26 +1,26 @@
 // Tokyo Walk — boot sequence and main loop.
-import { link } from './early.js?v=11';
+import { link } from './early.js?v=12';
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=11';
-import { lonLatToWorld } from './geo.js?v=11';
-import { World } from './world.js?v=11';
-import { Elevation } from './elevation.js?v=11';
-import { Props } from './props.js?v=11';
-import { Traffic } from './traffic.js?v=11';
-import { Player } from './player.js?v=11';
-import { Input } from './input.js?v=11';
-import { FollowCamera } from './camera.js?v=11';
-import { Sky } from './sky.js?v=11';
-import { Skyline } from './skyline.js?v=11';
-import { UI } from './ui.js?v=11';
-import { Rail } from './rail.js?v=11';
-import { Places } from './places.js?v=11';
-import { Save } from './save.js?v=11';
-import { Plateau, meteredConnection } from './plateau.js?v=11';
-import { Structures } from './structures.js?v=11';
-import { texturesReady, cellMaterials } from './meshers.js?v=11';
-import { spread } from './step.js?v=11';
-import { prepare, prepared } from './programs.js?v=11';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=12';
+import { lonLatToWorld } from './geo.js?v=12';
+import { World } from './world.js?v=12';
+import { Elevation } from './elevation.js?v=12';
+import { Props } from './props.js?v=12';
+import { Traffic } from './traffic.js?v=12';
+import { Player } from './player.js?v=12';
+import { Input } from './input.js?v=12';
+import { FollowCamera } from './camera.js?v=12';
+import { Sky } from './sky.js?v=12';
+import { Skyline } from './skyline.js?v=12';
+import { UI } from './ui.js?v=12';
+import { Rail } from './rail.js?v=12';
+import { Places } from './places.js?v=12';
+import { Save } from './save.js?v=12';
+import { Plateau, meteredConnection } from './plateau.js?v=12';
+import { Structures } from './structures.js?v=12';
+import { texturesReady, cellMaterials } from './meshers.js?v=12';
+import { spread } from './step.js?v=12';
+import { prepare, prepared } from './programs.js?v=12';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -93,7 +93,7 @@ function watchFrameRate(realDt) {
   if (slow < 0.8) return;
   const to = CONFIG.quality === 'high' ? 'mid' : 'low';
   setQuality(to);
-  if (G.save) G.save.setQuality(to);
+  if (G.save && !G.dense) G.save.setQuality(to);
   applyQuality();
   ui._markQuality();
   ui.toast(`画質を「${to === 'mid' ? '中' : '低'}」に下げました`, '動作が重いため ・ メニューで変更できます', 4200);
@@ -143,6 +143,7 @@ function frame(now) {
   if (world.terrainStats.rebuilds !== swaps) player.reseat();
   if (G.plateau) guard('plateau', () => G.plateau.update(f ? f.x : player.pos.x, f ? f.z : player.pos.z));
   if (G.structures) guard('structures', () => G.structures.update(dt, f ? f.x : player.pos.x, f ? f.z : player.pos.z));
+  if (G.dense) guard('dense', () => G.dense.update(dt));
 
   if (!G.noRender) {
     G.followCam.update(dt);
@@ -158,7 +159,7 @@ function frame(now) {
   watchFrameRate(real);
 }
 // what a cell, or the things standing in it, may be drawn with, whether there is any at the start or not (js/programs.js)
-const coming = () => cellMaterials().concat(G.props && G.props.mats ? Object.values(G.props.mats) : []);
+const coming = () => cellMaterials().concat(G.props && G.props.mats ? Object.values(G.props.mats) : [], G.dense ? G.dense.materials() : []);
 // everything the first picture is drawn with is there: the painted textures, the programs (after READY_MS it starts without)
 const READY_MS = 8000;
 async function drawable() {
@@ -273,6 +274,8 @@ async function boot() {
   // (the data saver follows the saved choice; without one it is on for metered connections; ?lite=1 / ?lite=0 force it)
   const lite = qs.has('lite') ? qs.get('lite') !== '0' : save.plateauLite != null ? save.plateauLite : meteredConnection();
   G.plateau = new Plateau(G, { enabled: save.plateau !== false && qs.get('plateau') !== '0', lite });
+  // (?dense=1: some of them with walls drawn anew, for comparing: js/dense.js, loaded for that only)
+  if (qs.get('dense') === '1') { try { const D = await Promise.race([import('./dense.js?v=12'), new Promise((r) => setTimeout(r, 8000))]); if (D) G.plateau.dense = G.dense = D.start(G); } catch (e) { G.dense = null; } }
   G.plateau.init().catch(() => { G.plateau.failed = true; /* index unavailable: generated buildings only */ });
   ui.onPlateau = (on) => { G.plateau.setEnabled(on); };
   applyQuality();

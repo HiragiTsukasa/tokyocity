@@ -16,19 +16,19 @@
 // Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
 // wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
-import { feet } from './stairfeet.js?v=11';
-import { CONFIG } from './config.js?v=11';
-import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=11';
-import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=11';
-import { clip, split } from './cutout.js?v=11';
-import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=11';
-import { ask as askHelper } from './helper.js?v=11';
-import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=11';
-import { deckAt } from './levels.js?v=11';
-import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=11';
-import { begin, due, run } from './step.js?v=11';
+import { feet } from './stairfeet.js?v=12';
+import { CONFIG } from './config.js?v=12';
+import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=12';
+import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=12';
+import { clip, split } from './cutout.js?v=12';
+import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=12';
+import { ask as askHelper } from './helper.js?v=12';
+import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=12';
+import { deckAt } from './levels.js?v=12';
+import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=12';
+import { begin, due, run } from './step.js?v=12';
 
-const VER = '?v=11';
+const VER = '?v=12';
 // Per quality preset (distances in metres: the world is at true scale):
 //  radius      tiles whose box is nearer than this are loaded, nearest first. It reaches past the end of the fog of
 //              the preset (js/config.js: 325 / 425 / 565 m), so the real shapes cover everything that can be seen and
@@ -691,7 +691,7 @@ export class Plateau {
   _applyStep(p) {
     const t = p.t, drop = () => this._queue.splice(this._queue.indexOf(p), 1);
     if (this.tiles.get(t.key) !== t || t.job !== p.job.id) { drop(); this._discard(p); return true; }
-    if (!p.built) { p.built = this._build(t, p.m); return true; }
+    if (!p.built) { p.built = this._build(t, p.m); if (this.dense) this.dense.take(t, p); return true; }
     const B = p.built, r = this.G.renderer;
     if (p.k < B.texs.length) {
       const tex = B.texs[p.k];
@@ -700,6 +700,7 @@ export class Plateau {
       try { if (r && r.initTexture) r.initTexture(tex); } catch (e) { /* uploaded at first use instead */ }
       return true;
     }
+    if (this.dense && !this.dense.ready(p)) return false;
     if (this._groundToCome(p.m.hm)) return false;
     if (!this._preseat(p)) return true;   // where its buildings stand: a few milliseconds per call
     if (!this._preopen(p)) return true;   // what was opened below in the meshes it replaces: the same
@@ -725,6 +726,7 @@ export class Plateau {
     t.pre = p.pre;
     if (p.next && t.cut) { t.cut = p.next.cut; t.tix = p.next.tix; t.liner = p.next.liner; this._opened(t); }   // roofs over streets found before the rebuild
     this._seat(t, true);   // the new meshes stand on the terrain (see _preseat)
+    if (this.dense) this.dense.placed(t, p);
     this.group.add(B.group);
     S.tris += t.tris; S.texMB += t.texMB; S.drawCalls += t.meshes.length; S.bytes += m.stats.bytes;
     if (m.stats.wallLuma) { const H = S.wallLuma || (S.wallLuma = new Array(16).fill(0)); for (let i = 0; i < 16; i++) H[i] += m.stats.wallLuma[i]; }
@@ -816,6 +818,7 @@ export class Plateau {
     return { group, meshes, bids, offs, texs, texMB, texPx, skirt };
   }
   _discard(p) {
+    if (this.dense) this.dense.dropped(p);
     if (p.next && p.next.liner) p.next.liner.geometry.dispose();
     if (p.built) this._freeMeshes(p.built.meshes);
     else for (const g of p.m.groups) closeImages(g);
@@ -833,6 +836,7 @@ export class Plateau {
     }
   }
   _clearMeshes(t) {
+    if (this.dense) this.dense.cleared(t);
     this._freeMeshes(t.meshes);
     if (t.liner) { t.liner.geometry.dispose(); t.liner = null; }
     if (t.group && t.group.parent) t.group.parent.remove(t.group);
@@ -1514,7 +1518,7 @@ export class Plateau {
     this._cellJob = null;
     for (let i = J.c.length; i < bs.length; i++) {
       if (i > 0 && performance.now() > until) { this._cellJob = J; return false; }
-      const b = bs[i]; J.c.push(on ? this._covers(b.src || b) : 0);
+      const b = bs[i]; J.c.push(on ? (this.dense && this.dense.hides(b.src || b) ? 1 : this._covers(b.src || b)) : 0);
     }
     for (let i = 0; i < bs.length; i++) {
       const b = bs[i], c = J.c[i], hide = c > 0, was = !!b.pass;

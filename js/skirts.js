@@ -6,9 +6,9 @@
 //   buildSkirts(g, cell, colour)     a generator (js/step.js); after the mask of the cell has been made
 //
 // Runs in the cell worker: no three.js, no DOM.
-import { deckAt } from './levels.js?v=11';
-import { pointInRing } from './grid.js?v=11';
-import { due } from './step.js?v=11';
+import { deckAt } from './levels.js?v=12';
+import { pointInRing } from './grid.js?v=12';
+import { due } from './step.js?v=12';
 
 const S = 513, N = 512, ISO = 128;       // (js/opening.js)
 const NEAR = 2;                          // points of the mask around an opened piece that are looked at
