@@ -46,13 +46,14 @@ export function polygon(b, cut) {
 // ---- into the pack
 const number = (id) => id.replace(/^.*-/, '');
 /** Makes the rooms of one baked building: writes b.units, `u` of the zones, the doors. wins = the list of windows of the pack (new ones are added). Throws with building and face. → b */
-export function apply(b, table = load(), wins = null) {
+export function apply(b, table, wins) {
   const mine = table.units.filter((u) => u.id.startsWith(number(b.id) + '-') && !u.later), shut = (table.shut || []).filter((s) => s.id === number(b.id));
   if (b.skip || (!mine.length && !shut.length)) return b;
   let where = b.id; const stop = (t) => { throw new Error(`${where}: ${t}`); };
   if (b.units) stop('has rooms already');
+  if (!wins) stop('the list of windows of the pack is missing');
   const lengthOf = (f) => line(b, f).l, foot = (F, x, l) => F.foot[0] + (F.foot[1] - F.foot[0]) * Math.min(1, Math.max(0, x / l));
-  const once = (w) => { if (!wins) stop('the list of windows is missing, a new one is needed'); const k = JSON.stringify(w), i = wins.findIndex((q) => JSON.stringify(q) === k); return i >= 0 ? i : wins.push(w) - 1; };
+  const once = (w) => { const k = JSON.stringify(w), i = wins.findIndex((q) => JSON.stringify(q) === k); return i >= 0 ? i : wins.push(w) - 1; };
   for (const s of shut) { where = `${b.id} F${s.f}`; const d = (b.faces[s.f].doors || []).find((q) => Math.abs(q.x - s.x) < 0.6 && q.k === s.was); if (!d) stop(`no door of kind ${s.was} at ${s.x}`); d.k = s.k; if (s.n) d.n = s.n; }
   // one zone = one tenant: cut at the given places
   for (const s of (table.split || []).filter((q) => q.id === number(b.id))) {
@@ -77,7 +78,7 @@ export function apply(b, table = load(), wins = null) {
           z.k = 'shop'; z.win = g.win; z.cols = Math.max(1, Math.round((z.x[1] - z.x[0]) / 1.2)); z.rows = 1; delete z.deep;
         }
         z.room = ROOM[u.k]; z.u = i;
-        const w = z.win == null ? null : wins && wins[z.win], H = z.v[1] - z.v[0];
+        const w = z.win == null ? null : wins[z.win], H = z.v[1] - z.v[0];
         if (w && z.v[0] + (w.sill + w.w[1]) * H > ceil + 0.3) {      // glass over more than this storey: cut at the ceiling, the upper part keeps the calculated room
           const lo = z.v[0] + w.sill * H, hi = z.v[0] + (w.sill + w.w[1]) * H, h = ceil - z.v[0], k = Z.indexOf(z), top = { ...z, v: [r2(ceil), z.v[1]] }; delete top.u;
           z.v = [z.v[0], r2(ceil)]; z.win = once({ ...w, w: [w.w[0], r4((ceil - 0.05 - lo) / h)], sill: r4((lo - z.v[0]) / h) });

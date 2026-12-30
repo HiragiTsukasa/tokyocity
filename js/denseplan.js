@@ -24,7 +24,7 @@ const INSIDE = 1.5, BESIDE = 0.3;         // m: kept free inside a door, and on 
 const GLASS_FREE = 0.65, LOW = 0.9;       // m: nothing higher than LOW nearer to glass
 const STEP = 0.25;                        // m: furniture along a wall or in a row begins and ends on this grid
 const LEAF_LEN = 1.1;                     // m: longest leaf that is drawn standing open
-const MOST = 760;                         // triangles of the opaque mesh of one room; the low version has the same things with fewer triangles
+const MOST = 720;                         // triangles of the opaque mesh of one room; the low version has the same things with fewer triangles
 
 // ---- plane geometry; polygons are clockwise seen from above with north up, so their inside is on the side (-ez, ex) of an edge
 const area2 = (P) => { let s = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; s += a[0] * b[1] - a[1] * b[0]; } return s; };
@@ -38,7 +38,7 @@ function clip(P, a, b, c) {
   }
   return out.length > 2 && area2(out) > 2e-4 ? out : null;
 }
-const sides = (Q) => Q.map((p, i) => { const q = Q[(i + 1) % Q.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, a = -(q[1] - p[1]) / l, b = (q[0] - p[0]) / l; return [a, b, a * p[0] + b * p[1]]; });
+const sides = (Q) => Q.map((p, i) => { const q = Q[(i + 1) % Q.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]), a = -(q[1] - p[1]) / l, b = (q[0] - p[0]) / l; return l > 1e-6 && [a, b, a * p[0] + b * p[1]]; }).filter(Boolean);      // (two corners at one place have no side)
 const meet = (P, Q) => { for (const [a, b, c] of sides(Q)) if (P) P = clip(P, a, b, c); return P; };
 /** P without Q, in convex pieces. */
 function minus(P, Q) {
@@ -68,20 +68,23 @@ function gap(r, s, enough = 1e9) {
 const hue = new Map();
 const byte = (hex) => { let c = hue.get(hex); if (!c) { const n = parseInt(hex.slice(1), 16); hue.set(hex, c = [n >> 16, (n >> 8) & 255, n & 255]); } return c; };
 class Mesh {
-  constructor(pane) { this.pane = pane; this.pos = []; this.nrm = []; this.col = []; this.pat = []; this.index = []; }
+  constructor(pane) { this.pane = pane; this.pos = []; this.nrm = []; this.col = []; this.pat = []; this.index = []; this.left = 0; }      // left: triangles that only the full version has
   get tris() { return this.index.length / 3; }
   /** A flat convex piece: P [[x, y, z], …] in order round it, n where it is seen from, c '#rrggbb', a brightness (opacity in the pane mesh), pat number, S [[s, t], …], a chance number (leaf in the pane mesh). */
   add(P, n, c, a = 128, pat = 0, S = null, by = 0) {
-    const k = this.pos.length / 3, [A, B, C] = P, u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
-    const turn = (u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] < 0, rgb = byte(c);
-    P.forEach((p, i) => { this.pos.push(p[0], p[1], p[2]); this.nrm.push(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127), 0); this.col.push(rgb[0], rgb[1], rgb[2], a); if (this.pane) this.pat.push(by); else this.pat.push(pat, S ? S[i][0] : 0, S ? S[i][1] : 0, by); });
+    const k = this.pos.length / 3, A = P[0];
+    let a0 = 0, a1 = 0, a2 = 0;                              // the direction it really looks in, over all corners: the first three can lie on a line
+    for (let i = 2; i < P.length; i++) { const B = P[i - 1], C = P[i], u0 = B[0] - A[0], u1 = B[1] - A[1], u2 = B[2] - A[2], v0 = C[0] - A[0], v1 = C[1] - A[1], v2 = C[2] - A[2]; a0 += u1 * v2 - u2 * v1; a1 += u2 * v0 - u0 * v2; a2 += u0 * v1 - u1 * v0; }
+    const turn = a0 * n[0] + a1 * n[1] + a2 * n[2] < 0, m = 127 / (Math.hypot(a0, a1, a2) || 1) * (turn ? -1 : 1), N = [Math.round(a0 * m), Math.round(a1 * m), Math.round(a2 * m)], rgb = byte(c);
+    P.forEach((p, i) => { this.pos.push(p[0], p[1], p[2]); this.nrm.push(N[0], N[1], N[2], 0); this.col.push(rgb[0], rgb[1], rgb[2], a); if (this.pane) this.pat.push(by); else this.pat.push(pat, S ? S[i][0] : 0, S ? S[i][1] : 0, by); });
     for (let i = 2; i < P.length; i++) if (turn) this.index.push(k, k + i, k + i - 1); else this.index.push(k, k + i - 1, k + i);
   }
   /** An upright rectangle over the line p → q (each [x, z]), from y0 to y1, seen from n [x, z]; s and t in metres from its lower left. */
   wall(p, q, y0, y1, n, c, a, pat, by) {
     if (!(y1 - y0 > 1e-3)) return;
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    if (l > 1e-3) this.add([[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]], [n[0], 0, n[1]], c, a, pat, [[0, 0], [l, 0], [l, y1 - y0], [0, y1 - y0]], by);
+    if (!(l > 1e-3)) return;
+    this.add([[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]], [n[0], 0, n[1]], c, a, pat, [[0, 0], [l, 0], [l, y1 - y0], [0, y1 - y0]], by);
   }
   /** A flat piece at height y over the points P [[x, z], …]. */
   flat(P, y, up, c, a, pat = 0, S = null, by = 0) { this.add(P.map((p) => [p[0], y, p[1]]), [0, up, 0], c, a, pat, S, by); }
@@ -225,7 +228,7 @@ function front(P, F, M, G, least, low) {
   const bar = (a, b, y0, y1, o0, o1, faces = 'lr') => { M.wall(F.at(a, -o1), F.at(b, -o1), y0, y1, inn, FRAME, 118); if (faces.includes('l')) M.wall(F.at(a, -o0), F.at(a, -o1), y0, y1, [-F.dx, -F.dz], FRAME, 100); if (faces.includes('r')) M.wall(F.at(b, -o0), F.at(b, -o1), y0, y1, [F.dx, F.dz], FRAME, 100); };
   for (const g of bands) {
     const inBand = D.filter((d) => d.x1 > g.x0 && d.x0 < g.x1);
-    if (!low) for (let c = 1; c < g.holes.length; c++) {
+    if (low) M.left += (g.holes.length - 1) * 6; else for (let c = 1; c < g.holes.length; c++) {
       const a = g.holes[c - 1][1], b = g.holes[c][0], d = inBand.find((q) => b > q.x0 - 0.06 && a < q.x1 + 0.06);
       bar(a, b, d ? d.top : g.a, g.b, 0.02, 0.1);
     }
@@ -284,7 +287,7 @@ class Plan {
   }
   chance(k) { return chance(this.P.seed, 21, k); }
   num() { return Math.floor(chance(this.P.seed, 5, this.no++) * 97); }
-  room(tris) { return this.M.tris + tris <= MOST; }
+  room(tris) { return this.M.tris + this.M.left + tris <= MOST; }      // (counted as in the full version, so that the low one has the same things)
   /** May a rectangle stand here? edge: the wall it stands against, -1: free. */
   fits(r, high, edge = -1) {
     const { edges } = this.P, n = edges.length, near = (k) => k === edge || (k + 1) % n === edge || (edge + 1) % n === k, R = r.hl + r.hw;
@@ -308,15 +311,17 @@ class Plan {
       const ok = i < n && this.fits(this.against(e, i * STEP + rest / 2, (i + 1) * STEP + rest / 2, depth), high, e.k);
       if (ok && a === null) a = i; if (!ok && a !== null) { out.push([a * STEP + rest / 2, i * STEP + rest / 2]); a = null; }
     }
-    // a gap somebody could get into, but not walk through, is made wide enough
     return out.map(([p, q]) => {
-      for (let k = 0; k < 6 && q - p >= least; k++) {
-        const r = this.against(e, p, q, depth), s = this.P.solids.find((o) => { const d = gap(r, o); return d > TIGHT && d < AISLE; });
-        if (!s) return [p, q];
-        if ((s.x - r.x) * e.ex + (s.z - r.z) * e.ez > 0) q -= STEP; else p += STEP;
-      }
+      for (let k = 0; k < 9 && q - p >= least; k++) { const s = this.nook(this.against(e, p, q, depth), e); if (!s) break; if (s > 0) q -= STEP; else p += STEP; }
       return [p, q];
-    }).filter(([p, q]) => q - p >= least);
+    }).filter(([p, q]) => q - p >= least && !this.nook(this.against(e, p, q, depth), e));
+  }
+  /** Beside a thing at a wall: a gap somebody could get into but not walk through? → 0 none, else at which end (1, -1). */
+  nook(r, e) {
+    const out = (d) => d > TIGHT && d < AISLE, n = this.P.edges.length;
+    for (const s of this.P.solids) if (out(gap(r, s))) return (s.x - r.x) * e.ex + (s.z - r.z) * e.ez > 0 ? 1 : -1;
+    for (const [k, by] of [[(e.k + 1) % n, 1], [(e.k + n - 1) % n, -1]]) { const w = this.P.edges[k]; if (!this.P.solids.some((q) => q.edge === k && gap(r, q) <= TIGHT) && out(w.mx * r.x + w.mz * r.z - w.c - r.hl * Math.abs(w.mx * r.ux + w.mz * r.uz) - r.hw * Math.abs(w.mz * r.ux - w.mx * r.uz))) return by; }
+    return 0;
   }
   /** Fills a wall with one kind of thing: draw(rectangle, length); most: metres of one piece. */
   line(what, e, depth, high, draw, { least = 1, most = 1e3, count = 1e3 } = {}) {
@@ -330,9 +335,9 @@ class Plan {
   /** One thing of a given length at the first place of a wall that is free, from the end that is nearer to a door (away = -1: farther). */
   one(what, list, len, depth, high, draw, away = 1) {
     const d = this.P.doors[0], [dx, dz] = d.F.at(d.x, 0); let best = null;
-    for (const e of list) for (const [a, b] of this.along(e, depth, high, len)) for (const [p, q] of [[a, a + len], [b - len, b]]) {
-      const r = this.against(e, p, q, depth), s = Math.hypot(r.x - dx, r.z - dz) * away;
-      if (!best || s < best.s) best = { r, s, e };
+    for (const e of list) for (const [a, b] of this.along(e, depth, high, len)) for (let p = a; p <= b - len + 1e-6; p += STEP) {
+      const r = this.against(e, p, p + len, depth), s = Math.hypot(r.x - dx, r.z - dz) * away + (p === a || p + STEP > b - len + 1e-6 ? 0 : 4);      // (rather at an end of the free part)
+      if ((!best || s < best.s - 1e-6) && !this.nook(r, e)) best = { r, s, e };
     }
     if (!best) return false;
     draw(best.r, len, best.e); this.solid(best.r, high, what, best.e.k); return true;
@@ -370,12 +375,12 @@ class Plan {
     const cu = near ? near[0] : (u0 + u1) / 2, cn = near ? near[1] : (n0 + n1) / 2;
     if (best.length > most) best = best.sort((p, q) => Math.hypot(p[1] - cu, p[2] - cn) - Math.hypot(q[1] - cu, q[2] - cn)).slice(0, most);
     let done = 0;
-    for (const [r] of best) { if (!this.low && !this.room(cost)) break; draw(r, done); this.solid(r, high, what); done++; }
+    for (const [r] of best) { if (!this.room(cost)) break; draw(r, done); this.solid(r, high, what); done++; }
     return done;
   }
   // ---- drawing. A box over a rectangle, from y0 to y1 over the floor; its front is the side (-uz, ux), towards the room for things at a wall
   box(r, y0, y1, c, { p = 0, top = c, tp = 0, a = 128, sides: S = 'fblr', cap = true, under = false, t = 0, fine = false } = {}) {
-    if (fine && this.low) return;
+    if (fine && this.low) { this.no++; this.M.left += (S.length + (cap ? 1 : 0) + (under ? 1 : 0)) * 2; return; }
     const [A, B, C, D] = corners(r), M = this.M, n = this.num(), lo = this.v + y0, hi = this.v + y1, w = [-r.uz, r.ux];
     if (S.includes('b')) M.wall(B, A, lo, hi, [-w[0], -w[1]], c, a, p, n);
     if (S.includes('f')) M.wall(D, C, lo, hi, w, c, a, p, n);
@@ -388,8 +393,8 @@ class Plan {
   part(r, s, t, l, w) { return { x: r.x + r.ux * s - r.uz * t, z: r.z + r.uz * s + r.ux * t, ux: r.ux, uz: r.uz, hl: l / 2, hw: w / 2 }; }
   /** Goods on boards against a wall. */
   shelf(high, pat, c, base = this.L.wood) { return (r) => { this.box(r, 0, high, c, { p: pat, top: base, t: PAT.plain, sides: 'f' }); this.box(r, 0, high, base, { sides: 'lr', cap: false }); }; }
-  table(r, high, top, leg) { this.box(r, high - 0.05, high, top, {}); if (!this.low) this.box(this.part(r, 0, 0, Math.min(0.5, r.hl), Math.min(0.12, r.hw)), 0, high - 0.05, leg, { cap: false }); }
-  seat(r, back, c) { this.box(r, 0, 0.45, c); if (back && !this.low) { const b = this.part(r, 0, back * (r.hw - 0.03), 2 * r.hl, 0.06); this.box(b, 0.45, 0.82, c, { sides: 'fb' }); } }
+  table(r, high, top, leg) { this.box(r, high - 0.05, high, top, {}); this.box(this.part(r, 0, 0, Math.min(0.5, r.hl), Math.min(0.12, r.hw)), 0, high - 0.05, leg, { cap: false, fine: true }); }
+  seat(r, back, c) { this.box(r, 0, 0.45, c); if (back) { const b = this.part(r, 0, back * (r.hw - 0.03), 2 * r.hl, 0.06); this.box(b, 0.45, 0.82, c, { sides: 'fb', fine: true }); } }
   /** Till: counter with a staff side and shelves behind it where there is room, else a counter at the wall. */
   till(list = [...this.side, this.back].filter(Boolean), len = 1.75) {
     const { L } = this, desk = (r, c, d) => { const k = this.part(r, 0, r.hw - d / 2, 2 * r.hl, d); this.box(k, 0, 0.92, c, { top: L.wood }); this.box(this.part(k, 0.2, -0.05, 0.4, 0.3), 0.92, 1.2, '#4a4e52', { fine: true }); };
@@ -427,7 +432,7 @@ const KIND = {
     const { L } = p; p.till();
     for (const e of [...p.side, p.back]) p.line('books', e, 0.35, 2.2, p.shelf(2.2, PAT.books, L.goods), { most: 5 });
     for (const F of p.P.fronts) p.line('rack', F.edge, 0.4, 0.88, (r) => p.box(r, 0, 0.88, L.goods, { p: PAT.books, top: L.wood, sides: 'flrb' }), { least: 0.75, most: 3, count: 3 });
-    const stack = (r) => { p.box(r, 0, 0.74, L.wood, { top: L.wood }); for (let i = 0; i < 6 && !p.low; i++) p.box(p.part(r, (i % 3 - 1) * r.hl * 0.62, (i < 3 ? -0.5 : 0.5) * r.hw, 0.32, 0.24), 0.74, 0.8 + 0.1 * p.chance(i + p.no), L.goods, { p: PAT.plain, top: ['#b9483f', '#e6dcc4', '#3f6f8f', '#d9b04a', '#5d7d56', '#c9c4bb'][(i + p.no) % 6] }); };
+    const stack = (r) => { p.box(r, 0, 0.74, L.wood, { top: L.wood }); for (let i = 0; i < 6; i++) p.box(p.part(r, (i % 3 - 1) * r.hl * 0.62, (i < 3 ? -0.5 : 0.5) * r.hw, 0.32, 0.24), 0.74, 0.8 + 0.1 * p.chance(i + p.no), L.goods, { p: PAT.plain, top: ['#b9483f', '#e6dcc4', '#3f6f8f', '#d9b04a', '#5d7d56', '#c9c4bb'][(i + p.no) % 6], fine: true }); };
     if (!p.rows('table', 1.0, 0.9, 2, stack)) p.grid('table', 0.9, 0.9, 0.9, 2, stack);
   },
   cafe(p) {
@@ -462,7 +467,7 @@ const KIND = {
     // tables end on to the wall, plate let in, two stools on each side: one closed row
     const booth = (r, l) => { const n = Math.max(1, Math.floor((l + 0.05) / 1.6)), w = l / n; for (let i = 0; i < n && p.room(70); i++) {
       const s = (i + 0.5) * w - l / 2; p.table(p.part(r, s, 0, 0.7, 2 * r.hw - 0.04), 0.7, L.wood, L.dark); p.box(p.part(r, s, 0, 0.42, 0.72), 0.7, 0.715, L.dark, { fine: true });
-      if (p.low) for (const a of [-1, 1]) p.box(p.part(r, s + a * 0.55, 0, 0.3, 0.95), 0, 0.42, L.goods, { top: L.dark });
+      if (p.low) for (const a of [-1, 1]) { p.box(p.part(r, s + a * 0.55, 0, 0.3, 0.95), 0, 0.42, L.goods, { top: L.dark }); p.M.left += 10; }
       else for (const a of [-1, 1]) for (const b of [-1, 1]) p.box(p.part(r, s + a * 0.55, b * 0.3, 0.32, 0.32), 0, 0.42, L.goods, { top: L.dark, sides: 'fblr' });
     } };
     const [a, b] = p.side; p.line('booth', a, 1.2, 0.72, booth, { least: 1.6, most: 6.6 });
@@ -480,7 +485,7 @@ const KIND = {
     const { L } = p; p.till(p.side.length ? [...p.side, p.back] : [p.back]);
     // cubicles with a curtain
     p.one('cubicles', [p.back], 3.6, 1.2, 2.2, (r) => { p.box(r, 0, 2.2, L.wall, { top: L.wood }); for (let i = -1; i <= 1; i++) p.box(p.part(r, i * 1.2, r.hw + 0.02, 0.9, 0.02), 0.1, 2.0, L.dark, { p: PAT.cloth, sides: 'f', cap: false }); });
-    const rail = (high) => (r) => { p.box(p.part(r, 0, 0, 2 * r.hl - 0.1, 2 * r.hw - 0.1), high - 1.05, high - 0.08, L.goods, { p: PAT.cloth, under: false }); p.box(p.part(r, 0, 0, 2 * r.hl, 0.04), high - 0.05, high, STEEL, { sides: 'fb' }); if (!p.low) for (const s of [-1, 1]) p.box(p.part(r, s * (r.hl - 0.02), 0, 0.04, 0.04), 0, high, STEEL, { cap: false }); };
+    const rail = (high) => (r) => { p.box(p.part(r, 0, 0, 2 * r.hl - 0.1, 2 * r.hw - 0.1), high - 1.05, high - 0.08, L.goods, { p: PAT.cloth, under: false }); p.box(p.part(r, 0, 0, 2 * r.hl, 0.04), high - 0.05, high, STEEL, { sides: 'fb' }); for (const s of [-1, 1]) p.box(p.part(r, s * (r.hl - 0.02), 0, 0.04, 0.04), 0, high, STEEL, { cap: false, fine: true }); };
     for (const e of [p.back, ...p.side]) p.line('rail', e, 0.5, 1.9, (r) => { p.box(r, 0, 0.12, L.wood, { sides: 'flr', fine: true }); p.box(r, 0.55, 1.75, L.goods, { p: PAT.cloth, sides: 'flr' }); p.box(r, 1.86, 1.9, L.wood, { sides: 'flr' }); }, { most: 3 });
     // two figures behind the glass, plain boxes
     let k = 0; for (const F of p.P.fronts) for (const t of [0.3, 0.45, 0.6, 0.75, 0.9]) { if (k > 1) break; const u = F.u0 + (F.u1 - F.u0) * t, c = F.at(u, -(F.thick + AISLE + 0.36)), r = { x: c[0], z: c[1], ux: F.dx, uz: F.dz, hl: 0.35, hw: 0.35 }; if (!p.fits(r, 1.9) || !p.room(30)) continue; p.box(r, 0, 0.15, L.wood, {}); p.box(p.part(r, 0, 0, 0.3, 0.2), 0.15, 0.95, L.dark, { cap: false }); p.box(p.part(r, 0, 0, 0.42, 0.24), 0.95, 1.6, ['#7a8896', '#b08d7a'][k], {}); p.box(p.part(r, 0, 0, 0.16, 0.18), 1.62, 1.88, '#d8d4cc', {}); p.solid(r, 1.9, 'figure'); k++; }
@@ -508,7 +513,7 @@ const KIND = {
     const { L, main: F } = p, [u0, u1, , n1] = p.extent();
     // escalator up along a side wall, its foot closed by a belt
     const up = Math.min(9, Math.floor((n1 - 3.4) * 4) / 4), w = 1.5, e = p.side[0];
-    if (e) p.one('escalator', [e], up, w, 1.1, (r) => {
+    if (e) p.one('escalator', [e], up, w, 3, (r) => {
       const inner = r.ux * -F.nx + r.uz * -F.nz > 0 ? 1 : -1, y = (s) => (s * inner + r.hl - 1) / (2 * r.hl - 1) * Math.min(p.P.h - 1.0, (2 * r.hl - 1) * 0.55), M = p.M, v = p.v, W = [-r.uz, r.ux];
       const at = (s, t) => { const q = p.part(r, s, t, 0, 0); return [q.x, q.z]; }, s0 = inner * -(r.hl - 1), s1 = inner * r.hl, pt = (s, t, h) => { const q = at(s, t); return [q[0], v + h, q[1]]; }, n = p.num();
       M.add([pt(s0, -w / 2 + 0.2, 0.02), pt(s0, w / 2 - 0.2, 0.02), pt(s1, w / 2 - 0.2, y(s1)), pt(s1, -w / 2 + 0.2, y(s1))], [0, 1, 0], STEEL, 128, PAT.steps, [[0, 0], [w - 0.4, 0], [w - 0.4, 2 * r.hl], [0, 2 * r.hl]], n);
@@ -580,19 +585,22 @@ function make(rec, k, i, low, names) {
 
 /** Height of the floor at x, z, slopes at the doors included; NaN outside the polygon and the openings of the doors. */
 export function floorAt(R, x, z) {
-  const D = R.doors; let y = inside(R, x, z) ? R.v : NaN;
-  for (let o = 0; o < D.length; o += DOOR_N) {
-    const dx = x - D[o], dz = z - D[o + 1], n = -(dx * D[o + 2] + dz * D[o + 3]), s = Math.abs(dz * D[o + 2] - dx * D[o + 3]) - D[o + 4] / 2;
-    if (Number.isNaN(y)) { if (n < -1e-4 || n > D[o + 8] + 1e-3 || s > 1e-4) continue; y = R.v; }
-    if (n < D[o + 7] && s < D[o + 7]) y = Math.min(y, slope(D[o + 6] + 0.01, R.v, D[o + 7], n, s));
-  }
+  let ok = inside(R, x, z);
+  for (let o = 0; !ok && o < R.doors.length; o += DOOR_N) { const [n, s] = before(R.doors, o, x, z); ok = n >= -1e-4 && n <= R.doors[o + 8] + 1e-3 && s <= 1e-4; }
+  return ok ? height(R, x, z) : NaN;
+}
+/** How far a point is behind the front of a door, and beside its clear opening (below 0: in it). */
+const before = (D, o, x, z) => { const dx = x - D[o], dz = z - D[o + 1]; return [-(dx * D[o + 2] + dz * D[o + 3]), Math.abs(dz * D[o + 2] - dx * D[o + 3]) - D[o + 4] / 2]; };
+function height(R, x, z) {
+  const D = R.doors; let y = R.v;
+  for (let o = 0; o < D.length; o += DOOR_N) { const [n, s] = before(D, o, x, z); if (n < D[o + 7] && s < D[o + 7]) y = Math.min(y, slope(D[o + 6] + 0.01, R.v, D[o + 7], n, s)); }
   return y;
 }
 /** Can somebody of radius r stand at x, z? (`way` metres in front of each door belong to it) */
 export function free(R, x, z, r = 0.35, way = 0.9) {
   let ok = inside(R, x, z, r);
   const D = R.doors, S = R.solids;
-  for (let o = 0; !ok && o < D.length; o += DOOR_N) { const dx = x - D[o], dz = z - D[o + 1], n = -(dx * D[o + 2] + dz * D[o + 3]); ok = n >= -way && n <= D[o + 8] + r + 0.01 && Math.abs(dz * D[o + 2] - dx * D[o + 3]) <= D[o + 4] / 2 - r + 1e-6; }
+  for (let o = 0; !ok && o < D.length; o += DOOR_N) { const [n, s] = before(D, o, x, z); ok = n >= -way && n <= D[o + 8] + r + 0.01 && s <= -r + 1e-6; }
   for (let o = 0; ok && o < S.length; o += SOLID_N) {
     const dx = x - S[o], dz = z - S[o + 1], a = Math.abs(dx * S[o + 2] + dz * S[o + 3]) - S[o + 4], b = Math.abs(dz * S[o + 2] - dx * S[o + 3]) - S[o + 5];
     if ((a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b)) < r - 1e-6) ok = false;
@@ -614,7 +622,7 @@ export function lay(R, grounds, lift = 0) {
   for (let j = 0; j * DOOR_N < R.doors.length; j++) if (grounds && Number.isFinite(grounds[j])) { R.doors[j * DOOR_N + 5] += R.doors[j * DOOR_N + 6] - grounds[j]; R.doors[j * DOOR_N + 6] = grounds[j]; }
   for (let o = 0; o < R.solids.length; o += SOLID_N) R.solids[o + 6] += lift;
   for (let c = 0; c < R.part[2]; c++) {
-    if (c < R.part[0]) { const y = floorAt(R, R.pos[c * 3], R.pos[c * 3 + 2]); R.pos[c * 3 + 1] = Number.isNaN(y) ? R.pos[c * 3 + 1] + lift : y; }
+    if (c < R.part[0]) R.pos[c * 3 + 1] = height(R, R.pos[c * 3], R.pos[c * 3 + 2]);
     else if (c >= R.part[1]) R.pos[c * 3 + 1] += lift;
   }
 }
