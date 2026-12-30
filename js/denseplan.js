@@ -1,10 +1,4 @@
-// The rooms on the ground floor of the dressed buildings (?dense=1): floor, walls, ceiling, furniture, panes and door leaves, and where one can stand.
-// Pure calculation, the same in the worker (js/denseworker.js) and in node. Contract: .github/dev-notes/dense/INTERIORS.md
-// A room is given in metres from `at` of its building (x east, z south) and above the lowest point of its model (y).
-//
-// Doors and glass are never decided here: they are read from the faces of the record, so the inside agrees with the wall outside by itself.
-// What stands inside is a pattern by trade, laid out by rule: first what belongs to a wall, then what stands free. A piece is only put down where
-// it leaves 1.2 m to everything it does not touch, no slope and no way in under it, and nothing high behind glass (Plan.fits); else it is left out.
+// The rooms on the ground floor of the dressed buildings (?dense=1)
 import { chance } from './densemake.js?v=11';
 export const VERSION = 1;
 
@@ -12,9 +6,9 @@ export const VERSION = 1;
 export const PAT = { plain: 0, shelves: 1, books: 2, bottles: 3, pictures: 4, tiles: 5, boards: 6, lamp: 7, lattice: 8, cloth: 9, cakes: 10, steps: 11 };
 /** Where something is known from. */
 export const FROM = { s: 0, p: 1, l: 2, m: 3, r: 4 };      // sign, photograph, photograph with low confidence, map, rule
-/** Numbers of one door: x z (middle, on the front) · nx nz (outwards) · width height (clear) · ground (y of the pavement there) · run (length of the slope) · thick (front to polygon) · leaf (0 none, 1 slides, 2 drawn open) · from · 0 */
+// Numbers of one door: x z (middle, on the front) · nx nz (outwards) · width …
 export const DOOR_N = 12;
-/** Numbers of one solid thing: x z (middle) · ux uz (direction of its length) · half length, half width · top (y) · 0 */
+// Numbers of one solid thing
 export const SOLID_N = 8;
 /** Numbers of one leaf: door · x z (direction it slides to) · way (m) */
 export const LEAF_N = 4;
@@ -47,10 +41,10 @@ function minus(P, Q) {
   for (const [a, b, c] of sides(Q)) { if (!P) break; const o = clip(P, -a, -b, -c); if (o) out.push(o); P = clip(P, a, b, c); }
   return out;
 }
-/** Rectangles standing at an angle: { x, z, ux, uz, hl, hw }. Distance of a point from one, and between two (0: they overlap or touch). */
+// Rectangles standing at an angle
 const off = (r, x, z) => { const a = Math.abs((x - r.x) * r.ux + (z - r.z) * r.uz) - r.hl, b = Math.abs((z - r.z) * r.ux - (x - r.x) * r.uz) - r.hw; return a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b); };
 const corners = (r) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [r.x + r.ux * r.hl * a - r.uz * r.hw * b, r.z + r.uz * r.hl * a + r.ux * r.hw * b]);
-/** Distance of two (-1: they overlap); one that is surely at least `enough` need not be exact. */
+// Distance of two (-1: they overlap)
 function gap(r, s, enough = 1e9) {
   const dx = s.x - r.x, dz = s.z - r.z, c = Math.abs(r.ux * s.ux + r.uz * s.uz), k = Math.abs(r.ux * s.uz - r.uz * s.ux);
   const a = Math.abs(dx * r.ux + dz * r.uz) - r.hl - s.hl * c - s.hw * k, b = Math.abs(dz * r.ux - dx * r.uz) - r.hw - s.hl * k - s.hw * c;
@@ -70,7 +64,7 @@ const byte = (hex) => { let c = hue.get(hex); if (!c) { const n = parseInt(hex.s
 class Mesh {
   constructor(pane) { this.pane = pane; this.pos = []; this.nrm = []; this.col = []; this.pat = []; this.index = []; this.left = 0; }      // left: triangles that only the full version has
   get tris() { return this.index.length / 3; }
-  /** A flat convex piece: P [[x, y, z], …] in order round it, n where it is seen from, c '#rrggbb', a brightness (opacity in the pane mesh), pat number, S [[s, t], …], a chance number (leaf in the pane mesh). */
+  // A flat convex piece: P [[x, y, z], …] in order round it, n where it is seen …
   add(P, n, c, a = 128, pat = 0, S = null, by = 0) {
     const k = this.pos.length / 3, A = P[0];
     let a0 = 0, a1 = 0, a2 = 0;                              // the direction it really looks in, over all corners: the first three can lie on a line
@@ -79,7 +73,7 @@ class Mesh {
     P.forEach((p, i) => { this.pos.push(p[0], p[1], p[2]); this.nrm.push(N[0], N[1], N[2], 0); this.col.push(rgb[0], rgb[1], rgb[2], a); if (this.pane) this.pat.push(by); else this.pat.push(pat, S ? S[i][0] : 0, S ? S[i][1] : 0, by); });
     for (let i = 2; i < P.length; i++) if (turn) this.index.push(k, k + i, k + i - 1); else this.index.push(k, k + i - 1, k + i);
   }
-  /** An upright rectangle over the line p → q (each [x, z]), from y0 to y1, seen from n [x, z]; s and t in metres from its lower left. */
+  // An upright rectangle over the line p → q (each [x, z]), from y0 to y1, seen from n [x, z]
   wall(p, q, y0, y1, n, c, a, pat, by) {
     if (!(y1 - y0 > 1e-3)) return;
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
@@ -119,7 +113,7 @@ const FRAME = '#5c6165', STEEL = '#b4b9bc';
 const length = (path) => path.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) : 0), 0);
 const footOf = (f, x, len) => { const g = f.foot || [0, 0]; return g[0] + (g[1] - g[0]) * Math.min(1, Math.max(0, len > 0 ? x / len : 0)); };
 
-/** The openings of a zone in its wall: metres along the face and above the model's floor, the glass with its frame (as the wall program draws them). */
+// The openings of a zone in its wall
 function holes(z) {
   const w = z.win, W = (z.x[1] - z.x[0]) / Math.max(1, z.cols || 1), H = (z.v[1] - z.v[0]) / Math.max(1, z.rows || 1), out = [];
   if (!w) return out;
@@ -165,14 +159,14 @@ function place(rec, i) {
   if (!doors.length) throw new Error('no door');
   return { U, L, poly, edges, fronts, doors, v, ceil, h: U.h, seed: U.seed | 0 };
 }
-/** Height of the slope of a door at depth n behind its front and s metres beside its opening; the floor beyond it. */
+// Height of the slope of a door at depth n behind its front and s metres beside its opening
 const slope = (start, floor, run, n, s) => start + (floor - start) * Math.min(1, Math.max(n, s, 0) / run);
 
 // ---- the shell
 function shell(P, M, G, low) {
   const { L, poly, edges, doors, v, ceil } = P, main = doors[0].F, chanceAt = (k) => Math.floor(chance(P.seed, 9, k) * 97), least = Math.min(v, ...doors.map((d) => d.start)) - 0.03;
   const st = (p) => [(p[0] - main.ax) * main.dx + (p[1] - main.az) * main.dz, -((p[0] - main.ax) * main.nx + (p[1] - main.az) * main.nz)];
-  // the floor: flat pieces of the slopes (the lowest one counts), then what is left of the polygon
+  // the floor: flat pieces of the slopes (the lowest one counts), then what is left …
   const cut = doors.map((d) => {
     const { F } = d, b = d.w / 2, r = d.run, q = (list) => list.map(([s, n]) => F.at(d.x + s, -n)), k = (v - d.start) / r;
     const slant = (list, a, c) => ({ P: q(list), a: a.map((x) => x * k), c: d.start + c * k });      // height = a · (x, z) + c
@@ -204,7 +198,7 @@ function shell(P, M, G, low) {
   return floorEnd;
 }
 
-/** The inner side of a front: wall with the openings of the outside, their sides, posts, glass, leaves. */
+// The inner side of a front
 function front(P, F, M, G, least, low) {
   const { L, v, ceil } = P, { thick } = F, inn = [-F.nx, -F.nz], hold = (u) => Math.min(F.u1, Math.max(F.u0, u));      // openings that reach behind the side walls get slanting sides
   const bands = F.glass.map((g) => ({ ...g, a: Math.max(g.y0, v), b: Math.min(g.y1, ceil - 0.05) })), D = F.doors;
@@ -248,7 +242,7 @@ function front(P, F, M, G, least, low) {
     for (let i = 0; i < cuts.length; i += 2) glass(cuts[i], cuts[i + 1], g.y0, g.y1);
     for (const d of inBand) glass(Math.max(d.x0, g.x0), Math.min(d.x1, g.x1), Math.max(d.top, g.y0), g.y1);
   }
-  // what hangs before the glass outside (boards, screens, closed fields) hides the street from inside as well: its back
+  // what hangs before the glass outside (boards, screens, closed fields) hides the …
   for (const [x0, x1, y0, y1] of F.over) for (const g of bands) {
     const a = Math.max(x0, g.x0), b = Math.min(x1, g.x1), lo = Math.max(y0, g.a), hi = Math.min(y1, g.b);
     if (b - a > 0.1 && hi - lo > 0.1 && !D.some((d) => a < d.x1 && b > d.x0 && lo < d.top - 0.01)) M.wall(F.at(a, -0.035), F.at(b, -0.035), lo, hi, inn, '#5b5f62', 100);
@@ -300,7 +294,7 @@ class Plan {
   chance(k) { return chance(this.P.seed, 21, k); }
   num() { return Math.floor(chance(this.P.seed, 5, this.no++) * 97); }
   room(tris) { return this.M.tris + this.M.left + tris <= MOST; }      // (counted as in the full version, so that the low one has the same things)
-  /** May a rectangle stand here? edge: the wall it stands against, -1: free. */
+  // May a rectangle stand here? edge
   fits(r, high, edge = -1) {
     const { edges } = this.P, n = edges.length, near = (k) => k === edge || (k + 1) % n === edge || (edge + 1) % n === k, R = r.hl + r.hw;
     for (const e of edges) {
@@ -315,7 +309,7 @@ class Plan {
   }
   solid(r, high, what, edge = -1) { this.P.solids.push({ ...r, top: this.v + high, edge, what }); }
   against(e, a, b, depth) { const m = (a + b) / 2, h = depth / 2; return { x: e.p[0] + e.ex * m + e.mx * h, z: e.p[1] + e.ez * m + e.mz * h, ux: e.ex, uz: e.ez, hl: (b - a) / 2, hw: h }; }
-  /** Parts of a wall where something of this depth and height can stand → [[a, b], …], metres along the edge. */
+  // Parts of a wall where something of this depth and height can stand → [[a, b], …
   along(e, depth, high, least = 1) {
     const out = [], n = Math.floor(e.len / STEP + 1e-6), rest = e.len - n * STEP;
     let a = null;
@@ -328,14 +322,14 @@ class Plan {
       return [p, q];
     }).filter(([p, q]) => q - p >= least && !this.nook(this.against(e, p, q, depth), e));
   }
-  /** Beside a thing at a wall: a gap somebody could get into but not walk through? → 0 none, else at which end (1, -1). */
+  // Beside a thing at a wall: a gap somebody could get into but not walk through? → …
   nook(r, e) {
     const out = (d) => d > TIGHT && d < AISLE, n = this.P.edges.length;
     for (const s of this.P.solids) if (out(gap(r, s))) return (s.x - r.x) * e.ex + (s.z - r.z) * e.ez > 0 ? 1 : -1;
     for (const [k, by] of [[(e.k + 1) % n, 1], [(e.k + n - 1) % n, -1]]) { const w = this.P.edges[k]; if (!this.P.solids.some((q) => q.edge === k && gap(r, q) <= TIGHT) && out(w.mx * r.x + w.mz * r.z - w.c - r.hl * Math.abs(w.mx * r.ux + w.mz * r.uz) - r.hw * Math.abs(w.mz * r.ux - w.mx * r.uz))) return by; }
     return 0;
   }
-  /** Fills a wall with one kind of thing: draw(rectangle, length); most: metres of one piece. */
+  // Fills a wall with one kind of thing
   line(what, e, depth, high, draw, { least = 1, most = 1e3, count = 1e3 } = {}) {
     let done = 0;
     if (e) for (let [a, b] of this.along(e, depth, high, least)) while (b - a >= least && done < count && this.room(12)) {
@@ -344,7 +338,7 @@ class Plan {
     }
     return done;
   }
-  /** One thing of a given length at the first place of a wall that is free, from the end that is nearer to a door (away = -1: farther). */
+  // One thing of a given length at the first place of a wall that is free, from the …
   one(what, list, len, depth, high, draw, away = 1) {
     const d = this.P.doors[0], [dx, dz] = d.F.at(d.x, 0); let best = null;
     for (const e of list) for (const [a, b] of this.along(e, depth, high, len)) for (let p = a; p <= b - len + 1e-6; p += STEP) {
@@ -357,7 +351,7 @@ class Plan {
   /** Extent of the polygon along the main front (u) and behind it (n). */
   extent() { const F = this.main; let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const p of this.P.poly) { const u = (p[0] - F.ax) * F.dx + (p[1] - F.az) * F.dz, n = -((p[0] - F.ax) * F.nx + (p[1] - F.az) * F.nz); a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, n); d = Math.max(d, n); } return [a, b, c, d]; }
   free(u, n, l, w, turn) { const F = this.main, c = F.at(u, -n); return turn ? { x: c[0], z: c[1], ux: -F.nx, uz: -F.nz, hl: l / 2, hw: w / 2 } : { x: c[0], z: c[1], ux: F.dx, uz: F.dz, hl: l / 2, hw: w / 2 }; }
-  /** Rows into the depth of the room: as many side by side as give the most length. */
+  // Rows into the depth of the room
   rows(what, w, high, most, draw, least = 1.25) {
     const [u0, u1, n0, n1] = this.extent(), N = Math.floor((n1 - n0) / STEP), seen = new Map();
     const row = (u) => { const key = Math.round(u * 20); if (!seen.has(key)) { const out = []; let a = null; for (let i = 0; i <= N; i++) { const n = n0 + i * STEP, ok = i < N && this.fits(this.free(u, n + STEP / 2, STEP, w, true), high); if (ok && a === null) a = n; if (!ok && a !== null) { if (n - a >= least) out.push([a, n]); a = null; } } seen.set(key, out); } return seen.get(key); };
@@ -376,7 +370,7 @@ class Plan {
     }
     return done;
   }
-  /** Things of one size on a regular grid, as many as go in (at most `most`), nearest to the middle of the room first. */
+  // Things of one size on a regular grid, as many as go in (at most `most`), …
   grid(what, l, w, high, most, draw, { turn = false, air = 0, near = null, cost = 20 } = {}) {
     const [u0, u1, n0, n1] = this.extent(), pu = (turn ? w : l) + AISLE + air, pn = (turn ? l : w) + AISLE + air; let best = [];
     for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
@@ -401,13 +395,13 @@ class Plan {
     if (cap) M.flat([A, B, C, D], hi, 1, top, a, tp, [[0, 0], [2 * r.hl, 0], [2 * r.hl, 2 * r.hw], [0, 2 * r.hw]], n);
     if (under) M.flat([A, B, C, D], lo, -1, c, a * 0.6 | 0);
   }
-  /** A smaller rectangle in one: from its middle, metres along and across (to the front). */
+  // A smaller rectangle in one
   part(r, s, t, l, w) { return { x: r.x + r.ux * s - r.uz * t, z: r.z + r.uz * s + r.ux * t, ux: r.ux, uz: r.uz, hl: l / 2, hw: w / 2 }; }
   /** Goods on boards against a wall. */
   shelf(high, pat, c, base = this.L.wood) { return (r) => { this.box(r, 0, high, c, { p: pat, top: base, t: PAT.plain, sides: 'f' }); this.box(r, 0, high, base, { sides: 'lr', cap: false }); }; }
   table(r, high, top, leg) { this.box(r, high - 0.05, high, top, {}); this.box(this.part(r, 0, 0, Math.min(0.5, r.hl), Math.min(0.12, r.hw)), 0, high - 0.05, leg, { cap: false, fine: true }); }
   seat(r, back, c) { this.box(r, 0, 0.45, c); if (back) { const b = this.part(r, 0, back * (r.hw - 0.03), 2 * r.hl, 0.06); this.box(b, 0.45, 0.82, c, { sides: 'fb', fine: true }); } }
-  /** Till: counter with a staff side and shelves behind it where there is room, else a counter at the wall. */
+  // Till: counter with a staff side and shelves behind it where there is room, else …
   till(list = [...this.side, this.back].filter(Boolean), len = 1.75) {
     const { L } = this, desk = (r, c, d) => { const k = this.part(r, 0, r.hw - d / 2, 2 * r.hl, d); this.box(k, 0, 0.92, c, { top: L.wood }); this.box(this.part(k, 0.2, -0.05, 0.4, 0.3), 0.92, 1.2, '#4a4e52', { fine: true }); };
     const [u0, u1] = this.extent(), slim = Math.min(u1 - u0, area2(this.P.poly) / 2 / Math.max(this.back ? this.back.len : 1, u1 - u0)) < 6;      // a narrow room keeps its way instead of a staff side
@@ -449,7 +443,7 @@ const KIND = {
   },
   cafe(p) {
     const { L } = p, big = area2(p.P.poly) / 2 > 60;
-    // the bar: work top with a machine at the wall, 1.2 m for the staff, counter with a glass case; open at one end
+    // the bar: work top with a machine at the wall, 1.2 m for the staff, counter with a glass case
     const bar = (list) => p.one('bar', list, big ? 4.5 : 3, 2.4, 1.3, (r) => {
       const b = p.part(r, 0, -r.hw + 0.3, 2 * r.hl, 0.6), c = p.part(r, 0, r.hw - 0.35, 2 * r.hl, 0.7);
       p.box(b, 0, 0.92, L.dark, { top: STEEL, sides: 'flr' }); p.box(p.part(b, -r.hl * 0.5, 0, 0.8, 0.45), 0.92, 1.4, STEEL, { fine: true });
@@ -476,7 +470,7 @@ const KIND = {
   restaurant(p) {
     const { L } = p;
     p.one('desk', [p.back, ...p.side].filter(Boolean), 1.5, 0.6, 1.2, (r) => { p.box(r, 0, 0.95, L.wood, { top: L.dark, sides: 'flr' }); p.box(p.part(r, 0.3, 0, 0.4, 0.3), 0.95, 1.2, '#4a4e52'); });
-    // tables end on to the wall, plate let in, two stools on each side: one closed row
+    // tables end on to the wall, plate let in, two stools on each side
     const booth = (r, l) => { const n = Math.max(1, Math.floor((l + 0.05) / 1.6)), w = l / n; for (let i = 0; i < n && p.room(70); i++) {
       const s = (i + 0.5) * w - l / 2; p.table(p.part(r, s, 0, 0.7, 2 * r.hw - 0.04), 0.7, L.wood, L.dark); p.box(p.part(r, s, 0, 0.42, 0.72), 0.7, 0.715, L.dark, { fine: true });
       if (p.low) for (const a of [-1, 1]) { p.box(p.part(r, s + a * 0.55, 0, 0.3, 0.95), 0, 0.42, L.goods, { top: L.dark }); p.M.left += 10; }
@@ -522,7 +516,7 @@ const KIND = {
   cake(p) {
     const { L, main: F } = p, [u0, u1] = p.extent();
     p.line('worktop', p.back, 0.6, 0.92, (r) => { p.box(r, 0, 0.92, L.wood, { top: STEEL, sides: 'flr' }); const b = p.part(r, 0, -r.hw + 0.02, 2 * r.hl, 0.02); p.box(b, 1.3, 2.1, L.goods, { p: PAT.shelves, sides: 'f', cap: false }); });
-    // the glass case: from one side wall across the room, a way round it at the other
+    // the glass case: from one side wall across the room, a way round it at the …
     const e = p.side.find((q) => q.mx * F.dx + q.mz * F.dz > 0.9) || p.side[0];
     for (let l = Math.min(4.6, u1 - u0 - AISLE); e && l >= 1.4; l -= 0.2) if (p.one('case', [e], 0.85, l, 1.25, (r) => {        // (its length is what the wall calls depth)
       p.box(r, 0, 0.35, L.dark, { cap: false }); p.box(r, 0.35, 1.25, L.goods, { p: PAT.cakes, top: '#d5dee0' });
@@ -563,7 +557,7 @@ const KIND = {
     const { L } = p, [u0, u1, n0, n1] = p.extent(), wide = (e) => { p.line('books', e, 0.35, 2.2, p.shelf(2.2, PAT.books, L.goods, L.dark), { most: 5, count: 4 }); };
     p.till(p.walls, 1.75); if (p.back) wide(p.back); for (const e of p.side) wide(e);
     for (const e of p.walls) p.pictures(e, Math.max(1, Math.floor(e.len / 4.4)), 2.6, 1.9, 3, L.dark);
-    // partition walls with fields of colour, plinths between them, the middle free
+    // partition walls with fields of colour, plinths between them, the middle …
     p.grid('partition', 3.2, 0.14, 2.4, 3, (r) => p.box(r, 0, 2.4, L.goods, { p: PAT.pictures, top: L.dark, t: PAT.plain }), { near: [u0 + (u1 - u0) * 0.35, n0 + (n1 - n0) * 0.6], air: 1.2 });
     p.grid('plinth', 0.7, 0.7, 1.35, 8, (r, i) => { p.box(r, 0, 0.9, L.wood, {}); p.box(p.part(r, 0, 0, 0.3, 0.3), 0.9, 1.15 + 0.2 * p.chance(40 + i), ['#c8664d', '#4f86a8', '#d8b04c', '#6f9a6a'][i % 4], { fine: true }); }, { air: 0.6 });
     // a belt in front of the first wall
@@ -578,7 +572,7 @@ const KIND = {
 };
 
 // ---- the answers
-/** The rooms of these records (js/densemake.js: open) → [room, …], see the contract; a room that cannot be made is left out and named in `out.errors`. names: with what each solid is, for the pictures. */
+// The rooms of these records (js/densemake.js
 export function rooms(recs, low = false, names = false) {
   const out = []; out.errors = [];
   let bit = 0;
@@ -591,7 +585,7 @@ export function rooms(recs, low = false, names = false) {
 /** One room: the unit number i of the record number k. */
 export function room(rec, k, i, low = false) { try { return make(rec, k, i, low); } catch { return null; } }
 
-// Soft shadows where something stands on the floor, and along the walls: dark pieces in the pane mesh that fade out (js/denseroom.js knows them by looking up or down).
+// Soft shadows where something stands on the floor, and along the walls
 const SOFT = 0.32, STANDS = new Set(['set', 'high table', 'bench', 'booth', 'seat', 'rail', 'belt', 'figure']);      // (these are open underneath)
 function shadows(P, G) {
   const lay = (Q, y, up, dark, far) => { const q = area2(Q) < 0 ? Q.slice().reverse() : Q, m = meet(q, P.poly); if (!m || m.length < 3 || Math.abs(area2(m)) < 4e-3) return; const k = G.col.length; G.flat(m, y, up, '#000000', 0); m.forEach((p, i) => { G.col[k + i * 4 + 3] = Math.round(255 * dark * Math.max(0, 1 - far(p))); }); };
@@ -630,20 +624,20 @@ function make(rec, k, i, low, names) {
   };
 }
 
-/** Height of the floor at x, z, slopes at the doors included; NaN outside the polygon and the openings of the doors. */
+// Height of the floor at x, z, slopes at the doors included
 export function floorAt(R, x, z) {
   let ok = inside(R, x, z);
   for (let o = 0; !ok && o < R.doors.length; o += DOOR_N) { const [n, s] = before(R.doors, o, x, z); ok = n >= -1e-4 && n <= R.doors[o + 8] + 1e-3 && s <= 1e-4; }
   return ok ? height(R, x, z) : NaN;
 }
-/** How far a point is behind the front of a door, and beside its clear opening (below 0: in it). */
+// How far a point is behind the front of a door, and beside its clear opening (below 0
 const before = (D, o, x, z) => { const dx = x - D[o], dz = z - D[o + 1]; return [-(dx * D[o + 2] + dz * D[o + 3]), Math.abs(dz * D[o + 2] - dx * D[o + 3]) - D[o + 4] / 2]; };
 function height(R, x, z) {
   const D = R.doors; let y = R.v;
   for (let o = 0; o < D.length; o += DOOR_N) { const [n, s] = before(D, o, x, z); if (n < D[o + 7] && s < D[o + 7]) y = Math.min(y, slope(D[o + 6] + 0.01, R.v, D[o + 7], n, s)); }
   return y;
 }
-/** Can somebody of radius r stand at x, z? (`way` metres in front of each door belong to it) */
+// Can somebody of radius r stand at x, z? (`way` metres in front of each door …
 export function free(R, x, z, r = 0.35, way = 0.9) {
   let ok = inside(R, x, z, r);
   const D = R.doors, S = R.solids;
@@ -660,10 +654,7 @@ export function inside(R, x, z, by = 0) {
   for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, ex = P[j] - P[i], ez = P[j + 1] - P[i + 1]; if ((z - P[i + 1]) * ex - (x - P[i]) * ez < by * Math.hypot(ex, ez) - 1e-5) return false; }
   return true;
 }
-/**
- * The ground is not as the pack says (terrain of another edition): grounds = height of the pavement at each door, lift = metres the floor goes up (the
- * ceiling stays). Changes floor, slopes, furniture and solids of the room in place; the length of the slopes stays.
- */
+// The ground is not as the pack says (terrain of another edition)
 export function lay(R, grounds, lift = 0) {
   R.v += lift; R.h -= lift;
   for (let j = 0; j * DOOR_N < R.doors.length; j++) if (grounds && Number.isFinite(grounds[j])) { R.doors[j * DOOR_N + 5] += R.doors[j * DOOR_N + 6] - grounds[j]; R.doors[j * DOOR_N + 6] = grounds[j]; }
