@@ -1,14 +1,14 @@
 // Dressed buildings: the walls of some real models drawn anew from materials and …
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=11';
-import { worldToLonLat } from './geo.js?v=11';
-import { open, match, collect, make, rgb, BST, SMALL, SMALL_N } from './densemake.js?v=11';
-import { shared, bodyMesh, boardMesh, smallMesh, smallFilled, dispose, setQuality, coming } from './densemat.js?v=11';
-import { lettersHere } from './densetext.js?v=11';
-import { rooms } from './denseplan.js?v=11';
-import { Rooms, roomMaterials } from './denseroom.js?v=11';
+import { CONFIG } from './config.js?v=12';
+import { worldToLonLat } from './geo.js?v=12';
+import { open, match, collect, make, rgb, BST, SMALL, SMALL_N } from './densemake.js?v=12';
+import { shared, bodyMesh, boardMesh, smallMesh, smallFilled, dispose, setQuality, coming } from './densemat.js?v=12';
+import { lettersHere } from './densetext.js?v=12';
+import { rooms } from './denseplan.js?v=12';
+import { Rooms, roomMaterials } from './denseroom.js?v=12';
 
-const VER = '?v=11', DATA = new URL('../data/dense/', import.meta.url);
+const VER = '?v=12', DATA = new URL('../data/dense/', import.meta.url);
 const SHOWN = 3;               // t.state of a tile on screen (js/plateau.js)
 const PACK_R = 900;
 const WAIT_MS = 4000;

@@ -1,7 +1,7 @@
 // Dressed buildings (?dense=1), away from the main thread. It gets { id, job } (js/densemake.js: make) and answers { id, value }: what make() gives, and
-import { make, buffers } from './densemake.js?v=11';
-import { letters } from './densetext.js?v=11';
-import { rooms } from './denseplan.js?v=11';
+import { make, buffers } from './densemake.js?v=12';
+import { letters } from './densetext.js?v=12';
+import { rooms } from './denseplan.js?v=12';
 
 self.onmessage = (e) => {
   const { id, job } = e.data;

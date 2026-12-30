@@ -44,7 +44,7 @@
 
 ## js/denseplan.js
 
-- `import { chance } from './densemake.js?v=11';`: The rooms on the ground floor of the dressed buildings (?dense=1): floor, walls, ceiling, furniture, panes and door leaves, and where one can stand. Pure calculation, the same in the worker (js/denseworker.js) and in node. Contract: .github/dev-notes/dense/INTERIORS.md A room is given in metres from `at` of its building (x east, z south) and above the lowest point of its model (y).  Doors and glass are never decided here: they are read from the faces of the record, so the inside agrees with the wall outside by itself. What stands inside is a pattern by trade, laid out by rule: first what belongs to a wall, then what stands free. A piece is only put down where it leaves 1.2 m to everything it does not touch, no slope and no way in under it, and nothing high behind glass (Plan.fits); else it is left out.
+- `import { chance } from './densemake.js?v=12';`: The rooms on the ground floor of the dressed buildings (?dense=1): floor, walls, ceiling, furniture, panes and door leaves, and where one can stand. Pure calculation, the same in the worker (js/denseworker.js) and in node. Contract: .github/dev-notes/dense/INTERIORS.md A room is given in metres from `at` of its building (x east, z south) and above the lowest point of its model (y).  Doors and glass are never decided here: they are read from the faces of the record, so the inside agrees with the wall outside by itself. What stands inside is a pattern by trade, laid out by rule: first what belongs to a wall, then what stands free. A piece is only put down where it leaves 1.2 m to everything it does not touch, no slope and no way in under it, and nothing high behind glass (Plan.fits); else it is left out.
 - `export const DOOR_N = 12;`: Numbers of one door: x z (middle, on the front) · nx nz (outwards) · width height (clear) · ground (y of the pavement there) · run (length of the slope) · thick (front to polygon) · leaf (0 none, 1 slides, 2 drawn open) · from · 0
 - `export const SOLID_N = 8;`: Numbers of one solid thing: x z (middle) · ux uz (direction of its length) · half length, half width · top (y) · 0
 - `const off = (r, x, z) => { const a = Math.abs((x - r.x) * r.`: Rectangles standing at an angle: { x, z, ux, uz, hl, hw }. Distance of a point from one, and between two (0: they overlap or touch).
@@ -240,5 +240,5 @@
 
 ## js/denseworker.js
 
-- `import { make, buffers } from './densemake.js?v=11';`: value.letters: the picture of its letters, or null where a worker has no canvas (then the page paints value.plan). Or { id, error }.
-- `import { make, buffers } from './densemake.js?v=11';`: js/dense.js starts it with the first job and ends it when nothing has been asked for some time.
+- `import { make, buffers } from './densemake.js?v=12';`: value.letters: the picture of its letters, or null where a worker has no canvas (then the page paints value.plan). Or { id, error }.
+- `import { make, buffers } from './densemake.js?v=12';`: js/dense.js starts it with the first job and ends it when nothing has been asked for some time.

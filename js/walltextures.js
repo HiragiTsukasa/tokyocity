@@ -2,7 +2,7 @@
 // (間知石, 間知ブロック), courses of soft tuff (大谷石), field stones and cobbles in mortar (玉石), hollow blocks, and the concrete
 // frames that hold steep slopes (法枠). The top of the canvas is up. How many metres one repeat covers is said by js/wallfaces.js,
 // wall by wall; the size here is the usual one.
-import { GROUND } from './surfaces.js?v=11';
+import { GROUND } from './surfaces.js?v=12';
 
 /** t: { ctx, N, R (random numbers), wrap9, blob, commit } of groundSteps() */
 export function* wallLayers({ ctx, N, R, wrap9, blob, commit }) {

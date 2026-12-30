@@ -8,7 +8,7 @@
 // shapes have at the same distance (HAZE below is part of both), so a tower that is let go with its piece of the map stays as a shape.
 // What is low ends in the colour of the sky, here and there. Where hardly any tall building stands (the west, the hills) both fade out.
 import * as THREE from '../lib/three.module.min.js';
-import { CLEAR_SKY, SKYLINE } from './sky.js?v=11';
+import { CLEAR_SKY, SKYLINE } from './sky.js?v=12';
 
 const REACH = 9000, STEP = 120;      // m (a body that rises less than config.q.skyline over the horizon, its height by its distance, is left out)
 const FOLD = 1300, DEEP = 150;                     // beyond FOLD metres everything is drawn nearer and smaller, so that it stays before the far plane, and behind the bridges seen from afar (js/structures.js)
@@ -90,7 +90,7 @@ export class Skyline {
 
   async _fetch() {
     try {
-      const r = await fetch('data/skyline.bin?v=11'); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const r = await fetch('data/skyline.bin?v=12'); if (!r.ok) throw new Error('HTTP ' + r.status);
       const b = await r.arrayBuffer(), D = new DataView(b); if (D.getUint32(0) !== 0x5457534b) throw new Error('not a skyline');
       const out = []; let o = 8;
       for (let i = 0, n = D.getUint32(4, true); i < n; i++) {

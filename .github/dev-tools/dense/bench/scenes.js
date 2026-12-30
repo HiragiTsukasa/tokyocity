@@ -1,5 +1,5 @@
 // The test walls, written by hand after INTERFACES 3 (table rows, boards, small parts). All walls face south (+z), so u runs with +x.
-import { ZONE, MAT, DOOR, SMALL, BOARD, TEXELS, SMALL_N, rgb } from '../../../../js/densemake.js?v=11';
+import { ZONE, MAT, DOOR, SMALL, BOARD, TEXELS, SMALL_N, rgb } from '../../../../js/densemake.js?v=12';
 
 /** One scene: collects quads, rows, boards and small parts, and gives them in the form of make(). */
 export class Set_ {

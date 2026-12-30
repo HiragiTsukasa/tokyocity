@@ -6,10 +6,10 @@
 // js/streets.js and js/cellbuilder.js what the ground is there.
 //
 // Everything is a pure function of the place, of the wall files and of the elevation data: two cells agree on their common border.
-import './structdata.js?v=11';         // (first: the others hang themselves up in it)
-import './walldata.js?v=11';
-import './wallground.js?v=11';
-import { attach } from './wallsquares.js?v=11';
+import './structdata.js?v=12';         // (first: the others hang themselves up in it)
+import './walldata.js?v=12';
+import './wallground.js?v=12';
+import { attach } from './wallsquares.js?v=12';
 
 const HOT = 8, NEAR = 9;       // m: side of the squares in which it is noted whether a wall is near; nearer than this to a wall the ground is worked out with it
 const SIDE = 32;               // squares with triangles of their own along a cell (7.75 m)

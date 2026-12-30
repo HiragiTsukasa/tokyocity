@@ -31,8 +31,8 @@
 // spacing of the cell's smallest block; nodes inside a larger block lie on its two triangles. heightAt() therefore is a
 // plain array look-up; lv tells which block a lattice quad belongs to, dg along which diagonal that block is split.
 
-import { due, run } from './step.js?v=11';
-import { triAt, heightIn, normalIn, heightsUnder } from './wallsquares.js?v=11';
+import { due, run } from './step.js?v=12';
+import { triAt, heightIn, normalIn, heightsUnder } from './wallsquares.js?v=12';
 
 /** Smallest block, in elevation pixels … */
 export const PXMIN = 2;

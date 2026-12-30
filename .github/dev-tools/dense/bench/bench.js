@@ -2,11 +2,11 @@
 //   bench.look(name, { d, h, x, at, q, t }) one picture · bench.sheet([[name, o, title], …], cols) several in one · bench.calm(…) the measure of flicker · bench.cost(…)
 // By hand: serve the repository's root and open /.github/dev-tools/dense/bench/.
 import * as THREE from '../../../../lib/three.module.min.js';
-import { Sky } from '../../../../js/sky.js?v=11';
-import { CONFIG } from '../../../../js/config.js?v=11';
-import * as mat from '../../../../js/densemat.js?v=11';
-import { letters, lettersHere } from '../../../../js/densetext.js?v=11';
-import { run } from '../../../../js/step.js?v=11';
+import { Sky } from '../../../../js/sky.js?v=12';
+import { CONFIG } from '../../../../js/config.js?v=12';
+import * as mat from '../../../../js/densemat.js?v=12';
+import { letters, lettersHere } from '../../../../js/densetext.js?v=12';
+import { run } from '../../../../js/step.js?v=12';
 import { SCENES } from './scenes.js';
 
 const canvas = document.getElementById('c'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, stencil: false, alpha: false });

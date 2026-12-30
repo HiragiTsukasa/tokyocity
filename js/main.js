@@ -1,26 +1,26 @@
 // Tokyo Walk — boot sequence and main loop.
-import { link } from './early.js?v=11';
+import { link } from './early.js?v=12';
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=11';
-import { lonLatToWorld } from './geo.js?v=11';
-import { World } from './world.js?v=11';
-import { Elevation } from './elevation.js?v=11';
-import { Props } from './props.js?v=11';
-import { Traffic } from './traffic.js?v=11';
-import { Player } from './player.js?v=11';
-import { Input } from './input.js?v=11';
-import { FollowCamera } from './camera.js?v=11';
-import { Sky } from './sky.js?v=11';
-import { Skyline } from './skyline.js?v=11';
-import { UI } from './ui.js?v=11';
-import { Rail } from './rail.js?v=11';
-import { Places } from './places.js?v=11';
-import { Save } from './save.js?v=11';
-import { Plateau, meteredConnection } from './plateau.js?v=11';
-import { Structures } from './structures.js?v=11';
-import { texturesReady, cellMaterials } from './meshers.js?v=11';
-import { spread } from './step.js?v=11';
-import { prepare, prepared } from './programs.js?v=11';
+import { CONFIG, QUALITY, setQuality, defaultQuality } from './config.js?v=12';
+import { lonLatToWorld } from './geo.js?v=12';
+import { World } from './world.js?v=12';
+import { Elevation } from './elevation.js?v=12';
+import { Props } from './props.js?v=12';
+import { Traffic } from './traffic.js?v=12';
+import { Player } from './player.js?v=12';
+import { Input } from './input.js?v=12';
+import { FollowCamera } from './camera.js?v=12';
+import { Sky } from './sky.js?v=12';
+import { Skyline } from './skyline.js?v=12';
+import { UI } from './ui.js?v=12';
+import { Rail } from './rail.js?v=12';
+import { Places } from './places.js?v=12';
+import { Save } from './save.js?v=12';
+import { Plateau, meteredConnection } from './plateau.js?v=12';
+import { Structures } from './structures.js?v=12';
+import { texturesReady, cellMaterials } from './meshers.js?v=12';
+import { spread } from './step.js?v=12';
+import { prepare, prepared } from './programs.js?v=12';
 
 const qs = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -275,7 +275,7 @@ async function boot() {
   const lite = qs.has('lite') ? qs.get('lite') !== '0' : save.plateauLite != null ? save.plateauLite : meteredConnection();
   G.plateau = new Plateau(G, { enabled: save.plateau !== false && qs.get('plateau') !== '0', lite });
   // (?dense=1: some of them with walls drawn anew, for comparing: js/dense.js, loaded for that only)
-  if (qs.get('dense') === '1') { try { const D = await Promise.race([import('./dense.js?v=11'), new Promise((r) => setTimeout(r, 8000))]); if (D) G.plateau.dense = G.dense = D.start(G); } catch (e) { G.dense = null; } }
+  if (qs.get('dense') === '1') { try { const D = await Promise.race([import('./dense.js?v=12'), new Promise((r) => setTimeout(r, 8000))]); if (D) G.plateau.dense = G.dense = D.start(G); } catch (e) { G.dense = null; } }
   G.plateau.init().catch(() => { G.plateau.failed = true; /* index unavailable: generated buildings only */ });
   ui.onPlateau = (on) => { G.plateau.setEnabled(on); };
   applyQuality();

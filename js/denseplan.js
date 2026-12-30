@@ -1,5 +1,5 @@
 // The rooms on the ground floor of the dressed buildings (?dense=1)
-import { chance } from './densemake.js?v=11';
+import { chance } from './densemake.js?v=12';
 export const VERSION = 1;
 
 export const PAT = { plain: 0, shelves: 1, books: 2, bottles: 3, pictures: 4, tiles: 5, boards: 6, lamp: 7, lattice: 8, cloth: 9, cakes: 10, steps: 11 };

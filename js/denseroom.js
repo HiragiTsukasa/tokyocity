@@ -1,8 +1,8 @@
 // Walking into the dressed buildings (?dense=1)
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=11';
-import { floorAt, FROM, DOOR_N, SOLID_N, LEAF_N, PAT } from './denseplan.js?v=11';
-import { shared, HELP } from './densemat.js?v=11';
+import { CONFIG } from './config.js?v=12';
+import { floorAt, FROM, DOOR_N, SOLID_N, LEAF_N, PAT } from './denseplan.js?v=12';
+import { shared, HELP } from './densemat.js?v=12';
 
 const REACH = { low: 45, mid: 80, high: 80 };   // m to the player: so near a room is open
 const R0 = 0.35;               // m: the player

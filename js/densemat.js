@@ -1,6 +1,6 @@
 // Dressed buildings (?dense=1)
 import * as THREE from '../lib/three.module.min.js';
-import { SMALL_N, ZONE, MAT, DOOR, SMALL, BOARD, TEXELS, rgb } from './densemake.js?v=11';
+import { SMALL_N, ZONE, MAT, DOOR, SMALL, BOARD, TEXELS, rgb } from './densemake.js?v=12';
 
 // What all these materials share, as uniforms.
 export const shared = {
