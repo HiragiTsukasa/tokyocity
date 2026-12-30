@@ -394,7 +394,7 @@ function walls(rec, k, tris, faces, T, out) {
 
 // ---- parts
 
-export const LARGE = ['canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet'];
+export const LARGE = ['canopy', 'sign_box', 'slab', 'balcony', 'column', 'arcade', 'parapet', 'beam'];
 const ROOF = ['billboard_frame', 'billboard', 'plant_room', 'water_tank'];
 /** A place on a face: u along it, z metres in front of it → [x, z] of the tile; s: the piece of the face. */
 const spot = (s, u, z) => [s.ax + s.dx * (u - s.u0) + s.nx * z, s.az + s.dz * (u - s.u0) + s.nz * z];
@@ -427,6 +427,13 @@ function block(out, F, [u, v, w, h], z0, z1, row, no = 'k', under = row) {
     if (!no.includes('b')) quad(out, [p(a0, y0), p(b0, y0), p(b1, y0), p(a1, y0)], [0, -1, 0], W, D, under);
   }
 }
+/** A square bar between two places of a face, r = [u, v, along u, up], w thick, its middle z in front of the wall: a brace, a piece of a lattice. Four sides, no ends. */
+function beam(out, F, [u, v, du, dv], w, z, row) {
+  const at = (q) => F.seg.find((x) => q <= x.u0 + x.len) || F.seg[F.seg.length - 1], a = at(u), b = at(u + du), l = Math.hypot(du, dv) || 1, e = [-dv / l * w / 2, du / l * w / 2], N = [a.nx, 0, a.nz], M = [a.dx * -dv / l, du / l, a.dz * -dv / l];
+  const c = (end, side, deep) => { const [x, y] = spot(end ? b : a, u + end * du + side * e[0], z + deep * w / 2); return [x, v + end * dv + side * e[1], y]; }, neg = (n) => n.map((x) => -x);
+  const h = (n) => Math.hypot(n[0], n[2]) || 1;
+  for (const [n, s0, d0, s1, d1] of [[N, -1, 1, 1, 1], [neg(N), 1, -1, -1, -1], [M, 1, 1, 1, -1], [neg(M), -1, -1, -1, 1]]) { const C = [c(0, s0, d0), c(1, s0, d0), c(1, s1, d1), c(0, s1, d1)]; for (const i of [0, 1, 2, 0, 2, 3]) out(C[i], n, ((C[i][0] - C[0][0]) * n[2] - (C[i][2] - C[0][2]) * n[0]) / h(n), C[i][1] - C[0][1], row); }
+}
 /** A part once or as often as `every` says → [[u, v, w, h, depth], …] */
 export function places(part, face) {
   if (!part.every) return [[...part.r, part.z || 0.1]];
@@ -443,6 +450,7 @@ export function boxes(rec, k, faces, T, out, low) {
     const F = faces[i];
     for (const p of f.parts || []) {
       if (!LARGE.includes(p.k)) continue;
+      if (p.k === 'beam') { if (!low || p.s >= 0.2) beam(out, F, p.r, p.s, p.z, T.colour(p.c)); continue; }
       for (const [u, v, w, h, d] of places(p, f)) {
         if (!big(w, h, d)) continue;
         const row = T.colour(p.c || rec.base), r = [u, v, w, h];
