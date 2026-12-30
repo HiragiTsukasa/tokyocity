@@ -13,6 +13,7 @@ Without the switch none of it is loaded. This folder is not published with the g
 | `bake.mjs` | facade sheets and inventory → `data/dense/*.json`; stops with building and face named when a rule is broken; `bake.log` lists every value made by rule | there |
 | `fixes-shibuya.json` | decisions by hand for each building: level of the sheet, rooms, corrections, each with its reason; only buildings named here are baked | there |
 | `look.py` | each baked face drawn straight on, beside the cut-out of the model's own photo | there |
-| `bench/` | a page by itself for materials and letters, without the game | to come |
+| `bench/` | a page by itself for materials and letters, without the game: `node bench/shoot.cjs <folder> bench/pictures.cjs bench/measure.cjs` (pictures; flicker and cost) | there |
+| `shot.js` | pictures of the game with and without the switch, from fixed places; its head lists the options | there |
 
 Sheets, photographs and cut-outs are working material: they stay outside the repository. Only numbers and texts derived from them are in `data/dense/`.
