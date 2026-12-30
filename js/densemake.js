@@ -281,7 +281,10 @@ export function table(recs) {
     },
   };
   const grey = colourRow('#a9a9a9'); grey[16] = grey[17] = grey[18] = 0.4; T.add(grey);
+  let room = 1;                      // (number of the first unit of a building in the tile, + 1: js/denseplan.js counts the same way)
   recs.forEach((rec, k) => {
+    const first = room;
+    room += (rec.units || []).length;
     T.base[k] = T.add(colourRow(rec.base, chance(rec.seed)));
     T.zone[k] = rec.faces.map((f, i) => {
       const len = f.path.reduce((s, p, j) => (j ? s + Math.hypot(p[0] - f.path[j - 1][0], p[1] - f.path[j - 1][1]) : 0), 0), D = f.zones.map(() => []);
@@ -294,7 +297,11 @@ export function table(recs) {
           break;
         }
       }
-      return f.zones.map((z, q) => T.add(zoneRow(z, chance(rec.seed, i, q), { g0: footAt(f, z.x[0], len), g1: footAt(f, z.x[1], len) }), D[q].length ? D[q] : null));
+      return f.zones.map((z, q) => {
+        const r = zoneRow(z, chance(rec.seed, i, q), { g0: footAt(f, z.x[0], len), g1: footAt(f, z.x[1], len) });
+        if (z.u >= 0 && first + z.u <= 30) r[19] = Math.max(0, z.room != null ? z.room : 9) + 32 * (first + z.u);      // (the front of a unit one can walk into: js/densemat.js twOpen)
+        return T.add(r, D[q].length ? D[q] : null);
+      });
     });
   });
   return T;

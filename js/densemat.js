@@ -66,7 +66,7 @@ const attr = (geo, name, array, n, norm) => geo.setAttribute(name, new THREE.Buf
 // ---- shader text that all of them use
 const DISSOLVE = `#include <clipping_planes_fragment>
   if (twFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > twFade) discard;`;
-const HELP = /* glsl */`
+export const HELP = /* glsl */`
   uniform float twFade; uniform float tw_time; uniform float tw_depthTo; uniform float tw_roomTo; uniform float tw_src;
   // share of a pixel, f wide, around x that lies in one of the bands [n, n + w). Before the bands get as narrow as two pixels it passes over into
   // the mean: from there on a sharp pixel edge would beat against them (moiré)
@@ -122,6 +122,7 @@ const BODY_VERT_MAIN = /* glsl */`#include <begin_vertex>
   }`;
 const BODY_HEAD = /* glsl */`#include <common>
   uniform highp sampler2D twTable;
+  uniform int twOpen;                     // a bit for each unit of the tile that is open now: its doors and its glass are holes, the room itself stands behind them (js/denseroom.js)
   uniform float twRooms;                  // the row of the table where the kinds of rooms begin
   varying highp vec4 vTw, vRay, vT0, vT1, vT2, vT3;
   varying vec4 vT4, vT5, vT11;
@@ -395,13 +396,17 @@ const BODY_COLOR = /* glsl */`#include <color_fragment>
           }
         }
       }
+      int rk = int(floor(vT4.a + 0.5)), un = rk >= 32 ? rk / 32 : 0; rk -= 32 * un;
+      if (un > 0 && ((twOpen >> (un - 1)) & 1) == 1) {
+        if (cover > 0.5) { int k = int(TW_ROW(1, dk).x + 0.5); if (k != ${DOOR.solid} && k != ${DOOR.shutter} && k != ${DOOR.stair_down}) discard; }
+        else if (glass > 0.5) discard;
+      }
       A = mix(A, dA, cover); twAdd *= keepAdd * (1.0 - cover);
       float gw = glass * (1.0 - cover), gdr = dglass * cover, open_ = dbare * cover + (bare ? gw : 0.0);
       if (bare) gw = 0.0;
       float gsum = gw + gdr, blw = gw * bl; gsum -= blw;
       A += vec3(0.50, 0.485, 0.44) * (0.75 + 0.3 * ph) * blw * (1.0 - 0.12 * twCov(yy * W.y * cs.y / 0.05, 0.3, f.y / 0.05));
 
-      int rk = int(floor(vT4.a + 0.5));
       #ifdef TW_LOW
         // plain glass, a little of the room's colour behind the fronts of shops
         vec3 g = mix(t7.rgb, vec3(0.30, 0.46, 0.64), 0.22);
@@ -458,14 +463,14 @@ const BODY_OUT = /* glsl */`outgoingLight += twAdd;
   }
   #include <opaque_fragment>`;
 function patchBody(sh, U) {
-  sh.uniforms.twTable = U.map; sh.uniforms.twRooms = U.rooms;
+  sh.uniforms.twTable = U.map; sh.uniforms.twRooms = U.rooms; sh.uniforms.twOpen = U.open;
   sh.vertexShader = sh.vertexShader.replace('#include <common>', BODY_VERT + '\nuniform float tw_src;\nvarying float vRow;').replace('#include <begin_vertex>', BODY_VERT_MAIN + '\nvRow = twZone;');
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', BODY_HEAD.replace('#define TW_ROW', 'varying float vRow;\n  float twRow() { return floor(vRow + 0.5); }\n  #define TW_ROW'))
     .replace('#include <clipping_planes_fragment>', DISSOLVE).replace('#include <color_fragment>', BODY_COLOR).replace('#include <opaque_fragment>', BODY_OUT);
 }
 // (its front sides throw the shadow, not the backs as usual: under a canopy that is 20 cm thick the sun would shine through on the uppermost hand's breadth of the wall)
-const bodyMaterial = () => { const m = material('body', { shadowSide: THREE.FrontSide }, patchBody); m.userData.rooms = { value: 0 }; return m; };
+const bodyMaterial = () => { const m = material('body', { shadowSide: THREE.FrontSide }, patchBody); m.userData.rooms = { value: 0 }; m.userData.open = { value: 0 }; return m; };
 
 // ---- boards and screens
 const softly = (renderer) => { try { return !low && renderer.getContext().getContextAttributes().antialias; } catch (e) { return false; } };     // can edges inside a triangle be smooth?
