@@ -166,3 +166,9 @@
   - 見込みの変更: 外観と内装をそろえた試作の提示は 12/31 夜（幅: 12/31 昼〜1/1 夜）。以前は 12/31 朝
 - 1 番（接地・電柱）の修正とレビュー対応が完了（12/30 9:28）。公開版の上に載せた候補（`wt-rally-one`）を作成。公開前の計測は 4 番（カメラ）と合わせて行う予定
 - 6 番と 7 番の残り（街路樹のばらつき、歩行者）の作業を開始（12/30 9:38）
+
+## 2026-12-30: the supervisor's check of ?v=11 (rally round 1, findings 1 and 4)
+- Findings 1 and 4 count as solved. Rises of 16 kB of program text and 0.2 MB of worker memory are accepted as not noticeable; nothing has to be cut elsewhere to win them back; every rise is to be written down as a figure in every future report.
+- The corner of the station building that spans the street at 渋谷 桜丘側 (35 m, real data) stays.
+- Next points, to be fitted in without stopping the work in hand: the player shown in tight places (near view over the shoulder, translucent; numbers at her five places and 有楽町 and 上野), the bridge ornaments at 日本橋, no pole without wire while a neighbour cell loads, the triangular dent at 恵比寿 (say what it is). Full text: rally/round1-check-of-v11-and-next-points.md.
+- Still out of scope: stretched wall textures, controls and UI. Finding 5 (signs and text) stays after the prototype.
