@@ -214,7 +214,7 @@ class Eyes {
     if (!this._in(x, z)) return this.w.wallAt(x, z, r, y);
     const E = this.E, S = E.R.solids, lx = x - E.ax, lz = z - E.az;
     for (let o = 0; o < S.length; o += SOLID_N) {
-      if (E.seat + S[o + 6] < y - 0.12) continue;
+      if (E.seat + S[o + 6] < y + 0.05) continue;       // (the lens itself is a hand higher than the boom)
       const dx = lx - S[o], dz = lz - S[o + 1];
       if (Math.abs(dx * S[o + 2] + dz * S[o + 3]) < S[o + 4] + r * 0.7 && Math.abs(-dx * S[o + 3] + dz * S[o + 2]) < S[o + 5] + r * 0.7) return true;
     }
@@ -388,9 +388,9 @@ export class Rooms {
     if (!this.list.length && !this.lost) return;
     const t0 = performance.now(), G = this.G, p = G.player.pos, swaps = G.world.terrainStats ? G.world.terrainStats.rebuilds : 0;
     if (this.shown) {
-      let left = G.noRender ? 99 : 2;
+      let left = G.noRender ? 99 : 2;        // (a second one only if the first was quick)
       for (const E of this.list) {
-        if (left <= 0) break;
+        if (left <= 0 || (left === 1 && performance.now() - t0 > 1.5)) break;
         if (E.swaps === swaps && E.seat === E.D.seat[E.R.rec]) continue;
         if (!E.ground && !G.world.isReadyAt(E.ax + E.doors[0].x, E.az + E.doors[0].z)) continue;
         E.swaps = swaps; this._ready(E); this.near = 0; left--;

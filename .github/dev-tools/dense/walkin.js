@@ -149,7 +149,7 @@ const page = {
   view(id, v) {
     const T = window.__wk, G = window.__tw, D = G.dense, P = G.player, c = G.camera, E = T.E(id), d = E.doors[v[5] || 0]; if (!T.open(E)) return '';
     const back = (() => { let n = -0.5; while (n > -16) { const p = T.world(E, d, n - 0.2, 0); if (T.within(E, p.x, p.z) < 0.4) break; n -= 0.2; } return n; })();
-    const n = v[1] === 'back' ? back : v[1], h = v[2] === 'in' ? Math.atan2(-d.nx, d.nz) : Math.atan2(d.nx, -d.nz), p = T.world(E, d, n, v[3]), y = n > 0 ? G.world.terrainY(p.x, p.z) : D.rooms.floor(p.x, p.z, E.seat + E.R.v);
+    const n = v[1] === 'back' ? back : v[1], h = v[2] === 'in' ? Math.atan2(-d.nx, d.nz) : Math.atan2(d.nx, -d.nz), side = n < -0.5 ? [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2].find((s) => { const q = T.world(E, d, n, s); return T.within(E, q.x, q.z) > 0.4 && T.solid(E, q.x, q.z, 0.4) <= 0; }) || 0 : v[3], p = T.world(E, d, n, side), y = n > 0 ? G.world.terrainY(p.x, p.z) : D.rooms.floor(p.x, p.z, E.seat + E.R.v);
     if (v[4] === 'play') { T.own(() => { P.teleport(p.x, p.z, h, n > 0 ? y : E.seat + E.R.v); C2(); }); function C2() { for (let i = 0; i < 40; i++) T.step(null); G.followCam.yaw = h; G.followCam.snap(); T.step(null); } }
     else { T.own(() => { P.teleport(p.x, p.z, h, y); for (let i = 0; i < 40; i++) T.step(null); }); c.position.set(p.x, y + 1.6, p.z); c.rotation.order = 'YXZ'; c.rotation.set(v[6] || 0, -h, 0); c.near = 0.1; c.updateProjectionMatrix(); }
     c.updateMatrixWorld();
