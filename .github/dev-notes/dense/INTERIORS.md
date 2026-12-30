@@ -277,7 +277,7 @@ Times from this machine are only an indication; the phone is measured by the own
 
 - d, start: a room is OPEN (drawn, holes in the wall, walkable, all three together) only when it is copied in, its ground fits, the player is within 80 m (low 45 m), its tile does not fade and the dressed look is on. Reason: a hole without a room, or a room without a hole, can never be seen or walked into.
 - d, program: a patched `MeshBasicMaterial` (one for the opaque mesh, one for the panes), no extra light. The player's own lit look is bright enough inside (pictures).
-- d, ground: where the terrain inside is higher than the floor, the floor is lifted by up to 0.20 m, its furniture with it; above that, or with less than 2.4 m left under the ceiling, or a step of more than the limit at a door, the room stays shut with one line in the console. It opens by itself when better terrain comes.
+- d, ground: where the terrain inside is higher than the floor, the floor is lifted by up to 0.20 m, its furniture with it; above that, or with less than 2.6 m left under the ceiling, or a step of more than 0.18 m at a door, the room stays shut with one line in the console. It opens by itself when better terrain comes.
 - d, camera: the object `eyes` has six answers: `isBlocked, roofY, wallAt, floorY, under, draw`. `under` keeps the lens below the ceiling, `draw` lets the boom change over at most 0.35 s in a doorway instead of in one frame. Hooks in js/camera.js: `_limit, _reach, _rise, _nearFor, _apply, update`.
 - d, `loose` hook: it also keeps the place as the last good one (`this._open`), so that the published "get him out of here" does not start.
 - d, compare button: he is put 1.2 m in front of the nearest door and stays there when the dressed look comes back.
