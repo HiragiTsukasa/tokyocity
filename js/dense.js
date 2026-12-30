@@ -147,7 +147,17 @@ class Dense {
     this._dead('the graphics driver has refused a program');
     return false;
   }
+  // Has the graphics card done all it was given until now? Asking it anything before that stops the page until it has: so a mark first, looked at in a later step
+  _quiet() {
+    const gl = this.G.renderer.getContext();
+    if (!this.sync) { this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); this.polls = 0; gl.flush(); return !this.sync; }
+    if (gl.getSyncParameter(this.sync, gl.SYNC_STATUS) !== gl.SIGNALED && this.polls++ < 60) return false;
+    gl.deleteSync(this.sync); this.sync = null; return true;
+  }
+  _given() { if (this.sync) this.G.renderer.getContext().deleteSync(this.sync); this.sync = null; }      // (more to do for it: a mark set before this says nothing)
   _programs() {
+    const P = this.G.renderer.properties, ms = [this.small, this.rooms && this.rooms.walls.mesh, this.rooms && this.rooms.panes.mesh]; for (const t of this.live) ms.push(...this._own(t.dress));
+    if (!ms.some((m) => { const p = m && P.get(m.material).currentProgram; return p && !this.good.has(p) && p.isReady(); }) || !this._quiet()) return;
     for (const t of this.live) for (const m of this._own(t.dress)) this._accepted(m);
     if (this.small) this._accepted(this.small);
     if (this.rooms && !this.dead) for (const S of [this.rooms.walls, this.rooms.panes]) this._accepted(S.mesh);
@@ -310,18 +320,18 @@ class Dense {
       return false;
     }
     // (its pictures go to the graphics card now, one in a step, not with the first …
-    // (asking for errors waits for the card: only when a mark set behind the picture has been passed. An error may be somebody else's: then once more, alone)
+    // (asking for errors waits for the card: only when it is quiet. An error may be somebody else's: then once more, alone)
     const R = this.G.renderer, gl = R.getContext(), pic = (k) => { const m = [D.body, D.boards][k]; return m && m.material.userData.map.value; };
     D.sent = D.sent || 0;
     if (D.mark) {
-      if (gl.getSyncParameter(D.mark, gl.SYNC_STATUS) !== gl.SIGNALED && D.polls++ < 60) return false;
-      gl.deleteSync(D.mark); D.mark = null;
+      if (!this._quiet()) return false;
+      D.mark = false;
       if (gl.getError() && !gl.isContextLost() && ![0, 1].every((k) => k >= D.sent || !pic(k) || takes(R, pic(k)))) { this._dead('the graphics card has refused a picture'); throw new Error('no pictures'); }
       return false;
     }
     if (D.sent < 2) {
       const tex = pic(D.sent++);
-      if (tex) { R.initTexture(tex); D.mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); D.polls = 0; gl.flush(); }
+      if (tex) { R.initTexture(tex); this._given(); D.mark = true; }
       return false;
     }
     const M = p.built.meshes;
@@ -535,7 +545,7 @@ class Dense {
     if (m) {
       const p = R.properties.get(m.material).currentProgram;
       if (small) smallFilled(m, 1);      // (one part without any size: of the zeros it starts with)
-      if (!p || !p.isReady()) return;    // (asked for by js/programs.js, which looks for what is visible)
+      if (!p || !p.isReady() || !this._quiet()) return;    // (asked for by js/programs.js, which looks for what is visible)
       const lamps = [], shade = R.shadowMap, was = [C.layers.mask, shade.autoUpdate, shade.needsUpdate, m.frustumCulled], at = R.getRenderTarget(), only = 1 << 30;
       if (!this.dot) {                   // (as smooth as the canvas, and written like it: otherwise it would be another program)
         this.dot = new THREE.WebGLRenderTarget(1, 1, { samples: R.getContext().getContextAttributes().antialias ? 4 : 0 }); this.dot.isXRRenderTarget = true;
@@ -547,7 +557,7 @@ class Dense {
       try {
         for (const o of [...lamps, m]) o.layers.mask |= only;
         C.layers.mask = only; shade.autoUpdate = shade.needsUpdate = m.frustumCulled = false;
-        R.setRenderTarget(this.dot); R.render(S, C);
+        R.setRenderTarget(this.dot); R.render(S, C); this._given();
       } finally {
         for (const o of [...lamps, m]) o.layers.mask &= ~only;
         [C.layers.mask, shade.autoUpdate, shade.needsUpdate, m.frustumCulled] = was;

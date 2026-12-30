@@ -6,7 +6,8 @@
 
 - `import * as THREE from '../lib/three.module.min.js';`: Dressed buildings: the walls of some real models drawn anew from materials and parts instead of their photographs, for looking at the difference. Only with ?dense=1 in the address; js/main.js loads this file then, and js/plateau.js and js/props.js ask it at the places where they hold G.dense or this.dense. Without the switch none of this is there. Whatever goes wrong here (no data, no worker, a building that is not the one described) leaves the published building as it is.  The way of a tile: when its meshes have been built (take), the buildings that data/dense/ describes are found by their box and height, and a copy of their walls goes to js/denseworker.js (js/densemake.js: make). The tile waits for the answer (ready), at most WAIT_MS. Then the walls are taken out of its meshes (a new index without them) before anything else looks at these, and the new ones come on screen together with the tile (placed). Collision, roofs, foundations, openings: all as published. For comparing, the walls taken out are kept as an index into the same corners: see _look.  ?densesrc=1 tints the walls by where their look comes from, ?densefps=1 shows the time per frame with either look.
 - `function lift(P, own, by, v, lo, hi) {`: corners from the v-th on, up by what their building moves; their box grows with them
-- `const calm = (gl) => { for (let i = 0; i < 9 && gl.getError(`: Does the graphics card take what it is given? (asked after each picture sent ahead: what was refused would be drawn black)
+- `_quiet()`: asking the driver about a program (LINK_STATUS, the info log three.js reads at the first use) stopped the page for 300 to 430 ms while the card was still at work on what had been drawn before it: a mark (fenceSync) is set and only when it has been passed the next program is asked for or drawn with. After 60 looks it goes on in any case.
+- `takes(R, tex)`: does the graphics card take this picture? (what was refused would be drawn black). `_made` sends table and letters one in a step and asks for errors only when `_quiet()`: asking at once waits for the card. An error found there may be somebody else's, so the pictures are then sent once more, alone; refused again = the published look for the rest of the visit.
 - `class Guarded {`: What the camera asks while he is in a room: js/denseroom.js Eyes. When that throws, the rooms are given up and the published game answers.
 - `function fewer(off, gone, bid) {`: The table of a mesh that says which triangles belong to which building (js/plateau.js _tris), when the triangles `gone` have been taken out of it
 - `function wallsFor(t, F, x, y, z, R) {`: The published walls of its dressed buildings for the camera (js/camera.js Faces), whichever look is shown, and what the dressed look puts before them: outside it keeps clear of them as ever. While the rooms answer for it, it may look through an open door: then they are left out.
@@ -37,10 +38,9 @@
 - `_warm() {`: A driver finishes a program only when something is drawn with it, and these are long ones: together with the first picture of the game that would hold it up. So in the dark, as soon as there is something to draw, one point is drawn with each of them, into a target of its own.
 - `*_choose(c) {`: those within the reach of the quality, and if they are too many the nearest: counted by distance first
 - `owns(x, z) {`: Does a dressed building stand at this place of a wall (world)? → its record, or false. Then it has its own signs.
-- `bare(x, z) { const b = this.owns(x, z); return !!b && !b.tre`: Are the trees that js/props.js plants by rule left out before this wall? Yes, unless the photographs show some there (`trees` of the record).
+- `bare(x, z)`: is a tree that js/props.js plants by rule left out here? Yes within `TREES` m of a dressed building, no within `trees` m of a record that has it (photographs show some there).
 - `hides(b) {`: Is this house of the map to be left out, because something else stands there?
 - `export function start(G) {`: Starts it: sends off the request for the data and does not wait for it. → what js/main.js keeps as G.dense, or null
-- `const probe = new THREE.DataTexture(new Float32Array(16), 2,`: (the walls are drawn from a table of numbers: a card that refuses such a picture would draw them black)
 
 ## js/denseplan.js
 
