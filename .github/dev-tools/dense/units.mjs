@@ -1,6 +1,6 @@
 // units.mjs: the rooms one can walk into, as they go into the pack. Input: units-shibuya.json (one line per room: whose front, what trade, which door, from
 // where that is known). The baker calls apply() for each building; called by hand it checks the table against its sources and writes a list.
-//   DENSE_DUMP=<dump.json> DENSE_SHEETS=<folder> DENSE_INVENTORY=<inventory.json> node .github/dev-tools/dense/units.mjs [--out units.json] [--table units.md] [--ground]
+//   DENSE_DUMP=<dump.json> DENSE_SHEETS=<folder> DENSE_INVENTORY=<inventory.json> node .github/dev-tools/dense/units.mjs [--out units.json] [--ground]
 // --ground measures the ground in the dump again and writes it into units-shibuya.json (g of the doors, ground).
 import fs from 'node:fs';
 import path from 'node:path';

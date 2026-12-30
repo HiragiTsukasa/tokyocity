@@ -209,7 +209,7 @@ function layout(r, F) {                                           // the rules o
   const buffers = new Set(); for (const r of R) for (const M of [r, r.pane]) for (const k in M) if (ArrayBuffer.isView(M[k])) { assert.ok(!buffers.has(M[k].buffer)); buffers.add(M[k].buffer); }
   assert.deepEqual(R.map((r) => r.bit), R.map((_, i) => i));
   const t = []; for (let i = 0; i < 25; i++) { const a = performance.now(); rooms(open(applyAll(raw(), table))); const b = performance.now(); const p = open(applyAll(raw(), table)), c = performance.now(); rooms(p); t.push(performance.now() - c); void a; void b; }
-  t.sort((a, b) => a - b); console.log(`    time for all 15: ${t[12].toFixed(1)} ms (middle of 25), indication only`); assert.ok(t[12] < 60);
+  t.sort((a, b) => a - b); console.log(`    time for all 15: ${t[12].toFixed(1)} ms (middle of 25), indication only`); assert.ok(t[12] < 30, `${t[12]} ms`);
   ok('same input, same bytes; no two rooms share a buffer');
 }
 
