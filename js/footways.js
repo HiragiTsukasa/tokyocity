@@ -5,7 +5,7 @@
 import { paint } from './surfaces.js?v=10';
 import { deckAt, plateY } from './levels.js?v=10';
 import { pointInRing } from './grid.js?v=10';
-import { inside, face, box, tint } from './waysteps.js?v=10';
+import { inside, face, box, tint, seatOf } from './waysteps.js?v=10';
 
 const paints = new Map();
 const paintOf = (hex) => { let p = paints.get(hex); if (!p) paints.set(hex, p = paint(parseInt(hex.slice(1), 16))); return p; };
@@ -98,7 +98,7 @@ export function buildFootBents(g, cell) {
       box(g, c, x + rx * m, z + rz * m, 0.18, (b.capRight - b.capLeft) / 2, b.dx, b.dz, hi, top + 0.02, true);
     }
     for (const q of b.cols) {
-      const px = b.x + rx * q.o, pz = b.z + rz * q.o, y = Math.min(q.foot, inside(cell, px, pz) ? cell.lat.heightAt(px, pz) : q.foot) - 0.4;
+      const px = b.x + rx * q.o, pz = b.z + rz * q.o, y = Math.min(q.foot, inside(cell, px, pz) ? seatOf(cell, [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([s, t]) => [px + b.dx * q.a / 2 * s - b.dz * q.b / 2 * t, pz + b.dz * q.a / 2 * s + b.dx * q.b / 2 * t])) : q.foot) - 0.4;
       if (hi - y < 0.6 || inWay(cell, px, pz, q.a / 2, hi, true)) continue;
       const a = q.a / 2, w = q.b / 2;
       if (q.shape === 'rect') box(g, c, px - cell.ox, pz - cell.oz, a, w, b.dx, b.dz, y, hi);

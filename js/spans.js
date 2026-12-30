@@ -16,6 +16,7 @@
 //                              js/structures.js draws the mesh up to there when the camera is not near the cell), and where the
 //                              roofs over platforms lie at its head (mesh.roofs, mesh.roofEnd: js/platforms.js)
 // Decks of the class 'foot' (footbridges, pedestrian decks) with their stairs and lifts are drawn by js/stairs.js (struct-levels).
+import { seatOf, SEAT, inside, BEYOND } from './waysteps.js?v=10';
 import { GB } from './meshwriter.js?v=10';
 import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=10';
 import { due } from './step.js?v=10';
@@ -328,27 +329,37 @@ function colPlan(b, c, grow) {
   for (let i = 0; i < 8; i++) { const t = Math.PI * (i + 0.5) / 4; P.push(plan(b, Math.cos(t) * h * 1.04, c.o + Math.sin(t) * w * 1.04)); }
   return P;
 }
+// The data has the foot of a column at the measured ground; the ground of the game lies lower in places (a street levelled into it, a coarser
+// surface): a column goes down to the lowest ground under its corners, with its plinth there. (Not one that stands in water, and none that stands
+// far above the ground: there it stands on a bridge or a wall that the data knows.)
+const DOWN = 5;
+function seat(S, c, Q) {
+  const y = c.flags & F().water ? NaN : seatOf(S.cell, Q);
+  c.lo = y < c.foot && y > c.foot - DOWN ? y : c.foot;
+  c.hi = y === y && SEAT[1] < c.lo + 2 ? Math.max(c.lo, SEAT[1]) : c.lo;
+  return Q;
+}
+const low = (c) => (c.lo === undefined ? c.foot : c.lo) - (c.flags & F().water ? 4 : 0.6);
 const stuff = (b) => (b.material === 'brick' ? C.spBrick : b.material === 'stone' ? C.spStone : C.spConc);
 function support(pen, det, S, b, L) {
   const FL = F(), Cs = b.cols;
   if (b.flags & FL.end || !Cs.length) return;
   const head = b.y - b.depth + 0.02, sh = 0.96 + (hashN(b.x, b.z) % 9) * 0.01, k = L.k * sh, steel = b.material === 'steel';
-  const low = (c) => c.foot - (c.flags & FL.water ? 4 : 0.6);
   const body = (c, y1, top) => {
-    const Q = c.f ? colPlan(c.f, { ...c, o: 0 }) : colPlan(b, c);
+    const Q = seat(S, c, c.f ? colPlan(c.f, { ...c, o: 0 }) : colPlan(b, c));
     if (steel) { pen.ink(L.steel, sh); const n = Q.length; let u = 0; for (let i = 0; i < n; i++) { const p = Q[i], q = Q[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]), y0 = low(c); pen.face([[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]], (p[0] + q[0]) / 2 - b.x + b.dz * c.o, 0, (p[1] + q[1]) / 2 - b.z - b.dx * c.o, [u / 4, 0.98, (u + l) / 4, 0.98, (u + l) / 4, 0.52, u / 4, 0.52]); u += l; } return; }
     pen.ink(stuff(b), k).prism(Q, low(c), y1, top);
   };
   S.n.bents++;
-  if (b.kind === 'abutment') { let f = 1e9; for (const c of Cs) f = Math.min(f, low(c)); body({ o: 0, a: Cs[0].a, b: b.width, shape: 'rect', foot: f + 0.6, flags: 0 }, head, false); return; }
+  if (b.kind === 'abutment') { let f = 1e9; for (const c of Cs) f = Math.min(f, c.foot - (c.flags & FL.water ? 4 : 0.6)); body({ o: 0, a: Cs[0].a, b: b.width, shape: 'rect', foot: f + 0.6, flags: 0 }, head, false); return; }
   if (b.kind === 'wall' || b.kind === 'arch') { for (const c of Cs) body(c, b.kind === 'arch' ? Math.max(head, b.y - (L.dk.slab || 0.4) + 0.02) : head, false); return; }      // (between two arches the pier goes up to the slab, as their faces do)
   const bot = b.capRoot ? head - b.capRoot : head;
   if (!(b.flags & FL.beam)) for (const c of Cs) if (c.foot < bot - 0.1) {
     body(c, bot + 0.02, false);
     if (det && !steel && b.kind !== 'frame' && b.kind !== 'post' && !(c.flags & FL.water)) {                      // a plinth at the foot, and the drain pipe of the deck down one face
       const g = det(b.x, b.z);
-      g.ink(C.spConc, k * 0.9).prism(colPlan(b, c, 0.12), c.foot - 0.3, c.foot + 0.25, true);
-      if (L.motor || L.road) { const p = plan(b, c.a / 2 + 0.09, c.o + c.b * 0.3 * (hashN(b.x, c.o) & 1 ? 1 : -1)); g.ink(C.spPipe, 0.95).bar([p[0], c.foot, p[1]], [p[0], bot, p[1]], 0.16, 0.16, 1); }
+      g.ink(C.spConc, k * 0.9).prism(colPlan(b, c, 0.12), c.lo - 0.45, c.hi + 0.25, true);
+      if (L.motor || L.road) { const p = plan(b, c.a / 2 + 0.09, c.o + c.b * 0.3 * (hashN(b.x, c.o) & 1 ? 1 : -1)); g.ink(C.spPipe, 0.95).bar([p[0], c.lo - 0.2, p[1]], [p[0], bot, p[1]], 0.16, 0.16, 1); }
     }
     if (det && !(c.flags & FL.water) && (((b.flags | c.flags) & FL.median) || (b.src !== 'assumed' && inLane(S, plan(b, 0, c.o))))) island(det(b.x, b.z), S, b, c, k);
   }
@@ -387,7 +398,7 @@ function island(g, S, b, c, k) {
     if (d < bd) { bd = d; const l = Math.sqrt(l2); ux = ex / l; uz = ez / l; }
   }
   const e = Math.abs(ux * b.dx + uz * b.dz), f = Math.sqrt(Math.max(0, 1 - e * e)), hl = (c.a * e + c.b * f) / 2 + 1.8, hw = (c.a * f + c.b * e) / 2 + 0.45, ch = Math.min(0.5, hw * 0.6);
-  const g0 = lat ? lat.heightAt(p[0], p[1]) : c.foot, y0 = Math.max(c.foot, g0 === g0 ? g0 : c.foot);
+  const g0 = lat ? lat.heightAt(p[0], p[1]) : c.foot, y0 = Math.max(c.lo === undefined ? c.foot : c.lo, g0 === g0 ? g0 : c.foot);
   g.ink(C.spConc, k * 1.06).prism([[-hl + ch, -hw], [hl - ch, -hw], [hl, -hw + ch], [hl, hw - ch], [hl - ch, hw], [-hl + ch, hw], [-hl, hw - ch], [-hl, -hw + ch]].map(([t, o]) => [p[0] + ux * t - uz * o, p[1] + uz * t + ux * o]), y0 - 0.3, y0 + 0.2, true);
 }
 
@@ -502,14 +513,14 @@ function railBelow(cell, a, b, y) {
 }
 // the walls of a closed bay under a rigid frame: each bay of its own tone (the fronts of what is in them: roadmap 7)
 const BAY_PAINT = [0xc9c2ae, 0x9da1a0, 0xa9b5a6, 0xbdb8a6, 0xd4d3cc, 0x7f8a94, 0xc4c0b2, 0x8f9488];
-function shutFrame(pen, det, r, L) {
+function shutFrame(pen, det, r, L, cell) {
   const Q = r.ring, n = Q.length, h = hashN(Q[0][0], Q[0][1]), blind = r.front === 'blind';
   let cx = 0, cz = 0;
   for (const q of Q) { cx += q[0] / n; cz += q[1] / n; }
   const paint = blind ? tint(GROUND.PAINT, BAY_PAINT[(h >>> 5) % BAY_PAINT.length]) : tint(GROUND.PAINT, [0xc8cbc9, 0xd9d9d2, 0xb4bab8][(h >>> 5) % 3]), base = blind ? Math.min(r.top - 0.3, r.foot + 0.6) : r.foot + 0.12;
   for (let i = 0; i < n; i++) {
     const p = Q[i], q = Q[(i + 1) % n], ex = q[0] - p[0], ez = q[1] - p[1], l = Math.hypot(ex, ez) || 1, mx = (p[0] + q[0]) / 2 - cx, mz = (p[1] + q[1]) / 2 - cz, s = ez * mx - ex * mz < 0 ? -1 : 1, nx = ez / l * s, nz = -ex / l * s;
-    pen.ink(C.spConc, L.k * 0.98); pen.face([[p[0], r.foot - 0.4, p[1]], [q[0], r.foot - 0.4, q[1]], [q[0], base, q[1]], [p[0], base, p[1]]], nx, 0, nz);      // the footing
+    pen.ink(C.spConc, L.k * 0.98); const fy = Math.min(r.foot, Math.max(r.foot - DOWN, seatOf(cell, [p, q]))) - 0.4; pen.face([[p[0], fy, p[1]], [q[0], fy, q[1]], [q[0], base, q[1]], [p[0], base, p[1]]], nx, 0, nz);      // the footing
     pen.ink(paint, 1); pen.face([[p[0], base, p[1]], [q[0], base, q[1]], [q[0], r.top, q[1]], [p[0], r.top, p[1]]], nx, 0, nz);
     if (!blind) {                                          // a fence is seen from inside too; its panels meet at a cover strip every 2.4 m
       pen.face([[p[0], base, p[1]], [q[0], base, q[1]], [q[0], r.top, q[1]], [p[0], r.top, p[1]]], -nx, 0, -nz);
@@ -543,6 +554,22 @@ function platformGap(S, a, b, s) {
   return bits;
 }
 // ---- the slab with its edges: side walls, noise barriers, kerbs with railings
+// Where a deck comes down to the ground, or lies on a low bank that the elevation data smoothed away, its side goes down into the ground: nobody passes
+// below less than DUCK m, one would only look under it. → how far below the line of the deck the side ends at the stations p and q (side s)
+const DUCK = 1.7, SOLE = [0, 0];
+function sole(cell, p, q, s, slab) {
+  SOLE[0] = SOLE[1] = -slab;
+  let lo = Infinity, open = false;
+  for (let i = 0; i < 4; i++) {
+    const f = i / 3, w = p.width / 2 + (q.width - p.width) / 2 * f + 0.1, x = p.x + (q.x - p.x) * f - (p.dz + (q.dz - p.dz) * f) * s * w, z = p.z + (q.z - p.z) * f + (p.dx + (q.dx - p.dx) * f) * s * w;
+    const own = inside(cell, x, z), g = own ? cell.lat.heightAt(x, z) : cell.demY(x, z), d = p.y + (q.y - p.y) * f - slab - g;
+    if (!(d < DUCK) || (d > 0 && cell.water.some((r) => pointInRing(r, x, z)))) return SOLE;
+    if (d > 0.05) open = true;
+    lo = Math.min(lo, own ? g : g - BEYOND);
+  }
+  if (open) { SOLE[0] = Math.min(-slab, lo - 0.3 - p.y); SOLE[1] = Math.min(-slab, lo - 0.3 - q.y); }
+  return SOLE;
+}
 function edges(pen, det, S, a, b, L, Sm) {
   const dk = L.dk, slab = dk.slab || 0.4, k = L.k, between = globalThis.TWShapes.mesh.between, len = Math.hypot(b.x - a.x, b.z - a.z), brick = a.kind === 'arch' && b.kind === 'arch' && a.material === 'brick';
   // top: what shows beside the carriageway or between the tracks
@@ -556,7 +583,7 @@ function edges(pen, det, S, a, b, L, Sm) {
         const p = Q[i], q = Q[i + 1], hp = p.width / 2, hq = q.width / 2, o = (g, h, d, y) => at(g, s * (h - d), y), up = (g) => upA + (upB - upA) * g.u;
         const nx = -p.dz * s, nz = p.dx * s, yp = up(p) + low, yq = up(q) + low;
         pen.ink(brick ? C.spBrick : C.spConc, k * (brick ? 1 : 1.03));
-        pen.face([o(p, hp, 0, -slab), o(q, hq, 0, -slab), o(q, hq, 0, yq), o(p, hp, 0, yp)], nx, 0, nz);                       // outside: the edge of the slab and the wall on it
+        const D = sole(S.cell, p, q, s, slab); pen.face([o(p, hp, 0, D[0]), o(q, hq, 0, D[1]), o(q, hq, 0, yq), o(p, hp, 0, yp)], nx, 0, nz);                       // outside: the edge of the slab and the wall on it
         pen.face([o(p, hp, th, -SINK), o(q, hq, th, -SINK), o(q, hq, th, yq), o(p, hp, th, yp)], -nx, 0, -nz);                   // towards the way
         if (hgt <= low + 0.01 || railing) { pen.ink(brick ? C.spStone : C.spConc, k * 1.08); pen.face([o(p, hp, 0, yp), o(q, hq, 0, yq), o(q, hq, th, yq), o(p, hp, th, yp)], 0, 1, 0); }
         if (hgt > low + 0.01 && !railing) {                    // a noise barrier on the wall: panels, the upper part clear on some lines
@@ -584,7 +611,7 @@ function edges(pen, det, S, a, b, L, Sm) {
       while (j < 8 && (gap >> j & 1) === open) j++;
       const u0 = i / 8, u1 = j / 8, n = Math.max(1, Math.ceil(len * (u1 - u0) / 14)), Q = [];
       for (let q = 0; q <= n; q++) { const u = u0 + (u1 - u0) * q / n, g = between(a, b, u); g.u = u; g.s = len * u; Q.push(g); }
-      if (open) { pen.ink(C.spConc, k); for (let q = 0; q < n; q++) { const p = Q[q], r = Q[q + 1]; pen.face([at(p, s * p.width / 2, -slab), at(r, s * r.width / 2, -slab), at(r, s * r.width / 2, -SINK), at(p, s * p.width / 2, -SINK)], -p.dz * s, 0, p.dx * s); } }
+      if (open) { pen.ink(C.spConc, k); for (let q = 0; q < n; q++) { const p = Q[q], r = Q[q + 1], D = sole(S.cell, p, r, s, slab); pen.face([at(p, s * p.width / 2, D[0]), at(r, s * r.width / 2, D[1]), at(r, s * r.width / 2, -SINK), at(p, s * p.width / 2, -SINK)], -p.dz * s, 0, p.dx * s); } }
       else face(Q, u0 > 0, u1 < 1);
       i = j;
     }
@@ -647,7 +674,8 @@ function archSpan(pen, det, S, a, b, L, cell, i) {
     for (let i = 0; i <= n; i++) { const [g, y, sd] = K[i], o = (s < 0 ? sd[0] + inset : sd[1] - inset), p = at(g, o, 0); P.push([p[0], y, p[2]]); }
     const g0 = K[0][0], g1 = K[n][0], o0 = s < 0 ? K[0][2][0] + inset : K[0][2][1] - inset, o1 = s < 0 ? K[n][2][0] + inset : K[n][2][1] - inset, f0 = at(g0, o0, 0), f1 = at(g1, o1, 0);
     pen.ink(tint(GROUND.FORM, [0x8f8a80, 0x7d7f7c, 0x9a958a, 0x6f6b64][(hashN(mid.x, mid.z) >>> 3) % 4]), 1);
-    pen.face([[f1[0], foot - 0.4, f1[2]], [f0[0], foot - 0.4, f0[2]]].concat(P), -mid.dz * s, 0, mid.dx * s);
+    const fy = Math.min(foot, Math.max(foot - DOWN, seatOf(cell, [[f0[0], f0[2]], [f1[0], f1[2]]]))) - 0.4;
+    pen.face([[f1[0], fy, f1[2]], [f0[0], fy, f0[2]]].concat(P), -mid.dz * s, 0, mid.dx * s);
   }
 }
 // does a way of the cell pass on the ground below the span a → b (so that the room under it has to stay open)?
@@ -871,7 +899,7 @@ export function* buildSpans(ge, cell) {
           edges(pen, det, S, a, b, L, Sm);
           if (a.flags & FL.sup) { pen.ink(C.spSoffit, L.k); sweep(pen, Sm, (g) => [[-g.width / 2, -(L.dk.slab || 0.4)], [g.width / 2, -(L.dk.slab || 0.4)], [g.width / 2, 0], [-g.width / 2, 0]], 14, false); }
           else if (a.kind === 'arch' && b.kind === 'arch' && len < 17 && a.cols.length && b.cols.length) archSpan(pen, det, S, a, b, L, cell, i);
-          else if (a.kind === 'frame' && b.kind === 'frame' && len < 17) { frameSpan(pen, S, a, b, L, Sm); const r = shutOf(S, cell, i, a, b, L); if (r && r.kind === 'frame') shutFrame(pen, det, r, L); }
+          else if (a.kind === 'frame' && b.kind === 'frame' && len < 17) { frameSpan(pen, S, a, b, L, Sm); const r = shutOf(S, cell, i, a, b, L); if (r && r.kind === 'frame') shutFrame(pen, det, r, L, cell); }
           else girderSpan(pen, det, S, a, b, L, Sm);
         }
         overhead(det, S, a, b, L, Sm, i);

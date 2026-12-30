@@ -419,6 +419,8 @@ function buildShelter(g, b, ox, oz, tb, cell) {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
   const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
+  // (its floor lies at the level of most of the ground around it: on the low side the posts are longer)
+  const foot = (x, z) => { const own = x >= cell.x0 && x < cell.x1 && z >= cell.z0 && z < cell.z1, y = own ? cell.lat.heightAt(x, z) - 0.4 : cell.demY(x, z) - 1.15; return y - b.baseY < -0.6 ? y - b.baseY : -0.6; };
   let T = null;      // (the pieces of the tracks: [x, z, x, z, …])
   const toTrack = (x, z) => {   // m to the middle of the nearest track
     let d = 99;
@@ -437,7 +439,7 @@ function buildShelter(g, b, ox, oz, tb, cell) {
       const x = X(v), z = Z(v);
       if (inside && !pointInRingAbs(ring, x, z)) return;
       any = true;
-      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, b.post0 === undefined ? -0.6 : b.post0 - b.baseY - 0.05, y0, post, post);
+      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, b.post0 === undefined ? foot(x, z) : b.post0 - b.baseY - 0.05, y0, post, post);
     };
     for (const v of row) if (toTrack(X(v), Z(v)) >= 2.2) put(v, true);
     if (any) continue;
@@ -1643,9 +1645,16 @@ function pier(g, px, pz, ux, uz, nx, nz, a, w, y0, y1, beam) {
 
 // track-side fence: a thin 1.25 m panel wall along an absolute polyline (y: heights of its foot)
 function buildFence(g, pts, cell, y) {
-  const n = pts.length >> 1, foot = y ? -0.15 : 0;
+  const n = pts.length >> 1; let foot = y ? -0.15 : 0;
   if (n < 2) return;
   prep(pts, n, cell.ox, cell.oz);
+  // (beside tracks that lie higher than the ground there: its panels go down to the ground, up to 3 m, or one looks under it)
+  let low = 0;
+  if (y) for (let i = 0; i + 1 < n; i++) for (let k = 0, m = Math.max(1, Math.ceil((CUM[i + 1] - CUM[i]) / 2)); k <= m; k++) {
+    const t = k / m, x = pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * t, z = pts[i * 2 + 1] + (pts[i * 2 + 3] - pts[i * 2 + 1]) * t;
+    if (x > cell.x0 && x < cell.x1 && z > cell.z0 && z < cell.z1) { const d = cell.lat.heightAt(x, z) - 0.2 - y[i] - (y[i + 1] - y[i]) * t; if (d < low && d > -3) low = d; }
+  }
+  if (low < foot) foot = low;
   DECK = y || null;
   wallStrip(g, n, 0.04, foot, FENCE_H, 1, C.fence);
   wallStrip(g, n, -0.04, foot, FENCE_H, -1, C.fence);

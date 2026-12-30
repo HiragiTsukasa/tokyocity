@@ -16,6 +16,7 @@
 // to a raised platform is not built either: its floor is closed (no open holes), walls stand at every edge without a track.
 import { C, GROUND, surfaceTint } from './surfaces.js?v=10';
 import { triangulate } from './meshwriter.js?v=10';
+import { seatOf, SEAT } from './waysteps.js?v=10';
 
 const WALL_H = 1.15, NOSE = 0.22, INSET = 0.3;     // wall at an edge without a track; the lip of the floor over the track and how far the face below stands back
 const POST_STEP = 7.5, POST = 0.24, ROOF_T = 0.14, FASCIA = 0.32, SCREEN_H = 1.3;
@@ -242,6 +243,14 @@ export function planPlatforms(cell, S) {
   S.keepOut = null;
 }
 
+// How far below its floor the side i–j of a platform ends: where nothing of a viaduct lies under it and the ground is less than PASS m below its box, in the ground
+const PASS = 2.3;
+function footOf(cell, S, r, i, j, H) {
+  const low = -H - UNDER, y = Math.min(r.y[i], r.y[j]) + low, g = seatOf(cell, [[r.x[i], r.z[i]], [r.x[j], r.z[j]]]);
+  if (!(y - g > 0.05 && y - SEAT[0] < PASS) || S.P.deckAt((r.x[i] + r.x[j]) / 2, (r.z[i] + r.z[j]) / 2, y, 2.2)) return low;
+  return low - (y - g) - 0.4;
+}
+
 /** The bodies of the raised platforms of the cell. */
 export function buildPlatforms(pen, det, cell, S) {
   carriers(pen, S);
@@ -260,7 +269,7 @@ export function buildPlatforms(pen, det, cell, S) {
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n, dx = r.x[j] - r.x[i], dz = r.z[j] - r.z[i], l = Math.hypot(dx, dz);
         if (l < 0.05) continue;
-        const ox = -dz / l, oz = dx / l, A = V(i), B = V(j), low = -H - UNDER, at = (P, d, y) => [P[0] - ox * d, P[1] + y, P[2] - oz * d];        // (ox, oz): outwards, the floor is on the left
+        const ox = -dz / l, oz = dx / l, A = V(i), B = V(j), low = footOf(cell, S, r, i, j, H), at = (P, d, y) => [P[0] - ox * d, P[1] + y, P[2] - oz * d];        // (ox, oz): outwards, the floor is on the left
         if (r.edge[i] >= 0) {                               // where a train stops: the lip of the floor, the dark face under it set back
           pen.ink(C.spConc, k * 1.08); pen.face([at(A, 0, -NOSE), at(B, 0, -NOSE), B, A], ox, 0, oz);
           pen.face([at(A, 0, -NOSE), at(B, 0, -NOSE), at(B, INSET, -NOSE), at(A, INSET, -NOSE)], 0, -1, 0);

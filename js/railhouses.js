@@ -239,6 +239,24 @@ function parted(b, Z) {
   cut(-Z.uz, Z.ux, -v0, 1); cut(Z.uz, -Z.ux, v1, 2); cut(-Z.ux, -Z.uz, -u0, 0); cut(Z.ux, Z.uz, u1, 0);
   return { mid, sides, a0, a1 };
 }
+// Rooms under a viaduct or an expressway close up to it (after js/housetops.js: keepOff): the walls end at the underside of the slab that is really above them (between its girders), not at the
+// depth of a common deck below the rails, where a slit was left. (Not a house whose top was measured and that ends lower than that.)
+const SLIT = 2.8;      // m: more room than this over a house is open in truth
+export function closeUp(cell) { if (cell.shapes) for (const b of cell.buildings) if (b.at && b.at[0] !== b.at[0] && b.at[1] === b.at[1] && !b.rise) upTo(cell, b); }
+function upTo(cell, b) {
+  const T = cell.shapes, r = b.ring, n = r.length;
+  const top = b.at[1], guess = b.estimated && b.top === undefined;
+  let y = Infinity, all = 0, on = 0;
+  for (let k = -2; k < n; k += 2) {
+    const x = k < 0 ? b.cx : r[k] * 0.9 + b.cx * 0.1, z = k < 0 ? b.cz : r[k + 1] * 0.9 + b.cz * 0.1, D = T.deckAt(x, z, top + DECK, 3);
+    all++;
+    if (!D || D.beside > 0.6) continue;
+    on++; y = Math.min(y, D.y - (D.slab || 0.4) + 0.03);
+  }
+  const d = y - top;
+  if (on * 2 < all || !(d > 0.02) || d > SLIT || (d > 1.7 && !guess)) return;
+  b.at[1] = y; b.h += d;
+}
 // a house without the zone, and the part in the zone → the parts, or null: it stays
 function divide(cell, b, Z, base, S) {
   const { mid, sides, a0, a1 } = parted(b, Z);
