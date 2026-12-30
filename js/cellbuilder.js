@@ -19,40 +19,40 @@
 //   buildCellMeshes (js/cellmesh.js)   the arrays of its meshes: cell.meshes, cell.mask
 //   _collision  what stops a walker
 // A step reads and writes the cell's record (_makeCell). js/cellpack.js says which of its fields go to the main thread.
-import { CONFIG } from './config.js?v=10';
-import { restDrape } from './drape.js?v=10';
-import { restWriters } from './meshwriter.js?v=10';
-import { restMask } from './opening.js?v=10';
-import { restStreets } from './streets.js?v=10';
-import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, STRUCT, tilesInit, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=10';
-import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=10';
-import { begin, due } from './step.js?v=10';
-import { Terrain, windowHeight } from './terrain.js?v=10';
-import { Hydro, seatDeck } from './water.js?v=10';
-import { Tracks } from './tracks.js?v=10';
-import { trackBeds, fenceOn } from './beds.js?v=10';
-import { Streets, REACH } from './streets.js?v=10';
-import { lowWays } from './lowways.js?v=10';
-import { plates } from './plates.js?v=10';
-import { terraces } from './terraces.js?v=10';
-import { stairSteps } from './stairs.js?v=10';
-import { clearHouses } from './clearhouses.js?v=10';
-import { leadOn } from './leads.js?v=10';
-import { measureHouses, keepOff } from './housetops.js?v=10';
-import { railHouses, streetHouses, closeUp } from './railhouses.js?v=10';
-import { hallsOf, stopsOf, platformBridges } from './platforms.js?v=10';
-import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=10';
-import { setupSurfaces } from './surfaces.js?v=10';
-import { buildCellMeshes } from './cellmesh.js?v=10';
-import { planSpans } from './spans.js?v=10';
+import { CONFIG } from './config.js?v=11';
+import { restDrape } from './drape.js?v=11';
+import { restWriters } from './meshwriter.js?v=11';
+import { restMask } from './opening.js?v=11';
+import { restStreets } from './streets.js?v=11';
+import { K, KEYM, BUCKET, PREFETCH, DEM_PAD, STRUCT, tilesInit, cellCoord, cellRect, rectDist, pointInRing, bounds, clipRing } from './grid.js?v=11';
+import { Lattice, latticeSteps, quadtree, flatLattice } from './lattice.js?v=11';
+import { begin, due } from './step.js?v=11';
+import { Terrain, windowHeight } from './terrain.js?v=11';
+import { Hydro, seatDeck } from './water.js?v=11';
+import { Tracks } from './tracks.js?v=11';
+import { trackBeds, fenceOn } from './beds.js?v=11';
+import { Streets, REACH } from './streets.js?v=11';
+import { lowWays } from './lowways.js?v=11';
+import { plates } from './plates.js?v=11';
+import { terraces } from './terraces.js?v=11';
+import { stairSteps } from './stairs.js?v=11';
+import { clearHouses } from './clearhouses.js?v=11';
+import { leadOn } from './leads.js?v=11';
+import { measureHouses, keepOff } from './housetops.js?v=11';
+import { railHouses, streetHouses, closeUp } from './railhouses.js?v=11';
+import { hallsOf, stopsOf, platformBridges } from './platforms.js?v=11';
+import { deckAt, bedTable, isTrack, waterRing } from './levels.js?v=11';
+import { setupSurfaces } from './surfaces.js?v=11';
+import { buildCellMeshes } from './cellmesh.js?v=11';
+import { planSpans } from './spans.js?v=11';
 // (the structures of the real city: ordinary scripts that put TWStruct and its readers on globalThis)
-import './structdata.js?v=10';
-import './structlevels.js?v=10';
-import './structshapes.js?v=10';
-import './walldata.js?v=10';
-import './stationdata.js?v=10';
-import { CellWalls, hasWalls } from './cellwalls.js?v=10';
-import { softenGreen, roughGreen } from './greenedge.js?v=10';
+import './structdata.js?v=11';
+import './structlevels.js?v=11';
+import './structshapes.js?v=11';
+import './walldata.js?v=11';
+import './stationdata.js?v=11';
+import { CellWalls, hasWalls } from './cellwalls.js?v=11';
+import { softenGreen, roughGreen } from './greenedge.js?v=11';
 
 const MAX_TILES = 8;
 const WALK_UNDER = 2.4;    // building parts starting at or above this height (overpasses, decks: minH is ≥ 3 m) do not block walking
@@ -163,7 +163,7 @@ export class CellBuilder {
     this._areaKey = '';                // what the terrain was last asked for
     this._baseSerial = 0;              // counts the arrivals of coarse stand-in data (see _startRebuild)
     // what is known about the structures of a map tile that has come in: this.struct.tile(tx, ty), near(x, z, r), deckAt(x, z, y) (js/structdata.js)
-    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=10', marks: 12 }) : null;
+    this.struct = globalThis.TWStruct ? globalThis.TWStruct.page({ base: STRUCT, query: '?v=11', marks: 12 }) : null;
     // water and decks
     this.hydro = new Hydro(this);
     this.tracks = new Tracks(this);
@@ -371,7 +371,7 @@ export class CellBuilder {
     yield;
     if (relief) yield* planSpans(this, cell);                // (the bodies of viaducts and bridges that the measured data holds: js/spans.js)
     yield* buildCellMeshes(cell);
-    cell.over = null;
+    cell.over = cell.raised = null;
     yield;
     this._collision(cell);
     if (cell.tw) cell.tw.keep(cell);
@@ -381,7 +381,7 @@ export class CellBuilder {
     this._builder = null;
     const cell = b.cell, key = cell.key;
     if (b.failed) {
-      cell.meshes = []; cell.mask = null; cell.over = null;
+      cell.meshes = []; cell.mask = null; cell.faces = cell.over = cell.raised = null;
       if (!cell.lat) cell.lat = flatLattice(this._cellRect(cell.gx, cell.gy));
       try { this._collision(cell); } catch (e) { console.error('[world] cell collision failed', e); cell._col = null; }
     }
@@ -1169,12 +1169,13 @@ export class CellBuilder {
   // Flat-layer records of the eight neighbours that reach into the cell (a carriageway along the border, a pavement,
   // a junction corner …): the cell lays them on its own surface, cut at its border (js/cellmesh.js).
   _overhang(cell) {
-    const out = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1, relief = !!cell.tw;
+    const out = [], x0 = cell.x0, z0 = cell.z0, x1 = cell.x1, z1 = cell.z1, relief = !!cell.tw, up = cell.raised = [];      // (raised: their ways above the ground around it, js/cellmesh.js: lowFaces)
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const gx = cell.gx + dx, gy = cell.gy + dy, tkey = Math.floor(gx / K) * KEYM + Math.floor(gy / K), tile = this._tiles.get(tkey);
       if (!tile || tile.state !== 'ready') { this._missing(cell, tkey); continue; }
       const R = this._split(tile, this._records(tile, gx, gy)), G = R.ground, W = R.walksGround;
+      for (const d of R.raised || []) if (d.x1 + 60 > x0 && d.x0 - 60 < x1 && d.z1 + 60 > z0 && d.z0 - 60 < z1) up.push(d);
       const o = { ctx: { ox: cell.ox, oz: cell.oz, junctionBoxes: R.junctionBoxes, areas: R.areas, green: R.green, roads: G }, src: R, roads: [], walks: [], patches: [], crossings: [], stops: [] };
       for (let i = 0; i < G.length; i++) {
         const rd = G[i];
@@ -1210,17 +1211,17 @@ export class CellBuilder {
     if (!h.terrain) { R.ground = R.roads; R.walksGround = R.walks; R.flat = this._flat(null, R); return R; }
     let final = true;
     for (const r of R.roads) if (r.tun) { this._through(r); if (r.throughAt !== Infinity) final = false; }
-    const ups = [], walks = [];
+    const ups = [], walks = [], raised = [];
     const ground = (list) => {
       const out = [];
       for (const r of list) {
         if (r.di < 0) { out.push(r); continue; }
         if (!tw.deck(r.di).final) final = false;
-        for (const p of tw.cut(r)) if (!p.ey) out.push(p === r ? r : bounds(p, p.pts)); else (r.cls !== 'path' ? ups : walks).push(p.pts);
+        for (const p of tw.cut(r)) if (!p.ey) out.push(p === r ? r : bounds(p, p.pts)); else { (r.cls !== 'path' ? ups : walks).push(p.pts); if (list === R.roads && !isTrack(r) && r.cls !== 'motorway') raised.push(bounds({ pts: p.pts, ey: p.ey, l: r.width / 2 + r.sidewalk }, p.pts)); }
       }
       return out;
     };
-    R.ground = ground(R.roads); R.walksGround = ground(R.walks);
+    R.ground = ground(R.roads); R.walksGround = ground(R.walks); R.raised = raised;
     // where a way on the ground goes over into a bridge (cap: 1 at its first point, 2 at its last)
     const key = (x, z) => Math.round(x * 4) * 1e8 + Math.round(z * 4), ends = (list) => {
       const at = new Set();
@@ -1440,8 +1441,8 @@ export class CellBuilder {
     const pending = [];
     this._worker = { postMessage: (m) => pending.push(m) };
     const boot = Promise.all([
-      fetch(new URL('./tileworker.js?v=10', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
-      import('./mvt.js?v=10'), import('./waysplit.js?v=10').catch(() => null), import('./wallfit.js?v=10').catch(() => null),
+      fetch(new URL('./tileworker.js?v=11', import.meta.url)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }),
+      import('./mvt.js?v=11'), import('./waysplit.js?v=11').catch(() => null), import('./wallfit.js?v=11').catch(() => null),
     ]).then(([src, mvt]) => {
       fake.decodeMVT = mvt.decodeMVT; fake.TWStruct = globalThis.TWStruct; fake.TWWays = globalThis.TWWays; fake.TWWallFit = globalThis.TWWallFit;
       new Function('self', src)(fake);
@@ -1542,7 +1543,7 @@ export class CellBuilder {
       stairs: null, lifts: [], shapes: null, low: { cut: { rings: [], quads: [], edges: [] }, gates: [], ways: [], roofs: [] }, plates: [],
       tileRect: { x0: d.xb[0], z0: d.zb[0], x1: d.xb[K], z1: d.zb[K] }, _col: null, _fbb: null, _cbb: null, buildMs: 0,
       // the result (js/cellmesh.js): the arrays of its meshes, the mask of what is open in its ground
-      meshes: null, mask: null,
+      meshes: null, mask: null, faces: null,      // (faces: what the camera keeps clear of)
       // relief (see _surface): the height surface, the elevation data under it, how good that was (terrain QUALITY 0 … 3), and
       // what the mesher needs to seat viaducts and buildings
       lat: null, dem: null, terrainQuality: 0, demScore: 0, baseSerial: -1, demY: null, beyond: null, waysBy: null, over: null, overMissing: null, overRedo: false,

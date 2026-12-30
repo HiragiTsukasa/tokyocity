@@ -16,13 +16,13 @@
 //                              js/structures.js draws the mesh up to there when the camera is not near the cell), and where the
 //                              roofs over platforms lie at its head (mesh.roofs, mesh.roofEnd: js/platforms.js)
 // Decks of the class 'foot' (footbridges, pedestrian decks) with their stairs and lifts are drawn by js/stairs.js (struct-levels).
-import { seatOf, SEAT, inside } from './waysteps.js?v=10';
-import { GB } from './meshwriter.js?v=10';
-import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=10';
-import { due } from './step.js?v=10';
-import { pointInRing } from './grid.js?v=10';
-import { platformRoofs, buildPlatforms, planPlatforms, hallsOf } from './platforms.js?v=10';
-import { buildSignals } from './signals.js?v=10';
+import { seatOf, SEAT, inside, BEYOND } from './waysteps.js?v=11';
+import { GB } from './meshwriter.js?v=11';
+import { C, GROUND, ALIGNED, surfaceTint } from './surfaces.js?v=11';
+import { due } from './step.js?v=11';
+import { pointInRing } from './grid.js?v=11';
+import { platformRoofs, buildPlatforms, planPlatforms, hallsOf } from './platforms.js?v=11';
+import { buildSignals } from './signals.js?v=11';
 
 const SINK = 0.05;                      // the top of a slab lies this far below the line of the way (as in the data)
 const AGT = /ゆりかもめ|舎人ライナー|ニューシャトル|山口線|レオライナー/, THIRD_RAIL = /銀座線|丸ノ内線/, SLAB_TRACK = /東北新幹線|上越新幹線|北陸新幹線|つくばエクスプレス|りんかい線|埼京線|京葉線|武蔵野線|舎人|ゆりかもめ/;
@@ -562,11 +562,10 @@ function sole(cell, p, q, s, slab) {
   let lo = Infinity, open = false;
   for (let i = 0; i < 4; i++) {
     const f = i / 3, w = p.width / 2 + (q.width - p.width) / 2 * f + 0.1, x = p.x + (q.x - p.x) * f - (p.dz + (q.dz - p.dz) * f) * s * w, z = p.z + (q.z - p.z) * f + (p.dx + (q.dx - p.dx) * f) * s * w;
-    if (!inside(cell, x, z)) return SOLE;
-    const g = cell.lat.heightAt(x, z), d = p.y + (q.y - p.y) * f - slab - g;
+    const own = inside(cell, x, z), g = own ? cell.lat.heightAt(x, z) : cell.demY(x, z), d = p.y + (q.y - p.y) * f - slab - g;
     if (!(d < DUCK) || (d > 0 && cell.water.some((r) => pointInRing(r, x, z)))) return SOLE;
     if (d > 0.05) open = true;
-    lo = Math.min(lo, g);
+    lo = Math.min(lo, own ? g : g - BEYOND);
   }
   if (open) { SOLE[0] = Math.min(-slab, lo - 0.3 - p.y); SOLE[1] = Math.min(-slab, lo - 0.3 - q.y); }
   return SOLE;

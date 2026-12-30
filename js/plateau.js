@@ -16,19 +16,19 @@
 // Heights: heightAt(), wallNear().top and the tiles' height maps are heights above a model's own floor; baseAt() and
 // wallNear().base give the world y of that floor (the model's lowest vertex, where its walls begin).
 import * as THREE from '../lib/three.module.min.js';
-import { feet } from './stairfeet.js?v=10';
-import { CONFIG } from './config.js?v=10';
-import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=10';
-import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=10';
-import { clip, split } from './cutout.js?v=10';
-import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=10';
-import { ask as askHelper } from './helper.js?v=10';
-import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=10';
-import { deckAt } from './levels.js?v=10';
-import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=10';
-import { begin, due, run } from './step.js?v=10';
+import { feet } from './stairfeet.js?v=11';
+import { CONFIG } from './config.js?v=11';
+import { LON0, LAT0, MX, MZ, lonLatToWorld, worldToLonLat } from './geo.js?v=11';
+import { initMeshers, applyHiddenBuildings, buildingMaterial, facadeSpec } from './meshers.js?v=11';
+import { clip, split } from './cutout.js?v=11';
+import { CANOPY_SHED_H, CANOPY_SLAB, CANOPY_CLEAR, CANOPY_LEAST, CANOPY_THIN, survey, surveyJob, posts, postsJob, setPosts, cutsOf } from './openings.js?v=11';
+import { ask as askHelper } from './helper.js?v=11';
+import { roofFrame, lidSlab, overTracks, TRAIN_CLEAR, grown, PORTAL_REACH } from './roofs.js?v=11';
+import { deckAt } from './levels.js?v=11';
+import { bandsStep, lidsOf, near, cutBands, liningStep, wallBeside, linesBeside, lowWall, LOW_HALF, LOW_ROOM } from './deckcut.js?v=11';
+import { begin, due, run } from './step.js?v=11';
 
-const VER = '?v=10';
+const VER = '?v=11';
 // Per quality preset (distances in metres: the world is at true scale):
 //  radius      tiles whose box is nearer than this are loaded, nearest first. It reaches past the end of the fog of
 //              the preset (js/config.js: 325 / 425 / 565 m), so the real shapes cover everything that can be seen and
@@ -255,10 +255,10 @@ function wayBoxes(W) {
 // The triangles u … e of a building laid on the cells of a height map (_ownStep), about 4000 cells at a time → the triangle to go on with (O.r: its row).
 // A plain function: the engine runs what stands inside a generator that is called once a building in its slowest way.
 function roofTris(O, X, P, u, e, seat) {
-  const { G, E, nc, nr, ox, oz, res, m } = O, I = X.I, L = X.list;
+  const { G, E, nc, nr, ox, oz, res, m } = O, I = X.I;
   let work = 0;
   for (; u < e; u++) {
-    const f = L[u] * 3, ia = (I ? I[f] : f) * 3, ib = (I ? I[f + 1] : f + 1) * 3, ic = (I ? I[f + 2] : f + 2) * 3;
+    const f = u * 3, ia = (I ? I[f] : f) * 3, ib = (I ? I[f + 1] : f + 1) * 3, ic = (I ? I[f + 2] : f + 2) * 3;
     const ax = P[ia], az = P[ia + 2]; let bx = P[ib], bz = P[ib + 2], cx = P[ic], cz = P[ic + 2], d = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
     const d2 = d < 0, area = Math.abs(d);
     if (d2) { d = bx; bx = cx; cx = d; d = bz; bz = cz; cz = d; } else if (d < 1e-6) continue;      // (a wall)
@@ -571,7 +571,7 @@ export class Plateau {
       }
       pending++;
       if (this.jobs.size >= q.concurrency || this.tiles.size >= q.maxTiles + 4) continue;
-      const tile = { key: lf.key, leaf: lf, state: LOADING, ox: Math.round((lf.x0 + lf.x1) / 2), oz: Math.round((lf.z0 + lf.z1) / 2), d: lf.d, group: null, meshes: [], texs: [], bids: [],
+      const tile = { key: lf.key, leaf: lf, state: LOADING, ox: Math.round((lf.x0 + lf.x1) / 2), oz: Math.round((lf.z0 + lf.z1) / 2), d: lf.d, group: null, meshes: [], texs: [], bids: [], offs: [],
         bld: null, segs: null, segb: null, skc: null, hm: null, cv: null, open: null, texMB: 0, texPx: 0, bud: 0, tris: 0, sharp: false, textured: false, job: 0, walls: 0,
         seat: null, how: null, runLo: null, runHi: null, sd: null, sdNow: false, sdSoon: false, skirt: null, undo: null, y0: null, yg: null };
       this.tiles.set(lf.key, tile);
@@ -706,7 +706,7 @@ export class Plateau {
     drop();
     const first = t.state !== SHOWN, S = this.stats, m = p.m;
     if (!first || t.group) { this._clearMeshes(t); S.rebuilt++; }
-    t.group = B.group; t.meshes = B.meshes; t.bids = B.bids; t.texs = B.texs; t.texMB = B.texMB; t.texPx = B.texPx; t.tris = m.stats.tris;
+    t.group = B.group; t.meshes = B.meshes; t.bids = B.bids; t.offs = B.offs; t.texs = B.texs; t.texMB = B.texMB; t.texPx = B.texPx; t.tris = m.stats.tris;
     t.bud = p.job.texBudget; t.sharp = p.job.sharp && B.texs.length > 0; t.textured = B.texs.length > 0; t.job = 0;
     const alike = !t.cv || this._alike(p);
     t.bld = m.bld; t.segs = m.segs; t.segb = m.segb; t.skc = m.skc; t.hm = m.hm;
@@ -762,10 +762,10 @@ export class Plateau {
   _build(t, m) {
     const shadow = !!(CONFIG.q && CONFIG.q.shadow), an = this._aniso();
     const group = new THREE.Group(); group.position.set(t.ox, 0, t.oz); group.matrixAutoUpdate = false; group.updateMatrix();
-    const meshes = [], texs = [], bids = [];
+    const meshes = [], texs = [], bids = [], offs = [];
     let texMB = 0, texPx = 0, skirt = null;
-    const add = (geo, mat, box, bid) => {
-      bids.push(bid);
+    const add = (geo, mat, box, bid, off) => {
+      bids.push(bid); offs.push(off);
       // (a mesh that so far only has room for foundation walls: the outline of the tile; heights follow in _seat)
       if (!(box[0] <= box[3])) { const h = m.hm; box = [h.x0 - t.ox, 0, h.z0 - t.oz, h.x0 + h.nx * h.res - t.ox, 0, h.z0 + h.nz * h.res - t.oz]; }
       geo.boundingBox = new THREE.Box3(new THREE.Vector3(box[0], box[1], box[2]), new THREE.Vector3(box[3], box[4], box[5]));
@@ -798,7 +798,7 @@ export class Plateau {
       // photos taken in deep shadow carry a per-vertex lift (32 = ×1) on top of the tile's exposure gain
       if (g.gain) { geo.setAttribute('twLift', new THREE.BufferAttribute(g.gain, 1, true)); mat.userData.lift.value = 1; }
       mat.color.setScalar(gain);
-      add(geo, mat, g.box, g.bid);
+      add(geo, mat, g.box, g.bid, g.off);
     }
     if (m.plain) {
       initMeshers(this.G.renderer);   // the shared facade material (normally created with the first map cell)
@@ -809,11 +809,11 @@ export class Plateau {
       geo.setAttribute('fuv', new THREE.BufferAttribute(g.fuv, 3));
       // the first g.skirt × 6 vertices are room for the foundation walls, filled from the back and drawn from `used` on (see _skirt)
       geo.setDrawRange(g.skirt * 6, Infinity);
-      const mesh = add(geo, buildingMaterial(), g.box, g.bid);
+      const mesh = add(geo, buildingMaterial(), g.box, g.bid, g.off);
       mesh.userData.empty = g.bid.length === g.skirt * 6; mesh.visible = !mesh.userData.empty;
       if (g.skirt) skirt = { k: meshes.length - 1, cap: g.skirt, used: 0 };
     }
-    return { group, meshes, bids, texs, texMB, texPx, skirt };
+    return { group, meshes, bids, offs, texs, texMB, texPx, skirt };
   }
   _discard(p) {
     if (p.next && p.next.liner) p.next.liner.geometry.dispose();
@@ -837,7 +837,7 @@ export class Plateau {
     if (t.liner) { t.liner.geometry.dispose(); t.liner = null; }
     if (t.group && t.group.parent) t.group.parent.remove(t.group);
     const S = this.stats; S.tris -= t.tris; S.texMB -= t.texMB; S.drawCalls -= t.meshes.length;
-    t.meshes = []; t.bids = []; t.texs = []; t.group = null; t.tris = 0; t.texMB = 0; t.texPx = 0;
+    t.meshes = []; t.bids = []; t.offs = []; t.texs = []; t.group = null; t.tris = 0; t.texMB = 0; t.texPx = 0;
     if (t.skirt) { S.skirts -= t.skirt.used; t.skirt = null; }
     t.tix = null; t.own = t.bandsOf = null; t.stale = null; t.fin = null; t.rev = (t.rev | 0) + 1;
   }
@@ -2034,7 +2034,7 @@ export class Plateau {
     const O = { G, E, nc, nr, ox, oz, res, m, r: -1 };
     for (let k = 0; k < t.meshes.length; k++) {
       if (due()) yield;
-      const X = yield* this._trisStep(t, k), P = t.meshes[k].geometry.attributes.position.array;
+      const X = this._tris(t, k), P = t.meshes[k].geometry.attributes.position.array;
       for (let u = X.off[i], e = X.off[i + 1]; u < e;) { u = roofTris(O, X, P, u, Math.min(e, u + 32), t.seat ? t.seat[i] : 0);      // (it may be seated anew between two pieces)
         if (due()) yield; }
     }
@@ -2088,11 +2088,10 @@ export class Plateau {
     let N = p.next;
     if (!N) {
       if (!cut || !cut.size) return true;
-      N = p.next = { ox: t.ox, oz: t.oz, hm: m.hm, bld: m.bld, skc: m.skc, seat: p.pre.y, group: B.group, meshes: B.meshes, bids: B.bids, tix: null, stale: null, liner: null, cut: new Map(), src: new Map(), now: null, fin: null, rev: 0 };
+      N = p.next = { ox: t.ox, oz: t.oz, hm: m.hm, bld: m.bld, skc: m.skc, seat: p.pre.y, group: B.group, meshes: B.meshes, bids: B.bids, offs: B.offs, tix: null, stale: null, liner: null, cut: new Map(), src: new Map(), now: null, fin: null, rev: 0 };
     }
     const late = () => performance.now() >= end;
     while (t.late && t.late.length) { this._late(t); if (late()) return false; }      // (what stands under its roofs has to be known)
-    for (let k = 0; k < N.meshes.length; k++) if (!N.tix || !N.tix[k]) { this._tris(N, k); if (late()) return false; }
     for (const [i, C] of [...N.src]) {
       if (cut && cut.get(i) === C) continue;
       const D = N.cut.get(i);
@@ -2139,18 +2138,13 @@ export class Plateau {
     }
     return best;
   }
-  // The triangles of mesh k of a tile by building, as they came: list[off[i] … off[i + 1]] = numbers of the triangles of
-  // building i; I: the indices (null: three vertices each, in order), bid: the building of every vertex.
-  _tris(t, k) { return (t.tix && t.tix[k]) || run(this._trisStep(t, k)); }
-  *_trisStep(t, k) {
+  // The triangles of mesh k of a tile as they came, building by building (js/plateauworker.js): those of building i are the ones numbered off[i] … off[i + 1] − 1;
+  // I: the indices (null: three vertices each, in order), bid: the building of every vertex. (Kept once asked for: _compile puts another index in the place of I.)
+  _tris(t, k) {
     const T = t.tix || (t.tix = []);
     if (T[k]) return T[k];
-    const bid = t.bids[k], g = t.meshes[k].geometry, I = g.index ? g.index.array : null, n = (I ? I.length : bid.length) / 3, nb = t.bld.length / BST, off = new Uint32Array(nb + 2);
-    for (let f = 0; f < n; f++) { if (!(f & 8191) && due()) yield; const b = bid[I ? I[f * 3] : f * 3]; if (b < nb) off[b + 2]++; }
-    for (let b = 2; b < off.length; b++) off[b] += off[b - 1];
-    const list = new Uint32Array(off[nb + 1]);
-    for (let f = 0; f < n; f++) { if (!(f & 8191) && due()) yield; const b = bid[I ? I[f * 3] : f * 3]; if (b < nb) list[off[b + 1]++] = f; }
-    return (T[k] = { off, list, I, bid });
+    const g = t.meshes[k].geometry;
+    return (T[k] = { off: t.offs[k], I: g.index ? g.index.array : null, bid: t.bids[k] });
   }
   // The triangles building i stands on, seen from above (tile coordinates, [ax, az, bx, bz, cx, cz]×n): its ground faces
   // (also those that end over the ground, but lower than one can walk under), or its roofs where a model has none.
@@ -2162,7 +2156,7 @@ export class Plateau {
     for (let k = 0; k < t.meshes.length; k++) {
       const X = this._tris(t, k), P = t.meshes[k].geometry.attributes.position.array;
       for (let u = X.off[i]; u < X.off[i + 1]; u++) {
-        const f = X.list[u] * 3, a = (X.I ? X.I[f] : f) * 3, b = (X.I ? X.I[f + 1] : f + 1) * 3, c = (X.I ? X.I[f + 2] : f + 2) * 3;
+        const f = u * 3, a = (X.I ? X.I[f] : f) * 3, b = (X.I ? X.I[f + 1] : f + 1) * 3, c = (X.I ? X.I[f + 2] : f + 2) * 3;
         const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, s = Math.sqrt(nx * nx + ny * ny + nz * nz) * 0.5;
         if (ny > s) { up.push(P[a], P[a + 2], P[b], P[b + 2], P[c], P[c + 2]); aUp += ny; }
@@ -2280,7 +2274,7 @@ export class Plateau {
     for (let pass = -1; pass < 2; pass++) for (let k = 0; k < t.meshes.length && (pass || floor > -Infinity); k++) {
       const X = this._tris(t, k), g = t.meshes[k].geometry, pos = g.attributes.position, P = pos.array, fu = g.attributes.fuv, ids = [], st = [];
       for (let u = X.off[i]; u < X.off[i + 1]; u++) {
-        const f = X.list[u] * 3, a = X.I ? X.I[f] : f, b = X.I ? X.I[f + 1] : f + 1, c = X.I ? X.I[f + 2] : f + 2, abc = [a, b, c];
+        const f = u * 3, a = X.I ? X.I[f] : f, b = X.I ? X.I[f + 1] : f + 1, c = X.I ? X.I[f + 2] : f + 2, abc = [a, b, c];
         const ex = P[b * 3] - P[a * 3], ey = P[b * 3 + 1] - P[a * 3 + 1], ez = P[b * 3 + 2] - P[a * 3 + 2], fx = P[c * 3] - P[a * 3], fy = P[c * 3 + 1] - P[a * 3 + 1], fz = P[c * 3 + 2] - P[a * 3 + 2];
         const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx, up = ny > 0.35 * Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (pass < 0) { for (const v of abc) { const q = key(P, v), M = up ? E : T, e = M.get(q), y = P[v * 3 + 1]; if (e === undefined || (up ? y < e : y > e)) M.set(q, y); if (up) U.push(P[v * 3], y, P[v * 3 + 2]); } continue; }
@@ -2348,7 +2342,7 @@ export class Plateau {
     if (!sx && !sz) return;
     for (const m of t.meshes.keys()) {
       const X = this._tris(t, m), pos = t.meshes[m].geometry.attributes.position, P = pos.array, V = new Set();
-      for (let u = X.off[i]; u < X.off[i + 1]; u++) for (let e = 0; e < 3; e++) { const f = X.list[u] * 3 + e; V.add(X.I ? X.I[f] : f); }
+      for (let u = X.off[i]; u < X.off[i + 1]; u++) for (let e = 0; e < 3; e++) { const f = u * 3 + e; V.add(X.I ? X.I[f] : f); }
       if (V.size) { for (const v of V) { P[v * 3] += sx; P[v * 3 + 2] += sz; } pos.needsUpdate = true; }
     }
   }
@@ -2526,11 +2520,11 @@ export class Plateau {
     // a corner: its place, and its share of the first two corners of the triangle it lies in
     const mix = (p, q, f) => ({ x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, z: p.z + (q.z - p.z) * f, a: p.a + (q.a - p.a) * f, b: p.b + (q.b - p.b) * f });
     for (let k = 0; k < t.meshes.length; k++) {
-      const X = yield* this._trisStep(t, k), P = t.meshes[k].geometry.attributes.position.array, tris = [], fresh = [];
+      const X = this._tris(t, k), P = t.meshes[k].geometry.attributes.position.array, tris = [], fresh = [];
       let cut = false;
       for (let u = X.off[i]; u < X.off[i + 1]; u++) {
         if (!(u & 7) && due()) yield;
-        const f = X.list[u] * 3, ia = X.I ? X.I[f] : f, ib = X.I ? X.I[f + 1] : f + 1, ic = X.I ? X.I[f + 2] : f + 2;
+        const f = u * 3, ia = X.I ? X.I[f] : f, ib = X.I ? X.I[f + 1] : f + 1, ic = X.I ? X.I[f + 2] : f + 2;
         const ax = P[ia * 3], ay = P[ia * 3 + 1], az = P[ia * 3 + 2], bx = P[ib * 3], by = P[ib * 3 + 1], bz = P[ib * 3 + 2], cx = P[ic * 3], cy = P[ic * 3 + 1], cz = P[ic * 3 + 2];
         const y1 = Math.min(ay, by, cy), y2 = Math.max(ay, by, cy), hits = C.bands && near(C.bands, Math.min(ax, bx, cx), y1, Math.min(az, bz, cz), Math.max(ax, bx, cx), y2, Math.max(az, bz, cz));
         if (!hits && !ways.length) { tris.push(ia, ib, ic); continue; }

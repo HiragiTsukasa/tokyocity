@@ -35,22 +35,20 @@
 //   onCellBuilt(fn) / onCellDisposed(fn): a cell whose surface changed (better elevation data, a neighbour's map tile)
 //                             is disposed and built again in the same frame; the new cell has cell.rebuilt = true
 //   cell.lat                  the surface itself (js/lattice.js: heightAt, normalAt, rangeUnder, ymin, ymax, quality)
-import { shutAt } from './shutways.js?v=10';
-import { CONFIG } from './config.js?v=10';
-import { K, KEYM, BUCKET, cellCoord, cellRect, rectDist, pointInRing, clipRing } from './grid.js?v=10';
-import { CellLink } from './celllink.js?v=10';
-import * as codec from './cellpack.js?v=10';
-import { initMeshers, mountCell, disposeCellMeshes, updateMaterials } from './meshers.js?v=10';
-import { drapePolygon } from './drape.js?v=10';
-import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=10';
-import { due } from './step.js?v=10';
+import { shutAt } from './shutways.js?v=11';
+import { CONFIG } from './config.js?v=11';
+import { K, KEYM, BUCKET, cellCoord, cellRect, rectDist, pointInRing, clipRing } from './grid.js?v=11';
+import { CellLink } from './celllink.js?v=11';
+import * as codec from './cellpack.js?v=11';
+import { initMeshers, mountCell, disposeCellMeshes, updateMaterials } from './meshers.js?v=11';
+import { drapePolygon } from './drape.js?v=11';
+import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=11';
 
 const GATE_SLACK = 40;     // the walk gate only waits for neighbours this far inside the view radius (cells are built beyond it: js/grid.js: PREFETCH)
 const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS
 const WALL_R = 0.1;        // half thickness of an extra wall line (m)
 const WALK_UNDER = 2.4;      // houses that begin this high above the ground stop nobody who walks (as in js/cellbuilder.js)
 const BAY_H = 6, FENCE_TOP = 1.35;      // for the camera: heights of the front of a room under a viaduct and of a fence
-const FACES_TOP = 7, FACES_LOW = 0.4;   // … and the faces it looks at begin less than this above the ground, and end more than this above it
 const PARAPET = 1.3, PARA_OUT = 0.5, PARA_IN = 0.1;   // m that the side of a viaduct or a stair stands over its floor, and how far beside its edge it lies, for the camera
 const WA = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
@@ -171,7 +169,6 @@ export class World {
     this._hint = { x: 0, z: 0, until: 0 };   // last point a failed isReadyAt() asked about
     this._scanG = { gx: 1e9, gy: 1e9 };
     this._walls = new Map();           // extra wall lines (see setWalls)
-    this._faceQ = []; this._faceRev = 0;   // cells whose faces are still to be kept (see _keepFaces)
     this._solid = null; this._escape = null;   // real building models (see setSolid)
     this._lastCell = null;             // most recent answer of _cellAt
     this._nDecks = 0;                  // decks in all standing cells
@@ -207,7 +204,6 @@ export class World {
     this._px = px; this._pz = pz; this._hasPos = true; this._da[0] = NaN;
     this._lastUpdate = now();
     this._tick(this.hurry ? 3 * this.buildBudgetMs : this.buildBudgetMs);
-    if (this._faceQ.length && !this.hurry) this._faceWork();
   }
 
   /**
@@ -1111,7 +1107,6 @@ export class World {
   _take(m) {
     const cell = m.cell, t0 = now(), old = this.cells.get(cell.key);
     if (!old && !this._near(cell)) { this._gone.push(cell.key, cell.id); return; }      // (whoever wanted it is somewhere else by now)
-    this._keepFaces(cell);
     mountCell(cell, this.G.renderer);
     // (next: what stands or moves on it can tell from that that its cell goes on: js/props.js, js/traffic.js)
     if (old) { if (this.beforeSwap) this.beforeSwap(cell); old.next = cell; this._disposeCell(old); cell.rebuilt = true; this.terrainStats.rebuilds++; }
@@ -1134,7 +1129,7 @@ export class World {
     disposeCellMeshes(cell);
     if (cell.group.parent) cell.group.parent.remove(cell.group);
     cell.group.clear();
-    cell._col = null; cell.faces = cell._fsrc = cell._hung = null;
+    cell._col = null; cell.faces = cell._hung = null;
   }
   _updateStatus() {
     const s = this._state, st = this.status, old = s.round !== this._round;      // (old: it has not heard of the last retry() yet)
@@ -1285,56 +1280,6 @@ export class World {
     }
     return high === true && this._aloft(x, z, floor) && this._houseTop(x, z, r) > y;
   }
-  // ---- the faces of the raised structures (viaducts, stairs, walls, station roofs: the mesh 'elevated'), as far as the camera can come near to them.
-  // The corners go to the graphics chip and are let go (js/meshers.js); what is kept is small: whole numbers, faces of four corners [x, y, z] x 4 (the last two the same: a triangle) in 1/64 m from the middle
-  // of the cell and the height cell.facesY, without what lies on the ground, high above it, or is seen from near by only (railings, wires).
-  _keepFaces(cell) {
-    cell.faces = null; cell.facesY = 0;
-    for (const m of cell.meshes) if (m.name === 'elevated' && m.a.index && m.a.index.length) { this._faceQ.push(cell); cell._fsrc = { P: m.a.position, I: m.a.index, n: m.near === undefined ? m.a.index.length : m.near, at: 0, out: [], k: 0, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity }; }
-  }
-  // (up to `most` triangles of a cell) → true: done
-  _faceStep(cell, most) {
-    const s = cell._fsrc;
-    if (!s) return true;
-    const P = s.P, I = s.I, lat = cell.lat, hx = (cell.x1 - cell.x0) / 2 - 0.01, hz = (cell.z1 - cell.z0) / 2 - 0.01, mx = (cell.x0 + cell.x1) / 2, mz = (cell.z0 + cell.z1) / 2;
-    if (!s.at) {
-      cell.facesY = Math.round(lat.heightAt(mx, mz));
-      s.lo = Infinity; s.hi = -Infinity;      // (about how high the ground lies in the cell: only near its limits every place is looked up)
-      for (let a = -8; a <= 8; a++) for (let b = -8; b <= 8; b++) { const h = lat.heightAt(mx + hx * a / 8, mz + hz * b / 8); if (h < s.lo) s.lo = h; if (h > s.hi) s.hi = h; }
-      const L = cell.lat; s.up = [];
-      for (const c of this.cells.values()) for (const d of c.decks) if (!d.rail && !d.motor && !d.low && d.x1 + FACES_TOP > L.x0 && d.x0 - FACES_TOP < L.x1 && d.z1 + FACES_TOP > L.z0 && d.z0 - FACES_TOP < L.z1) s.up.push(d);      // (somebody may walk up there: what is above these counts, too)
-    }
-    const e = Math.min(s.n, s.at + most * 3), y0 = cell.facesY, B = new Int16Array(Math.max(0, e - s.at) * 4);
-    const put = (o) => { B[k++] = Math.round(P[o] * 64); B[k++] = Math.round((P[o + 1] - y0) * 64); B[k++] = Math.round(P[o + 2] * 64); };
-    let k = 0, last = -1;      // (last: the triangle before this one, if it was kept and has no partner yet)
-    for (let f = s.at; f < e; f += 3) {
-      const ia = I[f], ib = I[f + 1], ic = I[f + 2], a = ia * 3, b = ib * 3, c = ic * 3;
-      // (two triangles of one face: one record of four corners)
-      if (last === f - 3 && f > s.at && I[last] === ia && (I[last + 2] === ib || I[last + 1] === ic)) { k -= 3; if (I[last + 2] !== ib) { k -= 6; put(I[last + 2] * 3); put(I[last + 1] * 3); put(b); } else put(c); last = -1; continue; }
-      const x = P[a], z = P[a + 2], lo = Math.min(P[a + 1], P[b + 1], P[c + 1]), hi = Math.max(P[a + 1], P[b + 1], P[c + 1]);
-      if (lo > s.lo + FACES_TOP || hi < s.hi + FACES_LOW) {
-        const g = lat.heightAt(mx + (x < -hx ? -hx : x > hx ? hx : x), mz + (z < -hz ? -hz : z > hz ? hz : z));
-        if (hi < g + FACES_LOW) continue;
-        if (lo > g + FACES_TOP) { let up = false; for (const d of s.up) if (x + mx > d.x0 - FACES_TOP && x + mx < d.x1 + FACES_TOP && z + mz > d.z0 - FACES_TOP && z + mz < d.z1 + FACES_TOP) { up = true; break; } if (!up) continue; }
-      }
-      const ux = P[b] - x, uy = P[b + 1] - P[a + 1], uz = P[b + 2] - z, vx = P[c] - x, vy = P[c + 1] - P[a + 1], vz = P[c + 2] - z, nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      if (nx * nx + ny * ny + nz * nz < 0.0025) continue;      // (less than 0.025 m²)
-      put(a); put(b); put(c); put(c); last = f;
-    }
-    if (k) { s.out.push(B.slice(0, k)); s.k += k; }
-    for (let i = 0; i < k; i += 3) { if (B[i] < s.x0) s.x0 = B[i]; if (B[i] > s.x1) s.x1 = B[i]; if (B[i + 2] < s.z0) s.z0 = B[i + 2]; if (B[i + 2] > s.z1) s.z1 = B[i + 2]; }
-    s.at = e;
-    if (e < s.n) return false;
-    if (s.out.length === 1) cell.faces = s.out[0]; else if (s.k) { cell.faces = new Int16Array(s.k); let o = 0; for (const b of s.out) { cell.faces.set(b, o); o += b.length; } }
-    cell.facesX = [mx + s.x0 / 64, mz + s.z0 / 64, mx + s.x1 / 64, mz + s.z1 / 64];      // (a long deck reaches far beyond its cell)
-    cell._fsrc = null;
-    return true;
-  }
-  // a little of it in every frame
-  _faceWork() {
-    const Q = this._faceQ, c = Q[0];
-    if (this.cells.get(c.key) !== c || this._faceStep(c, 1200)) { c._fsrc = null; Q.shift(); this._faceRev++; }
-  }
   /** Into out: the houses of the map within R of (x, z) that hang over the ground (canopies, storeys on posts), which stop nobody who walks: for hangs(). */
   hungNear(x, z, R, out) {
     out.length = 0;
@@ -1350,14 +1295,16 @@ export class World {
     for (let i = 0; i < L.length; i++) { const b = L[i]; if (!b.pass && y > b.baseY + b.minH - gap && y < b.baseY + b.h + gap && x > b._x0 && x < b._x1 && z > b._z0 && z < b._z1 && this._within(b, x, z)) return true; }
     return false;
   }
-  /** The faces of the cells within R of (x, z) made ready, a little at a time: where somebody arrives, before the camera asks for them. */
-  * faceSteps(x, z, R) { for (const c of [...this.cells.values()]) if (c._fsrc && rectDist(c, x, z) <= R) while (!this._faceStep(c, 1200)) if (due()) yield; }
-  /** Calls fn(faces, x, y, z) for every cell within R of (x, z): its faces and the middle that they count from. Those that are not ready yet are made ready. */
+  /**
+   * The faces of the raised structures (viaducts, stairs, walls, station roofs) that reach within R of (x, z), as they came with their cells (js/cellmesh.js: lowFaces):
+   * calls fn(Q, from, to, x, y, z) for every part, x, y, z: the point its corners count from. Not the roofs over platforms that a real model holds (js/structures.js).
+   */
   facesNear(x, z, R, fn) {
     for (const c of this.cells.values()) {
-      if (c._fsrc && rectDist(c, x, z) <= R) while (!this._faceStep(c, 1e6));
-      const X = c.faces && c.facesX;
-      if (X && x + R > X[0] && x - R < X[2] && z + R > X[1] && z - R < X[3]) fn(c.faces, (c.x0 + c.x1) / 2, c.facesY, (c.z0 + c.z1) / 2);
+      const F = c.faces;
+      if (!F) continue;
+      const mx = (c.x0 + c.x1) / 2, mz = (c.z0 + c.z1) / 2, P = F.runs, held = c.elevMesh && c.elevMesh.userData.held, x0 = (x - R - mx) * 64, x1 = (x + R - mx) * 64, z0 = (z - R - mz) * 64, z1 = (z + R - mz) * 64;
+      for (let i = 0; i < P.length; i += 7) if (P[i + 2] < x1 && P[i + 4] > x0 && P[i + 3] < z1 && P[i + 5] > z0 && !(P[i + 6] >= 0 && held && held[P[i + 6]])) fn(F.Q, P[i], P[i + 1], mx, F.y, mz);
     }
   }
   // the highest roof (world y) of the houses of the map that are drawn within r of a place

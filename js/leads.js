@@ -7,9 +7,9 @@
 // Real: the height of the floor and of the ground. Assumed: the slope between the two (1 in 12, steeper up to 1 in 5 only where there is no room). Not made: onto a
 // carriageway, into a house, and where the floor hangs higher than that over the ground (it leads into a building there).
 // Runs in the cell worker: no three.js, no DOM.
-import { floorAt } from './footways.js?v=10';
-import { pointInRing, bounds } from './grid.js?v=10';
-import { onward } from './onward.js?v=10';
+import { floorAt } from './footways.js?v=11';
+import { pointInRing, bounds } from './grid.js?v=11';
+import { onward } from './onward.js?v=11';
 
 const LOW = 0.45, HIGH = 2.4;     // m between the floor and the ground that a slope makes up for
 const SLOPES = [1 / 12, 1 / 8, 1 / 5], STEEP = 0.55, FAR = 16, STEP = 0.5, GAP = 8;

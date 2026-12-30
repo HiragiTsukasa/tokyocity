@@ -9,13 +9,14 @@
 // The map draws a stair as a line with a width; the data knows where its flights begin and end, how high they are and how many steps they have.
 // Somebody walks on the line through the middle of the treads, so his feet are on the steps without a jolt at each of them.
 // A stair whose end hangs in the air, or lies in the ground, is led on in its own direction until it meets the ground.
-import { mappedEntrances } from './entrances.js?v=10';
-import { deckAt, profileY } from './levels.js?v=10';
-import { lowKind } from './lowways.js?v=10';
-import { railRun, inWay } from './footways.js?v=10';
-import { due } from './step.js?v=10';
-import { RAIL_COL, paint } from './surfaces.js?v=10';
-import { inside, face, box, tint, strip, railing, KEYM, K, seatOf } from './waysteps.js?v=10';
+import { mappedEntrances } from './entrances.js?v=11';
+import { deckAt, profileY } from './levels.js?v=11';
+import { lowKind } from './lowways.js?v=11';
+import { railRun, inWay } from './footways.js?v=11';
+import { due } from './step.js?v=11';
+import { pointInRing } from './grid.js?v=11';
+import { RAIL_COL, paint } from './surfaces.js?v=11';
+import { inside, face, box, tint, strip, railing, KEYM, K, seatOf } from './waysteps.js?v=11';
 
 const REACH = 70;             // stairs that begin this far outside of a cell may reach into it (m)
 const RISE = 0.166, TREAD = 0.3;    // steps that the data does not know
@@ -187,8 +188,14 @@ export function* stairSteps(B, cell, tile) {
       const down = p.y > g ? -1 : 1, slope = RISE / TREAD;
       while (far < FAR) { far += TREAD; y += down * RISE; const v = ground(p.x + ux * far, p.z + uz * far); if ((v - y) * down <= 0) { y = v; break; } }
       // (it ends a metre or two over the ground and cannot go on, before a house or in one: a landing on a base of its own)
-      const block = () => { if (under || !(p.y - g > 0.3 && p.y - g < 2.3)) return; const v = { x: p.x + ux * 1.2, z: p.z + uz * 1.2, y: p.y, steps: 0 }; if (e) path.push(v); else { path.unshift(v); path[1].steps = 0; } (st.base = st.base || []).push([p.x + ux * 0.6, p.z + uz * 0.6, ux, uz, p.y]); };
-      if (far >= FAR || inHouse(cell, p.x + ux * far, p.z + uz * far)) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
+// (no room for one: only a base below its own last metre)
+      const block = () => {
+        if (under || !(p.y - g > 0.3 && p.y - g < 2.3)) return;
+        const o = baseRoom(cell, found, f, p, ux, uz, half + HALF) ? 1 : lowEnd && baseRoom(cell, found, f, p, -ux, -uz, half + HALF) ? -1 : 0, v = { x: p.x + ux * 1.2, z: p.z + uz * 1.2, y: p.y, steps: 0 };
+        if (o > 0) { if (e) path.push(v); else { path.unshift(v); path[1].steps = 0; } }
+        if (o) (st.base = st.base || []).push([p.x + ux * 0.6 * o, p.z + uz * 0.6 * o, ux, uz, p.y]);
+      };
+      if (far >= FAR || (inHouse(cell, p.x + ux * far, p.z + uz * far) && (under || !(p.y - g < 2.3 && Math.abs(y - g) < 0.5 && sameHouse(cell, p, ux, uz, far))))) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       const c = Math.max(1, Math.round(Math.abs(y - p.y) / RISE)), w = { x: p.x + ux * far, z: p.z + uz * far, y, steps: c };
       if (Math.abs(y - p.y) / far > slope * 1.4) { block(); st.hang = (st.hang | 0) | (e ? 2 : 1); continue; }
       if (e) path.push(w); else { path.unshift(w); path[1].steps = c; w.steps = 0; }
@@ -460,8 +467,33 @@ function sameWay(s, q, n, up) {
   return Math.abs(c) > 0.94 && (L.y[k] - L.y[0]) * c * up > 0;
 }
 const flatOf = (L) => { const p = new Float64Array(L.n * 2); for (let i = 0; i < L.n; i++) { p[i * 2] = L.x[i]; p[i * 2 + 1] = L.z[i]; } return p; };
-function inHouse(cell, x, z) {
+// (a stair that ends within the outline of a station has its floor there: that house is no obstacle, only another one is)
+function sameHouse(cell, p, ux, uz, far) {
+  for (let d = 0; d <= far; d += 0.6) if (!inHouse(cell, p.x + ux * d, p.z + uz * d)) return false;
+  for (const b of cell.buildings) if (!(b.minH >= 2) && pointInRing(b.ring, p.x, p.z) && pointInRing(b.ring, p.x + ux * far, p.z + uz * far)) return true;
+  return false;
+}
+// Is there room for the base below the end p of a stair: 1.2 m on in the direction (ux, uz), w to each side? Not in a carriageway, on a track or a platform's way, in the flight of
+// another stair, across a footway, nor in a house it does not stand in already.
+function baseRoom(cell, found, f, p, ux, uz, w) {
+  for (const d of [0.1, 0.65, 1.2]) for (const o of [-w, 0, w]) {
+    const x = p.x + ux * d - uz * o, z = p.z + uz * d + ux * o;
+    if (!free(cell, x, z, 0.05, p) || inWay(cell, x, z, 0.05, p.y + 1)) return false;
+    for (const q of found) if (q !== f) for (let i = 0, P = q.s.path; i + 1 < P.length; i++) {
+      const ex = P[i + 1].x - P[i].x, ez = P[i + 1].z - P[i].z, t = Math.max(0, Math.min(1, ((x - P[i].x) * ex + (z - P[i].z) * ez) / (ex * ex + ez * ez || 1)));
+      if (Math.abs(P[i].y + (P[i + 1].y - P[i].y) * t - p.y) < 2.5 && Math.hypot(P[i].x + ex * t - x, P[i].z + ez * t - z) < q.s.width / 2) return false;
+    }
+  }
+  const cx = p.x + ux * 0.6, cz = p.z + uz * 0.6;
+  for (const rd of cell.roads) if (rd.cls === 'path' && rd.sub !== 'steps' && !rd.tunnel && !rd.ey) for (let i = 0, q = rd.pts; i + 3 < q.length; i += 2) {
+    const ex = q[i + 2] - q[i], ez = q[i + 3] - q[i + 1], l = Math.hypot(ex, ez) || 1, t = Math.max(0, Math.min(1, ((cx - q[i]) * ex + (cz - q[i + 1]) * ez) / (l * l)));
+    if (Math.abs(ex * uz - ez * ux) / l > 0.5 && Math.hypot(q[i] + ex * t - cx, q[i + 1] + ez * t - cz) < 0.6 + rd.width / 4) return false;
+  }
+  return true;
+}
+function inHouse(cell, x, z, but) {
   for (const b of cell.buildings) {
+    if (but && pointInRing(b.ring, but.x, but.z)) continue;
     if (b.minH >= 2 || Math.abs(x - b.cx) > b.rad + 1 || Math.abs(z - b.cz) > b.rad + 1) continue;
     const r = b.ring;
     let on = false;
@@ -742,7 +774,7 @@ function body(g, cell, st, fine) {
   }
 }
 // is there room for a post: not in a carriageway, on a track or in a house
-function free(cell, x, z, r) {
+function free(cell, x, z, r, but) {
   for (const rd of cell.roads) {
     if (rd.tunnel || rd.high || (rd.cls === 'path' && rd.sub !== 'steps')) continue;
     if (x < rd.x0 - 12 || x > rd.x1 + 12 || z < rd.z0 - 12 || z > rd.z1 + 12) continue;
@@ -752,7 +784,7 @@ function free(cell, x, z, r) {
       if (Math.hypot(p[i] + ex * t - x, p[i + 1] + ez * t - z) < w && rd.sub !== 'steps') return false;
     }
   }
-  return !inHouse(cell, x, z);
+  return !inHouse(cell, x, z, but);
 }
 // The entrance to a station: a low roof on posts over the stair that goes down, open at its front, a sign with the name of the station
 // under its edge; panes above the walls at the sides and at the back.

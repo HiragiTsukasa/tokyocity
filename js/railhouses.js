@@ -14,7 +14,7 @@
 //
 // A part gets heights of its own (b.at = [underside, top] as heights of the world, NaN: as the house has them; js/cellmesh.js), its columns
 // (b.cols = [x, z, foot, half width]×n, also in cell.columns: they stop walkers), and b.post0, where the posts of a roof start.
-import { pointInRing, sq } from './grid.js?v=10';
+import { pointInRing, sq } from './grid.js?v=11';
 
 const CAR = 1.9;                       // m from the middle of a track that a train needs, with its room
 const CLEAR = 5.8, SHED = 4.9, SHED_T = 0.4, STOREY = 3.2;      // m over the rail: the floor over the tracks, the roof of a shed and its thickness; the lowest storey

@@ -5,10 +5,10 @@
 // a few: look() of walldata.js gives what is usual for the place, the use, the height and the lean. Each wall has a tone, an age and a
 // size of block of its own, from a number that belongs to its place, so the same wall looks the same whichever cell draws it.
 // Walls of rivers and tracks are not drawn here (others do), nor banks (those are slopes of the ground).
-import { openFor } from './wallways.js?v=10';
-import { C, GROUND, GROUND_PERIOD } from './surfaces.js?v=10';
-import { stands } from './cellwalls.js?v=10';
-import { hash2 as mix } from './meshwriter.js?v=10';
+import { openFor } from './wallways.js?v=11';
+import { C, GROUND, GROUND_PERIOD } from './surfaces.js?v=11';
+import { stands } from './cellwalls.js?v=11';
+import { hash2 as mix } from './meshwriter.js?v=11';
 
 const hash2 = (x, z) => mix(x, z) / 4294967296;      // 0 … 1
 

@@ -13,12 +13,12 @@
 //  - every prop is listed in rec.items with its foot. When the ground there changes afterwards (a neighbouring cell arrives,
 //    a cell is built again on better elevation data) it is moved up or down by the difference
 import * as THREE from '../lib/three.module.min.js';
-import { CONFIG } from './config.js?v=10';
-import { footLine } from './drape.js?v=10';
-import { deckAt } from './levels.js?v=10';
-import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=10';
-import { ask } from './helper.js?v=10';
-import { layerBias } from './meshers.js?v=10';
+import { CONFIG } from './config.js?v=11';
+import { footLine } from './drape.js?v=11';
+import { deckAt } from './levels.js?v=11';
+import { SLOT_W, SLOT_H, setName, setDown, paintBoards } from './signs.js?v=11';
+import { ask } from './helper.js?v=11';
+import { layerBias } from './meshers.js?v=11';
 const WS = CONFIG.WIDTH_SCALE || 1;   // road widths are scaled by this (see CONFIG.WORLD_SCALE): width thresholds follow
 
 const MAJOR = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -70,6 +70,19 @@ const WAIT = 1;                       // the generator yields this while it wait
 const NEAR = 130;                     // m around the place of an arrival within which the props stand before anything is shown (see work)
 const ITEM = 11;                      // numbers per prop in rec.items: kind, x, z, height of its foot, the same again when that is on
                                       // a bridge (else NaN), and its vertices [from, to) in the solid, the lamp and the board mesh
+// Utility poles stand along the smaller streets of the map (minor and tertiary); in the built-up centre only along those without a pavement and not within
+// 15 m of a main road nor 50 m of a station platform, not at all where most of what is built is higher than 20 m, and nowhere on a paved square: there the
+// lines lie in the ground.
+const POLE_STEP = 31.6, REACH = 38, SPAN = 48;       // m from pole to pole in a row, from the end of a row to the next pole, and at most
+function besideRing(r, x, z, d) {
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const ex = r[j] - r[i], ez = r[j + 1] - r[i + 1], t = Math.max(0, Math.min(1, ((x - r[i]) * ex + (z - r[i + 1]) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(r[i] + ex * t - x, r[i + 1] + ez * t - z) < d) return true; }
+  return false;
+}
+function streetLines(cell) {         // 0: every smaller street has them; 1: only the narrow ones; 2: none
+  let all = 0, tall = 0, mid = 0, n = 0;
+  for (const b of cell.buildings || []) if (!(b.minH > 0.5)) { const h = b.h / (CONFIG.HEIGHT_SCALE || 1); n++; all += b.area; if (h > 20) tall += b.area; if (h > 11) mid += b.area; }
+  return n < 3 || !(tall > all * 0.3 || mid > all * 0.6) ? 0 : tall > all * 0.7 ? 2 : 1;
+}
 const RING = 9;                       // numbers per piece of paint: x, z of its corners, height of the bridge it lies on (NaN: the ground)
 // kinds of props (rec.occ, rec.items)
 const P_SIGNAL = 1, P_LAMP = 2, P_POLE = 3, P_VENDING = 4, P_SIGN = 5, P_TREE = 6, P_RAIL = 8, P_HEDGE = 9, P_WALL = 10;
@@ -784,7 +797,7 @@ export class Props {
     this._fresh = true;
     try { this._markSignals(cell); } catch (e) { console.warn('props: signal marking failed', e); }
     // the cell has been built again: its props stay, on the new ground from this frame on, until they have been made again
-    if (kept) { kept.moved = false; try { this._reseat(kept, null); this._repaint(kept, true); } catch (e) { console.warn('props: moving to the new ground failed', e); } }
+    if (kept) { kept.moved = false; try { this._reseat(kept, null); this._tieUp(kept); this._repaint(kept, true); } catch (e) { console.warn('props: moving to the new ground failed', e); } }
     try { this._groundChanged(cell, !!this.G.noRender || !!cell.rebuilt); } catch (e) { console.warn('props: moving to the new ground failed', e); }
     this.queue.push(cell);
   }
@@ -836,7 +849,8 @@ export class Props {
     while (Q.length && nowMs() - t0 < budget) {
       const [rec, cell] = Q.pop();
       if (this.recs.get(rec.cell.key) !== rec || rec.moved) continue;
-      if (!this._reseat(rec, cell) && this.queue.indexOf(rec.cell) < 0 && !(this._job && this._job.cell === rec.cell)) { this.queue.push(rec.cell); this.stats.redone++; }
+      const ok = this._reseat(rec, cell); this._tieUp(rec);
+      if (!ok && this.queue.indexOf(rec.cell) < 0 && !(this._job && this._job.cell === rec.cell)) { this.queue.push(rec.cell); this.stats.redone++; }
       if (rec.paint && rec.paint.far) {
         const f = rec.paint.far;
         if (f[0] < cell.x1 && f[2] > cell.x0 && f[1] < cell.z1 && f[3] > cell.z0) this._repaint(rec, false);
@@ -874,6 +888,54 @@ export class Props {
     }
     if (most > 0) for (const m of [rec.solid, rec.lamps, rec.boards, rec.wire]) if (m && m.geometry.boundingSphere) m.geometry.boundingSphere.radius += most;
     return ok;
+  }
+
+  // The wires between two cells belong to one of them. When the poles of a record are new or have moved, those that end on them, and its own that
+  // end elsewhere, are led to where the pole over there stands now; where it is gone they go, and with them a pole that has no other line.
+  _tieUp(rec, was) {
+    const late = [];
+    for (const e of was || []) { const r = this.recs.get(e.key), q = r && r.poles && r.poles.find((q) => Math.abs(q.x - e.x) + Math.abs(q.z - e.z) < 0.02); if (q) late.push(r, q); }      // (was: the ends of the wires that were there before)
+    if (was) for (const q of rec.poles || []) if (q.held) late.push(rec, q);
+    this.recs.forEach((o) => {
+      if (!o.ties || !o.ties.length || (o !== rec && !o.ties.some((e) => e.key === rec.cell.key))) return;
+      const p = o.wire && o.wire.geometry.attributes.position, wr = o.wires;
+      let hit = false;
+      o.ties = o.ties.filter((e) => {
+        const r = o === rec ? this.recs.get(e.key) : e.key === rec.cell.key ? rec : null;
+        if (!r || !r.poles || !p) return true;      // (that cell is not there: far away)
+        const q = r.poles.find((q) => Math.abs(q.x - e.x) + Math.abs(q.z - e.z) < 0.02), d = q ? r.items[q.i + 3] - e.y : 0;
+        if (q && Math.abs(d) < EPS_Y) return true;
+        hit = true;
+        for (let k = e.w0; k < e.w1; k += 3) for (let v = 0, a = wr[k] * 3; v < 8; v++) if (q) p.array[a + v * 3 + 1] += d * WIRE_T[v]; else p.array.copyWithin(a + v * 3, a, a + 3);
+        if (q) { e.y += d; return true; }
+        // (gone: the line in that direction, and the pole if it was its last one)
+        const s = o.poles.find((s) => s.i === e.i); if (!s) return false;
+        const l = Math.hypot(e.x - e.ax, e.z - e.az) || 1; let b = 0, bd = -2;
+        for (let k = 0; k < s.to.length; k += 2) { const c = s.to[k] * (e.x - e.ax) / l + s.to[k + 1] * (e.z - e.az) / l; if (c > bd) { bd = c; b = k; } }
+        s.to.splice(b, 2);
+        late.push(o, s);
+        return false;
+      });
+      if (hit) p.needsUpdate = true;
+    });
+    for (let k = 0; k < late.length; k += 2) if (!this._tied(late[k], late[k + 1])) this._fell(late[k], late[k + 1]);
+  }
+  _tied(rec, s) {
+    for (let k = 0, w = rec.wires; k < w.length; k += 3) if (w[k + 2] >= 0 && (w[k + 1] === s.i || w[k + 2] === s.i)) return true;
+    if (rec.ties.some((e) => e.i === s.i)) return true;
+    for (const o of this.recs.values()) if (o !== rec && o.ties && o.ties.some((e) => Math.abs(e.x - s.x) + Math.abs(e.z - s.z) < 0.02)) return true;
+    return false;
+  }
+  // takes a pole out of what is drawn, with the wire from it to a house
+  _fell(rec, s) {
+    if (rec.poles.indexOf(s) < 0) return;
+    const p = rec.wire && rec.wire.geometry.attributes.position, it = rec.items, a = rec.solid.geometry.attributes.position, f = it[s.i + 5] * 3;
+    for (let i = f + 3, e = it[s.i + 6] * 3; i < e; i += 3) a.array.copyWithin(i, f, f + 3);
+    a.needsUpdate = true;
+    if (p) for (let k = 0, wr = rec.wires; k < wr.length; k += 3) if (wr[k + 1] === s.i) for (let v = 1, b = wr[k] * 3; v < 8; v++) p.array.copyWithin(b + v * 3, b, b + 3);
+    if (p) p.needsUpdate = true;
+    for (let i = 0, o = rec.occ; i < o.length; i += 4) if (o[i] === s.x && o[i + 1] === s.z) { o.splice(i, 4); break; }
+    rec.poles.splice(rec.poles.indexOf(s), 1); this.stats.felled = (this.stats.felled | 0) + 1;
   }
 
   // Height of the bridge on whose carriageway (x, z) lies, a road being at height y there or a little above; NaN: none.
@@ -1293,7 +1355,7 @@ export class Props {
       yield;
     }
 
-    // wires: from pole to pole at the height they have on each (list: first vertex, the props at both ends or -1)
+    // wires: from pole to pole at the height they have on each
     // … but none through a viaduct or a footbridge, nor over one
     const passes = (x0, y0, z0, x1, y1, z1, sag, drop) => {
       if (!w0._nDecks) return true;
@@ -1303,20 +1365,21 @@ export class Props {
         const D = w0._decksAt(X, Z, w0.terrainY(X, Z) + 1.2, 0); if (D.over !== null && (D.over.rail || D.over.motor) && D.roof < y + 0.5) return false; }
       return true;
     };
-    const line = (me, to, x0, y0, z0, x1, y1, z1, sag) => { if (!passes(x0, y0, z0, x1, y1, z1, sag, to < 0)) return; wires.push(W.n, me, to); W.wire(x0, y0, z0, x1, y1, z1, sag); };
-    // the wires between two poles (a: of this cell; b: of this one or, far, of the next). false: none has room there
-    const poles = [], ties = [];
+    // the wires between two poles (a: of this cell; b: of this one or, far, of the next): [height on the poles, place across at a and at b, sag]… Empty: none has room there
+    const poles = [], links = [], ties = [];
     const join = (a, b, far) => {
-      const d = Math.hypot(a.x - b.x, a.z - b.z), py = a.y, qy = b.y, n0 = wires.length, to = far ? -1 : b.i;
-      if (d >= 48 || d < 1) return false;
+      const d = Math.hypot(a.x - b.x, a.z - b.z), py = a.y, qy = b.y, V = [];
+      if (d >= SPAN || d < 1) return false;
       const sag = 0.12 + d * 0.016, ux = b.x - a.x, uz = b.z - a.z, at = (t) => py + (qy - py) * t - w0.floorY(a.x + ux * t, a.z + uz * t), g1 = at(0.25), g2 = at(0.5), g3 = at(0.75);
       const room = (h, s) => h + Math.min(g1 - 0.75 * s, g2 - s, g3 - 0.75 * s) > 3.2;      // (over a rise in the ground or a bridge some would hang too low)
       const s = far !== undefined && a.nx * b.nx + a.nz * b.nz < 0 ? -1 : 1;                 // (cross arms that look the other way: the wires do not cross each other)
-      if (room(8.58, sag)) for (let m = -1; m <= 1; m++) line(a.i, to, a.x + a.nx * 0.8 * m, py + 8.58, a.z + a.nz * 0.8 * m, b.x + b.nx * 0.8 * m * s, qy + 8.58, b.z + b.nz * 0.8 * m * s, sag);
-      if (room(7.78, sag * 1.15)) for (let m = -1; m <= 1; m += 2) line(a.i, to, a.x + a.nx * 0.55 * m, py + 7.78, a.z + a.nz * 0.55 * m, b.x + b.nx * 0.55 * m * s, qy + 7.78, b.z + b.nz * 0.55 * m * s, sag * 1.15);
-      if (room(5.9, sag * 1.5)) line(a.i, to, a.x, py + 5.9, a.z, b.x, qy + 5.9, b.z, sag * 1.5);
-      if (wires.length === n0) return false;
+      const one = (h, m, sag) => { if (passes(a.x + a.nx * m, py + h, a.z + a.nz * m, b.x + b.nx * m * s, qy + h, b.z + b.nz * m * s, sag, false)) V.push(h, m, m * s, sag); };
+      if (room(8.58, sag)) for (let m = -1; m <= 1; m++) one(8.58, 0.8 * m, sag);
+      if (room(7.78, sag * 1.15)) for (let m = -1; m <= 1; m += 2) one(7.78, 0.55 * m, sag * 1.15);
+      if (room(5.9, sag * 1.5)) one(5.9, 0, sag * 1.5);
+      if (!V.length) return false;
       a.to.push(ux / d, uz / d); if (!far) b.to.push(-ux / d, -uz / d);
+      links.push([a, b, far, V]);
       return true;
     };
 
@@ -1324,6 +1387,7 @@ export class Props {
     const trees = [];                                  // collected first, emitted last (lowest priority for the triangle budget)
     const vend = [], maxVend = Math.round(12 * dens);
     let guardN = 0; const maxGuard = Math.round(26 * dens);
+    const lined = streetLines(cell), main = Q.RD.filter((e) => e.kind === 0 && (e.r.cls === 'trunk' || e.r.cls === 'primary' || e.r.cls === 'secondary')), squares = (cell.areas || []).filter((a) => a.kind === 'pedestrian'), halts = lined ? (cell.areas || []).filter((a) => a.kind === 'platform') : [];
     for (const e of ownRD) {
       if (e.kind !== 0) continue;
       const r = e.r, cls = r.cls, hw = e.hw, sw = r.sidewalk || 0;
@@ -1332,11 +1396,11 @@ export class Props {
       const rh = hash(r.pts[0], r.pts[1], 21), len = r.len || 0;
       const big = cls === 'trunk' || cls === 'primary' || cls === 'secondary';
       if (big || (cls === 'tertiary' && sw > 0)) {
-        const step = big ? 14 : 20, off = hw + Math.min(0.8, Math.max(0.45, sw * 0.28)), keep = 0.55 + 0.45 * dens;
+        const step = big ? 14 : 20, off = hw + (sw >= 2.2 ? 0.5 : Math.max(0.45, sw * 0.28)), keep = 0.55 + 0.45 * dens;
         walk(r, 5 + rh * 6, step, (x, z, tx, tz, k) => {
           const s = k % 2 ? -1 : 1, px = x + tz * s * off, pz = z - tx * s * off, h = hash(px, pz, 22);
           if (h > keep || nearNode(px, pz, 5) || !clear(px, pz, 0.35) || buildingAt(px, pz)) return;
-          trees.push(px, pz, rh < 0.45 ? 0 : rh < 0.85 ? 1 : 2, 0.85 + h * 0.35, Math.min(0.5, off - hw - 0.12), tx, tz);      // (… and how far its bed may reach towards the kerb)
+          trees.push(px, pz, rh < 0.45 ? 0 : rh < 0.85 ? 1 : 2, 0.85 + h * 0.35, off - hw - 0.22, tx, tz);      // (between the kerb stone and the tactile strip, js/cellmesh.js; … and how far its bed may reach to both sides)
         });
       }
       if (big) {
@@ -1396,38 +1460,19 @@ export class Props {
         }
       }
       if (cls === 'minor' || cls === 'tertiary') {
-        // utility poles on one side, joined by sagging wires
-        if (len > 10 || r.pts.length > 4) {
-          const s0 = rh < 0.5 ? 1 : -1, o = hw + (sw > 0 ? 0.5 : 0.32), step = 30 / (0.75 + 0.25 * dens);
+        // places for utility poles, on one side of the street (which of them stand: see below)
+        if ((len > 10 || r.pts.length > 4) && lined < 2 && !(lined && sw > 0)) {
+          const s0 = rh < 0.5 ? 1 : -1, o = hw + (sw > 0 ? 0.5 : 0.32);
           let prev = null;
-          const okAt = (x, z) => clear(x, z, 0.25) && !bldNear(x, z, 0.2) && !deck(x, z, 2.5) && occFree(x, z, 0.6) && firm(x, z, 0.4, 0.9);
-          walk(r, 4 + rh * 9, step, (x, z, tx, tz) => {
+          const okAt = (x, z) => clear(x, z, 0.25) && !bldNear(x, z, 0.2) && !deck(x, z, 2.5) && occFree(x, z, 0.6) && firm(x, z, 0.4, 0.9) && !(lined && segHit(main, x, z, 15, 1)) && !squares.some((a) => pointInRing(a.ring, x, z)) && !halts.some((a) => besideRing(a.ring, x, z, 50));
+          walk(r, 4 + rh * 9, POLE_STEP, (x, z, tx, tz) => {
             let px = x + tz * s0 * o, pz = z - tx * s0 * o, ok = okAt(px, pz);
             if (!ok) { px = x - tz * s0 * o; pz = z + tx * s0 * o; ok = okAt(px, pz); }
             if (!ok) { prev = null; return; }
             occ.push(px, pz, 0.6, P_POLE);
-            const nx = tz, nz = -tx, h = hash(px, pz, 24), me = items.length, py = stand(P_POLE, px, pz);
-            S.c(0x97958e); S.cyl(px, -FOOT, pz, 0.17, 0.11, 9.2 + FOOT, 6);
-            S.c(0x6f706c); S.box(px, 8.5, pz, nx * 0.95, 0, nz * 0.95, 0, 0.05, 0, tx * 0.05, 0, tz * 0.05);
-            S.box(px, 7.7, pz, nx * 0.7, 0, nz * 0.7, 0, 0.05, 0, tx * 0.05, 0, tz * 0.05);
-            if (h < 0.34) { S.c(0x8b9096); S.cyl(px + tx * 0.36, 6.2, pz + tz * 0.36, 0.26, 0.26, 0.85, 6); S.face(px + tx * 0.36, 7.05, pz + tz * 0.36, 0.2, 0, 0, 0, 0, 0.2, 0, 1, 0); S.box(px + tx * 0.18, 6.6, pz + tz * 0.18, tx * 0.18, 0, tz * 0.18, 0, 0.04, 0, nx * 0.04, 0, nz * 0.04); }
-            if (h > 0.5) { S.c(0xe2b714); S.cyl(px, 0.7, pz, 0.185, 0.175, 0.9, 6); }
-            if (h > 0.3 && h < 0.62) {                 // pole-mounted street light
-              const ix = (x - px), iz = (z - pz), il = Math.hypot(ix, iz) || 1;
-              S.c(0x6f706c); S.beam(px, 5.2, pz, px + ix / il * 1.1, 5.45, pz + iz / il * 1.1, 0.03);
-              S.c(0xf4f0dc); S.box(px + ix / il * 1.3, 5.42, pz + iz / il * 1.3, ix / il * 0.28, 0, iz / il * 0.28, 0, 0.05, 0, tx * 0.1, 0, tz * 0.1);
-            }
-            stood();
-            const pole = { x: px, z: pz, y: py, i: me, nx, nz, to: [] };
+            const pole = { x: px, z: pz, y: this._foot(px, pz, NaN), i: -1, nx: tz, nz: -tx, sx: x - px, sz: z - pz, to: [] };
             poles.push(pole);
             if (prev) join(pole, prev);
-            if (h < 0.62) {                             // service drop to the nearest house: under its eaves, but well above the ground there
-              const wl = nearestWall(px, pz, 13);
-              if (wl && wl.d > 1 && (!wl.b.hidden || this._realWall(wl))) {
-                const R = this._wallRoom(wl, 0.4), y = R ? Math.min(R.hi - 0.2, Math.max(R.g + 4, Math.min(R.g, py) + 6.2)) : 0;
-                if (R && y > R.g + 2.5 && y > R.lo + R.min + 0.2 && y < py + 8) line(me, -1, px, py + 7.2, pz, wl.x, y, wl.z, 0.25);
-              }
-            }
             prev = pole;
           });
         }
@@ -1455,13 +1500,78 @@ export class Props {
             const k = Math.floor(hash(mx, mz, 34) * 4);
             stand(P_VENDING, fx, fz);
             if (fy - lo > 0.01) { S.c(0x8f8f8a); S.hbox(mx, lo - fy - 0.1, mz, wl.ex, wl.ez, 0.51, fy - lo + 0.1, 0.35); }
-            S.c(VEND_BODY[k]); S.hbox(mx, 0, mz, wl.ex, wl.ez, 0.5, 1.83, 0.36);
+            const dn = fy - lo > 0.01 ? 0 : 0.1;      // (its feet a little below the pavement, which is not quite level)
+            S.c(VEND_BODY[k]); S.hbox(mx, -dn, mz, wl.ex, wl.ez, 0.5, 1.83 + dn, 0.36);
             S.c(0xffffff); S.panel(mx + wl.nx * 0.366, 0.915, mz + wl.nz * 0.366, wl.nx, wl.nz, 0.97, 1.8, [k / 4 + 0.002, 0.998, (k + 1) / 4 - 0.002, 0.998, k / 4 + 0.002, 0.502, (k + 1) / 4 - 0.002, 0.502]);
             stood();
           }
         });
       }
     }
+    yield;
+
+    // The row of poles of a street ends at each junction and at the border of the cell, because the map cuts the street there. The line goes on in
+    // truth: every pole at the end of a row is joined to the nearest pole ahead of it that is hardly farther than two poles of a row are, over the
+    // street, not over houses nor over a main road (its lines lie in the ground). (Of two cells the one that is made later draws the wires between them.)
+    if (poles.length) {
+      const near = [];
+      this.recs.forEach((o) => {
+        const c = o.cell; if (c.key === cell.key || !o.poles || c.x0 > cell.x1 + 1 || c.x1 < cell.x0 - 1 || c.z0 > cell.z1 + 1 || c.z1 < cell.z0 - 1) return;
+        for (const q of o.poles) if (q.x > cell.x0 - SPAN && q.x < cell.x1 + SPAN && q.z > cell.z0 - SPAN && q.z < cell.z1 + SPAN) near.push({ x: q.x, z: q.z, y: o.items[q.i + 3], nx: q.nx, nz: q.nz, to: q.to.slice(), key: c.key });
+        // (joined already from over there)
+        for (const e of o.ties) if (e.key === cell.key) for (const p of poles) if (Math.abs(p.x - e.x) + Math.abs(p.z - e.z) < 0.02) { const d = Math.hypot(e.ax - p.x, e.az - p.z) || 1; p.to.push((e.ax - p.x) / d, (e.az - p.z) / d); p.held = true; }
+      });
+      const over = (a, b, d) => { for (let t = 2; t < d - 1; t += 2) { const x = a.x + (b.x - a.x) * t / d, z = a.z + (b.z - a.z) * t / d; if (segHit(main, x, z, 0, 1) || bldNear(x, z, 0.7)) return false; } return true; };
+      const free = (p, x, z, c) => { for (let k = 0; k < p.to.length; k += 2) if (p.to[k] * x + p.to[k + 1] * z > c) return false; return true; };
+      for (let e = 0; e < poles.length; e++) {
+        const p = poles[e], C = [];
+        if (p.to.length >= 4) continue;
+        if ((e & 7) === 7) yield;
+        for (const L of [poles, near]) for (const q of L) {
+          const x = q.x - p.x, z = q.z - p.z, d = Math.hypot(x, z);
+          if (q !== p && d < REACH && d > 5 && q.to.length < 6 && free(p, x / d, z / d, 0.35) && free(q, -x / d, -z / d, 0.7)) C.push([d, q, L === near]);
+        }
+        C.sort((a, b) => a[0] - b[0]);
+        for (let k = 0, n = 0; k < C.length && k < 6 && n < (p.to.length ? 1 : 2); k++) {
+          const [d, q, far] = C[k];
+          if (k && !free(p, (q.x - p.x) / d, (q.z - p.z) / d, 0.35)) continue;
+          if (!over(p, q, d) || !join(p, q, far)) continue;
+          n++;
+          if (p.to.length >= 4) break;
+        }
+      }
+      // … and one that has found no other stands nowhere: a pole without a line is no pole
+      for (let k = poles.length - 1; k >= 0; k--) if (!poles[k].to.length) { const p = poles[k]; for (let i = occOwn; i < occ.length; i += 4) if (occ[i] === p.x && occ[i + 1] === p.z && occ[i + 3] === P_POLE) { occ.splice(i, 4); break; } poles.splice(k, 1); }
+      let n = 0;
+      for (const p of poles) {
+        if ((++n & 7) === 0) yield;
+        const px = p.x, pz = p.z, nx = p.nx, nz = p.nz, tx = -nz, tz = nx, h = hash(px, pz, 24), me = p.i = items.length, py = p.y = stand(P_POLE, px, pz);
+        S.c(0x97958e); S.cyl(px, -FOOT, pz, 0.17, 0.11, 9.2 + FOOT, 6);
+        S.c(0x6f706c); S.box(px, 8.5, pz, nx * 0.95, 0, nz * 0.95, 0, 0.05, 0, tx * 0.05, 0, tz * 0.05);
+        S.box(px, 7.7, pz, nx * 0.7, 0, nz * 0.7, 0, 0.05, 0, tx * 0.05, 0, tz * 0.05);
+        if (h < 0.34) { S.c(0x8b9096); S.cyl(px + tx * 0.36, 6.2, pz + tz * 0.36, 0.26, 0.26, 0.85, 6); S.face(px + tx * 0.36, 7.05, pz + tz * 0.36, 0.2, 0, 0, 0, 0, 0.2, 0, 1, 0); S.box(px + tx * 0.18, 6.6, pz + tz * 0.18, tx * 0.18, 0, tz * 0.18, 0, 0.04, 0, nx * 0.04, 0, nz * 0.04); }
+        if (h > 0.5) { S.c(0xe2b714); S.cyl(px, 0.7, pz, 0.185, 0.175, 0.9, 6); }
+        if (h > 0.3 && h < 0.62) {                     // pole-mounted street light
+          const ix = p.sx, iz = p.sz, il = Math.hypot(ix, iz) || 1;
+          S.c(0x6f706c); S.beam(px, 5.2, pz, px + ix / il * 1.1, 5.45, pz + iz / il * 1.1, 0.03);
+          S.c(0xf4f0dc); S.box(px + ix / il * 1.3, 5.42, pz + iz / il * 1.3, ix / il * 0.28, 0, iz / il * 0.28, 0, 0.05, 0, tx * 0.1, 0, tz * 0.1);
+        }
+        stood();
+        if (h < 0.62) {                                 // service drop to the nearest house: under its eaves, but well above the ground there
+          const wl = nearestWall(px, pz, 13);
+          if (wl && wl.d > 1 && (!wl.b.hidden || this._realWall(wl))) {
+            const R = this._wallRoom(wl, 0.4), y = R ? Math.min(R.hi - 0.2, Math.max(R.g + 4, Math.min(R.g, py) + 6.2)) : 0;
+            if (R && y > R.g + 2.5 && y > R.lo + R.min + 0.2 && y < py + 8 && passes(px, py + 7.2, pz, wl.x, y, wl.z, 0.25, true)) { wires.push(W.n, me, -1); W.wire(px, py + 7.2, pz, wl.x, y, wl.z, 0.25); }
+          }
+        }
+      }
+      yield;
+      for (const [a, b, far, V] of links) {
+        if (far) ties.push({ i: a.i, ax: a.x, az: a.z, x: b.x, z: b.z, y: b.y, key: b.key, w0: wires.length, w1: wires.length + V.length / 4 * 3 });
+        for (let k = 0; k < V.length; k += 4) { const [h, m, q, sag] = [V[k], V[k + 1], V[k + 2], V[k + 3]]; wires.push(W.n, a.i, far ? -1 : b.i); W.wire(a.x + a.nx * m, a.y + h, a.z + a.nz * m, b.x + b.nx * q, b.y + h, b.z + b.nz * q, sag); }
+      }
+    }
+    rec.poles = poles; rec.ties = ties;
     yield;
 
     // ================= POIs: post boxes, bus stops, shop signs
@@ -1652,42 +1762,6 @@ export class Props {
     }
     yield;
 
-    // The row of poles of a street ends at each junction and at the border of the cell, because the map cuts the street there. The line goes on in
-    // truth: every pole at the end of a row is joined to the nearest pole ahead of it that is no farther than two poles of a row are, over the
-    // street, not over houses nor over a main road (its lines lie in the ground). (Of two cells the one that is made later draws the wires between them.)
-    if (poles.length) {
-      const near = [];
-      this.recs.forEach((o) => {
-        const c = o.cell; if (c.key === cell.key || !o.poles || !o.poles.length || c.x0 > cell.x1 + 1 || c.x1 < cell.x0 - 1 || c.z0 > cell.z1 + 1 || c.z1 < cell.z0 - 1) return;
-        for (const q of o.poles) if (q.x > cell.x0 - 48 && q.x < cell.x1 + 48 && q.z > cell.z0 - 48 && q.z < cell.z1 + 48) near.push(q);
-        // (joined already from over there)
-        for (let k = 0; k < o.ties.length; k += 4) for (const p of poles) if (Math.abs(p.x - o.ties[k + 2]) + Math.abs(p.z - o.ties[k + 3]) < 0.02) { const d = Math.hypot(o.ties[k] - p.x, o.ties[k + 1] - p.z) || 1; p.to.push((o.ties[k] - p.x) / d, (o.ties[k + 1] - p.z) / d); }
-      });
-      const main = Q.RD.filter((e) => e.kind === 0 && (e.r.cls === 'trunk' || e.r.cls === 'primary' || e.r.cls === 'secondary'));
-      const over = (a, b, d) => { for (let t = 2; t < d - 1; t += 2) { const x = a.x + (b.x - a.x) * t / d, z = a.z + (b.z - a.z) * t / d; if (segHit(main, x, z, 0, 1) || bldNear(x, z, 0.7)) return false; } return true; };
-      const free = (p, x, z, c) => { for (let k = 0; k < p.to.length; k += 2) if (p.to[k] * x + p.to[k + 1] * z > c) return false; return true; };
-      const ends = poles.filter((p) => p.to.length < 4);
-      for (let e = 0; e < ends.length; e++) {
-        if ((e & 7) === 7) yield;
-        const p = ends[e], C = [];
-        if (p.to.length >= 4) continue;
-        for (const L of [poles, near]) for (const q of L) {
-          const x = q.x - p.x, z = q.z - p.z, d = Math.hypot(x, z);
-          if (q !== p && d < 36 && d > 5 && q.to.length < 6 && free(p, x / d, z / d, 0.35) && free(q, -x / d, -z / d, 0.7)) C.push([d, q, L === near]);
-        }
-        C.sort((a, b) => a[0] - b[0]);
-        for (let k = 0, n = 0; k < C.length && k < 6 && n < (p.to.length ? 1 : 2); k++) {
-          const [d, q, far] = C[k];
-          if (k && !free(p, (q.x - p.x) / d, (q.z - p.z) / d, 0.35)) continue;
-          if (!over(p, q, d) || !join(p, q, far)) continue;
-          n++; if (far) ties.push(p.x, p.z, q.x, q.z);
-          if (p.to.length >= 4) break;
-        }
-      }
-    }
-    rec.poles = poles; rec.ties = ties;
-    yield;
-
     // ================= park / woodland trees
     const maxPark = Math.round(90 * dens);
     if (greens.length && maxPark > 0) {
@@ -1710,7 +1784,7 @@ export class Props {
         yield;
       }
       if (pc.length > maxPark) { pc.sort((a, b) => a.h - b.h); pc.length = maxPark; }
-      for (const t of pc) trees.push(t.x, t.z, t.wood ? (t.h * 97 % 1 < 0.6 ? 2 : 1) : Math.floor(t.h * 97 % 1 * 3), 0.8 + (t.h * 31 % 1) * 0.55, 0, 0, 0);
+      for (const t of pc) trees.push(t.x, t.z, t.wood ? (t.h * 97 % 1 < 0.6 ? 2 : 1) : Math.floor(t.h * 97 % 1 * 3), 0.8 + (t.h * 31 % 1) * 0.55, squares.some((a) => pointInRing(a.ring, t.x, t.z)) ? 0.6 : 0, 1, 0);      // (on a paved square: in a bed, too)
     }
 
     // ================= emit trees (within the triangle budget): clear of every post, sized to the room they have
@@ -1739,7 +1813,7 @@ export class Props {
     };
     for (let i = 0; i < trees.length; i += 7) {
       if (S.ni / 3 > TRI_SOFT_CAP) break;
-      if ((i & 31) === 28) yield;
+      if (i % 56 === 49) yield;
       const x = trees[i], z = trees[i + 1], sc = trees[i + 3], h = hash(x, z, 71);
       if (!occFree(x, z, 1.9) || deck(x, z, 2.5) || !firm(x, z, 0.8, 1.6)) continue;
       let tp = trees[i + 2], s = sc * (0.92 + h * 0.2), sy = sc;
@@ -1794,5 +1868,6 @@ export class Props {
     job.fresh = !old;
     cell.group.add(rec.group);
     this.recs.set(cell.key, rec);
+    this._tieUp(rec, (old && old.ties) || []);
   }
 }

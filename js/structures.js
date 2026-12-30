@@ -8,10 +8,10 @@
 //    station data (js/platforms.js). modelRoof() decides, here and nowhere else
 //  - what stops a walker at the piers of the landmarks (their boxes are added to the columns of the cells they stand in)
 import * as THREE from '../lib/three.module.min.js';
-import './structdata.js?v=10';
-import './structshapes.js?v=10';
-import { pointInRing } from './grid.js?v=10';
-import { piece } from './meshers.js?v=10';
+import './structdata.js?v=11';
+import './structshapes.js?v=11';
+import { pointInRing } from './grid.js?v=11';
+import { piece } from './meshers.js?v=11';
 
 const STRUCT = new URL('../data/struct/', import.meta.url).href;
 const LAY_UNDER = 0.05, LAY_OVER = 0.3;         // m: how far the slab of a bridge goes below the ground at its ends, and where it lies no higher than this above it
@@ -77,7 +77,7 @@ export class Structures {
     this.group = new THREE.Group(); this.group.name = 'landmarks';
     G.scene.add(this.group);
     const TW = globalThis.TWStruct;
-    this.P = TW && TW.page ? TW.page({ base: STRUCT, query: '?v=10', marks: 16 }) : null;
+    this.P = TW && TW.page ? TW.page({ base: STRUCT, query: '?v=11', marks: 16 }) : null;
     this.L = this.P ? this.P.landmarks : null;
     if (G.world && G.world.onCellBuilt) G.world.onCellBuilt((c) => this._cellBuilt(c));
   }
@@ -422,6 +422,7 @@ export class Structures {
     let changed = false, off = 0;
     for (let i = 0, k = 0; k < n; i += 6, k++) { const h = this.modelRoof(R[i], R[i + 1], R[i + 4]) || (R[i + 5] && this._mapRoof(cell, R[i], R[i + 1])) ? 1 : 0; if (h !== u.held[k]) { u.held[k] = h; changed = true; } if (h) off += R[i + 3] - R[i + 2]; }
     if (!changed) return;
+    this.heldRev = (this.heldRev | 0) + 1;      // (for the camera: World.facesNear)
     const next = []; for (let pass = 1; pass >= 0; pass--) for (let k = 0; k < n; k++) if (u.held[k] === pass) next.push(k);
     u.roofOrder = reorder(A, 0, u.roofOrder || Array.from(u.held, (h, k) => k), next, (k) => R[k * 6 + 3] - R[k * 6 + 2]);
     ix.addUpdateRange(0, u.roofEnd); ix.needsUpdate = true; u.start = off;

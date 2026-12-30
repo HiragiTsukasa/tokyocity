@@ -17,24 +17,24 @@
 // a mask of them (groundCut), and the ground and all flat layers on it are drawn with a material that leaves out what lies
 // inside (js/meshers.js: patchCut). Bank walls, track beds and their slopes go into the 'elevated' mesh, in absolute heights. Any other
 // opening of the ground (stairs, an underpass) works the same way: outlines into the mask, walls and floor into that mesh.
-import { CONFIG } from './config.js?v=10';
-import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=10';
-import { maskSteps, openBlocks } from './opening.js?v=10';
-import { buildWalls, append, byQuads, ballOf, BALL_BOX } from './wallfaces.js?v=10';
-import { fillArea, takenSquares } from './fill.js?v=10';
-import { due } from './step.js?v=10';
-import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=10';
-import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=10';
-import { SLAB } from './tracks.js?v=10';
-import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=10';
-import { buildStairs } from './stairs.js?v=10';
-import { buildLow } from './lowways.js?v=10';
-import { buildSkirts } from './skirts.js?v=10';
-import { terraceAt, buildTerraces } from './terraces.js?v=10';
-import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=10';
-import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=10';
-import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=10';
-import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=10';
+import { CONFIG } from './config.js?v=11';
+import { drape, emitGround, makeCover, footLine, layerRank } from './drape.js?v=11';
+import { maskSteps, openBlocks } from './opening.js?v=11';
+import { buildWalls, append, byQuads, ballOf, BALL_BOX } from './wallfaces.js?v=11';
+import { fillArea, takenSquares } from './fill.js?v=11';
+import { due } from './step.js?v=11';
+import { GB, emit, fillPoly, hash2, triangulate } from './meshwriter.js?v=11';
+import { FACE, TAPER, STILL, SEA, POOL } from './water.js?v=11';
+import { SLAB } from './tracks.js?v=11';
+import { BED, GRASS, PORTAL, outsideBeds } from './beds.js?v=11';
+import { buildStairs } from './stairs.js?v=11';
+import { buildLow } from './lowways.js?v=11';
+import { buildSkirts } from './skirts.js?v=11';
+import { terraceAt, buildTerraces } from './terraces.js?v=11';
+import { footDeck, girders, buildFootBents, floorAt, deadEnd, railRun } from './footways.js?v=11';
+import { ROAD_Y, Y_PATH, Y_RAIL, Y_FLUSH, deckAt, isTrack } from './levels.js?v=11';
+import { spanOwns, trackForm, buildSpans, nearPart } from './spans.js?v=11';
+import { GROUND, GROUND_PERIOD, TRACK_ACROSS, BAND, ALIGNED, STYLE, STYLE_DIM, PLAIN_PERIOD, ROOF_FLAT_PERIOD, ROOF_TILE_PERIOD, C, LU_COL, GREEN_COL, RAIL_COL, ROOF_BOTTOM, ROOF_FLAT, ROOF_TILE, TINT_OFFICE, STYLE_TINTS, CUT_SIZE, linear, col } from './surfaces.js?v=11';
 
 // The world is at true scale (CONFIG.WORLD_SCALE = 1), so these factors are 1. They are kept so that the heuristics
 // below, which reason about real buildings and real lane widths, stay right if the layout is ever compressed.
@@ -419,6 +419,8 @@ function buildShelter(g, b, ox, oz, tb, cell) {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let i = 0; i < n; i++) { const x = ring[i * 2] - b.cx, z = ring[i * 2 + 1] - b.cz, u = x * ux + z * uz, v = z * ux - x * uz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
   const L = u1 - u0, W = v1 - v0, end = Math.min(0.8, L / 4), k = Math.max(1, Math.round((L - 2 * end) / 5)), row = W > 5 ? [v0 + W * 0.25, v1 - W * 0.25] : [(v0 + v1) / 2];
+  // (its floor lies at the level of most of the ground around it: on the low side the posts are longer)
+  const foot = (x, z) => { const own = x >= cell.x0 && x < cell.x1 && z >= cell.z0 && z < cell.z1, y = own ? cell.lat.heightAt(x, z) - 0.4 : cell.demY(x, z) - 1.15; return y - b.baseY < -0.6 ? y - b.baseY : -0.6; };
   let T = null;      // (the pieces of the tracks: [x, z, x, z, …])
   const toTrack = (x, z) => {   // m to the middle of the nearest track
     let d = 99;
@@ -437,7 +439,7 @@ function buildShelter(g, b, ox, oz, tb, cell) {
       const x = X(v), z = Z(v);
       if (inside && !pointInRingAbs(ring, x, z)) return;
       any = true;
-      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, b.post0 === undefined ? -0.6 : b.post0 - b.baseY - 0.05, y0, post, post);
+      if (x > tb.x0 && x < tb.x1 && z > tb.z0 && z < tb.z1) box(g, x - ox - 0.08, z - oz - 0.08, x - ox + 0.08, z - oz + 0.08, b.post0 === undefined ? foot(x, z) : b.post0 - b.baseY - 0.05, y0, post, post);
     };
     for (const v of row) if (toTrack(X(v), Z(v)) >= 2.2) put(v, true);
     if (any) continue;
@@ -1825,6 +1827,88 @@ function byQuarters(m, cell) {
 }
 
 /**
+ * For the camera (js/camera.js): the faces of the mesh 'elevated' that it can come near to, small: its corners go to the graphics card and are let go.
+ *   cell.faces = { y, Q, runs }   Q: Int16Array, faces of four corners [x, y, z] × 4 (the last two the same: a triangle) in 1/64 m from the middle of the
+ *                                  cell and the height y
+ *     runs: Int32Array [from, to (in Q), x0, z0, x1, z1 (1/64 m), roof] × n: up to 2 PART_MAX faces and the box around them. roof: the number of the roof
+ *            over a platform they belong to (mesh.roofs), −1: none. A roof that a real model holds is not drawn (js/structures.js), nor does it stop the camera
+ * Left out: what lies on the ground, what begins more than FACES_TOP above it and above every raised way, slivers, and what is drawn from near by only (railings, wires).
+ */
+const FACES_TOP = 7, FACES_LOW = 0.4, PART_MAX = 128, UP_S = 4, GQ = 12;
+export function* lowFaces(m, cell) {
+  const I = m.a.index, n = m.near === undefined ? I.length : m.near, head = m.roofEnd || 0, R = m.roofs, lat = cell.lat;
+  const w = { P: m.a.position, I, lat, ox: cell.ox, oz: cell.oz, hx: (cell.x1 - cell.x0) / 2 - 0.01, hz: (cell.z1 - cell.z0) / 2 - 0.01, lo: null, hi: null, y: Math.round(lat.heightAt(cell.ox, cell.oz)), up: raisedBy(cell), Q: new Int16Array(3072), k: 0, last: -1, runs: [], roof: -1 };
+  // (how high the ground lies in each of GQ × GQ squares of the cell: only between those limits a place is looked up)
+  const h = lat.h, ln = lat.n, lo = w.lo = new Float32Array(GQ * GQ).fill(Infinity), hi = w.hi = new Float32Array(GQ * GQ).fill(-Infinity);
+  let wl = Infinity, wh = -Infinity;
+  if (lat.wt) for (let i = 1; i < lat.wt.length; i += 3) { const y = lat.wt[i]; if (y < wl) wl = y; if (y > wh) wh = y; }
+  for (let j = 0; j < ln; j++) for (let i = 0; i < ln; i++) {
+    const k = j * (ln + 1) + i, a = h[k], b = h[k + 1], c = h[k + ln + 1], d = h[k + ln + 2], y0 = Math.min(a, b, c, d, wl), y1 = Math.max(a, b, c, d, wh);
+    for (let v = Math.floor(j * GQ / ln), v1 = Math.min(GQ - 1, Math.floor((j + 1) * GQ / ln)); v <= v1; v++) for (let u = Math.floor(i * GQ / ln), u1 = Math.min(GQ - 1, Math.floor((i + 1) * GQ / ln)); u <= u1; u++) { const q = v * GQ + u; if (y0 < lo[q]) lo[q] = y0; if (y1 > hi[q]) hi[q] = y1; }
+  }
+  for (let k = 0; head && k * 6 < R.length; k++) { w.roof = k; keepLow(w, R[k * 6 + 2], R[k * 6 + 3]); if (due()) yield; }
+  w.roof = -1;
+  for (let f = head; f < n; f += PART_MAX * 6) { keepLow(w, f, Math.min(n, f + PART_MAX * 6)); if (due()) yield; }
+  return w.k ? { y: w.y, Q: w.Q.slice(0, w.k), runs: Int32Array.from(w.runs) } : null;
+}
+// the triangles from … to of the index: one part
+function keepLow(w, from, to) {
+  const { P, I, lat, ox, oz, hx, hz, y, up } = w, k0 = w.k;
+  if (w.k + (to - from) * 4 > w.Q.length) { const Q = new Int16Array(Math.max(w.Q.length * 2, w.k + (to - from) * 4)); Q.set(w.Q); w.Q = Q; }
+  const Q = w.Q, at = (v) => (v > 32767 ? 32767 : v < -32767 ? -32767 : Math.round(v)), put = (k, v) => { v *= 3; Q[k] = at(P[v] * 64); Q[k + 1] = at((P[v + 1] - y) * 64); Q[k + 2] = at(P[v + 2] * 64); };
+  // is y more than d above the ground under the corner v?
+  const sx = GQ / (2 * hx + 0.02), sz = GQ / (2 * hz + 0.02);
+  const above = (v, y, d) => {
+    let x = P[v], z = P[v + 2]; x = x < -hx ? -hx : x > hx ? hx : x; z = z < -hz ? -hz : z > hz ? hz : z;
+    const q = Math.min(GQ - 1, Math.floor((z + hz) * sz)) * GQ + Math.min(GQ - 1, Math.floor((x + hx) * sx)), g = y - d;
+    return g > w.hi[q] + 0.01 || (g > w.lo[q] - 0.01 && g > lat.heightAt(ox + x, oz + z));
+  };
+  let k = w.k, last = -1;      // (last: the triangle before this one, if it was kept and has no partner yet)
+  for (let f = from; f < to; f += 3) {
+    const ia = I[f], ib = I[f + 1], ic = I[f + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+    if (last >= 0 && last === f - 3 && I[last] === ia) {      // two triangles of one face
+      if (I[last + 2] === ib) { put(k - 3, ic); last = -1; continue; }
+      if (I[last + 1] === ic) { put(k - 9, ib); put(k - 6, ic); put(k - 3, I[last + 2]); last = -1; continue; }
+    }
+    const lo = Math.min(P[a + 1], P[b + 1], P[c + 1]), hi = Math.max(P[a + 1], P[b + 1], P[c + 1]);
+    if (!above(a, hi, FACES_LOW)) continue;
+    if (above(a, lo, FACES_TOP) && above(b, lo, FACES_TOP) && above(c, lo, FACES_TOP) && !(up && nearRaised(up, Math.min(P[a], P[b], P[c]), Math.min(P[a + 2], P[b + 2], P[c + 2]), Math.max(P[a], P[b], P[c]), Math.max(P[a + 2], P[b + 2], P[c + 2]), lo - FACES_TOP))) continue;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (nx * nx + ny * ny + nz * nz < 0.0025) continue;      // (less than 0.025 m²)
+    put(k, ia); put(k + 3, ib); put(k + 6, ic); put(k + 9, ic); k += 12; last = f;
+  }
+  if (k === k0) return;
+  let x0 = 32767, z0 = 32767, x1 = -32767, z1 = -32767;
+  for (let i = k0; i < k; i += 3) { const x = Q[i], z = Q[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+  w.runs.push(k0, k, x0, z0, x1, z1, w.roof); w.k = k;
+}
+// How high the ways above the ground lie on which somebody may walk, in squares of UP_S m, FACES_TOP around them (those of the cell, and of its neighbours: cell.raised)
+function raisedBy(cell) {
+  const L = [];
+  for (const d of cell.decks) if (!d.rail && !d.motor && !d.low) L.push(d);
+  for (const d of cell.raised || []) L.push(d);
+  if (!L.length) return null;
+  const M = 250, x0 = cell.x0 - M, z0 = cell.z0 - M, nx = Math.ceil((cell.x1 - cell.x0 + 2 * M) / UP_S), nz = Math.ceil((cell.z1 - cell.z0 + 2 * M) / UP_S), H = new Float32Array(nx * nz).fill(-Infinity);
+  const mark = (ax, az, bx, bz, y) => {
+    for (let j = Math.max(0, Math.floor((az - z0) / UP_S)), j1 = Math.min(nz - 1, Math.floor((bz - z0) / UP_S)); j <= j1; j++) for (let i = Math.max(0, Math.floor((ax - x0) / UP_S)), i1 = Math.min(nx - 1, Math.floor((bx - x0) / UP_S)); i <= i1; i++) if (H[j * nx + i] < y) H[j * nx + i] = y;
+  };
+  for (const d of L) {
+    if (!d.pts || !d.ey) { mark(d.x0 - FACES_TOP, d.z0 - FACES_TOP, d.x1 + FACES_TOP, d.z1 + FACES_TOP, Infinity); continue; }
+    const p = d.pts, m = Math.max(d.l || 0, d.r || 0) + FACES_TOP;
+    for (let k = 0; k + 1 < d.ey.length; k++) {
+      const ax = p[k * 2], az = p[k * 2 + 1], ex = p[k * 2 + 2] - ax, ez = p[k * 2 + 3] - az, n = Math.max(1, Math.ceil(Math.max(Math.abs(ex), Math.abs(ez)) / UP_S)), y = Math.max(d.ey[k], d.ey[k + 1]);
+      for (let q = 0; q < n; q++) { const sx = ax + ex * q / n, sz = az + ez * q / n, tx = ax + ex * (q + 1) / n, tz = az + ez * (q + 1) / n; mark(Math.min(sx, tx) - m, Math.min(sz, tz) - m, Math.max(sx, tx) + m, Math.max(sz, tz) + m, y); }
+    }
+  }
+  return { H, nx, nz, x0: x0 - cell.ox, z0: z0 - cell.oz };
+}
+function nearRaised(up, x0, z0, x1, z1, y) {
+  const H = up.H, i0 = Math.max(0, Math.floor((x0 - up.x0) / UP_S)), i1 = Math.min(up.nx - 1, Math.floor((x1 - up.x0) / UP_S)), j1 = Math.min(up.nz - 1, Math.floor((z1 - up.z0) / UP_S));
+  for (let j = Math.max(0, Math.floor((z0 - up.z0) / UP_S)); j <= j1; j++) for (let i = i0; i <= i1; i++) if (H[j * up.nx + i] > y) return true;
+  return false;
+}
+
+/**
  * Generator that works out everything that is drawn of a cell: cell.meshes = [{ name, mat, receive, cast, order, a }], a = the
  * arrays of a writer (GB.arrays), mat = the name of its material in js/meshers.js (MATS). Each is one draw call: write into an
  * existing one where its material does. cell.mask: what the ground opens for. Needs, besides the map records of the cell:
@@ -1966,6 +2050,8 @@ export function* buildCellMeshes(cell) {
   nearPart(cell);
   if (wallsNear) { const m = cell.meshes[cell.meshes.length - 1]; if (m.near === undefined) m.near = wallsNear; }
   { const m = cell.meshes[cell.meshes.length - 1]; if (m && m.name === 'elevated' && m.near) byQuads(m, m.a.index.length - m.near, cell); if (m && m.name === 'elevated') byQuarters(m, cell); }
+  yield;
+  { const m = cell.meshes[cell.meshes.length - 1]; cell.faces = m && m.name === 'elevated' ? yield* lowFaces(m, cell) : null; }
   yield;
 
   // ---- buildings: rigid, each on its own floor level
