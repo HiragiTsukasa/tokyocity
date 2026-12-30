@@ -548,7 +548,14 @@ export function small(rec, k, faces, put) {
         }
         one(F, u, v, 0.1, h, 0.1, 'pipe', c, seed, 0, d - 0.1); one(F, u + w - 0.1, v, 0.1, h, 0.1, 'pipe', c, seed, 0, d - 0.1);
       } else if (p.k === 'rail') { const n = Math.max(1, Math.round(w / 2)); for (let r = 0; r < n; r++) one(F, u + w * r / n, v, w / n, h, d, 'rail', c, seed, 0, off); }
-      else if (p.n > 1) for (let r = 0; r < p.n; r++) { const up = h > w, l = up ? h : w, a = p.s ? (up ? p.s[1] : p.s[0]) : Math.min(0.35, l / p.n * 0.6), t = (l - a) * r / (p.n - 1); one(F, up ? u : u + t, up ? v + t : v, up ? w : a, up ? a : h, d, p.k, c, chance(rec.seed, j, r), 0, off); }
+      else if (p.k === 'lamp') {                                  // a floodlight at the end of its arm
+        const n = p.n || 1, up = h > w, l = up ? h : w, a = Math.min(0.42, l / n * 0.6), t = Math.min(0.3, h, d), H = up ? a * 0.7 : Math.min(h, 0.34);
+        for (let r = 0; r < n; r++) {
+          const m = l * (r + 0.5) / n, x = up ? u + (w - a) / 2 : u + m - a / 2, y = up ? v + m - H / 2 : v + (h - H) / 2, q = chance(rec.seed, j, r);
+          one(F, x, y, a, H, t, 'lamp', c, q, 0, off + d - t);
+          if (d - t > 0.1) one(F, x + a / 2 - 0.025, y + H / 2 - 0.025, 0.05, 0.05, d - t, 'box', '#55595c', q, 0, off);
+        }
+      } else if (p.n > 1) for (let r = 0; r < p.n; r++) { const up = h > w, l = up ? h : w, a = p.s ? (up ? p.s[1] : p.s[0]) : Math.min(0.35, l / p.n * 0.6), t = (l - a) * r / (p.n - 1); one(F, up ? u : u + t, up ? v + t : v, up ? w : a, up ? a : h, d, p.k, c, chance(rec.seed, j, r), 0, off); }
       else one(F, u, v, w, h, d, p.k, c, seed, 0, off);
     });
   }));

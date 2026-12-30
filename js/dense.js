@@ -57,6 +57,7 @@ class Dense {
     this.worker = null; this.noWorker = false; this.asked = new Map(); this.seq = 0; this.used = 0;
     this.todo = []; this.frame = 0; this.pieceN = PIECE_N[0];   // builds whose walls are still to be gathered
     this.quality = CONFIG.quality; this.tick = 0; this.said = new Set();
+    this.warm = ['body', 'boards', 'small']; this.dot = null;     // what has not been drawn with yet
     this.still = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
     this.stats = { wakeMs: 0, takeMs: 0, readyMs: 0, placedMs: 0, updateMs: 0, matched: 0, walls: 0, late: 0, page: 0 };      // (the longest of each)
     const qs = new URLSearchParams(location.search);
@@ -410,9 +411,40 @@ class Dense {
       }
       if (D.pub.length || !this.shown) this._pub(t, D);
     }
-    if (!G.noRender) this._parts();
+    if (!G.noRender) this._parts(); else if (G.world.hurry && this.warm.length && this.live.size) { try { this._warm(); } catch (e) { this.warm = []; this._say('warm', e); } }      // (behind the title, or in the dark of a trip)
     if (this._fps) this._fps(dt);
     this._time('updateMs', t0);
+  }
+
+  // A driver finishes a program only when something is drawn with it, and these are long ones: together with the first picture of the game that
+  // would hold it up. So in the dark, as soon as there is something to draw, one point is drawn with each of them, into a target of its own.
+  _warm() {
+    const R = this.G.renderer, S = this.G.scene, C = this.G.camera, kind = this.warm[0], [t] = this.live, small = kind === 'small';
+    let m = small ? this.small : t.dress[kind];
+    if (small && !m && t.dress.small) { this.small = m = smallMesh((SMALL[this.quality] || SMALL.mid)[0]); m.castShadow = m.receiveShadow = false; this.holder.add(m); }
+    if (m) {
+      const p = R.properties.get(m.material).currentProgram;
+      if (small) smallFilled(m, 1);      // (one part without any size: of the zeros it starts with)
+      if (!p || !p.isReady()) return;    // (asked for by js/programs.js, which looks for what is visible)
+      const lamps = [], shade = R.shadowMap, was = [C.layers.mask, shade.autoUpdate, shade.needsUpdate, m.frustumCulled], at = R.getRenderTarget(), only = 1 << 30;
+      if (!this.dot) {                   // (as smooth as the canvas, and written like it: otherwise it would be another program)
+        this.dot = new THREE.WebGLRenderTarget(1, 1, { samples: R.getContext().getContextAttributes().antialias ? 4 : 0 }); this.dot.isXRRenderTarget = true;
+        R.setRenderTarget(this.dot); this.dot.texture.colorSpace = R.outputColorSpace;
+      }
+      S.traverseVisible((o) => { if (o.isLight) lamps.push(o); });
+      try {
+        for (const o of [...lamps, m]) o.layers.mask |= only;
+        C.layers.mask = only; shade.autoUpdate = shade.needsUpdate = m.frustumCulled = false;
+        R.setRenderTarget(this.dot); R.render(S, C);
+      } finally {
+        for (const o of [...lamps, m]) o.layers.mask &= ~only;
+        [C.layers.mask, shade.autoUpdate, shade.needsUpdate, m.frustumCulled] = was;
+        R.setRenderTarget(at);
+        if (small) smallFilled(m, 0);
+      }
+    }
+    this.warm.shift();
+    if (!this.warm.length && this.dot) { this.dot.dispose(); this.dot = null; }
   }
 
   // ---- small parts: one mesh for all tiles, with those next to the camera --------------------------------------------------
