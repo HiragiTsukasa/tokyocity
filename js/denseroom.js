@@ -226,9 +226,9 @@ class Eyes {
   /** The boom has to get shorter, from cur to lim. When he has gone through a door and the camera has not, it follows him through the door in a moment; else at once. */
   draw(cur, lim, dt) {
     const c = this.rooms.G.camera.position, E = this.E;
-    const lens = within(E, c.x - E.ax, c.z - E.az) > 0, he = this.rooms.at === E && this.rooms.inner;
-    if (lens !== he && (lens || !this.isBlocked(c.x, c.z, 0.1, false, this.rooms.G.player.terrainY))) this.cross = CROSS; else this.cross = Math.max(0, this.cross - dt);
-    return this.cross > 0 ? Math.max(lim, cur + (lim - cur) * (1 - Math.exp(-9 * dt)) - 0.4 * dt) : lim;
+    const lens = within(E, c.x - E.ax, c.z - E.az) > 0, he = this.rooms.at === E && this.rooms.inner, held = this.isBlocked(c.x, c.z, 0.1, false, this.rooms.G.player.terrainY);
+    if (lens !== he && !held) this.cross = CROSS; else this.cross = Math.max(0, this.cross - dt);
+    return this.cross > 0 ? Math.max(lim, cur + (lim - cur) * (1 - Math.exp((held ? -22 : -9) * dt)) - 0.4 * dt) : lim;
   }
 }
 

@@ -60,15 +60,16 @@ const page = {
         const h = Math.tan(a * Math.PI / 180), s0 = Math.max(-1, Math.min(1, 4 * h / 2.3)) * 2.3, p = T.world(E, d, 4, s0), from = T.world(E, d, 0, 0);
         P.teleport(p.x, p.z, T.to(from.x, from.z), W.terrainY(p.x, p.z)); for (let i = 0; i < 3; i++) T.step(null); B.last = undefined;
         out.ways++;
-        const name = q + (run ? 'r' : 'w') + a; let least = 9, last = null, k = 0;
-        const go = (x, z, till, most) => { for (k = 0; k < most; k++) { const t0 = performance.now(); T.step(T.to(x, z), run); out.ms = Math.max(out.ms, performance.now() - t0); T.watch(E, B); const c = P.pos, w = T.within(E, c.x, c.z) >= 0; if (w) { T.lens(E, B); if (last && Math.abs(G.followCam.yaw - last[3]) < 0.02) out.camStep = Math.max(out.camStep, Math.abs(Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z) - last[2])); last = [c.x, c.z, Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z), G.followCam.yaw]; } const n = T.n(E, d); least = Math.min(least, n); if (till(n)) return true; } return false; };
+        const name = q + (run ? 'r' : 'w') + a; let least = 9, last = null, k = 0; const trail = [];
+        const go = (x, z, till, most) => { for (k = 0; k < most; k++) { const t0 = performance.now(); T.step(T.to(x, z), run); out.ms = Math.max(out.ms, performance.now() - t0); T.watch(E, B); const c = P.pos, w = T.within(E, c.x, c.z) >= 0; if (!trail.length || Math.hypot(c.x - trail[trail.length - 1][0], c.z - trail[trail.length - 1][1]) > 0.25) trail.push([c.x, c.z]); if (w) { T.lens(E, B); if (last && Math.abs(G.followCam.yaw - last[3]) < 0.02) out.camStep = Math.max(out.camStep, Math.abs(Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z) - last[2])); last = [c.x, c.z, Math.hypot(G.camera.position.x - c.x, G.camera.position.z - c.z), G.followCam.yaw]; } const n = T.n(E, d); least = Math.min(least, n); if (till(n)) return true; } return false; };
         // to the door, in at the same slant, then straight on
         const slant = T.world(E, d, -1, a ? -Math.sign(a) * Math.min(d.w / 2 - 0.45, 0.6) : 0), deepest = T.world(E, d, -6, 0);
         go(from.x, from.z, (n) => n < 0.35, 240); go(slant.x, slant.z, (n) => n < -0.9, 200); go(deepest.x, deepest.z, (n) => n < -5, 200);
         out.deep.push(+(-least).toFixed(1));
         if (least > -1) { out.fail.push(name + ' in: ' + least.toFixed(2)); continue; }
         out.inn++;
-        const inner = T.world(E, d, -0.8, 0), o = T.world(E, d, 4, a / 30 * 1.5);
+        const inner = T.world(E, d, -0.8, 0), way = trail.slice().reverse(); for (const [x, z] of way) if ((x - E.ax - d.x) * d.nx + (z - E.az - d.z) * d.nz < -0.9) go(x, z, () => Math.hypot(P.pos.x - x, P.pos.z - z) < 0.15, 30);      // (back as he came)
+        const o = T.world(E, d, 4, a / 30 * 1.5);
         go(inner.x, inner.z, (n) => n > -1.1 && Math.abs(T.s(E, d)) < 0.3, 400); const ok = go(o.x, o.z, (n) => n > 2.5, 300);
         if (ok) out.back++; else out.fail.push(name + ' out: ' + T.n(E, d).toFixed(2) + '/' + T.s(E, d).toFixed(2));
       } });
