@@ -1,5 +1,13 @@
 {
 "B23": {
+ "bars": [
+  {"f": "F1", "x": [0.02, 0.85, 1.74, 2.64, 3.54, 4.43, 5.33, 6.23, 7.12, 8.02, 8.92, 9.82, 10.71, 11.61, 12.51, 13.4, 14.3, 15.2, 16.09, 16.92], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.27, "c": "#dfe2e3", "n": 20, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
+  {"f": "F1", "x": [0], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 17.04, "h": 0.07, "z": 0.05, "c": "#c3c6c8", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"},
+  {"f": "F2", "x": [1.2, 2.18, 3.16, 4.14, 5.12, 6.1, 7.08, 8.05, 9.03, 10.01, 10.99, 11.97, 12.95], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.13, "c": "#e2e5e6", "n": 13, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
+  {"f": "F2", "x": [1.25], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 11.75, "h": 0.07, "z": 0.05, "c": "#c9cdce", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"},
+  {"f": "F3", "x": [0.02, 1.2, 2.45, 3.7, 4.95, 6.19, 7.44, 8.69, 9.94, 11.19, 12.44, 13.69, 14.93, 16.18, 17.43, 18.68, 19.86], "y": [4.7], "w": 0.06, "h": 46.9, "z": 0.13, "c": "#e2e5e6", "n": 17, "why": "thin light fins stand in front of glass, bands and screens, unbroken from the first floor to the roof frame (mullion note; photographs 14, 39, 52)"},
+  {"f": "F3", "x": [0], "y": [14.5, 19.0, 23.6, 28.1, 32.0, 35.8, 43.5, 47.5], "w": 19.98, "h": 0.07, "z": 0.05, "c": "#c9cdce", "n": 8, "why": "horizontal joints of the glass (horizontal_joints_y_m)"}
+ ],
  "sheds": [
   {"x": -6032.48, "z": 2386.46, "y": 15.27, "s": [3.42, 3.6, 7.89], "turn": 83, "signs": [{"t": ["渋谷駅 Shibuya Sta."], "r": [0.08, 0.07, 1.46, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}, {"t": ["しぶちか"], "r": [1.59, 0.07, 1.27, 0.5], "fg": "#f2f4f5", "bg": "#33373b", "lit": 0.5}, {"t": ["東横線・副都心線","田園都市線・半蔵門線"], "r": [2.90, 0.07, 1.08, 0.5], "fg": "#f2f4f5", "bg": "#3b4450", "lit": 0.5}], "why": "exit A6b on the map; boards at the east end in photograph 14, no tower is seen there in photograph 39"}],
  "datum": 15.6,
@@ -8,7 +16,8 @@
  "rooms": [["F1", 0, 17.04, 0, 4.7, 4], ["F1", 0, 17.04, 5.85, 9.8, 2], ["F1", 0, 17.04, 9.8, 14.5, 2], ["F2", 0, 13, 5.85, 14.5, 2], ["F2", 1.25, 13, 14.5, 41.4, null], ["F3", 0, 19.98, 0, 4.7, 4], ["F3", 0, 19.98, 5.85, 14.5, 2], ["F3", 0, 19.98, 14.5, 41.4, null], ["F5", 0, 17.09, 10, 33, 0]],
  "fix": [
   {"f": "F1", "in": "zones", "is": {"kind": "window_grid", "from_m": 14.5}, "set": {"window": {"w_m": 0.85, "h_m": 4.2, "sill_m": 0, "type": "curtain", "frame_color": "#b3b6b8", "glass_tint": "#2f353b"}}, "why": "in shade and at noon the panes of 4F to 8F are nearly black between the light fins (photographs 39 and 52)"},
-  {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "from_m": 14.5}, "set": {"window": {"w_m": 0.85, "h_m": 4.4, "sill_m": 0, "type": "curtain", "frame_color": "#a9adaf", "glass_tint": "#6f7a80"}}, "why": "photograph 14 shows clear reflecting glass with light fins here, not milk white; in photograph 52 it is silver at a flat angle"},
+  {"f": "F2", "in": "zones", "is": {"kind": "window_grid", "from_m": 14.5}, "set": {"window": {"w_m": 0.85, "h_m": 4.4, "sill_m": 0, "type": "curtain", "frame_color": "#b5babc", "glass_tint": "#9aa3a7"}}, "why": "silver at a flat angle (photographs 39 and 52), clear and reflecting from the front (photograph 14): between the two"},
+  {"f": "F2", "in": "zones", "add": {"x_from_m": 5.0, "x_to_m": 10.0, "from_m": 2.6, "to_m": 4.6, "kind": "blank", "material": "metal_panel", "color": "#1b4c37", "over": true}, "why": "green board over the inner opening (note of the STARBUCKS sign, photograph 14)"},
   {"f": "F1", "in": "screens", "is": {"name": {"like": "wide low-resolution"}}, "drop": true, "why": "looks like dark glass by day (note); the main screen and the ticker in it are drawn"},
   {"f": "F1", "in": "zones", "add": {"x_from_m": 10.76, "x_to_m": 17.04, "from_m": 4.7, "to_m": 5.95, "kind": "blank", "material": "metal_panel", "color": "#63666b", "over": true}, "why": "dark fascia board behind TSUTAYA, from the note of the zone 4.7-5.85 m and of the sign"},
   {"f": "F1", "in": "screens", "is": {"name": "main screen"}, "set": {"p": 0, "rim": 0}, "why": "pattern of the picture"},
