@@ -39,7 +39,7 @@ const material = (s) => { if (!s) return null; const w = String(s).trim().toLowe
 function matOf({ m, c, pattern }, what) {
   const P = pattern || {}, o = { m, c: wall(c) };
   if (P.type === 'fins_v') { o.m = 'fins'; o.dir = 'v'; o.sh = 0.5; o.mod = [P.module_w_m || 0.4, 0]; if (!P.module_w_m) rule(`${what}: spacing of the upright ribs 0.4 m`); if (hex(P.joint_color)) o.j = wall(P.joint_color); return o; }
-  if (m === 'louver' || m === 'fins' || m === 'mesh') { o.dir = m === 'fins' ? 'v' : 'h'; o.sh = P.bar_share || (m === 'mesh' ? 0.35 : 0.5); if (P.bar_share && hex(P.joint_color)) o.j = wall(P.joint_color); o.mod = m === 'mesh' ? [P.module_w_m || 0.6, P.module_h_m || 0.6] : [0.25, 0.25]; return o; }
+  if (m === 'louver' || m === 'fins' || m === 'mesh') { o.dir = P.dir || (m === 'fins' ? 'v' : 'h'); o.sh = P.bar_share || (m === 'mesh' ? 0.35 : 0.5); if (P.bar_share && hex(P.joint_color)) o.j = wall(P.joint_color); o.mod = m === 'mesh' ? [P.module_w_m || 0.6, P.module_h_m || 0.6] : [0.25, 0.25]; return o; }
   if (hex(P.joint_color)) o.j = wall(P.joint_color);
   if (P.module_w_m || P.module_h_m) { o.mod = [P.type === 'bands_h' ? 0 : P.module_w_m || 0, P.module_h_m || 0]; o.jw = JW[m] || 0.015; }
   if (m === 'brick' && !o.mod) { o.mod = [0.22, 0.075]; o.jw = 0.01; o.off = 0.5; }
@@ -74,7 +74,7 @@ function building(sheet, B, H) {
     fid = x.f;
     const f = S.get(x.f), L = f && (x.in ? (f[x.in] = f[x.in] || []) : null);
     if (!f) { stop('a correction for a face that is not in the sheet'); continue; }
-    if (x.add) { L.push({ hand: true, ...x.add }); say('fix', `${x.in}: added ${JSON.stringify(x.add)}: ${x.why}`); continue; }
+    if (x.add) { L[x.first ? 'unshift' : 'push']({ hand: true, ...x.add }); say('fix', `${x.in}: added ${JSON.stringify(x.add)}: ${x.why}`); continue; }
     if (!x.in) { Object.assign(f, x.set); say('fix', `face: ${JSON.stringify(x.set)}: ${x.why}`); continue; }
     const hit = L.filter((s) => Object.entries(x.is).every(([k, v]) => (v && v.like ? new RegExp(v.like).test(s[k] || '') : (s[k] == null ? null : s[k]) === v)));
     if (hit.length !== 1) { stop(`a correction fits ${hit.length} entries of ${x.in}, not one: ${JSON.stringify(x.is)}`); continue; }
@@ -188,7 +188,7 @@ function building(sheet, B, H) {
         const wx = z.windows_x_m || null, x0 = wx ? wx[0] : x[0], x1 = wx ? wx[1] : x[1], ww = x1 - x0;
         let cols = z.cols, wide = wn.w_m, long = false; const tp = wn.type && wn.type !== 'none' ? wn.type : (rule('kind of window: punched'), 'punched');
         if (!cols) { cols = Math.max(1, Math.round(ww / (num(wide) ? wide : 1.6))); rule(`${cols} windows across (${num(wide) ? 'width of one' : 'panes of 1.6 m'})`); }
-        if (cols === 1 && ww > 3.2 && (!num(wide) || wide > 0.8 * ww)) { const n = z.mullions_x_m ? Math.max(z.mullions_x_m.length + 1, Math.round(ww / 1.9)) : Math.round(ww / 1.9); rule(`long window of ${r2(ww)} m: ${n} panes`); cols = n; wide = null; long = true; }
+        if (cols === 1 && ww > 3.2 && !wn.panes && (!num(wide) || wide > 0.8 * ww)) { const n = z.mullions_x_m ? Math.max(z.mullions_x_m.length + 1, Math.round(ww / 1.9)) : Math.round(ww / 1.9); rule(`long window of ${r2(ww)} m: ${n} panes`); cols = n; wide = null; long = true; }
         if (!z.rows && !lev.length) { z.rows = Math.max(1, Math.round((v1 - v0) / storey)); rule(`${z.rows} rows of windows (storeys of ${storey} m)`); }
         if (num(wide) && tp === 'curtain' && wide * cols > ww * 1.12) { const n = Math.max(1, Math.round(ww / wide)); if (cols - n > 1 + cols * 0.1) stop(`${cols} panes of ${wide} m do not fit into ${r2(ww)} m`); rule(`${n} panes instead of ${cols}: ${cols} of ${wide} m do not fit into ${r2(ww)} m`); cols = n; }
         const cw = ww / cols;
@@ -348,7 +348,7 @@ function building(sheet, B, H) {
       if (r[1] + r[3] > g.v[1] + 0.03) { const d = r[1] + r[3] - g.v[1]; if (d <= 0.35) { rule(`${what}: moved down ${r2(d)} m to the top of the wall`); r[1] -= d; } else { stop(`${what}: ${r2(d)} m above the top of the wall`); continue; } }
       if (r[1] < g.v[0] - 0.05) { const d = g.v[0] - r[1]; if (d > 0.35) { stop(`${what}: ${r2(d)} m below the wall`); continue; } r[1] += d; }
       const cjk = /[\u3040-\u9fff]/.test(t0), d = s.across ? 'h' : s.down || (s.kind === 'vertical' && cjk && r[3] > 1.2 * r[2]) || r[3] > 2.2 * r[2] ? 'v' : 'h';
-      const ad = !text.length && (s.transient || /banner|billboard|rooftop|vertical/.test(s.kind)) && r[2] * r[3] > 6;      // a place for advertisements: quiet fields of colour, see densemat.js
+      const ad = !text.length && (s.transient || (!t0 && /banner|billboard|rooftop/.test(s.kind))) && r[2] * r[3] > 6;      // a place for advertisements: quiet fields of colour, see densemat.js. The board of a tenant that could not be read is plain
       const many = text.length && text.some((l) => Array.isArray(l)), t = text, put = (rect, kk, tt, zz) => {
         for (const p of pieces(id, rect, zz, what)) {
           const q = { t: tt, d, r: p.r.map(r2), k: kk, fg, bg: kk === 'letters' ? null : wall(bg), lit, z: r2(zz), src: p.id === id ? src : src };
