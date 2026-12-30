@@ -1,5 +1,5 @@
 // Are ALL cells of many map tiles the same in two checkouts? (no browser, nothing from outside: tiles and elevation data out of the local caches)
-//   ROOT=<checkout> node sweep.mjs <tx/ty,…> <rows|back|nine>[+rest] > a.txt        one line per cell: tile, order, cell, sums of its record, height surface, houses, mask, meshes; compare the lines of two checkouts
+//   ROOT=<checkout> node sweep.mjs <tx/ty,…> <rows|back|nine>[+rest] > a.txt        one line per cell: tile, order, cell, sums of its record, height surface, houses, mask, meshes; compare the lines of two checkouts (DROP=faces: fields of the record left out, that only one of them has)
 //   node sweep.mjs pick <file with [[tx, ty], …]> <seed>                                chooses the tiles: all of Tokyo in strips from west to east, and tiles at the edge of the elevation data
 // Orders: rows (north to south), back (the other way round), nine (the nine cells round a middle one first, then outwards, as an arrival does); +rest: CellBuilder.rest() after each cell, where there is one.
 // The triangles of the bodies of 'elevated' and 'roads' count without their order (js/cellmesh.js: byQuarters sorts them by quarters), all else exactly. A line ends with what is wrong
@@ -42,7 +42,7 @@ for (const name of what.split(',')) {
   if (order === 'back') L.reverse(); if (order === 'nine') L.sort((p, q) => Math.max(Math.abs(p[0] - 3), Math.abs(p[1] - 4)) - Math.max(Math.abs(q[0] - 3), Math.abs(q[1] - 4)) || Math.hypot(p[0] - 3, p[1] - 4) - Math.hypot(q[0] - 3, q[1] - 4));
   for (const [i, j] of L) {
     B._begin(me, tx * K + i, ty * K + j, false); const b = B._builder; let q, line; const wrong = { pieces: 0, bad: 0, roofs: 0, gaps: 0 };
-    try { do { step.begin(); q = b.gen.next(); } while (!q.done); B._finishBuild(b); const c = B.got, p = packCell(c); p.data.meshes = null; line = [hash(p.data), hash(p.lats), hash(B.cells.get(c.key).buildings), hash(c.mask), ...meshes(c, wrong).map((m) => m.join(':'))].join(' '); }
+    try { do { step.begin(); q = b.gen.next(); } while (!q.done); B._finishBuild(b); const c = B.got, p = packCell(c); p.data.meshes = null; for (const k of (process.env.DROP || '').split(',')) if (k) delete p.data[k]; line = [hash(p.data), hash(p.lats), hash(B.cells.get(c.key).buildings), hash(c.mask), ...meshes(c, wrong).map((m) => m.join(':'))].join(' '); }
     catch (e) { B._builder = null; line = 'ERROR ' + String(e.message).slice(0, 120); }
     B.got = null; if (rest && B.rest) B.rest(); console.log(name, how, i + ',' + j, line, '|', Object.values(wrong).join(' '));
   }

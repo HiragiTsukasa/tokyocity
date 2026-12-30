@@ -47,6 +47,8 @@ import { deckAt, plateY, bedAt, waterY, waterRing } from './levels.js?v=10';
 const GATE_SLACK = 40;     // the walk gate only waits for neighbours this far inside the view radius (cells are built beyond it: js/grid.js: PREFETCH)
 const WS = CONFIG.WORLD_SCALE; // 1 at true scale; the place-name distances below are written in real metres × WS
 const WALL_R = 0.1;        // half thickness of an extra wall line (m)
+const WALK_UNDER = 2.4;      // houses that begin this high above the ground stop nobody who walks (as in js/cellbuilder.js)
+const BAY_H = 6, FENCE_TOP = 1.35;      // for the camera: heights of the front of a room under a viaduct and of a fence
 const PARAPET = 1.3, PARA_OUT = 0.5, PARA_IN = 0.1;   // m that the side of a viaduct or a stair stands over its floor, and how far beside its edge it lies, for the camera
 const WA = { d: 0, e: 0, over: 0, end: 0, i: 0, t: 0 };
 const FENCE_R = 0.12;      // half thickness of a track-side fence (m)
@@ -1127,7 +1129,7 @@ export class World {
     disposeCellMeshes(cell);
     if (cell.group.parent) cell.group.parent.remove(cell.group);
     cell.group.clear();
-    cell._col = null;
+    cell._col = null; cell.faces = cell._hung = null;
   }
   _updateStatus() {
     const s = this._state, st = this.status, old = s.round !== this._round;      // (old: it has not heard of the last retry() yet)
@@ -1252,6 +1254,75 @@ export class World {
       }
     }
     return false;
+  }
+  /**
+   * For the camera: does a wall stand within r of (x, z) at the height y, for a walker whose feet are at `floor`? Besides the walls of houses and models
+   * and what wallAt() knows: the fences beside the tracks and the fronts of the rooms under a viaduct. high: the houses of the map beside a raised way
+   * count, too, where they reach up to y (isBlocked leaves them out for who walks up there). (All else that is drawn: js/camera.js looks at its faces.)
+   */
+  shuts(x, z, r, y, floor, high) {
+    if (this.isBlocked(x, z, r, false, floor) || this.wallAt(x, z, r, y)) return true;
+    const L = this._around(x, z), below = this.isBelow(x, z, floor);
+    for (let q = below ? L.length : 0; q < L.length; q++) {
+      const cell = L[q], fb = cell._fbb;
+      if (!fb || rectDist(cell, x, z) > r + 2) continue;
+      const fs = cell.barriers, S = fenceSquares(cell), sq = S.at(x, z);
+      if (sq >= 0) for (let j = S.start[sq], e = S.start[sq + 1]; j < e; j++) {
+        const i = S.items[j], F = fs[i], p = F.pts, Y = F.y;
+        if (F.top || x + r < fb[i * 4] || x - r > fb[i * 4 + 2] || z + r < fb[i * 4 + 1] || z - r > fb[i * 4 + 3]) continue;
+        for (let k = 0; k + 3 < p.length; k += 2) {
+          const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], l2 = ex * ex + ez * ez, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - p[k]) * ex + (z - p[k + 1]) * ez) / l2)) : 0, cx = p[k] + ex * t, cz = p[k + 1] + ez * t;
+          if ((x - cx) * (x - cx) + (z - cz) * (z - cz) >= r * r) continue;
+          const foot = Y ? Y[k >> 1] + (Y[(k >> 1) + 1] - Y[k >> 1]) * t : F.di >= 0 ? this._decksAt(cx, cz, undefined, 0, true).top : this.terrainY(cx, cz);
+          if (y > foot - 0.3 && y < foot + (F.bay ? BAY_H : FENCE_TOP)) return true;
+        }
+      }
+    }
+    return high === true && this._aloft(x, z, floor) && this._houseTop(x, z, r) > y;
+  }
+  /** Into out: the houses of the map within R of (x, z) that hang over the ground (canopies, storeys on posts), which stop nobody who walks: for hangs(). */
+  hungNear(x, z, R, out) {
+    out.length = 0;
+    for (const c of this.cells.values()) {
+      if (rectDist(c, x, z) > R) continue;
+      let L = c._hung;
+      if (!L) { L = c._hung = []; for (const b of c.buildings) if (b.minH >= WALK_UNDER) L.push(b); }
+      for (const b of L) if (b._x0 < x + R && b._x1 > x - R && b._z0 < z + R && b._z1 > z - R) out.push(b);
+    }
+  }
+  /** Is the height y at (x, z) inside of one of those, or less than `gap` below it? (Not those with a model in their place: its faces are looked at.) */
+  hangs(L, x, z, y, gap) {
+    for (let i = 0; i < L.length; i++) { const b = L[i]; if (!b.pass && y > b.baseY + b.minH - gap && y < b.baseY + b.h + gap && x > b._x0 && x < b._x1 && z > b._z0 && z < b._z1 && this._within(b, x, z)) return true; }
+    return false;
+  }
+  /**
+   * The faces of the raised structures (viaducts, stairs, walls, station roofs) that reach within R of (x, z), as they came with their cells (js/cellmesh.js: lowFaces):
+   * calls fn(Q, from, to, x, y, z) for every part, x, y, z: the point its corners count from. Not the roofs over platforms that a real model holds (js/structures.js).
+   */
+  facesNear(x, z, R, fn) {
+    for (const c of this.cells.values()) {
+      const F = c.faces;
+      if (!F) continue;
+      const mx = (c.x0 + c.x1) / 2, mz = (c.z0 + c.z1) / 2, P = F.runs, held = c.elevMesh && c.elevMesh.userData.held, x0 = (x - R - mx) * 64, x1 = (x + R - mx) * 64, z0 = (z - R - mz) * 64, z1 = (z + R - mz) * 64;
+      for (let i = 0; i < P.length; i += 7) if (P[i + 2] < x1 && P[i + 4] > x0 && P[i + 3] < z1 && P[i + 5] > z0 && !(P[i + 6] >= 0 && held && held[P[i + 6]])) fn(F.Q, P[i], P[i + 1], mx, F.y, mz);
+    }
+  }
+  // the highest roof (world y) of the houses of the map that are drawn within r of a place
+  _houseTop(x, z, r) {
+    let top = -Infinity;
+    const L = this._around(x, z);
+    for (let q = 0; q < L.length; q++) {
+      const col = L[q]._col;
+      if (!col || x < col.x0 || x > col.x1 || z < col.z0 || z > col.z1) continue;
+      const bi = Math.min(col.nz - 1, Math.floor((z - col.z0) / BUCKET)) * col.nx + Math.min(col.nx - 1, Math.floor((x - col.x0) / BUCKET));
+      for (let k = col.start[bi]; k < col.start[bi + 1]; k++) {
+        const b = L[q].buildings[col.items[k]];
+        if (b.pass || b.baseY + b.h <= top || x + r < b._x0 || x - r > b._x1 || z + r < b._z0 || z - r > b._z1) continue;
+        const s = this._probe(b, L[q].tileRect, x, z);
+        if (s.inside || s.d < r) top = b.baseY + b.h;
+      }
+    }
+    return top;
   }
   _fencePush(x, z, r, y) {
     const L = this._around(x, z), rr = r + FENCE_R, own = this._deep > rr ? this._cellAt(x, z) : null;      // (own: the only one of these cells he is near to)
