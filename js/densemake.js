@@ -17,6 +17,7 @@ export const DOOR = { glass_auto: 0, glass_swing: 1, solid: 2, shutter: 3, open:
 export const SMALL = { box: 0, ac_unit: 1, frame: 2, rail: 3, pipe: 4, lamp: 5, handle: 6, fin: 7, antenna: 8 };
 export const BOARD = { board: 0, screen: 1, letters: 2 };
 export const TEXELS = 12;             // of a row of the table (4 numbers each)
+const FOUND = 0.5;                   // so much of the described wall must be there
 export const SMALL_N = 16;            // numbers per small part
 
 const bad = (v) => !Array.isArray(v) || v.some((x) => !Number.isFinite(x));
@@ -28,6 +29,8 @@ export function rgb(hex) {
   return [n >> 16, (n >> 8) & 255, n & 255].map((c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 }
 
+/** A face can be placed: two points or more, all of them numbers, and some length. */
+const drawn = (f) => f && Array.isArray(f.path) && f.path.length > 1 && !f.path.some((p) => bad(p) || p.length < 2) && f.path.some((p, i) => i && Math.hypot(p[0] - f.path[i - 1][0], p[1] - f.path[i - 1][1]) > 0);
 /**
  * The buildings of a pack that can be used, each by itself from then on: the numbers of its materials and windows (mat, win) are replaced by what
  * they stand for. A record that does not hold together, or with skip, is left out; a pack of another version gives none.
@@ -37,7 +40,7 @@ export function open(pack) {
   if (!pack || pack.v !== VERSION || !Array.isArray(pack.buildings)) return out;
   const M = pack.mats || [], W = pack.wins || [], mat = (i) => M[i] || null, win = (i) => W[i] || null;
   for (const b of pack.buildings) {
-    if (!b || b.skip || bad(b.at) || bad(b.box) || b.box.length !== 4 || !(b.h > 0)) continue;
+    if (!b || b.skip || bad(b.at) || bad(b.box) || b.box.length !== 4 || !(b.h > 0) || !Array.isArray(b.faces) || !b.faces.every(drawn)) continue;
     const rest = b.rest || {};
     out.push({ ...b, seed: b.seed | 0, rest: { ...rest, mat: mat(rest.mat), win: win(rest.win), high: rest.high && { ...rest.high, mat: mat(rest.high.mat), win: win(rest.high.win) } },
       faces: (b.faces || []).map((f) => ({ ...f, zones: (f.zones || []).map((z) => ({ ...z, mat: mat(z.mat), win: win(z.win) })) })) });
@@ -115,6 +118,13 @@ export function facesOf(rec, ox, oz) {
 }
 /** Metres along a piece of a face for a point of the tile. */
 export const along = (s, x, z) => s.u0 + (x - s.ax) * s.dx + (z - s.az) * s.dz;
+/** How much of the wall that the faces of a record describe is there (tris: its triangles): 1 all, 0 nothing. */
+export function found(tris, faces) {
+  let want = 0, got = 0;
+  for (const f of faces) if (f.v) want += f.len * (f.v[1] - f.v[0]);
+  for (const P of tris) if (faceOf(P, faces)) got += Math.hypot((P[4] - P[1]) * (P[8] - P[2]) - (P[5] - P[2]) * (P[7] - P[1]), (P[5] - P[2]) * (P[6] - P[0]) - (P[3] - P[0]) * (P[8] - P[2]), (P[3] - P[0]) * (P[7] - P[1]) - (P[4] - P[1]) * (P[6] - P[0])) / 2;
+  return want > 0 ? got / want : 0;
+}
 /** The normal of a triangle (9 numbers), length 1; null: it has no area. */
 export function normal(P) {
   const ux = P[3] - P[0], uy = P[4] - P[1], uz = P[5] - P[2], vx = P[6] - P[0], vy = P[7] - P[1], vz = P[8] - P[2];
@@ -677,12 +687,15 @@ export function boards(recs, faces, px) {
 /**
  * All that is drawn for the dressed buildings of a tile.
  * job: { ox, oz, n, pos, own (from collect), recs (from open, in the order of own), low, px: [width, height] of the letter picture at most }
- * → { body: { n corners, pos ×3, nrm Int8 ×3, uv ×2, zone Uint16, own Uint16 }, table: { w, h, data Float32 ×4 }, small, boards, plan }
+ * → { bad: [places in recs] } when the walls of these buildings are not where the record says: the caller asks again without them and they stay published; else
+ *   { body: { n corners, pos ×3, nrm Int8 ×3, uv ×2, zone Uint16, own Uint16 }, table: { w, h, data Float32 ×4 }, small, boards, plan }
  */
 export function make(job) {
   const { ox, oz, recs, low } = job, T = table(recs), pos = [], nrm = [], uv = [], zone = [], own = [], sd = [], so = [], tris = recs.map(() => []);
   const faces = recs.map((rec) => Object.assign(facesOf(rec, ox, oz), { ox: rec.at[0] - ox, oz: rec.at[1] - oz }));
   for (let f = 0; f < job.n; f++) tris[job.own[f]].push(job.pos.subarray(f * 9, f * 9 + 9));
+  const off = recs.map((_, k) => k).filter((k) => !(found(tris[k], faces[k]) >= FOUND));
+  if (off.length) return { bad: off };
   recs.forEach((rec, k) => {
     const out = (p, n, u, v, row) => { pos.push(p[0], p[1], p[2]); nrm.push(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127)); uv.push(u, v); zone.push(row); own.push(k); };
     walls(rec, k, tris[k], faces[k], T, out);

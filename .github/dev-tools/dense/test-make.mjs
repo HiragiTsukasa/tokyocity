@@ -17,6 +17,8 @@ const inside = (p, a, b) => { const d = b.map((x, i) => x - a[i]), l2 = d[0] ** 
 let found = 0, tests = 0;
 const ok = (what) => { tests++; console.log('  ok  ' + what); };
 
+for (const path of [undefined, [], [[0, 0]], [[0, 0], [null, 1]], [[1, 1], [1, 1]]]) assert.deepEqual(D.open({ ...pack, buildings: pack.buildings.map((r, i) => (i ? r : { ...r, faces: [{ ...r.faces[0], path }, ...r.faces.slice(1)] })) }).map((r) => r.id), recs.slice(1).map((r) => r.id));
+ok('a record with a face that cannot be placed is left out, the others stay');
 for (const t of tiles().values()) {
   const at = D.match(t.bld, recs), mine = recs.filter((r, k) => at[k] >= 0), want = new Int16Array(t.bld.length / D.BST).fill(-1);
   if (!mine.length) continue;
@@ -30,6 +32,11 @@ for (const t of tiles().values()) {
 
   const W = D.collect(t.parts, want);
   t.parts.forEach((p, k) => { if (W.keep[k]) assert.equal(W.keep[k].length + W.gone[k].length, (p.index || p.bid).length); }); ok('no triangle lost or doubled when the walls are taken out (' + W.n + ')');
+  // the walls are not where the record says: named, and the others can be made without it
+  const all = { ox: t.ox, oz: t.oz, n: W.n, pos: W.pos, own: W.own, recs: mine, low: true }, part = mine.map((r, k) => D.found(Array.from(W.own).flatMap((o, f) => (o === k ? [W.pos.subarray(f * 9, f * 9 + 9)] : [])), D.facesOf(r, t.ox, t.oz)));
+  console.log('      described wall that is there: ' + part.map((x) => x.toFixed(2)).join(' '));
+  mine.forEach((r, k) => { for (const faces of [[], r.faces.map((f) => ({ ...f, path: f.path.map((p) => [p[0] + 40, p[1]]) }))]) assert.deepEqual(D.make({ ...all, recs: mine.map((q, i) => (i === k ? { ...q, faces } : q)) }), { bad: [k] }); });
+  ok('faces 40 m away, or none: the building is named');
   for (const low of [false, true]) {
     const job = { ox: t.ox, oz: t.oz, n: W.n, pos: W.pos, own: W.own, recs: mine, low, px: low ? [1024, 1024] : [2048, 1024] }, t0 = performance.now(), R = D.make(job), ms = performance.now() - t0, B = R.body, T = R.table;
     // the walls come first for each building; what follows belongs to its parts
