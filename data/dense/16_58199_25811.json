@@ -9,7 +9,7 @@
 {"m":"concrete","c":"#737f85","tone":0.05},
 {"m":"concrete","c":"#b9bab7","tone":0.05},
 {"m":"concrete","c":"#88806b"},
-{"m":"mesh","c":"#6f7274","dir":"h","sh":0.2,"j":"#bcc4ca","mod":[1.85,1.8]},
+{"m":"mesh","c":"#6f7274","dir":"h","sh":0.2,"j":"#e8edf0","mod":[1.85,1.8]},
 {"m":"metal_panel","c":"#e4e6e8","tone":0.05},
 {"m":"mesh","c":"#324555","dir":"h","sh":0.35,"mod":[0.6,0.6]},
 {"m":"mesh","c":"#6f7274"},

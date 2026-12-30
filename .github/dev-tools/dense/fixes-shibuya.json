@@ -343,9 +343,9 @@
  "rest": {"m": "mesh", "c": "#6f7274", "win": false},
  "fix": [
   {"f": "F1", "in": "signs", "is": {"role": "board panel"}, "set": {"h_m": 5.36}, "why": "the board ends at 13.75 m, the model at 12.66 m: cut off there"},
-  {"f": "F1", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#bcc4ca", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
-  {"f": "F2", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#bcc4ca", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
-  {"f": "F4", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#bcc4ca", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
+  {"f": "F1", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#e8edf0", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
+  {"f": "F2", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#e8edf0", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
+  {"f": "F4", "set": {"base": {"material": "scaffold", "color": "#6f7274", "pattern": {"type": "grid", "module_w_m": 1.85, "module_h_m": 1.8, "joint_color": "#e8edf0", "bar_share": 0.2}}}, "why": "an airy scaffold: thin tubes with light between them (photographs 33, 69)"},
   {"f": "F1", "in": "parts", "is": {"kind": "column", "x_m": 12.9}, "drop": true, "why": "belongs to the structure behind; the one beside it is left out for the same reason"},
   {"f": "F1", "in": "parts", "is": {"kind": "scaffold_deck", "y_m": 12.9}, "set": {"y_m": 12.5}, "why": "the model's wall ends at 12.66 m: the deck lies on it, not above it"}
  ],
