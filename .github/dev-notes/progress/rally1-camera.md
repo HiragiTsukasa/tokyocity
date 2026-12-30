@@ -64,7 +64,7 @@ is now not tried again before he moves or looks elsewhere.
 | 新宿駅西口 | 14.98 → 15.28 s | 6.66 → 6.37 s | 274 → 233 ms |
 | 東京駅 | 12.07 → 12.17 s | 5.33 → 5.04 s | 214 → 240 ms |
 
-CPU profile of the same start (startprof.js, two rounds, slowed 4 times): js/camera.js 25-39 ms against 6-23 ms published, all of it in the first lit frame; the list of
+CPU profile of the same start (startprof.js, two rounds, slowed 4 times): js/camera.js 25-39 ms against 6-23 ms published (43-61 against 6-12 in a later, slower round), in the first lit frames; the list of
 triangles per building (16-19 ms) is gone. Of the first fix's collecting (272 ms at 10 cells, not slowed) nothing is left on the main thread.
 Memory after arrival (page + workers + meshes): 新宿駅西口 210.9 → 212.2 MB, 東京駅 163.7 → 163.4 MB. Buffers alone +0.5 and +0.1 MB (the low faces); the rest is how much
 garbage happened to be left: a heap snapshot at 新宿駅西口 has objects +0.1 MB, and in total less than the published tree (113.6 against 115.3 MB).
@@ -78,3 +78,12 @@ camera in all 0.7 ms a frame against 0.5.
 
 **Sameness**: cells at 11 places 189 of 189 the same but for the new field; sweep.mjs 4 tiles 256 of 256; models.mjs at 6 places (openings and rebuilt tiles too): every building has the
 same triangles in the same order, linings the same, none outside its range. The tile worker is not touched.
+
+## Checked on the last state of the game files (commit 5904af1)
+cam.js at all 16 places (the numbers above are these), 東京駅 after an arrival on a slowed line 0 of 42 and 0 of 96; boom.mjs six places 0 trembling at 30 and at 60 pictures a second;
+behave.js 東京駅 中 and 渋谷 低: ways -9327 and -883825 as published, camera never in a house or below the ground; controls 19, map travel 77 (then the time limit of the shared
+browser; the rest in a second run, 30), long tasks on a walk at 渋谷 published 153 ms / this one 132 ms; one more round of the start profile (新宿駅西口 15.6 s against 15.9 published; 東京駅 12.9 against 10.1: this
+single pair at 東京駅 is against the five others, which were even; a repeat did not get its turn on the browser, so it has to be measured on a quiet machine); hints.mjs, every js file parses, ?v=9.
+Checked one commit earlier (the only difference: eight lines in js/camera.js `update`, which run only once he can walk): start and memory pairs, arrivals, walks at 東京駅, the other
+phone tests (travel list 23, train 24, save 24, failing data 24 + the parts plateau, maplib, maptile/mapgl).
+Between 21:43 and 22:01 UTC of 29 December some of these runs overlapped with a measurement of the coordinator (the message was seen too late); from 22:57 on every run went through the common queue.
