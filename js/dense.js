@@ -149,12 +149,21 @@ class Dense {
   }
   // Has the graphics card done all it was given until now? Asking it anything before that stops the page until it has: so a mark first, looked at in a later step
   _quiet() {
+    if (this.calm === this.frame) return true;
     const gl = this.G.renderer.getContext();
     if (!this.sync) { this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); this.polls = 0; gl.flush(); return !this.sync; }
     if (gl.getSyncParameter(this.sync, gl.SYNC_STATUS) !== gl.SIGNALED && this.polls++ < 60) return false;
-    gl.deleteSync(this.sync); this.sync = null; return true;
+    gl.deleteSync(this.sync); this.sync = null; this.calm = this.frame; return true;
   }
-  _given() { if (this.sync) this.G.renderer.getContext().deleteSync(this.sync); this.sync = null; }      // (more to do for it: a mark set before this says nothing)
+  _given() { if (this.sync) this.G.renderer.getContext().deleteSync(this.sync); this.sync = null; this.calm = -1; }      // (more to do for it: a mark set before this says nothing)
+  // Has it taken the pictures of the tiles that stand? An error may be somebody else's: then once more, alone
+  _pictures() {
+    const L = [...this.live].filter((t) => t.dress.mark);
+    if (!L.length || !this._quiet()) return;
+    const R = this.G.renderer, gl = R.getContext(), bad = gl.getError() && !gl.isContextLost();
+    for (const t of L) t.dress.mark = false;
+    if (bad && !L.every((t) => this._own(t.dress).every((m) => takes(R, m.material.userData.map.value)))) this._dead('the graphics card has refused a picture');
+  }
   _programs() {
     const P = this.G.renderer.properties, ms = [this.small, this.rooms && this.rooms.walls.mesh, this.rooms && this.rooms.panes.mesh]; for (const t of this.live) ms.push(...this._own(t.dress));
     if (!ms.some((m) => { const p = m && P.get(m.material).currentProgram; return p && !this.good.has(p) && p.isReady(); }) || !this._quiet()) return;
@@ -288,7 +297,7 @@ class Dense {
         for (const k of D.value.bad) { this.unfit.add(D.recs[k].id); this._say('unfit' + D.recs[k].id, 'as published, its walls are not as described:', D.recs[k].id); }
         this._forget(D); this._note(p, t0); return false;
       }
-      if (D.value) { const done = this._made(p, D, t0); this._time('readyMs', t0); return done; }
+      if (D.value) { let done; do done = this._made(p, D, t0); while (!done && this.G.noRender && performance.now() - t0 < 2 * PIECE_MS); this._time('readyMs', t0); return done; }
       if (D.wait && D.rev !== this.rev) this._note(p, D.since);
       if (t0 - D.since < WAIT_MS) return false;
       this._say('late', 'no answer after ' + WAIT_MS / 1000 + ' s, a tile stays as published for now');
@@ -320,17 +329,10 @@ class Dense {
       return false;
     }
     // (its pictures go to the graphics card now, one in a step, not with the first …
-    // (asking for errors waits for the card: only when it is quiet. An error may be somebody else's: then once more, alone)
-    const R = this.G.renderer, gl = R.getContext(), pic = (k) => { const m = [D.body, D.boards][k]; return m && m.material.userData.map.value; };
+    const R = this.G.renderer;
     D.sent = D.sent || 0;
-    if (D.mark) {
-      if (!this._quiet()) return false;
-      D.mark = false;
-      if (gl.getError() && !gl.isContextLost() && ![0, 1].every((k) => k >= D.sent || !pic(k) || takes(R, pic(k)))) { this._dead('the graphics card has refused a picture'); throw new Error('no pictures'); }
-      return false;
-    }
     if (D.sent < 2) {
-      const tex = pic(D.sent++);
+      const m = [D.body, D.boards][D.sent++], tex = m && m.material.userData.map.value;
       if (tex) { R.initTexture(tex); this._given(); D.mark = true; }
       return false;
     }
@@ -528,6 +530,7 @@ class Dense {
       }
       if (D.pub.length || !this.shown) this._pub(t, D);
     }
+    if (!this.dead) this._pictures();
     if (!this.dead) this._programs();
     if (!G.noRender) this._parts(); else if (G.world.hurry && !this.dead && this.warm.length && this.live.size) { try { this._warm(); } catch (e) { this.warm = []; this._say('warm', e); } }      // (behind the title, or in the dark of a trip)
     if (this.rooms) try { this.rooms.update(dt); } catch (e) { this._broken(e); }
