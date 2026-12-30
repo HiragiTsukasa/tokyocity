@@ -153,7 +153,7 @@ function building(sheet, B, H) {
       }
       put(z);
     }
-    if (!hex(base.color) && !base.material && brief && low < 1 && top > 7) {      // a side nobody has seen: windows by rule
+    if (bm !== 'mesh' && !hex(base.color) && !base.material && brief && low < 1 && top > 7) {      // a side nobody has seen: windows by rule (a scaffold has none)
       const sure = (a) => a && (a[1] === 'high' || a[1] === 'medium'), w = sure(g.across) && g.across[0] > 1.6 && g.across[0] < 7 ? g.across[0] : 3.2, z0 = Math.max(...g.foot) + 4, rows = Math.max(1, Math.round((top - 1 - z0) / storey));
       put({ x: [0, g.w], v: [z0, top - 1], k: 'grid', mat: blankMat(bases[0]), win: once(wins, { w: [0.55, 0.45], sill: 0.28, deep: 0.15, frame: '#6a6f73', fw: 0.05, panes: [2, 1], tint: '#3d474c', blinds: 0.4, lit: 0.2, sp: null }), cols: Math.max(1, Math.round(g.w / w)), rows, room: 0, src: 3 });
       rule(`unseen side: windows ${Math.max(1, Math.round(g.w / w))} × ${rows} (${w === 3.2 ? 'one per 3.2 m' : 'rhythm measured on the blurred picture ' + w + ' m'}, one row per storey)`);

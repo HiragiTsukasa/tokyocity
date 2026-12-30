@@ -644,7 +644,7 @@ export function boards(recs, faces, px) {
     }
     B.index.set([0, 1, 2, 0, 2, 3].map((c) => i * 4 + c), i * 6);
   });
-  return { boards: B, plan: size ? { w: size.w, h: size.h, items: list.map(({ x, y, w, h, lines, dir, f }) => ({ x, y, w, h, lines, dir, f })) } : null };
+  return { boards: B, plan: size ? { w: size.w, h: size.h, items: list.map(({ x, y, w, h, lines, dir, turn, f }) => ({ x, y, w, h, lines, dir, turn, f })) } : null };
 }
 
 /**
