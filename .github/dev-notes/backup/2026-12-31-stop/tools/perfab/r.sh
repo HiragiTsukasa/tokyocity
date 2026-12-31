@@ -1,0 +1,11 @@
+cd /tmp/claude-0/s/543019230490/scratchpad/perfab/tools
+export NODE_USE_ENV_PROXY=1 NODE_NO_WARNINGS=1 NODE_PATH=$(npm root -g)
+until grep -q alldone q.log; do sleep 1; done
+for r in 1 2 3; do for p in tokyo shibuya; do o="now nowR"; [ $r = 2 ] && o="nowR now"; for v in $o; do timeout 200 node run.js now $p mid r_$v --root $v --start 1; sleep 4; done; done; done
+cat > det.js <<'J'
+const { startNet } = require('./net.js'), { chromium, devices } = require('playwright'), fs = require('fs'); const src = fs.readFileSync(__dirname + '/run.js', 'utf8'), PATH = eval('(' + /const PATH = (\{.*?\});/.exec(src)[1] + ')'), PL = eval('(' + /const PL = (\{.*?\});/.exec(src)[1] + ')');
+(async () => { for (const place of ['tokyo', 'shibuya']) { const N = await startNet({ root: '/tmp/claude-0/s/543019230490/scratchpad/perfab/now', kbps: 50000, rtt: 40 }), br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + fs.readFileSync(__dirname + '/spki.txt', 'utf8').trim()] });
+ const c = await br.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 }), p = await c.newPage(), L = PL[place]; await p.goto(N.base + '?autostart=1&nosave=1&q=mid' + (L ? `&lat=${L[0]}&lon=${L[1]}` : '')); await p.waitForFunction(() => window.__tw && __tw.ui && __tw.ui.started, null, { timeout: 90000 }); await p.waitForTimeout(20000);
+ const r = await p.evaluate(async (P) => { const g = await import('./js/geo.js?v=8'), G = __tw, a = g.lonLatToWorld(P[0][1], P[0][0]), b = g.lonLatToWorld(P[1][1], P[1][0]), o = {}, z = (ms) => new Promise((r) => setTimeout(r, ms)); for (const d of [55, 40, 25, 0.1, 55]) { G.config.q.detail = d; let s = 0, n = 0; for (const f of [0.05, 0.3]) for (let y = 0; y < 4; y++) { const x = a.x + (b.x - a.x) * f, zz = a.z + (b.z - a.z) * f; G.player.teleport(x, zz, 0); G.followCam.yaw = y * Math.PI / 2; G.followCam.snap(); await z(1300); s += G.renderer.info.render.triangles; n++; } (o[d] || (o[d] = [])).push(Math.round(s / n)); } return o; }, PATH[place]); console.log('detail', place, JSON.stringify(r)); await br.close(); N.close(); } process.exit(0); })();
+J
+timeout 200 node det.js; echo rdone

@@ -1,0 +1,30 @@
+const { chromium, devices } = require('playwright'); const http = require('http');
+(async () => {
+  const srv = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); s.end('<html><body style="margin:0;height:100vh;touch-action:none"><div id=a style="height:100vh"></div></body></html>'); }).listen(0, '127.0.0.1');
+  await new Promise((r) => srv.on('listening', r));
+  const b = await chromium.launch(); const ctx = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 }); const pg = await ctx.newPage();
+  await pg.goto('http://127.0.0.1:' + srv.address().port + '/');
+  await pg.evaluate(() => { window.L = []; for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(t, (e) => { window.L.push(t + ' changed=' + [...e.changedTouches].map((x) => x.identifier).join(',') + ' touches=' + [...e.touches].map((x) => x.identifier).join(',')); }, { passive: true }); });
+  const cdp = await ctx.newCDPSession(pg);
+  const T = async (type, pts) => { try { await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p) => ({ x: p[0], y: p[1], id: p[2] })) }); } catch (e) { console.log('ERR', type, JSON.stringify(pts), e.message.slice(0, 120)); } };
+  const dump = async (label) => { console.log('--', label); console.log((await pg.evaluate(() => { const l = window.L; window.L = []; return l; })).join('\n')); };
+  await T('touchStart', [[100, 500, 1]]); await T('touchMove', [[100, 450, 1]]);
+  await T('touchStart', [[100, 450, 1], [300, 300, 2]]); await T('touchMove', [[100, 450, 1], [250, 300, 2]]);
+  await dump('two fingers down');
+  await T('touchEnd', [[100, 450, 1]]);
+  await dump('A: touchEnd with one remaining point listed');
+  await T('touchMove', [[100, 440, 1]]);
+  await dump('then touchMove with finger 1');
+  await T('touchEnd', []);
+  await dump('touchEnd []');
+  // variant B: lift finger 2 with a touchMove that lists only finger 1
+  await T('touchStart', [[100, 500, 1]]); await T('touchStart', [[100, 500, 1], [300, 300, 2]]);
+  await dump('B: two fingers down');
+  await T('touchMove', [[100, 500, 1]]);
+  await dump('B: touchMove listing only finger 1');
+  await T('touchMove', [[100, 480, 1]]);
+  await dump('B: finger 1 moves on');
+  await T('touchEnd', []);
+  await dump('B: touchEnd []');
+  await b.close(); srv.close();
+})();

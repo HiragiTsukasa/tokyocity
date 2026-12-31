@@ -1,0 +1,14 @@
+# KERB repair notes, started Thu Dec 31 01:38:34 UTC 2026
+- Cause 1: js/streetplan.js. A face stands only under an edge of a pavement piece that carries a mark. Strips mark road/back/end; the pieces of a CORNER (corners(), now rounded) get marks 0 on their back edges (quads(c,[0,0,0,0])), and strip ends next to a corner or another record get 0 even if narrower/wider. So face missing, one sees the square through the gap (11-14 cm).
+- Tool: .github/dev-tools/rally/roads/steps.mjs (samples each 10 cm of every drawn pavement edge). First: tile 14549/6453, 4 cells, before: step 3000.8 m, missing 284 m; 20,020 tris, 875,928 bytes.
+- 16 places x 4 cells, list kerb/t16.txt (lat:lon), runner kerb/st.sh. Raw first counts (kerb/j13.txt, a1.txt after first repair, ref.txt published): tactile far from a crossing 119.6 of 1,397 m2 (j13).
+- Repair 1 (streetplan.js backs()): each unmarked edge of a pavement piece beside which no other pavement piece lies gets mark BACK -> face. +6,942 faces in 64 cells.
+- steps.mjs now leaves the sloping low rows (rows) out. After repair 1: missing 238 m of 110,294 m (kerb/a1.txt), of them ends at a cell border (mark ON: removed again), and "inner" 764 m: kerb lowered for a crossing while the paving behind stays 9.5 cm higher. Cause: two crossings meet one piece of kerb, write() paves what lies outside the first at once and flat, the second gets no slope. Repair 2: these parts go on to the next crossing.
+- repair 2 run: kerb/a2.txt missing 213, inner 534 of 704; tris 394,030 (j13 384,773)
+- Repair 2b: slope height from the nearest side that goes down (corner pieces with several sides); counter: only real drops (own slope taken off), raised/void apart. kerb/a5.txt: missing 1.23 m of 109,477 m; between pavement pieces 331 (107 of it steep old places sidewalkT). tris 393,992 (j13 384,773). To do: j13 and ref with the final tool; what "other" faces are; part 2 blocks.
+- Part 2, what it is: the "tactile blocks to the tip" at 永山 (-28780,5889) are not the blocks of a crossing (those rows, C.tactile, lie right: at the drawn stripes) but the yellow guide LINE that a wide pavement (sidewalkT) carries along its whole length; at a corner that is not rounded the strip ends at the carriageway of the other street and the line with it. Corner sharp and line to the tip in the published version too.
+  Earlier "far" of 119 m2 was measured from the plan's rectangle, not from the drawn stripes: tool now measures from drawn stripes.
+  Repair 3: line ends 1 m before a carriageway it would run into, unless blocks of a crossing are there.
+- repair 3 done, lineEnd 0.91 -> 0 m over 3 places; commit. Next: try dropping faces buried between two pavement pieces (saves triangles), final j13/ref counts, 30 places.
+- dropping buried faces: only -640 of 394,364 tris, holes between slopes +10 m: not kept.
+- final tool: jf.txt (j13), a6.txt (repaired)

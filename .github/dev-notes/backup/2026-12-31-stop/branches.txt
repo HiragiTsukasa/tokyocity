@@ -1,0 +1,21 @@
+tmp-props-v11 97f4d80 12-30 11:54 WIP: address query of the small things branch raised to v=11 before the merge
+tmp-roads-v11 8f4b98a 12-30 08:06 WIP: address query v=11 on the roads work, to merge it
+wt-dense-fix2 b84db5e 12-31 01:59 WIP: the small line under MAGNET clear of the big word
+wt-dense-fix2-in 68c7513 12-30 21:59 WIP: the new tests and the door address in the README
+wt-dense-fix2-out 96e8118 12-30 22:29 WIP: explanations of the rail, the frame and the glass moved into the code notes, three long comments of the room plan too (fewer bytes to load)
+wt-light13-kerb 8ba2e9d 12-31 05:11 WIP (unfinished, not verified): the working folder as it stood when all work was stopped on 12/31
+wt-light13-mem 54a8a61 12-31 05:11 WIP (unfinished, not verified): the working folder as it stood when all work was stopped on 12/31
+wt-light13-start 623d9b4 12-31 02:13 WIP: small things: the places round a garden wall are asked together (houses and walls near them looked up once); houses by squares
+wt-r1b ea09316 12-30 11:31 Joined candidate: he is shown in narrow places, no bridge ornament before the camera, no pole without a wire, no raised triangle at 恵比寿; notes and final figures of the join
+wt-r1b-cam a2b2def 12-30 10:49 Near view: looks down less steeply, finds the free space beside a stair, keeps to his side of a stair's railing
+wt-r1b-dent b4b5d09 12-30 09:19 WIP: log: walkers on a barrier explained (one waiting spot, also in the published version)
+wt-r1b-poles 6307e75 12-30 08:10 WIP: notes on waiting poles: browser run after the repair
+wt-rally-12 362b16f 12-30 19:02 After the review: the walkers' skirt, hair and bag are safe against rounding, README and log brought up to date
+wt-rally-12-sig 26b8467 12-30 17:05 Signals, crossings and poles on the new ground: places from the records of the junctions, both ends of every crossing lit, posts clear of blocks and kerbs, no ground paint reckoned twice
+wt-rally-12-thg b80450b 12-30 17:21 WIP: small things, trees and walkers fit the new ground; garden walls checked with the near camera; notes
+wt-rally-13 116e3dd 12-30 22:53 WIP: the step aside on arrival also from places on the ground under a bridge and at stations
+wt-rally-arrive-fixwip a26ecca 12-28 18:00 WIP (fixer stopped after ten minutes): partial, untested repairs of the review findings, kept for reference
+wt-rally-props 8a443f0 12-30 09:16 WIP: log of the part after the review
+wt-rally-r2-cam d277a4f 12-30 23:03 Camera: no moving aside after all (no gain); feet and height of the lens stay
+wt-rally-r2-cars 1d8f298 12-30 22:00 Cars keep the crossings clear and stop at the line also where a street is cut before the junction; tool stand.mjs; notes
+wt-rally-roads b599ee4 12-30 08:00 WIP: log: what is proved and what is left after the review

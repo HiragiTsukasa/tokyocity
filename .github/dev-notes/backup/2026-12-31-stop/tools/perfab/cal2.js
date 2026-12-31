@@ -1,0 +1,7 @@
+const {chromium}=require('playwright'),http=require('http');
+(async()=>{const srv=http.createServer((q,r)=>{if(q.url.includes('w.js')){r.writeHead(200,{'content-type':'text/javascript'});r.end("onmessage=e=>{const t=performance.now(),N=e.data;let x=0;for(let i=0;i<N;i++)x+=Math.sqrt(i);postMessage([performance.now()-t,x])}");}else{r.writeHead(200,{'content-type':'text/html'});r.end('<body>x');}}).listen(0,'127.0.0.1');await new Promise(r=>setTimeout(r,200));
+const b=await chromium.launch(),c=await b.newContext(),p=await c.newPage(),cdp=await c.newCDPSession(p);await p.goto('http://127.0.0.1:'+srv.address().port+'/');let sid;cdp.on('Target.attachedToTarget',e=>{sid=e.sessionId;});cdp.on('Target.receivedMessageFromTarget',e=>console.log('worker says',e.message.slice(0,150)));
+await cdp.send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:false});
+await p.evaluate(()=>{window.w=new Worker('w.js');window.ask=()=>new Promise(r=>{w.onmessage=e=>r(Math.round(e.data[0]));w.postMessage(5e7);});});
+const t=()=>p.evaluate(async()=>[await ask(),await ask(),await ask()].join());console.log('plain',await t());await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});console.log('page throttled 4x',await t());
+await cdp.send('Target.sendMessageToTarget',{sessionId:sid,message:JSON.stringify({id:1,method:'Emulation.setCPUThrottlingRate',params:{rate:4}})});await new Promise(r=>setTimeout(r,300));console.log('worker session throttled',await t());await b.close();srv.close();process.exit(0);})();
